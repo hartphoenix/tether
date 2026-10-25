@@ -299,3 +299,13 @@ button.tether-badge { cursor: pointer; }
 .tether-offer a{color:var(--offer-accent)}
 
 .tether-relaunch { position: fixed; inset: 0; margin: auto; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; z-index: 1000; }
+
+/* Native visibility wins over component layout, including hidden menu actions.
+   Keep this scoped: the same sheet is embedded in host-owned pages. */
+:is(.tether-menu, .tether-pill, .tether-badge, .tether-toast, .tether-notice, .tether-dialog,
+    .tether-drawer, .tether-thread-card, .tether-message, .tether-reply, .tether-comment-surface,
+    .tether-go, .tether-field, .tether-chip, .tether-button)[hidden],
+:is(.tether-menu, .tether-pill, .tether-dialog, .tether-notice, .tether-drawer,
+    .tether-thread-card, .tether-message, .tether-reply, .tether-comment-surface, .tether-field) [hidden] {
+  display: none !important;
+}

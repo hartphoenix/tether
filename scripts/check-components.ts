@@ -14,6 +14,7 @@ const custom: ThemeDesign = structuredClone(builtInDesign('tether')!);
 Object.assign(custom.colors, { annotation: '#d180b9', primary: '#315b90', selected: '#bed5eb', background: '#f0f3f5', surface: '#e4ebef' });
 const themes = [...builtInThemes.map(theme => [theme.value, builtInDesign(theme.value)!] as const), ['custom', custom] as const];
 const screenshotThemes = new Set(['tether', 'tether-dark', 'paseo-midnight', 'custom']);
+const pendingMarkup = (await Bun.file('src/web/index.html').text()).match(/<span id="pending-count"[^>]*>[^<]*<\/span>/)![0];
 const html = `<!doctype html><link rel="stylesheet" href="/components-fixture.css">
 <style>body{overflow:auto;padding:40px;gap:24px;background:var(--tether-bg)}h1{font:500 24px system-ui}#specimens{display:grid;gap:24px;max-width:800px}#agents{display:flex;flex-wrap:wrap;gap:18px}.agent{display:flex;align-items:center;gap:8px}.dot{width:12px;height:12px;border-radius:50%;background:var(--wm-agent-color)}#badges{display:flex;gap:16px;align-items:center}.specimen{padding:24px;border:1px solid var(--tether-line);border-radius:10px}#scroll{overflow:auto;width:200px;height:80px}#scroll>div{height:1000px}.wm-notice{top:auto;bottom:24px;right:24px}.wm-agent-menu{min-width:210px}</style>
 <main id="editor"><h1>Shared components</h1><div id="specimens">
@@ -46,6 +47,27 @@ try {
       const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
       await page.goto(server.url.href);
       await page.waitForFunction(() => !!(window as any).fixture);
+      const pendingControls = await page.evaluate(markup => (window as any).fixture.pendingControls(markup), pendingMarkup);
+      for (const state of [pendingControls.empty, pendingControls.cleared]) {
+        for (const control of state) assert.deepEqual(control, { hidden: true, display: 'none', boxes: 0, width: 0, height: 0 }, 'empty pending controls must have no box');
+      }
+      for (const control of pendingControls.pending) {
+        assert.equal(control.hidden, false);
+        assert(control.boxes > 0 && control.width > 0 && control.height > 0, 'pending controls must reappear with attention');
+      }
+      // Other component roots and descendants with authored display must also honor hidden.
+      const hiddenLayouts = await page.evaluate(() => {
+        const host = document.createElement('div');
+        host.innerHTML = '<div class="tether-menu tether-menu--toolbar" hidden><button>Action</button></div><span class="tether-pill tether-pill--filter" hidden>Filter</span><aside class="tether-drawer" hidden>Drawer</aside><button class="tether-go" hidden>Go</button><label class="tether-field" hidden>Field</label><button class="tether-chip" hidden>Chip</button><div class="tether-menu tether-menu--list"><button hidden>Menu action</button></div><div class="tether-thread-card is-expanded"><div class="tether-reply" hidden>Reply</div></div><div class="tether-dialog tether-dialog--stacked"><button hidden>Dialog action</button></div>';
+        document.body.append(host);
+        const controls = [...host.querySelectorAll<HTMLElement>('[hidden]')];
+        const hidden = controls.map(node => node.getClientRects().length);
+        controls.forEach(node => node.hidden = false);
+        const shown = controls.map(node => node.getClientRects().length);
+        host.remove(); return { hidden, shown };
+      });
+      assert(hiddenLayouts.hidden.every(boxes => boxes === 0), 'hidden component layouts must have no box');
+      assert(hiddenLayouts.shown.every(boxes => boxes > 0), 'unhidden component layouts must reappear');
       for (const [name, design] of themes) {
         await page.evaluate(design => (window as any).fixture.theme(design), design);
         await page.waitForTimeout(220); // Let themed badge colors finish their shared transition.
@@ -123,7 +145,7 @@ try {
           assert.equal(await page.locator('#settings-dialog').evaluate(node => getComputedStyle(node).boxShadow), 'none');
         }
       }
-      console.log(`${engine.name()}: twelve themes, shared badges, palette, glows, menu keyboard, dialogs, motion interruption/reduction, Folio and Settings passed.`);
+      console.log(`${engine.name()}: hidden pending controls and component layouts, twelve themes, shared badges, palette, glows, menu keyboard, dialogs, motion interruption/reduction, Folio and Settings passed.`);
     } finally { await browser.close(); }
   }
 } finally { server.stop(); await rm(directory, { recursive: true, force: true }); }
