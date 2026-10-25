@@ -1,4 +1,4 @@
-import { renderRelaunchNotice } from "./relaunch-notice";
+import { createReaderNotice } from "./reader-notices";
 
 export interface ChromeControlsOptions {
   notice: HTMLElement;
@@ -16,7 +16,6 @@ export interface ChromeControls {
   destroy(): void;
 }
 
-const DEFAULT_NOTICE_TIMEOUT = 4_000;
 const MIN_ZOOM = 75;
 const MAX_ZOOM = 175;
 const DEFAULT_ZOOM = 100;
@@ -37,14 +36,13 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
   } = options;
 
   let zoom = DEFAULT_ZOOM;
-  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const noticePresenter = createReaderNotice(notice);
   let destroyed = false;
 
   zoomButton.classList.add("wm-zoom-button");
   zoomMenu.classList.add("wm-zoom-menu", "tether-menu");
   zoomSlider.classList.add("wm-zoom-slider");
   zoomLabel.classList.add("wm-zoom-label");
-  notice.classList.add("wm-notice", "tether-notice");
 
   function renderZoom(): void {
     const zoomText = `${zoom}%`;
@@ -54,24 +52,6 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
     zoomSlider.value = String(zoom);
     zoomButton.title = `Zoom · ${zoomText}`;
     zoomButton.setAttribute("aria-label", zoomButton.title);
-  }
-
-  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT): void {
-    if (noticeTimer !== undefined) {
-      clearTimeout(noticeTimer);
-      noticeTimer = undefined;
-    }
-    if (destroyed) return;
-
-    if (renderRelaunchNotice(notice, message)) return;
-
-    notice.textContent = message;
-    if (message && timeout > 0 && Number.isFinite(timeout)) {
-      noticeTimer = setTimeout(() => {
-        notice.textContent = "";
-        noticeTimer = undefined;
-      }, timeout);
-    }
   }
 
   function setZoom(nextZoom: number): void {
@@ -110,7 +90,7 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
   renderZoom();
 
   return {
-    setNotice,
+    setNotice: noticePresenter.setNotice,
     setZoom,
     getZoom: () => zoom,
     destroy: () => {
@@ -120,10 +100,7 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
       zoomSlider.removeEventListener("input", changeZoom);
       document.removeEventListener("pointerdown", outsideZoom);
       document.removeEventListener("keydown", escapeZoom);
-      if (noticeTimer !== undefined) {
-        clearTimeout(noticeTimer);
-        noticeTimer = undefined;
-      }
+      noticePresenter.destroy();
     },
   };
 }

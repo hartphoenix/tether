@@ -1,0 +1,62 @@
+import { renderRelaunchNotice } from "./relaunch-notice";
+
+export const FILE_CONFLICT_MESSAGE = "This file changed elsewhere. Your unsaved version has not been overwritten.";
+export const RECOVERED_DRAFT_CONFLICT_MESSAGE = "Recovered draft: the file changed. Review your draft before saving or reload the file.";
+export const RECOVERED_DRAFT_NOTICE = "Recovered unsaved draft.";
+const DEFAULT_NOTICE_TIMEOUT = 4_000;
+
+/** Reader notice presentation, independent of document state and toolbar controls. */
+export function createReaderNotice(notice: HTMLElement) {
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let destroyed = false;
+  notice.classList.add("wm-notice", "tether-notice");
+
+  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT): void {
+    if (noticeTimer !== undefined) {
+      clearTimeout(noticeTimer);
+      noticeTimer = undefined;
+    }
+    if (destroyed) return;
+    if (renderRelaunchNotice(notice, message)) return;
+    notice.textContent = message;
+    if (message && timeout > 0 && Number.isFinite(timeout)) {
+      noticeTimer = setTimeout(() => {
+        notice.textContent = "";
+        noticeTimer = undefined;
+      }, timeout);
+    }
+  }
+
+  return {
+    setNotice,
+    destroy() {
+      destroyed = true;
+      if (noticeTimer !== undefined) {
+        clearTimeout(noticeTimer);
+        noticeTimer = undefined;
+      }
+    },
+  };
+}
+
+/** The caller owns conflict/save state, navigation and Reload disk; this only paints the bar. */
+export function renderReviewBar(bar: HTMLElement, state: {
+  conflicted: boolean; hunks: number; readOnly: boolean; message?: string;
+}): void {
+  const { conflicted, hunks, readOnly, message } = state;
+  const reviewing = !conflicted && hunks > 0;
+  const conflictMessage = bar.querySelector<HTMLElement>("#conflict-message")!;
+  const reloadButton = bar.querySelector<HTMLButtonElement>("#reload")!;
+  const nextChangeButton = bar.querySelector<HTMLButtonElement>("#next-change")!;
+  const previousChangeButton = bar.querySelector<HTMLButtonElement>("#previous-change")!;
+  const saveReviewButton = bar.querySelector<HTMLButtonElement>("#save-review")!;
+  const revertReviewButton = bar.querySelector<HTMLButtonElement>("#revert-review")!;
+  nextChangeButton.hidden = previousChangeButton.hidden = saveReviewButton.hidden = revertReviewButton.hidden = !reviewing;
+  for (const group of bar.querySelectorAll<HTMLElement>(".wm-review-navigation, .wm-review-actions")) group.hidden = !reviewing;
+  revertReviewButton.disabled = readOnly;
+  reloadButton.hidden = reviewing;
+  if (message !== undefined) conflictMessage.textContent = message;
+  if (reviewing) conflictMessage.textContent = `${hunks} ${hunks === 1 ? "change" : "changes"} to review`;
+  bar.classList.toggle("is-review", reviewing);
+  bar.hidden = !conflicted && !reviewing;
+}

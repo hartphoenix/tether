@@ -24,10 +24,11 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
-      const page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
-      const errors: string[] = [];
-      page.on("pageerror", error => errors.push(error.message));
       for (const theme of ["tether", "tether-dark", "paseo-midnight", "custom"]) {
+        // Each palette is an independent fixture; no prior page's unload requests overlap it.
+        const page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
+        const errors: string[] = [];
+        page.on("pageerror", error => errors.push(error.message));
         await page.goto(`${stage.url}/fresh/settings/?theme=${theme}`);
         await page.getByRole("button", { name: "Set up Tether Fly", exact: true }).waitFor();
         await field(page, "#retention-mode"); await field(page, "#retention-days");
@@ -50,6 +51,13 @@ try {
           await show(surface!);
           await page.locator("#stage-preview").getByText(text!, { exact: false }).waitFor();
           await capture(surface!);
+          if (surface === "draft") {
+            await page.waitForFunction(() => document.querySelector("#stage-preview #notice")?.textContent === "", {}, { timeout: 5500 });
+          }
+          if (surface === "reconnect" && theme === "tether") {
+            await page.waitForTimeout(4100);
+            assert.match(await page.locator("#stage-preview #notice").textContent() ?? "", /^Disconnected:/, "Reconnect notice must persist beyond the default notice deadline");
+          }
           if (surface === "update") {
             await page.getByRole("button", { name: "Dismiss", exact: true }).click();
             await page.waitForFunction(() => document.querySelector("#stage-preview > aside:last-child")?.hasAttribute("hidden"));
@@ -58,7 +66,10 @@ try {
             await page.getByText("Installing Tether update…", { exact: true }).waitFor();
           }
           if (surface!.includes("conflict")) {
+            assert.equal(await page.locator("#conflict.is-review").count(), 0);
+            assert.equal(await page.locator("#conflict .wm-review-actions").isVisible(), false);
             await page.getByRole("button", { name: "Reload disk", exact: true }).click();
+            assert.equal(await page.locator("#conflict").isVisible(), false);
             await page.getByText("Simulated disk reload.", { exact: true }).waitFor();
           }
         }
@@ -76,8 +87,9 @@ try {
         await page.getByRole("button", { name: "Set up Tether Fly", exact: true }).click();
         await field(page, '#fly-settings select'); await capture("fly-settings");
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        assert.deepEqual(errors, []);
+        await page.close();
       }
-      assert.deepEqual(errors, []);
       console.log(`${engine.name()}: four themes, shared fields, theme discard confirmation, update states, relaunch, reconnect/draft/conflict banners, move dialog and Fly setup passed.`);
     } finally { await browser.close(); }
   }
