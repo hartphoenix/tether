@@ -53,6 +53,39 @@
   :root { --tether-drawer-duration: 0ms; --tether-card-duration: 0ms; --tether-scroll-duration: 0ms; --tether-menu-duration: 0ms; }
 }
 
+/* Toolbar icon buttons, including Milkdown-owned controls with no class hook. */
+.tether-tool-button,
+.milkdown .milkdown-top-bar :is(.top-bar-item, .top-bar-heading-button) {
+  position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  box-sizing: border-box; width: calc(32px * var(--wm-ui-scale, 1)); height: calc(32px * var(--wm-ui-scale, 1));
+  margin: 0; padding: 0; border: 0; border-radius: calc(6px * var(--wm-ui-scale, 1));
+  background: transparent; color: var(--tether-muted); cursor: pointer;
+}
+.tether-tool-button:hover,
+.milkdown .milkdown-top-bar :is(.top-bar-item, .top-bar-heading-button):hover { background: var(--tether-hover); color: var(--tether-text); }
+.tether-tool-button:is(.is-active, [aria-pressed="true"], [aria-expanded="true"]),
+.milkdown .milkdown-top-bar .top-bar-item.active,
+.milkdown .top-bar-heading-selector:has(.top-bar-heading-dropdown) .top-bar-heading-button {
+  color: var(--tether-primary); background: color-mix(in srgb, var(--tether-selected) 60%, transparent);
+}
+.tether-tool-button:focus-visible,
+.milkdown .milkdown-top-bar :is(.top-bar-item, .top-bar-heading-button):focus-visible { outline: 2px solid var(--tether-primary); outline-offset: -2px; }
+.tether-tool-button:disabled { opacity: .5; cursor: default; }
+.tether-tool-button svg,
+.milkdown .milkdown-top-bar .top-bar-item svg { width: calc(18px * var(--wm-ui-scale, 1)); height: calc(18px * var(--wm-ui-scale, 1)); }
+.milkdown .milkdown-top-bar .top-bar-heading-button {
+  width: auto; padding-inline: calc(6px * var(--wm-ui-scale, 1)); gap: calc(2px * var(--wm-ui-scale, 1));
+  font: calc(14px * var(--wm-ui-scale, 1))/1.4 var(--tether-ui-font);
+}
+.milkdown .milkdown-top-bar .top-bar-heading-label { display: none; }
+.milkdown .milkdown-top-bar .top-bar-heading-button > .tether-icon { width: calc(18px * var(--wm-ui-scale, 1)); height: calc(18px * var(--wm-ui-scale, 1)); }
+.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-chevron { opacity: .6; }
+.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-chevron,
+.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-chevron svg { width: calc(12px * var(--wm-ui-scale, 1)); height: calc(12px * var(--wm-ui-scale, 1)); }
+.tether-tool-button.wm-threads-button { width: calc(36px * var(--wm-ui-scale, 1)); height: calc(36px * var(--wm-ui-scale, 1)); }
+.tether-tool-button .tether-mark { display: block; width: calc(28px * var(--wm-ui-scale, 1)); height: calc(28px * var(--wm-ui-scale, 1)); flex: none; }
+.tether-tool-button.wm-threads-button:is(.is-active, [aria-pressed="true"]) { background: var(--tether-selected); box-shadow: none; }
+
 /* Menus: one skin for lists, icon toolbars and compound dropdowns. */
 .tether-menu,
 /* Permanent host bridge: Milkdown owns these menu roots and has no class hook.
