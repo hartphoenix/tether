@@ -485,13 +485,16 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "paseo.status") {
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/status`, {}, { start: false }).catch(() => ({ present: false, pending: 0, running: false }))), exitCode: 0 };
     }
+    if (command === "paseo.agent-chat") {
+      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/agent-chat`, { documentId: parsed.positionals[0], roleId: parsed.positionals[1], hostId: optionalFlag(parsed, "--host-id") })), exitCode: 0 };
+    }
     if (command === "paseo.wait") {
       const seconds = Number(optionalFlag(parsed, "--timeout") ?? 20);
       if (!Number.isFinite(seconds) || seconds < 0 || seconds > 25) usage("--timeout must be from 0 through 25 seconds.");
       const after = Number(optionalFlag(parsed, "--after") ?? 0);
       const folio = Number(optionalFlag(parsed, "--folio") ?? -1);
       if (!Number.isSafeInteger(after) || !Number.isSafeInteger(folio)) usage("--after and --folio must be integers.");
-      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/wait`, { after, folio, timeoutMs: seconds * 1000 }, { timeoutMs: seconds * 1000 + 10_000 })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/wait`, { after, folio, timeoutMs: seconds * 1000, ...(optionalFlag(parsed, "--agent-chat-host") ? { agentChatHost: optionalFlag(parsed, "--agent-chat-host") } : {}) }, { timeoutMs: seconds * 1000 + 10_000 })), exitCode: 0 };
     }
     if (command === "paseo.turn-connection") {
       const discovery = connection ? undefined : await ensureDaemon({ config });
@@ -691,6 +694,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           ...(parsed.flags.has("--missing") ? { missing: true } : {}),
           ...(optionalFlag(parsed, "--query") ? { query: optionalFlag(parsed, "--query") } : {}),
           ...(optionalFlag(parsed, "--directory") ? { directory: optionalFlag(parsed, "--directory") } : {}),
+          ...(optionalFlag(parsed, "--agent-id") ? { agentId: optionalFlag(parsed, "--agent-id") } : {}),
           ...(optionalFlag(parsed, "--repository") ? { repository: optionalFlag(parsed, "--repository") } : {}),
         })), exitCode: 0 };
       }

@@ -1,3 +1,4 @@
+import { isHumanId } from "../shared/agent-identity";
 import { validateVisual, type VisualAnchor } from "./visual-anchor";
 import { createHash } from "node:crypto";
 import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
@@ -538,6 +539,7 @@ export type DerivedThread = {
   replies: ReplyEvent[];
   status: "open" | "resolved";
   latestEvent: ReviewEvent;
+  unreceived: boolean;
   orphan?: AnchorResolution;
   deleted?: boolean;
 };
@@ -559,7 +561,7 @@ export type DerivedAnnotationState = {
 };
 
 /** Derive display state and actor-specific pending packets from immutable events. */
-export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[], projection?: RenderedTextProjection): DerivedAnnotationState {
+export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[], projection?: RenderedTextProjection, received: readonly { actor: string; throughSeq: number }[] = []): DerivedAnnotationState {
   const { header, events: rawEvents } = ledgerAndEvents(value);
   const events = rawEvents.map((event) => validateAnnotationEvent(event));
   const comments = new Map<string, DerivedThread>();
@@ -577,6 +579,7 @@ export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[
         replies: [],
         status: "open",
         latestEvent: event,
+        unreceived: false,
         ...(projection ? { orphan: resolveAnchor(event.anchor, projection) } : {}),
       });
     } else if (event.type === "reanchor") {
@@ -618,6 +621,11 @@ export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[
     }
   }
 
+  const covered = Math.max(0, ...[...acknowledgements.values(), ...received].filter(ack => !isHumanId(ack.actor)).map(ack => ack.throughSeq));
+  const replied = new Set(events.filter(event => event.type === "reply").map(event => event.threadId));
+  for (const thread of comments.values()) {
+    thread.unreceived = !thread.deleted && isHumanId(thread.comment.actor) && !replied.has(thread.id) && thread.comment.seq > covered;
+  }
   const threads = [...comments.values()].sort((a, b) => a.comment.seq - b.comment.seq);
   const threadMap: ReadonlyMap<string, DerivedThread> = comments;
   const pending = (actor: string): PendingAnnotation[] => {

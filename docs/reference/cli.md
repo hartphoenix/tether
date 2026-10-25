@@ -200,14 +200,23 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 
 See [recovery](../guide/recovery.md). Tether never edits your shell startup files.
 
+## Folio reader metadata
+
+Folio snapshot entries include `agents` (each registration's stable `agentId`, current `name`, `icon`, `colorSlot`, Go `state`, and optional `label`/`reason`), `seen` (`{bodyRevision, threadSequence}` or null), and `unread`. `folio list --agent-id <role-id>` returns the documents registered to that role; use `--view all` to include archived documents. A takeover preserves that lookup because registrations belong to the role, not its current session.
+
+`unread` means another author changed the body or added thread activity after the reader's marker. Human edits and acknowledgements do not count. The first body observation establishes a baseline; later unattributed filesystem writes count as other-author changes. Reader focus and visibility advance the marker independently of pending acknowledgements and change-review controls.
+
 ## Paseo plugin channel (experimental)
 
 The Tether plugin for Paseo uses these commands. Paseo can't be driven from outside, so Tether queues each open as an *intent* and the plugin pulls it. The commands and their data shapes may change between releases.
 
 - `tether paseo status`: report whether a plugin is connected (`present`) and how many intents are pending. It never starts the service.
-- `tether paseo wait [--after <cursor>] [--folio <version>] [--timeout <seconds>]`: return intents newer than `--after`. It returns early when an intent arrives or Folio changes past `--folio`. The timeout is at most 25 seconds. A wait marks the plugin connected for 30 seconds.
+- `tether paseo wait [--after <cursor>] [--folio <version>] [--timeout <seconds>] [--agent-chat-host <id>]`: return intents newer than `--after`. It returns early when an intent arrives or Folio changes past `--folio`. The timeout is at most 25 seconds. A wait marks the plugin connected for 30 seconds.
+- `tether paseo agent-chat <document-id> <role-id> --host-id <id>`: resolve a role to its current Paseo `agentId` and `hostId` immediately before navigation; refuse registrations on another host. This command does not navigate or send a turn.
 - `tether paseo ack <intent-id>...`: remove intents the plugin has handled. An unacknowledged intent expires with its launch ticket.
 - `tether paseo theme <client-id> <theme-id|unknown>`: report the mounted desktop client’s palette for optional theme inheritance. The client ID is a persistent UUID, not an authorization token; unknown palettes preserve the last inherited theme.
+
+A plugin announces `agent-chat` support with `--agent-chat-host`, only while a mounted panel supplies `navigation.openAgent`. The daemon queues that kind only for an announced host, and filters it out of every poll without the matching announcement, including concurrent older plugins. Capability leases expire after the wait plus 30 seconds. Chat intents carry `roleId` and `documentId`, never a resolved session or browser URL. The plugin's `tether.pump` additionally requires `agentChat: true` before delivering that kind to a client. The client resolves the role through `tether.agent-chat`, then calls `openAgent`; acknowledgement follows successful navigation. Shared-library plugin connections do not announce this local navigation capability.
 
 Inside Paseo, `tether open` picks the `paseo` host automatically when the plugin is connected, or explicitly with `--host paseo`. Opens that the plugin makes for the user open a reader tab. Any other open, such as an agent's, only lights the workspace's Tether button and reports `notified: true`, so Tether never moves your focus. `tether recents add` does the same inside Paseo and reports `announced: true`. Links clicked in a Paseo reader open as new tabs directly from the reader.
 

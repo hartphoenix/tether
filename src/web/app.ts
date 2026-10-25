@@ -1,4 +1,5 @@
 import { pasteTextInput } from "./text-paste";
+import { createSeenReporter } from "./document-seen";
 import { viewIsVisible } from "./view-activity";
 import { subscribeTurns } from "./turn-events";
 import { pollPreferences } from "./preferences-poll";
@@ -70,7 +71,7 @@ document.addEventListener("paste", pasteTextInput);
 
 type ServerComment = { id: string; seq: number; actor: string; createdAt: string; body: string; anchor: AnnotationThread["anchor"] };
 type ServerReply = { id: string; seq: number; actor: string; createdAt: string; body: string };
-type ServerThread = { id: string; anchor?: AnnotationThread["anchor"]; latestEvent?: { seq: number }; comment: ServerComment; replies: ServerReply[]; status: "open" | "resolved"; orphan?: { status?: string }; deleted?: boolean };
+type ServerThread = { id: string; unreceived: boolean; anchor?: AnnotationThread["anchor"]; latestEvent?: { seq: number }; comment: ServerComment; replies: ServerReply[]; status: "open" | "resolved"; orphan?: { status?: string }; deleted?: boolean };
 type AnnotationState = {
   header?: { baseBodyRevision?: string };
   threads?: ServerThread[];
@@ -470,6 +471,7 @@ function normalizeThreads(state: AnnotationState): AnnotationThread[] {
     orphaned: thread.orphan?.status === "orphan" || thread.orphan?.status === "ambiguous",
     seq: thread.latestEvent?.seq ?? thread.comment.seq,
     deleted: thread.deleted,
+    unreceived: thread.unreceived,
   }));
 }
 function applyAnnotationState(state: AnnotationState): void {
@@ -869,9 +871,10 @@ async function loadReviewAuthors(generation: number, path: string): Promise<void
   identities.want(spans.map(span => span.authorId).filter((id): id is string => Boolean(id)));
   setReviewAuthors(view, spans);
 }
+let acknowledgementRevision = "";
 async function lease(generation = documentGeneration, path = currentPath, signal?: AbortSignal): Promise<void> {
   try {
-    const result = await api<{ path?: string; bodyRevision: string | null; ledgerRevision: string | null; appearanceRevision: string; identityRevision?: number; preferences?: SessionBootstrap["preferences"] }>("api/changes", {
+    const result = await api<{ path?: string; bodyRevision: string | null; ledgerRevision: string | null; appearanceRevision: string; acknowledgementRevision?: string; identityRevision?: number; preferences?: SessionBootstrap["preferences"] }>("api/changes", {
       method: "POST", body: JSON.stringify({ clientId, appearanceRevision }), signal,
     });
     identities.observe(result.identityRevision);
@@ -904,7 +907,10 @@ async function lease(generation = documentGeneration, path = currentPath, signal
       } finally { switching = false; }
       return;
     }
-    if (result.ledgerRevision && result.ledgerRevision !== currentLedgerRevision) await refreshAnnotations(generation, path);
+    if (result.ledgerRevision && (result.ledgerRevision !== currentLedgerRevision || result.acknowledgementRevision !== acknowledgementRevision)) {
+      await refreshAnnotations(generation, path);
+      acknowledgementRevision = result.acknowledgementRevision ?? "";
+    }
     if (result.bodyRevision && result.bodyRevision !== currentBodyRevision) await beginIncomingReview(generation, path);
   } catch (error) {
     if ((error as Error & { status?: number }).status === 422) {
@@ -1132,6 +1138,14 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void save(); }
 });
+const reportSeen = createSeenReporter(
+  () => !initialized || switching || disconnected || !crepe || !currentBodyRevision ? null
+    : { bodyRevision: currentBodyRevision, threadSequence: annotationState.maxSequence ?? 0 },
+  marker => api("api/seen", { method: "POST", body: JSON.stringify(marker) }),
+);
+addEventListener("focus", () => { void reportSeen(); });
+document.addEventListener("visibilitychange", () => { void reportSeen(); });
+addEventListener("tether-host-state", () => { void reportSeen(); });
 const connection = createReconnectLoop({
   intervalMs: 1500,
   run: async signal => {
@@ -1143,6 +1157,7 @@ const connection = createReconnectLoop({
     else await lease(documentGeneration, currentPath, signal);
     // Retry the latest editor state, not an obsolete failed draft request.
     await persistDraft();
+    await reportSeen();
   },
   onError: error => chrome.setNotice(`${initialized ? "Disconnected" : "Startup failed"}: ${(error as Error).message}`, 0),
 });

@@ -41,6 +41,7 @@ export function themedLaunch(value: string): string {
 }
 
 export function intentBrowserUrl(intent: Intent): string {
+  if (intent.kind === "agent-chat") throw new Error("An agent chat intent is not a browser launch.");
   if (!intent.sharedReader) return themedLaunch(intent.url);
   const reader = sharedReaderSchema.parse(intent.sharedReader);
   if (reader.url !== intent.url) throw new Error('Mismatched shared reader address');

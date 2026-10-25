@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { Connection, FolioEntry, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
 
 export type Delivery = Intent & { generation: string; source: string };
-export type Opener = (intent: Delivery) => void;
+export type Opener = (intent: Delivery) => void | Promise<void>;
 export type FolioScope = "project" | "all";
 
 export type TetherState = {
@@ -49,6 +49,8 @@ export function useTetherState<T>(select: (value: TetherState) => T): T {
 
 // Mounted Folio panels lend their `openBrowser`; the oldest one opens every tab.
 const openers = new Set<Opener>();
+const agentOpeners = new Set<Opener>();
+export function hasAgentOpener(): boolean { return agentOpeners.size > 0; }
 const waiting: Delivery[] = [];
 // In panel mode, documents open as plugin panels, which need no mounted Folio.
 let panelOpener: Opener | null = null;
@@ -56,27 +58,42 @@ let panelOpener: Opener | null = null;
 export function hasOpener(): boolean { return panelOpener !== null || openers.size > 0; }
 
 function openerFor(intent: Delivery): Opener | undefined {
+  if (intent.kind === "agent-chat") return agentOpeners.values().next().value;
   return (intent.path ? panelOpener : null) ?? openers.values().next().value;
 }
 
 // A re-offered intent (lapsed lease, lost ack) must never open a second tab.
 const opened = new Set<string>();
+const opening = new Set<string>();
 
 /** Run an intent now if a panel can open it; otherwise hold it for the next panel. */
 export function runOrHold(intent: Delivery, onOpened: (intent: Delivery) => void): boolean {
   if (intent.generation !== state.connection?.generation || intent.source !== sourceKey()) return true;
   const key = JSON.stringify([intent.source, intent.id]);
   if (opened.has(key)) { onOpened(intent); return true; }
+  if (opening.has(key)) return true;
   const open = openerFor(intent);
   if (!open) {
     if (!waiting.some(held => held.id === intent.id)) waiting.push(intent);
     return false;
   }
-  open(intent);
-  opened.add(key);
-  if (opened.size > 200) opened.delete(opened.values().next().value!);
-  onOpened(intent);
+  const complete = () => {
+    opened.add(key);
+    if (opened.size > 200) opened.delete(opened.values().next().value!);
+    onOpened(intent);
+  };
+  const result = open(intent);
+  if (result) {
+    opening.add(key);
+    void result.then(complete, () => {}).finally(() => opening.delete(key));
+  } else complete();
   return true;
+}
+
+export function lendAgentOpener(open: Opener, onOpened: (intent: Delivery) => void): () => void {
+  agentOpeners.add(open);
+  for (const intent of waiting.splice(0)) runOrHold(intent, onOpened);
+  return () => { agentOpeners.delete(open); };
 }
 
 export function lendOpener(open: Opener, onOpened: (intent: Delivery) => void): () => void {

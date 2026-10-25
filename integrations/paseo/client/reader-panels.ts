@@ -114,7 +114,7 @@ export function openReaderPanels(source: Storage): Set<string> | null {
 
 /** The panel opener: registers the document's panel, hands it the launch, and focuses it unless it asked. */
 export function openReader(intent: Delivery): void {
-  if (!host || !intent.path) return;
+  if (intent.kind === "agent-chat" || !host || !intent.path) return;
   const panelId = readerPanelId(intent.path, intent.documentId);
   if (!documents.has(panelId)) {
     register(panelId, { path: intent.path, documentId: intent.documentId, name: getState().folio?.find(entry => intent.documentId ? entry.documentId === intent.documentId : entry.path === intent.path)?.name ?? fileName(intent.path) });

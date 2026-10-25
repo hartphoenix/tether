@@ -1,3 +1,4 @@
+import { isHumanId } from "../shared/agent-identity";
 import type { Database } from "bun:sqlite";
 import { bodyRevision } from "../core/index";
 
@@ -29,6 +30,13 @@ export class BodyRevisions {
         document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
         reviewed_seq INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS document_body_activity (
+        document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+        other_seq INTEGER NOT NULL
+      );
+      INSERT OR IGNORE INTO document_body_activity
+        SELECT document_id, MAX(seq) FROM body_revisions
+        WHERE parent IS NOT NULL AND (author IS NULL OR lower(trim(author))!='human') GROUP BY document_id;
     `);
   }
   latest(documentId: string): Row | null {
@@ -45,6 +53,10 @@ export class BodyRevisions {
         this.finish(documentId);
         this.db.query("INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body,turn) VALUES(?,?,?,?,?,?,?)")
           .run(documentId, revision, previous?.revision ?? null, previous ? authorId : null, savedAt, body, previous ? turn : null);
+      }
+      if (previous && (authorId === null || !isHumanId(authorId))) {
+        this.db.query(`INSERT INTO document_body_activity VALUES(?,?) ON CONFLICT(document_id)
+          DO UPDATE SET other_seq=MAX(other_seq,excluded.other_seq)`).run(documentId, this.latest(documentId)!.seq);
       }
     })();
   }

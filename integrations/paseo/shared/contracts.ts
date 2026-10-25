@@ -19,6 +19,9 @@ export const folioEntrySchema = z.object({
   pinned: z.boolean(),
   missing: z.boolean(),
   attentionCount: z.number(),
+  agents: z.array(z.object({ agentId: idSchema, name: z.string(), icon: z.string().nullable(), colorSlot: z.number().nullable(), state: z.string(), label: z.string().optional(), reason: z.string().optional() })).optional(),
+  seen: z.object({ bodyRevision: z.string(), threadSequence: z.number().int().min(0) }).nullable().optional(),
+  unread: z.boolean().optional(),
   openedAt: z.number(),
 });
 export type FolioEntry = z.infer<typeof folioEntrySchema>;
@@ -34,7 +37,8 @@ export const sharedReaderSchema = z.object({ origin: z.string(), documentId: z.s
 export type SharedReader = z.infer<typeof sharedReaderSchema>;
 
 /** A reader tab for a client that can open tabs, resolved to its Paseo workspace. */
-export const intentSchema = z.object({
+export const documentIntentSchema = z.object({
+  kind: z.literal("document").optional(),
   id: z.string(),
   url: z.string(),
   workspaceId: z.string(),
@@ -43,6 +47,9 @@ export const intentSchema = z.object({
   /** Legacy daemons identify reader panels by canonical path. */
   path: z.string().optional(),
 });
+export const agentChatIntentSchema = z.object({ kind: z.literal("agent-chat"), id: idSchema, workspaceId: idSchema, roleId: idSchema, documentId: z.string().uuid() });
+export const intentSchema = z.union([documentIntentSchema, agentChatIntentSchema]);
+export type DocumentIntent = z.infer<typeof documentIntentSchema>;
 export type Intent = z.infer<typeof intentSchema>;
 
 /** A document announced to one workspace's header button. */
@@ -74,8 +81,15 @@ export type PumpBatch = z.infer<typeof pumpBatchSchema>;
 /** Resolves when the hub changes past `revision`, or with executor work, or after at most 25 s. */
 export const pumpRpc = defineRpc({
   name: "tether.pump",
-  input: z.object({ revision: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER), executor: z.boolean(), generation: z.string().max(128).nullable().optional() }),
+  input: z.object({ revision: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER), executor: z.boolean(), agentChat: z.boolean().optional(), generation: z.string().max(128).nullable().optional() }),
   output: pumpBatchSchema,
+});
+
+/** Resolve immediately before navigation, never when the user queues the intent. */
+export const agentChatRpc = defineRpc({
+  name: "tether.agent-chat",
+  input: z.object({ ...generationInput, roleId: idSchema, documentId: z.string().uuid() }),
+  output: z.object({ agentId: idSchema, hostId: idSchema }),
 });
 
 export const ackRpc = defineRpc({

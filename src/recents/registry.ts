@@ -1,3 +1,4 @@
+import { DocumentSeen, type SeenMarker } from "../storage/document-seen";
 import { Machines } from "../storage/machines";
 import type { FileMachine } from "../shared/machine-path";
 import type { DocumentReference, PrivateDocumentRow } from "../storage/private-store";
@@ -24,6 +25,8 @@ export type SavedFilter = { text: string; active: boolean };
 export type FolioSort = "opened" | "modified" | "activity" | "added" | "created" | "name";
 export type FolioRetention = { mode: "days"; days: number } | { mode: "forever" } | { mode: "immediate" };
 
+export type FolioAgent = { agentId: string; name: string; icon: string | null; colorSlot: number | null; state: string; label?: string; reason?: string };
+
 export type FolioEntry = RecentEntry & {
   machine?: FileMachine;
   id: string;
@@ -39,6 +42,9 @@ export type FolioEntry = RecentEntry & {
   hasConversation?: boolean;
   needsAttention: boolean;
   attentionCount: number;
+  agents: FolioAgent[];
+  seen: SeenMarker | null;
+  unread: boolean;
   addedAt: number;
   openedAt: number;
   modifiedAt: number | null;
@@ -53,6 +59,8 @@ export type RecentsRegistryOptions = {
   now?: () => number;
   /** Shared private-store connection. Omit only for legacy JSON compatibility. */
   database?: Database;
+  readBody?: (document: PrivateDocumentRow) => Promise<string>;
+  agents?: (document: PrivateDocumentRow) => FolioAgent[];
   inspectLocation?: (document: PrivateDocumentRow) => Promise<FileInspection>;
   /** Removes conversation and recovery rows before an expired Folio record is removed. */
   deletePrivateData?: (path: string, onlyWithoutConversation?: boolean, documentId?: string) => void | Promise<void>;
@@ -66,6 +74,7 @@ export type ListRecentsOptions = {
 export type ListFolioOptions = {
   view?: FolioView | "all";
   sort?: FolioSort;
+  agentId?: string;
   needsAttention?: boolean;
   missing?: boolean;
   query?: string;
@@ -134,6 +143,9 @@ export class RecentsRegistry {
   private readonly now: () => number;
   private readonly database?: Database;
   private readonly localMachineId: string;
+  private readonly readBody: (document: PrivateDocumentRow) => Promise<string>;
+  private readonly agents: (document: PrivateDocumentRow) => FolioAgent[];
+  private readonly seen?: DocumentSeen;
   private readonly inspectLocation?: (document: PrivateDocumentRow) => Promise<FileInspection>;
   private readonly deletePrivateData: (path: string, onlyWithoutConversation?: boolean, documentId?: string) => void | Promise<void>;
   private importedLegacy = false;
@@ -145,6 +157,9 @@ export class RecentsRegistry {
     this.now = typeof options === "string" ? Date.now : options.now ?? Date.now;
     this.database = typeof options === "string" ? undefined : options.database;
     this.localMachineId = (this.database?.query("SELECT value FROM settings WHERE key=\'local_machine_id\'").get() as {value:string}|null)?.value ?? "local";
+    this.readBody = typeof options === "string" ? row => readSafe(row.path) : options.readBody ?? (row => readSafe(row.path));
+    this.agents = typeof options === "string" ? () => [] : options.agents ?? (() => []);
+    this.seen = this.database ? new DocumentSeen(this.database) : undefined;
     this.inspectLocation = typeof options === "string" ? undefined : options.inspectLocation;
     this.deletePrivateData = typeof options === "string" ? () => {} : options.deletePrivateData ?? (() => {});
     if (this.database) {
@@ -392,7 +407,7 @@ export class RecentsRegistry {
       const files = await this.files({ includeStale: true });
       return Promise.all(files.map(async (file) => ({
         ...file, id: file.path, repository: null, view: "active" as const, pinned: false,
-        missing: !(await fileExists(file.path)), needsAttention: false, attentionCount: 0, addedAt: file.createdAt,
+        agents: [], seen: null, unread: false, missing: !(await fileExists(file.path)), needsAttention: false, attentionCount: 0, addedAt: file.createdAt,
         openedAt: file.createdAt, modifiedAt: null, activityAt: null, fileCreatedAt: null,
         archivedAt: null, expiresAt: null,
       })));
@@ -403,6 +418,8 @@ export class RecentsRegistry {
     for (const path of this.titles.keys()) if (!knownPaths.has(path)) this.titles.delete(path);
     const result: FolioEntry[] = [];
     for (const row of rows) {
+      const agents = this.agents(row);
+      if (options.agentId && !agents.some(agent => agent.agentId === options.agentId)) continue;
       const view: FolioView = row.active ? "active" : "archive";
       if (options.view && options.view !== "all" && options.view !== view) continue;
       const hasConversation = Boolean(this.database.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('comment','reply') LIMIT 1").get(row.id));
@@ -427,7 +444,7 @@ export class RecentsRegistry {
             modifiedAt = info.mtimeMs; fileCreatedAt = info.birthtimeMs > 0 ? info.birthtimeMs : null;
             const stamp = `${info.mtimeMs}:${info.ctimeMs}:${info.size}:${info.ino}`;
             let cached = this.titles.get(row.id);
-            if (cached?.stamp !== stamp) { cached = {stamp,title:markdownTitle(await readSafe(row.path))}; this.titles.set(row.id,cached); }
+            if (cached?.stamp !== stamp) { cached = {stamp,title:markdownTitle(await this.readBody(row))}; this.titles.set(row.id,cached); }
             name = cached.title ?? basename(row.path).replace(/\.(md|markdown)$/i, "");
           }
         } catch (error) { missing = (error as NodeJS.ErrnoException).code === "ENOENT"; }
@@ -444,7 +461,7 @@ export class RecentsRegistry {
       if (options.needsAttention !== undefined && options.needsAttention !== needsAttention) continue;
       result.push({
         id: row.id, machine: new Machines(this.database).get(row.machine_id), machineId: row.machine_id, locationVersion: row.location_version, path: row.path, createdAt: row.opened_at, name, directory, repository,
-        view, pinned: Boolean(row.pinned), missing, fileIssue: issue, hasConversation, needsAttention, attentionCount, addedAt: row.added_at,
+        view, pinned: Boolean(row.pinned), missing, fileIssue: issue, hasConversation, needsAttention, attentionCount, agents, seen: this.seen!.marker(row.id), unread: this.seen!.unread(row.id), addedAt: row.added_at,
         openedAt: row.opened_at, modifiedAt, activityAt: row.conversation_at,
         fileCreatedAt, archivedAt: row.archived_at, expiresAt: row.expires_at,
       });

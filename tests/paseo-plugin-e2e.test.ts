@@ -7,7 +7,7 @@ import { resolveConfig, type TetherConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { Hub } from "../integrations/paseo/server/hub";
 import { createTetherRunner } from "../integrations/paseo/server/tether-cli";
-import type { PumpBatch } from "../integrations/paseo/shared/contracts";
+import type { DocumentIntent, PumpBatch } from "../integrations/paseo/shared/contracts";
 
 // The plugin hub against a real daemon through the real CLI; only Paseo is simulated.
 let root: string;
@@ -63,7 +63,7 @@ test("a Folio click becomes one reader tab for an executor", async () => {
   const batch = await until(true, candidate => candidate.intents.length > 0);
   expect(batch.intents).toHaveLength(1);
   expect(batch.intents[0]!.workspaceId).toBe("ws-project");
-  const exchange = await fetch(batch.intents[0]!.url, { redirect: "manual" });
+  const exchange = await fetch((batch.intents[0]! as DocumentIntent).url, { redirect: "manual" });
   expect(exchange.status).toBe(302);
   await hub.ack([batch.intents[0]!.id]);
 
@@ -76,7 +76,7 @@ test("a Folio click becomes one reader tab for an executor", async () => {
   expect(clicked.status).toBe(200);
   const linked = await until(true, candidate => candidate.intents.length > 0);
   expect(linked.intents[0]!.workspaceId).toBe("ws-project");
-  expect((await fetch(linked.intents[0]!.url, { redirect: "manual" })).status).toBe(302);
+  expect((await fetch((linked.intents[0]! as DocumentIntent).url, { redirect: "manual" })).status).toBe(302);
   await hub.ack(linked.intents.map(intent => intent.id));
 }, 60_000);
 
@@ -136,7 +136,7 @@ test("embedded Folios mint directly and route row opens to their own workspace",
     expect(batch.intents).toHaveLength(1);
     expect(batch.intents[0]!.workspaceId).toBe(workspaceId);
     expect(batch.notices[workspaceId]?.path).toBe(join(project, "notes.md"));
-    expect((await fetch(batch.intents[0]!.url, { redirect: "manual" })).status).toBe(302);
+    expect((await fetch((batch.intents[0]! as DocumentIntent).url, { redirect: "manual" })).status).toBe(302);
     await hub.ack(batch.intents.map(intent => intent.id));
     await until(false, candidate => candidate.notices[workspaceId] === undefined);
   }

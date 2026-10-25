@@ -3,7 +3,8 @@ import type { TetherRunner } from "./tether-cli";
 import type { WaitBatch } from "./hub";
 
 export type LibraryTransport = {
-  pull(cursor: number, folio: number, timeout: number): Promise<WaitBatch>;
+  pull(cursor: number, folio: number, timeout: number, agentChatHost?: string): Promise<WaitBatch>;
+  agentChat?(documentId: string, roleId: string, hostId: string): Promise<{ agentId: string; hostId: string }>;
   acknowledge(ids: string[]): Promise<unknown>;
   list(): Promise<{ files: Array<Record<string, unknown>> }>;
   open(path: string, workspaceId: string): Promise<SharedReader | void>;
@@ -14,7 +15,8 @@ export type LibraryTransport = {
 
 export function localTransport(run: TetherRunner): LibraryTransport {
   return {
-    pull: (cursor, folio, timeout) => run(["paseo", "wait", "--after", String(cursor), "--folio", String(folio), "--timeout", String(timeout)]) as Promise<WaitBatch>,
+    pull: (cursor, folio, timeout, agentChatHost) => run(["paseo", "wait", "--after", String(cursor), "--folio", String(folio), "--timeout", String(timeout), ...(agentChatHost ? ["--agent-chat-host", agentChatHost] : [])]) as Promise<WaitBatch>,
+    agentChat: (documentId, roleId, hostId) => run(["paseo", "agent-chat", documentId, roleId, "--host-id", hostId]) as Promise<{ agentId: string; hostId: string }>,
     acknowledge: ids => run(["paseo", "ack", ...ids]),
     list: () => run(["folio", "list", "--view", "active", "--sort", "opened"]) as ReturnType<LibraryTransport["list"]>,
     open: async (path, workspaceId) => { await run(["open", path, "--host", "paseo"], { TETHER_PASEO_WORKSPACE_ID: workspaceId, TETHER_PASEO_ORIGIN: "user" }); },

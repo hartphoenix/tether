@@ -284,6 +284,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const paseoHost = new PaseoHostAdapter({ origin: "user", fallback: browserHost, enqueue: async (intent) => pullQueue.enqueue(PASEO_HOST, intent) });
   const hostAdapter = options.hostAdapter ?? new HostGateway(config, browserHost, paseoHost);
   const recents = new RecentsService(options.recents ?? new RecentsRegistry({ path: config.recentsPath, now, database: privateStore.db,
+    readBody: row => service.readFolioBody(row),
+    agents: row => allTurnAgents(row.machine_id === privateStore.localMachineId ? row.path : "", row.id).map(agent => {
+      const identity = privateStore.identities.resolve([agent.agentId], now())[0]!;
+      return { ...agent, name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot };
+    }),
     inspectLocation: row => service.fileAccess(row.machine_id).inspect(row.path),
     deletePrivateData: async (path: string, onlyWithoutConversation?: boolean, documentId?: string) => {
     const reference = documentId ? { documentId } : path;
@@ -325,8 +330,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return subscriptions.length || active.length ? [{ documentId: document.id, turns: active }] : [];
     });
   });
-  const stopBodyHost = hostTurns.subscribe(() => { void bodyAttribution.sync(); });
-  const stopBodyWatcher = turns.subscribe(() => { void bodyAttribution.sync(); });
+  const stopBodyHost = hostTurns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
+  const stopBodyWatcher = turns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
   const turnLifetime = new AbortController();
   let deliberateStop = false;
   const markDeliberateStop = () => { deliberateStop = true; turns.close(true); };
@@ -802,6 +807,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const hosted = hostTurns.agents(documentId), ids = new Set(hosted.map(agent => agent.agentId));
     return [...hosted, ...turns.agents(path).filter(agent => !ids.has(agent.agentId))];
   };
+  const agentChatReceiver = (documentId: string, roleId: string, hostId?: string) => {
+    const subscription = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === roleId && s.owner === "local");
+    const receiver = privateStore.identities.receiver(roleId);
+    if (!subscription || !receiver.startsWith("paseo:") || (subscription.recipientId ?? subscription.agentId) !== receiver || hostId && subscription.hostId !== hostId) return null;
+    return { agentId: receiver.slice(6), hostId: subscription.hostId };
+  };
   const hostPress = (documentId: string, agentId: string, operationId: string) => {
     const document = privateStore.documentById(documentId);
     const subscription = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
@@ -1176,6 +1187,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         await bodyAttribution.flush();
         return json(await service.revisionChain(session.grant, from), { headers: { "cache-control": "no-store" } });
       }
+      if (apiPath === "/seen" && request.method === "POST") {
+        const body = await requestJson(request);
+        if (body.focused !== true || body.visible !== true) return json({ saved: false });
+        if (typeof body.bodyRevision !== "string" || !/^sha256:[a-f0-9]{64}$/.test(body.bodyRevision) || !Number.isSafeInteger(body.threadSequence) || (body.threadSequence as number) < 0) throw invalidRequest("A seen marker needs a body revision and thread sequence.");
+        const saved = await service.markSeen(session.grant, { bodyRevision: body.bodyRevision, threadSequence: body.threadSequence as number });
+        if (saved) await recents.refresh();
+        return json({ saved });
+      }
       if (apiPath === "/reviewed" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.bodyRevision !== "string" || !/^sha256:[a-f0-9]{64}$/.test(body.bodyRevision)) throw invalidRequest("A body revision is required.");
@@ -1213,7 +1232,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/export" && request.method === "POST") return json(await service.exportReviews([session.grant]));
       if (apiPath === "/file" && request.method === "GET") {
         const value = await service.read(session.grant);
-        const etag = `"${value.bodyRevision}:${value.ledgerRevision}"`;
+        const etag = `"${value.bodyRevision}:${value.ledgerRevision}:${privateStore.acknowledgementRevision({ documentId: session.grant.documentId })}"`;
         const headers = { etag, "cache-control": "no-store" };
         if (!sessions.has(session.id)) return error("session_expired", "Session revoked.", 401);
         return request.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers }) : json(value, { headers });
@@ -1290,7 +1309,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (!sessions.has(session.id)) return error("session_expired", "Session revoked.", 401);
         session.leases.set(body.clientId, now() + leaseMs);
         emptySince = 0;
-        return json({ ...revisions, appearanceRevision, identityRevision: privateStore.identities.revision(), ...(body.appearanceRevision === appearanceRevision ? {} : { preferences: appearance }) }, { headers: { "cache-control": "no-store" } });
+        return json({ ...revisions, acknowledgementRevision: privateStore.acknowledgementRevision({ documentId: session.grant.documentId }), appearanceRevision, identityRevision: privateStore.identities.revision(), ...(body.appearanceRevision === appearanceRevision ? {} : { preferences: appearance }) }, { headers: { "cache-control": "no-store" } });
       }
       if (apiPath === "/lease" && request.method === "POST") {
         const body = await requestJson(request);
@@ -1300,6 +1319,16 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         emptySince = 0;
         const read = await service.read(session.grant);
         return json({ path: read.path, bodyRevision: read.bodyRevision, ledgerRevision: read.ledgerRevision, revision: read.bodyRevision });
+      }
+      if (apiPath === "/agent-chat" && (request.method === "GET" || request.method === "POST")) {
+        const body = request.method === "POST" ? await requestJson(request) : Object.fromEntries(new URL(request.url).searchParams);
+        const roleId = validAgentId(body.roleId);
+        const receiver = agentChatReceiver(session.grant.documentId, roleId);
+        const available = session.target?.host === PASEO_HOST && !!session.target.workspaceId && !!receiver && pullQueue.supportsAgentChat(PASEO_HOST, receiver.hostId);
+        if (request.method === "GET") return json({ available });
+        if (!available || !receiver) return error("agent_chat_unavailable", "This role's Paseo chat is unavailable in this view.", 409);
+        const intent = pullQueue.enqueue(PASEO_HOST, { kind: "agent-chat", origin: "user", roleId, documentId: session.grant.documentId, agentChatHost: receiver.hostId, target: session.target });
+        return json({ queued: true, id: intent.id });
       }
       if (apiPath === "/turns" && request.method === "GET") return json({ agents: allTurnAgents(session.grant.path, session.grant.documentId!), identityRevision: privateStore.identities.revision() });
       if (apiPath === "/turn-prompt" && request.method === "GET") {
@@ -1341,7 +1370,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/identities/rename" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.id !== "string" || typeof body.name !== "string") throw invalidRequest("A rename needs the agent's ID and its new name.");
-        return json({ identity: privateStore.identities.rename(body.id, body.name, now()), identityRevision: privateStore.identities.revision() });
+        const identity = privateStore.identities.rename(body.id, body.name, now());
+        await recents.refresh();
+        return json({ identity, identityRevision: privateStore.identities.revision() });
       }
       if (apiPath === "/release" && request.method === "POST") {
         const body = await requestJson(request);
@@ -1744,11 +1775,17 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             });
             return json({ id: intent.id, origin: intent.origin, expiresAt: intent.expiresAt });
           }
+          if (operation === "agent-chat") {
+            if (typeof body.documentId !== "string") throw invalidRequest("A document ID is required.");
+            const receiver = agentChatReceiver(body.documentId, validAgentId(body.roleId), turnIdentifier(body.hostId, "Paseo host ID"));
+            if (!receiver) return error("agent_chat_unavailable", "The role is no longer on this Paseo host.", 409);
+            return json(receiver);
+          }
           if (operation === "wait") {
             const after = Number(body.after ?? 0), folio = Number(body.folio ?? -1), timeoutMs = Math.min(Math.max(Number(body.timeoutMs ?? 0), 0), 25_000);
             if (![after, folio, timeoutMs].every(Number.isFinite)) throw invalidRequest("Invalid wait cursor.");
             maintenanceEnabled = true;
-            return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal), instanceId });
+            return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal, body.agentChatHost === undefined ? undefined : turnIdentifier(body.agentChatHost, "Paseo host ID")), instanceId });
           }
           if (operation === "ack") {
             if (!Array.isArray(body.ids) || !body.ids.every(id => typeof id === "string")) throw invalidRequest("Intent ids are required.");

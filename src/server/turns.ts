@@ -91,6 +91,7 @@ export class TurnSignals {
     agent.controller?.abort();
     this.paths.get(path)!.delete(agentId);
     this.options.store?.remove(path, agentId);
+    for (const listener of this.listeners) queueMicrotask(listener);
     for (const finish of [...agent.waiters]) finish();
     return true;
   }

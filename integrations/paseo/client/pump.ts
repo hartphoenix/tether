@@ -1,6 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ackRpc, pumpRpc } from "../shared/contracts";
-import { acceptBatch, disconnect, getState, hasOpener, runOrHold, sourceKey, type Delivery } from "./state";
+import { acceptBatch, disconnect, getState, hasOpener, hasAgentOpener, runOrHold, sourceKey, type Delivery } from "./state";
 import { isDesktop } from "./web";
 
 export const FOLIO_PANEL = "folio";
@@ -21,7 +21,7 @@ export function startPump(client: PluginClientContext): () => void {
     let backoff = 1_000;
     while (!stopped) {
       try {
-        const batch = await client.rpc(pumpRpc, { revision, generation: getState().connection?.generation ?? null, executor: hasOpener() || isDesktop() });
+        const batch = await client.rpc(pumpRpc, { revision, generation: getState().connection?.generation ?? null, executor: hasOpener() || hasAgentOpener() || isDesktop(), agentChat: hasAgentOpener() });
         if (stopped) break;
         revision = batch.revision;
         acceptBatch(batch);
