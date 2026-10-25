@@ -120,7 +120,7 @@
 
 .wm-reader-changes { position: fixed; right: 16px; top: max(12px, env(safe-area-inset-top)); z-index: 75; border: 1px solid var(--wm-color-outline); border-radius: 8px; padding: 8px 12px; color: var(--wm-color-on-surface); background: var(--wm-color-surface); font: inherit; }
 .wm-reader-changes[hidden] { display: none; }
-.wm-changes-dialog { width: min(680px, 90vw); max-height: 85vh; overflow: auto; color: var(--wm-color-on-surface); background: var(--wm-color-surface); border: 1px solid var(--wm-color-outline); border-radius: 12px; padding: 20px; }
+:root[data-phone-reader] .wm-changes-dialog { width: min(680px, 90vw); max-height: 85vh; overflow: auto; color: var(--wm-color-on-surface); background: var(--wm-color-surface); border: 1px solid var(--wm-color-outline); border-radius: 12px; padding: 20px; }
 .wm-changes-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-changes-dialog section { border-bottom: 1px solid var(--wm-color-outline); }
 

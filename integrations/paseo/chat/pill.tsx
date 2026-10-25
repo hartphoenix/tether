@@ -7,7 +7,12 @@ import type { CollectionHost } from "./collections";
 function NoIcon() {
   return <View ref={node => {
     const element = node as unknown as HTMLElement | null;
-    if (element?.parentElement) element.parentElement.style.display = "none";
+    if (element?.parentElement) {
+      element.parentElement.style.display = "none";
+      // The registered icon lives inside the host's pill; mark only this owner.
+      const pill = element.closest('button, [role="button"]');
+      if (pill instanceof HTMLElement) pill.classList.add("tether-pill", "tether-pill--host");
+    }
   }} />;
 }
 

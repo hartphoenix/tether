@@ -1,6 +1,6 @@
 import { locateEditorVisual, mapEditorVisualAnchor } from "./visual-blocks";
 import { commentWindowCss } from "../shared/comment-window";
-import { smoothScroll } from "./motion";
+import { componentMotion, smoothScroll } from "./motion";
 import { placeOverlay } from './overlay';
 import { iconSvg } from "./icons";
 import { renderCommentBody } from "./comment-body";
@@ -360,7 +360,7 @@ export function createAnnotationDecorations(
     decorations.push(Decoration.widget(position, () => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "wm-annotation-count";
+      button.className = "wm-annotation-count tether-badge";
       button.dataset.wmAnnotationId = badge.threadId;
       button.setAttribute("aria-label", `${badge.count} messages in thread`);
       button.textContent = String(badge.count);
@@ -1058,7 +1058,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     }
     const excerpt = createElement("span", "wm-thread-excerpt");
     excerpt.textContent = latest.body;
-    const count = createElement("span", "wm-thread-count");
+    const count = createElement("span", "wm-thread-count tether-badge tether-badge--messages");
     const replyCount = thread.replies?.length ?? 0;
     count.textContent = replyCount ? `${replyCount} ${replyCount === 1 ? "reply" : "replies"}` : "Comment";
     const expandedTitle = createElement("span", "wm-thread-expanded-title");
@@ -1166,7 +1166,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         const collapsed = card.dataset.threadId !== activeThreadId;
         // Keep exiting content painted while the measured card clips it away.
         if (collapsed) details.hidden = false;
-        const animation = card.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 200, easing: 'ease-out' });
+        const animation = card.animate([{ height: `${from}px` }, { height: `${to}px` }], componentMotion(card, 'card'));
         threadAnimations.set(card, animation);
         animation.onfinish = () => { if (threadAnimations.get(card) !== animation) return; threadAnimations.delete(card); details.hidden = collapsed; };
       }
@@ -1184,7 +1184,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (!railOpen && rail.contains(document.activeElement)) (options.visualDrawer ? root.closest('dialog')?.querySelector<HTMLElement>('.wm-diagram-viewport') : document.querySelector<HTMLElement>('#comment'))?.focus({ preventScroll: true });
     if (!animate || (rail.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true) || !rail.animate) { rail.hidden = !railOpen; return; }
     rail.hidden = false;
-    drawerAnimation = rail.animate([{ transform: fromTransform, opacity: fromOpacity }, { transform: railOpen ? 'translateX(0)' : 'translateX(100%)', opacity: railOpen ? 1 : 0 }], { duration: 200, easing: 'ease-out' });
+    drawerAnimation = rail.animate([{ transform: fromTransform, opacity: fromOpacity }, { transform: railOpen ? 'translateX(0)' : 'translateX(100%)', opacity: railOpen ? 1 : 0 }], componentMotion(rail, 'drawer'));
     drawerAnimation.onfinish = () => { rail.hidden = !railOpen; drawerAnimation = undefined; };
   }
 
@@ -1202,7 +1202,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const title = createElement("h2");
     title.textContent = "Threads";
     heading.append(selectAll, title);
-    const badge = createElement("button", "wm-pending-badge");
+    const badge = createElement("button", "wm-pending-badge tether-badge tether-badge--pending");
     badge.type = "button";
     badge.addEventListener("click", () => {
       if (!batchResolving) { setBatchResolving(true); return; }
@@ -1272,6 +1272,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       badge.title = "Select threads to resolve";
       badge.setAttribute("aria-label", `${pending} open ${pending === 1 ? "thread needs" : "threads need"} your attention`);
     }
+    badge.classList.toggle("is-selected", batchResolving);
     badge.hidden = !batchResolving && pending === 0;
     filter.setAttribute("aria-pressed", String(showResolved));
   }

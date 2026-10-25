@@ -1,7 +1,9 @@
+import { mountComponentStyles, showComponentNotice } from "../../../src/web/component-styles";
+import { isDesktop } from "./web";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useRpc, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/react-native";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { FlatList, Pressable, Text, TextInput, View } from "react-native";
 import { openRpc, pinRpc, type FolioEntry } from "../shared/contracts";
 import { setState, useTetherState, type FolioScope } from "./state";
@@ -25,6 +27,9 @@ export function FolioList({ theme, layout, navigation, workspaceId }: PluginWork
   const open = useRpc(openRpc);
   const pin = useRpc(pinRpc);
   const toast = useToast();
+  const desktop = isDesktop();
+  useEffect(() => desktop ? mountComponentStyles(document) : undefined, [desktop]);
+  const report = (message: string) => desktop ? showComponentNotice(document, message) : toast.show(message, { variant: "error" });
   const openBrowser = navigation?.openBrowser;
 
   const entries = useMemo(() => {
@@ -55,10 +60,10 @@ export function FolioList({ theme, layout, navigation, workspaceId }: PluginWork
 
   const launch = (entry: FolioEntry) => {
     if (entry.missing) return;
-    void open({ ...(entry.documentId ? { documentId: entry.documentId } : { path: entry.path }), workspaceId, generation }).catch(cause => toast.show(`Couldn't open ${entry.name}: ${cause instanceof Error ? cause.message : String(cause)}`, { variant: "error" }));
+    void open({ ...(entry.documentId ? { documentId: entry.documentId } : { path: entry.path }), workspaceId, generation }).catch(cause => report(`Couldn't open ${entry.name}: ${cause instanceof Error ? cause.message : String(cause)}`));
   };
   const togglePin = (entry: FolioEntry) => {
-    void pin({ ...(entry.documentId ? { documentId: entry.documentId } : { path: entry.path }), pinned: !entry.pinned, generation }).catch(cause => toast.show(cause instanceof Error ? cause.message : String(cause), { variant: "error" }));
+    void pin({ ...(entry.documentId ? { documentId: entry.documentId } : { path: entry.path }), pinned: !entry.pinned, generation }).catch(cause => report(cause instanceof Error ? cause.message : String(cause)));
   };
   const scopeButton = (value: FolioScope, label: string) => (
     <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: scope === value }} onPress={() => setState({ scope: value })} style={[styles.scope, scope === value && styles.scopeActive]}>
@@ -100,7 +105,7 @@ export function FolioList({ theme, layout, navigation, workspaceId }: PluginWork
               <Text numberOfLines={1} style={item.missing ? styles.missing : styles.name}>{item.name}</Text>
               <Text numberOfLines={1} style={styles.detail}>{item.missing ? "File not found" : place(item, projectRoot)}</Text>
             </View>
-            {item.attentionCount > 0 ? (
+            {item.attentionCount > 0 ? (desktop ? <span className="tether-badge" aria-label={`${item.attentionCount} open threads`}>{item.attentionCount}</span> :
               <View style={styles.badge} accessibilityLabel={`${item.attentionCount} open threads`}>
                 <Text style={styles.badgeText}>{item.attentionCount}</Text>
               </View>

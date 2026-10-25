@@ -43,7 +43,7 @@ export function createThemeMaker(trigger: HTMLButtonElement, options: {
   const dismissConfirmation = () => { confirmation?.remove(); confirmation = undefined; };
   const confirm = (anchor: HTMLElement, title: string, actionLabel: string, action: () => void) => {
     dismissConfirmation();
-    const popover = element('div'); popover.className = 'wm-maker-confirm';
+    const popover = element('div'); popover.className = 'wm-maker-confirm tether-dialog tether-dialog--confirm';
     popover.setAttribute('role', 'dialog'); popover.setAttribute('aria-label', title);
     const keep = button('Keep editing', () => { dismissConfirmation(); anchor.focus(); });
     const proceed = button(actionLabel, () => { dismissConfirmation(); action(); });

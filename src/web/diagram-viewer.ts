@@ -243,7 +243,7 @@ export const diagramViewer = $prose(() => new Plugin({
           if(entries.length)cleanups.push(regionLayer(source,block as HTMLElement,entries).remove);
           const stale=threads.filter((_,i)=>!matches[i]);
           if(stale.length){
-            const badge=document.createElement('button');badge.type='button';badge.className='wm-visual-badge wm-visual-fallback';
+            const badge=document.createElement('button');badge.type='button';badge.className='wm-visual-badge wm-visual-fallback tether-badge';
             const count=stale.reduce((sum,t)=>sum+1+(t.replies?.length??0),0);
             badge.textContent=String(count);badge.setAttribute('aria-label',`${count} messages in earlier region threads`);
             badge.onclick=event=>{event.preventDefault();event.stopPropagation();annotationBridge?.selectThread(stale[0]!);};

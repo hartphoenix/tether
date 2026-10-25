@@ -1,3 +1,4 @@
+import { mountComponentStyles } from "../../../src/web/component-styles";
 import { pasteTextInput } from "../../../src/web/text-paste";
 import { contrastRatio } from "../../../src/shared/themes";
 import type { CollectionHost } from "./collections";
@@ -15,8 +16,9 @@ import type { Draft } from "./model";
 export type UiChat = { controller: ChatController; input: HTMLTextAreaElement; ready: Promise<unknown>; notice: string; refresh: () => Promise<void>; recover: () => Promise<void>; reconcile: () => Promise<void> };
 export function button(label: string, action: () => void) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = action; return b; }
 export function startChatUi(chats: Map<string, UiChat>, collections: CollectionHost) {
+  const releaseComponents = mountComponentStyles(document);
   const style = document.createElement("style"); style.textContent = chatCss + commentWindowCss; document.head.append(style);
-  const menu = document.createElement("div"); menu.dataset.tetherChat = "menu"; menu.hidden = true; menu.style.display = "none"; menu.setAttribute("role", "toolbar"); menu.setAttribute("aria-label", "Selected passage"); document.body.append(menu);
+  const menu = document.createElement("div"); menu.dataset.tetherChat = "menu"; menu.className = "tether-menu tether-menu--toolbar"; menu.hidden = true; menu.style.display = "none"; menu.setAttribute("role", "toolbar"); menu.setAttribute("aria-label", "Selected passage"); document.body.append(menu);
   let passage: Passage | null = null, stopped = false;
   let preferred: { x: number; y: number } | null = null;
   let card: { key: string; draft: Draft; sourceRange?: Range; persisted: boolean; node: HTMLElement; field: HTMLTextAreaElement; error: HTMLElement; saving?: Promise<void> } | null = null;
@@ -108,7 +110,10 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     const preset = Object.values(themePresets).find(p => p.colors.background.toLowerCase() === background && p.colors["on-background"].toLowerCase() === foreground);
     const palette = preset?.colors;
     // Custom highlights inherit from the transcript, so their color lives on the root. Match the reader's annotation mix.
-    document.documentElement.style.setProperty("--tc-highlight", palette ? `color-mix(in srgb,${palette.annotation} ${preset!.base === "tether-dark" ? 58 : 42}%,transparent)` : "color-mix(in srgb,var(--colors-accent) 24%,transparent)");
+    const root = document.documentElement;
+    root.dataset.tetherChatScheme = preset?.base.endsWith("-dark") || (!preset && css.colorScheme.includes("dark")) ? "dark" : "light";
+    root.style.setProperty("--tc-annotation", palette?.annotation ?? "var(--colors-accent)");
+    root.style.setProperty("--tc-on-annotation", palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)");
     const vars: Record<string, string> = {
       annotation: palette?.annotation ?? "var(--colors-accent)",
       "on-annotation": palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)",
@@ -141,7 +146,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
       drafts.forEach((draft, i) => {
         const li = document.createElement("li"), edit = button("", () => { void open(key, draft).then(() => panel!.node.dispatchEvent(new Event("tether-edit-annotation"))).catch(e => { chat.notice = String(e); render(); }); });
         edit.className = "tether-collection-edit"; edit.title = `Edit annotation ${i + 1}`; edit.setAttribute("aria-label", `Edit annotation ${i + 1}`);
-        const number = document.createElement("span"); number.className = "tether-collection-number"; number.textContent = String(i + 1);
+        const number = document.createElement("span"); number.className = "tether-collection-number tether-badge"; number.textContent = String(i + 1);
         const label = document.createElement("span"); label.className = "tether-collection-label"; label.textContent = draft.feedback.trim() || draft.quote.replace(/\s+/g, " ");
         edit.append(number, label);
         if (draft.feedback.trim()) { const quote = document.createElement("span"); quote.className = "tether-collection-quote"; quote.textContent = draft.quote.replace(/\s+/g, " "); edit.append(quote); }
@@ -196,7 +201,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
         if (changedPosition) mount.style.position = "relative";
         const base = mount.getBoundingClientRect(), badge = button(String(index + 1), () => { void open(key, draft, range.getBoundingClientRect(), range).catch(() => {}); });
         syncCardTheme(badge);
-        badge.dataset.tetherChat = "badge"; badge.setAttribute("aria-label", `Edit annotation ${index + 1}`);
+        badge.dataset.tetherChat = "badge"; badge.classList.add("tether-badge"); badge.setAttribute("aria-label", `Edit annotation ${index + 1}`);
         badge.style.left = `${rect.left - base.left + mount.scrollLeft - mount.clientLeft}px`;
         badge.style.top = `${rect.top - base.top + mount.scrollTop - mount.clientTop - 9}px`;
         mount.append(badge); marks.push({ key, id: draft.id, range, badge, mount, oldPosition, changedPosition });
@@ -216,7 +221,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", keydown, true); document.addEventListener("click", clickPassage);
   window.addEventListener("resize", resize); document.addEventListener("scroll", hideMenu, true);
   return { flush, render, refreshMarks, dispose() {
-    stopped = true; collections.dispose(); observer.disconnect(); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); document.documentElement.style.removeProperty("--tc-highlight");
+    stopped = true; collections.dispose(); observer.disconnect(); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); releaseComponents(); document.documentElement.style.removeProperty("--tc-annotation"); document.documentElement.style.removeProperty("--tc-on-annotation"); delete document.documentElement.dataset.tetherChatScheme;
     for (const p of panels.values()) p.node.remove();
     (globalThis as any).CSS?.highlights?.delete("tether-chat-pending");
     document.removeEventListener("selectionchange", selectionChanged); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", keydown, true); document.removeEventListener("click", clickPassage);

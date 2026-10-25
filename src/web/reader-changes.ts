@@ -49,7 +49,7 @@ export function createChangesInspector() {
   let latest: { before: string; after: string; changes: Array<{ before: string; after: string }> } | undefined;
   button.onclick = () => {
     if (!latest) return;
-    const dialog = document.createElement('dialog'); dialog.className = 'wm-changes-dialog';
+    const dialog = document.createElement('dialog'); dialog.className = 'wm-changes-dialog tether-dialog tether-dialog--changes';
     dialog.setAttribute('aria-label', 'Document changes');
     const title = document.createElement('h2'); title.textContent = 'Latest document changes';
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close'; close.onclick = () => dialog.close();

@@ -8,7 +8,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => { const element = document.createElement(tag); element.textContent = text; return element; };
-  const error = node("p"); error.id = "fly-feedback"; error.setAttribute("role", "status");
+  const error = node("p"); error.id = "fly-feedback"; error.className = "tether-notice"; error.setAttribute("role", "status");
   const content = node("section"); root.append(content, error);
   const protectDraft = (event: Event) => { const form = (event.target as HTMLElement).closest("form"); if (form) { form.dataset.dirty = "true"; editing = true; } };
   content.addEventListener("input", protectDraft);
@@ -113,7 +113,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
         const picker = node("details"); picker.className = "hub-picker";
         const selected = node("summary"); selected.setAttribute("aria-label", question.title);
         picker.onkeydown = event => { if (event.key === "Escape") { event.preventDefault(); picker.open = false; selected.focus(); } };
-        const choices = node("div"); choices.className = "hub-options"; choices.setAttribute("role", "radiogroup"); choices.setAttribute("aria-label", question.title);
+        const choices = node("div"); choices.className = "hub-options tether-menu tether-menu--choices"; choices.setAttribute("role", "radiogroup"); choices.setAttribute("aria-label", question.title);
         const label = (machine: any) => machine.name + (machine.id === state.viewerMachineId || localOwner && machine.id === state.localMachineId ? " (this machine)" : "") + (machine.connected === false ? " · Offline" : "");
         const showSelected = (machine: any) => selected.replaceChildren(node(machine.id === hubId ? "strong" : "span", label(machine)));
         const current = state.machines.find((machine: any) => machine.id === answers.machineId) ?? hub;
@@ -237,7 +237,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
       const advanced = disclosure("Hub controls", content);
       advanced.append(hint("Configure internet access, disconnect clients, or move the hub to another computer."), button("Internet access", () => wizard()), button("Choose hub", () => wizard(undefined, true)));
       if (state.enabled) advanced.append(button("Disable Tether Fly…", () => {
-        const dialog = node("dialog"); dialog.className = "settings-confirm"; dialog.setAttribute("aria-label", "Disable Tether Fly"); dialog.append(node("p", "Disable this hub?"), button("Disable all Tether Fly connections", () => { dialog.close(); dialog.remove(); void run(() => action("enabled", { enabled: false, confirmed: true })); }), button("Disable this machine and relocate Tether to a different one", () => { dialog.close(); dialog.remove(); wizard(undefined, true); }), button("Cancel", () => { dialog.close(); dialog.remove(); })); document.body.append(dialog); dialog.showModal();
+        const dialog = node("dialog"); dialog.className = "settings-confirm tether-dialog tether-dialog--stacked"; dialog.setAttribute("aria-label", "Disable Tether Fly"); dialog.append(node("p", "Disable this hub?"), button("Disable all Tether Fly connections", () => { dialog.close(); dialog.remove(); void run(() => action("enabled", { enabled: false, confirmed: true })); }), button("Disable this machine and relocate Tether to a different one", () => { dialog.close(); dialog.remove(); wizard(undefined, true); }), button("Cancel", () => { dialog.close(); dialog.remove(); })); document.body.append(dialog); dialog.showModal();
       }));
       else if (localOwner) advanced.append(button("Enable Tether Fly again", () => void run(() => action("enabled", { enabled: true, confirmed: true }))));
       if (!localOwner) content.append(button("Sign out", () => void run(async () => { await fetch("/auth/logout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); location.assign("/auth/login?next=/settings/"); })));

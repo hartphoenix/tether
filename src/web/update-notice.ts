@@ -43,28 +43,14 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     const dialog = document.createElement("dialog");
     reviewDialog = dialog;
     dialog.setAttribute("aria-label", "Review agent instructions");
-    dialog.className = "tether-skill-review";
-    const style = document.createElement("style");
-    style.textContent = `
-      .tether-skill-review{--review-bg:var(--wm-page-background,var(--bg,Canvas));--review-text:var(--wm-page-color,var(--text,CanvasText));--review-panel:var(--wm-color-surface,var(--panel,Canvas));--review-line:var(--wm-color-outline,var(--line,GrayText));--review-accent:var(--wm-color-primary,var(--accent,Highlight));width:min(880px,90vw);max-height:85vh;overflow:auto;box-sizing:border-box;border:1px solid var(--review-line);border-radius:12px;padding:24px;background:var(--review-bg);color:var(--review-text);font:inherit;font-family:var(--wm-font-body,inherit);font-size:14px;line-height:1.5;box-shadow:0 16px 48px #0004}
-      .tether-skill-review::backdrop{background:#0005}
-      .tether-skill-review h2{font-family:var(--wm-font-heading,inherit);font-size:20px;margin:0 32px 12px 0}.tether-skill-review h3{font-size:14px;margin:0 0 8px}.tether-skill-review p{margin:8px 0 16px}
-      .tether-skill-review button{font:inherit;color:inherit;background:var(--review-panel);border:1px solid var(--review-line);border-radius:7px;padding:8px 12px;cursor:pointer}
-      .tether-skill-review button:hover{border-color:var(--review-accent)}.tether-skill-review button:focus-visible{outline:2px solid var(--review-accent);outline-offset:2px}.tether-skill-review button:disabled{opacity:.55;cursor:default}
-      .tether-skill-review button[data-copied]{background:color-mix(in srgb,var(--review-accent) 30%,var(--review-bg));border-color:var(--review-accent);color:var(--review-text)}
-      .tether-skill-review .review-close{position:absolute;right:16px;top:16px;padding:2px 9px;background:transparent;border:0;font-size:20px}
-      .tether-skill-review .review-card + .review-card{border-top:1px solid var(--review-line);margin-top:20px;padding-top:20px}
-      .tether-skill-review .review-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.tether-skill-review summary{cursor:pointer;color:var(--review-accent)}
-      .tether-skill-review .review-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px;margin-top:12px}
-      .tether-skill-review pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;font:12px/1.5 ui-monospace,monospace;padding:12px;border:1px solid var(--review-line);border-radius:7px;background:var(--review-panel)}
-    `;
+    dialog.className = "tether-skill-review tether-dialog";
     const title = document.createElement("h2"); title.textContent = "Review agent instructions";
     const explanation = document.createElement("p"); explanation.textContent = "Tether has updated instructions. Accept them, keep your copy, or work through a merge with your agent. Your app update can finish either way.";
     const status = document.createElement("p"); status.setAttribute("role", "status");
     const content = document.createElement("div");
     finishReview = () => { content.replaceChildren(); status.textContent = "All agent instructions have been reviewed."; };
     const close = document.createElement("button"); close.textContent = "×"; close.setAttribute("aria-label", "Close"); close.className = "review-close"; close.onclick = () => dialog.close();
-    dialog.append(style, title, explanation, status, content, close);
+    dialog.append(title, explanation, status, content, close);
     dialog.addEventListener("close", () => { dialog.remove(); reviewDialog = undefined; finishReview = undefined; element.querySelector<HTMLButtonElement>("[data-skill-review]")?.focus(); });
     document.body.append(dialog); dialog.showModal();
     let busy = false;
@@ -151,27 +137,8 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     if (offerElement && offerKey === offer.revision) return;
     offerElement?.remove();
     offerKey = offer.revision;
-    if (!document.getElementById("tether-offer-style")) {
-      const style = document.createElement("style"); style.id = "tether-offer-style";
-      style.textContent = `
-        .tether-offer{--offer-scale:var(--wm-ui-scale,1);--offer-text:var(--wm-color-on-surface,var(--wm-page-color,var(--text,CanvasText)));--offer-line:color-mix(in srgb,var(--wm-color-outline,var(--line,GrayText)),transparent 35%);--offer-accent:var(--wm-color-primary,var(--accent,Highlight));box-sizing:border-box;width:calc(100% - calc(32px * var(--offer-scale)));max-width:calc(660px * var(--offer-scale));max-height:45vh;overflow:auto;flex-shrink:0;margin:calc(12px * var(--offer-scale)) auto;padding:calc(18px * var(--offer-scale)) calc(22px * var(--offer-scale));border:1px solid var(--offer-line);border-radius:calc(8px * var(--offer-scale));background:var(--wm-color-surface,var(--panel,Canvas));color:var(--offer-text);box-shadow:var(--wm-shadow,0 2px 8px rgb(0 0 0 / 24%));font:calc(14px * var(--offer-scale))/1.55 var(--wm-font-body,system-ui,sans-serif);text-align:left;white-space:normal}
-        .tether-offer h2{margin:0 0 .5em;font:600 calc(18px * var(--offer-scale))/1.3 var(--wm-font-heading,inherit);color:var(--wm-color-on-background,inherit)}
-        .tether-offer p{margin:.5em 0}.tether-offer p:empty{display:none}
-        .tether-offer code{overflow-wrap:anywhere;font:.9em var(--wm-font-code,ui-monospace,monospace);color:var(--wm-color-inline-code,inherit)}
-        .tether-offer select{max-width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--offer-line);border-radius:calc(5px * var(--offer-scale));padding:.25em .4em}
-        .tether-offer .offer-actions{display:flex;gap:calc(10px * var(--offer-scale));align-items:center;flex-wrap:wrap;margin-top:calc(14px * var(--offer-scale))}
-        .tether-offer button{font:inherit;color:inherit;background:transparent;border:1px solid var(--offer-line);border-radius:calc(6px * var(--offer-scale));padding:.4em .85em;cursor:pointer}
-        .tether-offer button:hover{background:var(--wm-color-hover,var(--hover,transparent))}
-        .tether-offer button:focus-visible,.tether-offer a:focus-visible{outline:2px solid var(--offer-accent);outline-offset:2px}
-        .tether-offer button:disabled{opacity:.55;cursor:default}
-        .tether-offer button[data-primary]{background:var(--offer-accent);border-color:var(--offer-accent);color:var(--wm-color-background,var(--bg,Canvas))}
-        .tether-offer button[data-primary]:hover{background:color-mix(in srgb,var(--offer-accent),var(--offer-text) 12%)}
-        .tether-offer a{color:var(--offer-accent)}
-      `;
-      document.head.append(style);
-    }
     const card = document.createElement("section"); offerElement = card;
-    card.className = "tether-offer";
+    card.className = "tether-offer tether-notice";
     card.dataset.tetherballOffer = "";
     card.setAttribute("aria-label", "Optional Tetherball skill");
     const title = document.createElement("h2"); title.textContent = "Think together with Tetherball";

@@ -1,7 +1,17 @@
+/** CSS is the source of motion timings; isolated consumers without the sheet do not animate. */
+export function componentMotion(node: HTMLElement, kind: 'drawer' | 'card' | 'scroll' | 'menu'): KeyframeAnimationOptions {
+  const win = node.ownerDocument.defaultView!;
+  const css = win.getComputedStyle(node);
+  const time = css.getPropertyValue(`--tether-${kind}-duration`).trim();
+  const duration = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : (parseFloat(time) || 0) * (time.endsWith('ms') ? 1 : 1000);
+  return { duration, easing: css.getPropertyValue('--tether-ease').trim() || 'ease-out' };
+}
+
 /** Interruptible scrolling shared by review navigation and thread motion. */
 export function smoothScroll(node: HTMLElement, top: number, left = node.scrollLeft): () => void {
   const win = node.ownerDocument.defaultView!;
   node.dispatchEvent(new Event('wm-stop-scroll'));
+  const duration = Number(componentMotion(node, 'scroll').duration);
   const startTop = node.scrollTop, startLeft = node.scrollLeft, start = performance.now();
   let frame = 0;
   const stop = () => {
@@ -10,7 +20,7 @@ export function smoothScroll(node: HTMLElement, top: number, left = node.scrollL
   };
   for (const event of ['wheel', 'touchstart', 'wm-stop-scroll']) node.addEventListener(event, stop, { passive: true });
   const tick = () => {
-    const t = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : Math.min(1, (performance.now() - start) / 200);
+    const t = !duration || win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : Math.min(1, (performance.now() - start) / duration);
     const eased = 1 - Math.pow(1 - t, 3);
     node.scrollTo({ top: startTop + (top - startTop) * eased, left: startLeft + (left - startLeft) * eased, behavior: 'instant' });
     if (t < 1) frame = win.requestAnimationFrame(tick); else stop();
@@ -19,7 +29,7 @@ export function smoothScroll(node: HTMLElement, top: number, left = node.scrollL
   return stop;
 }
 
-/** Self-contained so Folio can embed the same implementation. */
+/** Folio embeds this alongside componentMotion until its module migration. */
 export function installMenuMotion(doc: Document): () => void {
   const win = doc.defaultView!;
   const selector = '.wm-theme-menu,.wm-zoom-menu,.wm-file-menu,.wm-comment-popover,.wm-thread-popover,.wm-tool-overflow-menu,.top-bar-heading-dropdown,.language-picker,.organization-panel,#row-menu,#app-menu';
@@ -37,7 +47,7 @@ export function installMenuMotion(doc: Document): () => void {
       menu.style.transformOrigin = menu.dataset.wmMenuOrigin ?? `${origin && origin.left > box.left + box.width / 2 ? 'right' : 'left'} ${origin && origin.top > box.top ? 'bottom' : 'top'}`;
       animations.get(menu)?.cancel();
       // Individual scale leaves a positioning transform intact.
-      const animation = menu.animate([{ opacity: 0, scale: '.94 .85' }, { opacity: 1, scale: '1' }], { duration: 180, easing: 'ease-out' });
+      const animation = menu.animate([{ opacity: 0, scale: '.94 .85' }, { opacity: 1, scale: '1' }], componentMotion(menu, 'menu'));
       animations.set(menu, animation);
       animation.onfinish = () => animations.delete(menu);
     }

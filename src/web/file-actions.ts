@@ -7,7 +7,7 @@ export function createFileActions(options: {
   const root = document.createElement('span');
   root.className = 'wm-file-actions';
   // Lives in the Threads panel header; the menu is fixed to the viewport so the panel can't clip it.
-  root.innerHTML = `<button type="button" class="wm-rail-button" title="File actions" aria-label="File actions" aria-expanded="false">${iconSvg('file-code')}</button><span class="wm-file-menu" data-wm-menu-origin="right top" hidden></span>`;
+  root.innerHTML = `<button type="button" class="wm-rail-button" title="File actions" aria-label="File actions" aria-expanded="false">${iconSvg('file-code')}</button><span class="wm-file-menu tether-menu tether-menu--list" data-wm-menu-origin="right top" hidden></span>`;
   const trigger = root.querySelector('button')!;
   const menu = root.querySelector<HTMLElement>('.wm-file-menu')!;
   document.body.append(menu);
@@ -27,7 +27,7 @@ export function createFileActions(options: {
   const move = add('Move file…', 'folder-input', async () => {
     if (nativeMove) { await options.move(); return; }
     dialog?.remove();
-    dialog = document.createElement('dialog'); dialog.className = 'wm-move-dialog';
+    dialog = document.createElement('dialog'); dialog.className = 'wm-move-dialog tether-dialog tether-dialog--move';
     const form = document.createElement('form');
     const label = document.createElement('label'); label.textContent = 'Move file to';
     const input = document.createElement('input'); input.value = options.path(); input.required = true; input.setAttribute('aria-label', 'Destination path');

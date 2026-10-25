@@ -31,7 +31,7 @@ export function createTurnControls(options: {
     const item = document.createElement('div');
     item.className = 'wm-turn-agent';
     const caption = document.createElement('span');
-    caption.className = 'wm-turn-caption';
+    caption.className = 'wm-turn-caption tether-pill tether-pill--agent';
     caption.setAttribute('aria-hidden', 'true');
     const button = document.createElement('button');
     button.type = 'button';

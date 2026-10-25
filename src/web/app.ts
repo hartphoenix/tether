@@ -22,7 +22,6 @@ import { installDiagramTrace } from "./diagram-trace";
 import { installReaderFind } from "./reader-find";
 import { installMenuMotion } from "./motion";
 import { createRailResize } from "./rail-resize";
-import { updateControlStyles } from "./update-controls";
 import { mountUpdateNotice } from "./update-notice";
 import { iconSvg, reviewToolbarSvg } from "./icons";
 import { decreaseQuoteLevel } from "./editor-commands";
@@ -280,7 +279,7 @@ function compactTopBar(): void {
     trigger.setAttribute("aria-label", trigger.title);
     trigger.setAttribute("aria-expanded", "false");
     const menu = document.createElement("span");
-    menu.className = "wm-tool-overflow-menu";
+    menu.className = "wm-tool-overflow-menu tether-menu";
     menu.hidden = true;
     overflow.append(trigger, menu);
     inner.append(overflow);
@@ -1203,9 +1202,6 @@ addEventListener("pagehide", event => {
 if (viewIsVisible()) connection.wake();
 
 
-const updateStyle = document.createElement("style");
-updateStyle.textContent = updateControlStyles;
-document.head.append(updateStyle);
 const updateButton = document.createElement("button");
 updateButton.id = "update-package";
 updateButton.type = "button";
@@ -1217,6 +1213,7 @@ updateButton.setAttribute("aria-controls", "update-notice");
 updateButton.innerHTML = iconSvg("package") + '<span class="update-dot" aria-hidden="true"></span>';
 const updateNotice = document.createElement("aside");
 updateNotice.id = "update-notice";
+updateNotice.className = "tether-notice";
 updateNotice.hidden = true;
 updateNotice.setAttribute("aria-live", "polite");
 function mountUpdates() { mountUpdateNotice(updateNotice, new URL("api", location.href).pathname, message => chrome.setNotice(message), async () => {

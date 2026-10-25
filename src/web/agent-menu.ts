@@ -4,7 +4,7 @@ export function openAgentMenu(options: {
 }): void {
   document.querySelector<HTMLElement>('.wm-agent-menu')?.dispatchEvent(new Event('dismiss'));
   const menu = document.createElement('div');
-  menu.className = 'wm-file-menu wm-agent-menu';
+  menu.className = 'wm-file-menu wm-agent-menu tether-menu tether-menu--list';
   menu.setAttribute('role', 'menu');
   const close = () => {
     menu.remove();

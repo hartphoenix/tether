@@ -1,0 +1,311 @@
+/* Shared component contract. Reader/viewer import this stylesheet; Folio/Settings
+   and Paseo chat embed it as text. Keep host placement in the surface stylesheet.
+   Owned surfaces use tether-* skin classes; old hooks only position or control them. */
+:root {
+  --tether-bg: var(--wm-color-background, var(--colors-surface0, Canvas));
+  --tether-surface: var(--wm-color-surface, var(--colors-surface1, Canvas));
+  --tether-low: var(--wm-color-surface-low, var(--colors-surface2, Canvas));
+  --tether-text: var(--wm-color-on-background, var(--colors-foreground, CanvasText));
+  --tether-muted: var(--wm-color-on-surface-variant, var(--colors-foreground-muted, GrayText));
+  --tether-outline: var(--wm-color-outline, var(--colors-border, GrayText));
+  --tether-primary: var(--wm-color-primary, var(--colors-accent, Highlight));
+  --tether-selected: var(--wm-color-selected, var(--colors-surface2, Highlight));
+  --tether-hover: var(--wm-color-hover, var(--colors-surface2, Canvas));
+  --tether-error: var(--wm-color-error, var(--colors-destructive, Mark));
+  --tether-annotation: var(--wm-color-annotation, var(--tc-annotation, var(--colors-accent, Mark)));
+  --tether-annotation-ink: var(--wm-annotation-ink, var(--tc-on-annotation, var(--tether-text)));
+  --tether-line: color-mix(in srgb, var(--tether-outline) 26%, transparent);
+  --tether-card-line: color-mix(in srgb, var(--tether-outline) 30%, transparent);
+  --tether-shadow: 0 18px 44px color-mix(in srgb, var(--tether-text) 18%, transparent);
+  --tether-highlight-mix: 42%;
+  --tether-highlight: color-mix(in srgb, var(--tether-annotation) var(--tether-highlight-mix), transparent);
+  --glow-attn: 0 0 0 1px color-mix(in srgb, var(--tether-annotation) 85%, var(--tether-text)), 0 0 16px color-mix(in srgb, var(--tether-annotation) 45%, transparent);
+  --glow-sel: 0 0 0 1px color-mix(in srgb, var(--tether-primary) 45%, transparent), 0 0 14px color-mix(in srgb, var(--tether-primary) 20%, transparent);
+  --tether-agent-l: .52; --tether-agent-c: .11;
+  --tether-agent-1: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 147.5));
+  --tether-agent-2: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 245));
+  --tether-agent-3: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 82.5));
+  --tether-agent-4: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 180));
+  --tether-agent-5: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 277.5));
+  --tether-agent-6: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 115));
+  --tether-agent-7: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 212.5));
+  --tether-agent-8: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 131.3));
+  --tether-agent-9: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 293.8));
+  --tether-agent-10: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 196.3));
+  --tether-agent-11: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 98.8));
+  --tether-agent-12: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 261.3));
+  --tether-drawer-duration: 200ms;
+  --tether-card-duration: 200ms;
+  --tether-scroll-duration: 200ms;
+  --tether-menu-duration: 180ms;
+  --tether-ease: ease-out;
+  --tether-scroll-ease: cubic-bezier(.33333, 1, .66667, 1);
+  --tether-ui-font: system-ui, sans-serif;
+}
+:root[data-wm-scheme="dark"], :root[data-tether-chat-scheme="dark"] {
+  --tether-highlight-mix: 58%;
+  --tether-agent-l: .74; --tether-agent-c: .1;
+  --tether-shadow: 0 18px 50px color-mix(in srgb, var(--tether-bg) 45%, transparent);
+  --glow-attn: 0 0 0 1px color-mix(in srgb, var(--tether-annotation) 45%, transparent), 0 0 18px color-mix(in srgb, var(--tether-annotation) 22%, transparent);
+  --glow-sel: 0 0 0 1px color-mix(in srgb, var(--tether-primary) 55%, transparent), 0 0 16px color-mix(in srgb, var(--tether-primary) 22%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --tether-drawer-duration: 0ms; --tether-card-duration: 0ms; --tether-scroll-duration: 0ms; --tether-menu-duration: 0ms; }
+}
+
+/* Menus: one skin for lists, icon toolbars and compound dropdowns. */
+.tether-menu,
+/* Permanent host bridge: Milkdown owns these menu roots and has no class hook.
+   Comma selectors keep vendor specificity out of the owned component API. */
+.milkdown .milkdown-top-bar .top-bar-heading-dropdown,
+.milkdown .milkdown-code-block .list-wrapper,
+.milkdown .milkdown-slash-menu,
+.milkdown .milkdown-toolbar {
+  box-sizing: border-box;
+  padding: calc(5px * var(--wm-ui-scale, 1));
+  border: 1px solid var(--tether-card-line);
+  border-radius: calc(9px * var(--wm-ui-scale, 1));
+  background: var(--tether-surface);
+  color: var(--tether-text);
+  box-shadow: var(--tether-shadow);
+  font: calc(13px * var(--wm-ui-scale, 1))/1.4 var(--tether-ui-font);
+}
+.tether-menu--list button, .tether-menu-item {
+  display: flex; align-items: center; gap: calc(10px * var(--wm-ui-scale, 1));
+  box-sizing: border-box; width: 100%; min-height: calc(32px * var(--wm-ui-scale, 1));
+  padding: calc(7px * var(--wm-ui-scale, 1)) calc(10px * var(--wm-ui-scale, 1));
+  border: 0; border-radius: calc(6px * var(--wm-ui-scale, 1));
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.tether-menu--list button:is(:hover, :focus-visible), .tether-menu-item:is(:hover, :focus-visible) { background: var(--tether-hover); outline: 0; }
+.tether-menu--list button:is(.is-active, [aria-checked="true"]) { color: var(--tether-primary); font-weight: 600; }
+.tether-menu--list button.danger, .tether-menu-item.danger { color: var(--tether-error); }
+.tether-menu--list button:disabled { opacity: .5; cursor: default; }
+.tether-menu--list hr { width: 100%; opacity: 1; margin: 5px 0; border: 0; border-top: 1px solid var(--tether-line); }
+.tether-menu--list svg { width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1)); flex: none; }
+
+/* Permanent Milkdown bridge: vendor-owned menu rows and toolbar controls. */
+.milkdown .milkdown-top-bar .top-bar-heading-option { border: 0; border-radius: 6px; padding: 7px 10px; font: inherit; color: var(--tether-text); }
+.milkdown .milkdown-top-bar .top-bar-heading-option:is(:hover, :focus-visible) { background: var(--tether-hover); }
+.milkdown .milkdown-top-bar .top-bar-heading-option.active { color: var(--tether-primary); }
+.milkdown .milkdown-code-block .language-list-item { padding: 7px 10px; border-radius: 6px; font: inherit; color: var(--tether-text); }
+.milkdown .milkdown-code-block .language-list-item:is(:hover, :focus-visible) { background: var(--tether-hover); }
+.milkdown .milkdown-toolbar .toolbar-item {
+  width: calc(26px * var(--wm-ui-scale));
+  height: calc(26px * var(--wm-ui-scale));
+  margin: calc(4px * var(--wm-ui-scale));
+  padding: calc(3px * var(--wm-ui-scale));
+  border-radius: calc(3px * var(--wm-ui-scale));
+}
+.milkdown .milkdown-toolbar .toolbar-item svg {
+  width: calc(20px * var(--wm-ui-scale));
+  height: calc(20px * var(--wm-ui-scale));
+}
+.milkdown .milkdown-toolbar .divider {
+  width: calc(1px * var(--wm-ui-scale));
+  height: calc(20px * var(--wm-ui-scale));
+  margin: calc(7px * var(--wm-ui-scale));
+}
+
+.tether-menu-symbol { display: flex; align-items: center; justify-content: center; }
+.tether-menu-symbol svg { width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1)); fill: currentColor; }
+.tether-menu-symbol svg.tether-icon { fill: none; stroke: currentColor; }
+
+.tether-menu--rename input { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid var(--tether-card-line); border-radius: 7px; background: var(--tether-bg); color: var(--tether-text); font: inherit; }
+.tether-menu-error { color: var(--tether-error); }
+.tether-menu--compound { padding: 12px; }
+.tether-menu .tether-menu-edit { padding: 0; }
+.tether-menu--compound label { color: var(--tether-muted); font-size: calc(12px * var(--wm-ui-scale, 1)); }
+.tether-menu--compound select { width: 100%; padding: 8px 10px; border: 1px solid var(--tether-card-line); border-radius: 7px; background: var(--tether-bg); color: var(--tether-text); font: calc(13px * var(--wm-ui-scale, 1))/1.4 var(--tether-ui-font); }
+.tether-menu--choices label { padding: 7px 10px; border-radius: 6px; font-weight: 400; }
+.tether-menu--choices label:is(:hover, :focus-within) { background: var(--tether-hover); }
+.tether-menu--theme { min-width: 0; }
+.tether-menu--toolbar { display: flex; gap: 2px; padding: 4px; }
+.tether-menu--toolbar button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 28px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.tether-menu--toolbar button:is(:hover, :focus-visible) { background: var(--tether-hover); }
+.tether-menu--toolbar svg { width: 18px; height: 18px; }
+.tether-menu-attribution { display: flex; align-items: center; gap: 8px; padding: 7px 10px; min-height: 34px; max-width: 280px; box-sizing: border-box; font: inherit; font-weight: 400; color: color-mix(in srgb, var(--tether-text) 72%, transparent); cursor: default; overflow-wrap: anywhere; }
+.tether-menu-attribution svg { flex: none; margin: 0; }
+.tether-menu-attribution + button { border-top: 1px solid var(--tether-line); border-top-left-radius: 0; border-top-right-radius: 0; margin-top: 3px; padding-top: 10px; }
+.tether-menu--context { min-width: calc(170px * var(--wm-ui-scale, 1)); }
+.tether-menu--folio { min-width: calc(210px * var(--wm-ui-scale, 1)); }
+.tether-menu--sizing label { display: grid; grid-template-columns: 1fr auto; gap: .5em; }
+.tether-menu--sizing label + label { margin-top: 1em; }
+.tether-menu--sizing input { grid-column: 1; min-width: 0; width: 100%; accent-color: var(--tether-primary); }
+.tether-menu--sizing output { align-self: center; }
+.tether-menu-error { margin: calc(6px * var(--wm-ui-scale, 1)) 0 0; }
+.tether-menu-row { display: flex; align-items: stretch; }
+.tether-menu--theme .tether-menu-choice { display: grid; grid-template-columns: calc(16px * var(--wm-ui-scale, 1)) minmax(0, 1fr); align-items: center; column-gap: calc(8px * var(--wm-ui-scale, 1)); }
+.tether-menu-icon { display: grid; place-items: center; width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1)); }
+.tether-menu--theme .tether-menu-icon .tether-icon { width: 100%; height: 100%; }
+.tether-menu-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.tether-menu-row > button[data-theme] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tether-menu--theme .tether-menu-edit { flex: 0 0 32px; display: grid; place-items: center; }
+.tether-menu-edit .tether-icon { width: 14px; height: 14px; }
+.tether-menu--theme [role="group"] { display: grid; grid-template-columns: 1fr 1fr; }
+.tether-menu--choices label { display: flex; align-items: center; gap: .65em; cursor: pointer; }
+.tether-menu--choices label:has(:disabled) { opacity: .6; cursor: default; }
+
+/* Pills include captions, cursor labels, keyboard hints and saved filters. */
+.tether-pill {
+  padding: calc(2px * var(--wm-ui-scale, 1)) calc(8px * var(--wm-ui-scale, 1));
+  border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--tether-bg) 88%, transparent);
+  color: var(--tether-muted); font: calc(11px * var(--wm-ui-scale, 1))/1.4 var(--tether-ui-font);
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.tether-pill--agent { color: color-mix(in oklab, var(--wm-agent-color, var(--tether-muted)) 72%, var(--tether-text)); }
+.tether-pill:empty { display: none; }
+.tether-pill--cursor { position: fixed; pointer-events: none; z-index: 70; }
+.tether-pill--hint { font-family: ui-monospace, monospace; }
+.tether-pill--filter { display: inline-flex; align-items: center; padding: 0; border: 1px solid var(--tether-card-line); }
+.tether-pill--filter.active { color: var(--tether-text); background: var(--tether-selected); border-color: var(--tether-primary); }
+.tether-pill--filter button { display: flex; align-items: center; padding: 5px 9px; border: 0; border-radius: inherit; background: transparent; color: inherit; }
+.tether-pill--filter svg { width: calc(13px * var(--wm-ui-scale, 1)); height: calc(13px * var(--wm-ui-scale, 1)); }
+.tether-pill--filter button:hover { background: var(--tether-hover); }
+
+.tether-pill--host { border: 1px solid var(--tether-card-line); color: var(--tether-text); cursor: pointer; }
+.tether-pill--agent { overflow: hidden; }
+
+/* Badges retain annotation color even when their owning passage is selected. */
+.tether-badge {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  min-width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1));
+  padding: 0 calc(4px * var(--wm-ui-scale, 1)); border: 0; border-radius: 999px;
+  background: var(--tether-annotation); color: var(--tether-annotation-ink);
+  font: 700 calc(9px * var(--wm-ui-scale, 1))/calc(16px * var(--wm-ui-scale, 1)) var(--tether-ui-font);
+  text-align: center; white-space: nowrap;
+}
+.tether-badge--messages { background: color-mix(in srgb, var(--tether-outline) 16%, transparent); color: var(--tether-muted); font-weight: 600; }
+.tether-badge--pending { height: auto; min-height: 20px; padding: 2px 7px; font-size: 11px; transition: color var(--tether-card-duration), background-color var(--tether-card-duration); }
+.tether-badge--floating { box-shadow: 0 0 0 2px var(--tether-bg); }
+.tether-badge--pending.is-selected { background: var(--tether-selected); color: var(--tether-primary); }
+button.tether-badge { cursor: pointer; }
+
+.wm-annotation-highlight { background: var(--tether-highlight); }
+::highlight(tether-chat-pending) { background: var(--tether-highlight); }
+.tether-highlight { background: var(--tether-highlight); border-radius: 2px; }
+.tether-highlight.is-selected { background: color-mix(in srgb, var(--tether-selected) 85%, var(--tether-primary)); box-shadow: var(--glow-sel); }
+
+/* Toasts and persistent notices share colors and controls, with placement local. */
+.tether-notice:where(:not(.is-review)) {
+  padding: calc(10px * var(--wm-ui-scale, 1)) calc(14px * var(--wm-ui-scale, 1));
+  border: 1px solid var(--tether-card-line); border-radius: calc(9px * var(--wm-ui-scale, 1));
+  background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow);
+  font: calc(12px * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font);
+}
+.tether-toast { position: fixed; z-index: 80; bottom: 26px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); }
+.tether-notice--warning:where(:not(.is-review)) { border-color: var(--tether-annotation); box-shadow: none; }
+.tether-notice :is(button, a) { color: inherit; font: inherit; }
+
+.tether-notice--compact { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Dialogs share the menu ground. Full-screen viewer layout is intentionally separate. */
+.tether-dialog {
+  box-sizing: border-box; padding: calc(20px * var(--wm-ui-scale, 1));
+  border: 1px solid var(--tether-card-line); border-radius: calc(10px * var(--wm-ui-scale, 1));
+  background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow);
+  font: calc(14px * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font);
+}
+.tether-dialog::backdrop { background: color-mix(in srgb, var(--tether-text) 32%, transparent); }
+.tether-dialog p { margin: 0 0 14px; }
+.tether-dialog h2 { font-size: 18px; margin: 0 0 12px; }
+:is(.tether-dialog, .tether-notice) button, .tether-button {
+  border: 1px solid var(--tether-outline); border-radius: 7px; background: transparent; color: var(--tether-text);
+  padding: 6px 12px; font: inherit; cursor: pointer;
+}
+:is(.tether-dialog, .tether-notice) button:where(:hover:not(:disabled)), .tether-button:hover { background: var(--tether-hover); }
+.tether-dialog :is(button, input, select):focus-visible { outline: 2px solid var(--tether-primary); outline-offset: 2px; }
+.tether-button.primary { background: color-mix(in srgb, var(--tether-selected) 55%, var(--tether-surface)); color: var(--tether-primary); border-color: transparent; }
+
+.tether-dialog--changes { width: min(680px, 90vw); max-height: 85vh; overflow: auto; }
+.tether-dialog button:disabled { opacity: .5; cursor: default; }
+.tether-dialog button.primary { background: var(--tether-selected); color: var(--tether-primary); border-color: var(--tether-primary); }
+.tether-relaunch code { display: block; user-select: all; overflow-wrap: anywhere; white-space: pre-wrap; padding: 12px 0; }
+.tether-relaunch [role="status"] { margin: 8px 0; }
+.tether-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.tether-dialog--move input { display: block; box-sizing: border-box; width: 100%; margin-top: .6em; padding: .6em; font: inherit; }
+.tether-dialog--move form > div { display: flex; justify-content: flex-end; gap: .8em; }
+.tether-dialog--stacked button { min-height: 40px; white-space: normal; display: block; width: 100%; margin-top: .7em; }
+.tether-dialog--confirm p { margin: 0 0 calc(10px * var(--wm-ui-scale, 1)); }
+.tether-dialog--confirm button + button { margin-left: calc(8px * var(--wm-ui-scale, 1)); }
+.tether-dialog button.danger { color: var(--tether-error); }
+
+/* Defined for phased adoption. These classes do not yet match existing drawers,
+   cards, messages, replies or comment windows. */
+.tether-drawer { background: var(--tether-low); display: grid; grid-template-rows: 44px auto minmax(0, 1fr) auto; border-inline-start: 1px solid var(--tether-line); overflow: hidden; transition: transform var(--tether-drawer-duration) var(--tether-ease), opacity var(--tether-drawer-duration) var(--tether-ease); }
+.tether-drawer-header, .tether-drawer-tools { position: relative; z-index: 2; background: color-mix(in srgb, var(--tether-low) 70%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.tether-drawer-header { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 14px; }
+.tether-drawer-list { overflow: auto; min-height: 0; overscroll-behavior: contain; overflow-anchor: none; padding: 4px 12px 12px; display: grid; gap: 10px; align-content: start; }
+.tether-thread-card { position: relative; border: 1px solid var(--tether-card-line); border-radius: 10px; background: var(--tether-bg); padding: 10px 12px; cursor: pointer; transition: height var(--tether-card-duration) var(--tether-ease), box-shadow var(--tether-card-duration) var(--tether-ease); }
+.tether-thread-card:hover { border-color: color-mix(in srgb, var(--tether-outline) 50%, transparent); }
+.tether-thread-card.is-attention { border-color: transparent; box-shadow: var(--glow-attn); }
+.tether-thread-card.is-selected { border-color: transparent; box-shadow: var(--glow-sel); }
+.tether-message { margin-top: 6px; }
+.tether-message.is-agent { margin-left: 16px; }
+.tether-message-author { display: flex; align-items: center; gap: 7px; font: 600 12.5px var(--tether-ui-font); }
+.tether-author-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--wm-agent-color, var(--tether-selected)); }
+.tether-message-body { margin: 2px 0 0 15px; color: var(--tether-text); font: 13px/1.5 var(--tether-ui-font); }
+.tether-thread-card:not(.is-expanded) .tether-message:not(:first-of-type) { display: none; }
+.tether-thread-card:not(.is-expanded) .tether-message-body { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tether-reply { display: none; margin-top: 10px; cursor: default; }
+.tether-thread-card.is-expanded .tether-reply { display: block; }
+.tether-reply textarea, .tether-comment-surface textarea, .tether-field { box-sizing: border-box; border: 1px solid var(--tether-card-line); border-radius: 7px; background: var(--tether-bg); color: var(--tether-text); font: 13px/1.45 var(--tether-ui-font); }
+.tether-reply textarea { display: block; width: 100%; height: 32px; min-height: 32px; padding: 6px 10px; resize: none; transition: height var(--tether-card-duration) var(--tether-ease); }
+.tether-reply:is(:focus-within, .is-active) textarea { height: 88px; }
+.tether-reply-actions { display: none; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.tether-reply:is(:focus-within, .is-active) .tether-reply-actions { display: flex; }
+.tether-comment-surface { width: 360px; max-width: calc(100vw - 24px); padding: 12px; border: 1px solid var(--tether-card-line); border-radius: 10px; background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow); }
+.tether-comment-surface textarea { width: 100%; min-height: 104px; padding: 9px 11px; resize: vertical; font-size: 15px; }
+.tether-go { width: 40px; height: 40px; border: 1px solid var(--tether-card-line); border-radius: 50%; background: var(--tether-bg); color: var(--wm-agent-color); display: grid; place-items: center; cursor: pointer; }
+.tether-go svg { width: 20px; height: 20px; }
+.tether-go:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.tether-field { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; }
+.tether-field input { min-width: 0; flex: 1; border: 0; background: transparent; color: inherit; font: inherit; }
+.tether-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--tether-card-line); border-radius: 12px; background: transparent; color: var(--tether-muted); font: 12px var(--tether-ui-font); cursor: pointer; }
+.tether-chip[aria-pressed="true"] { color: var(--tether-text); background: color-mix(in srgb, var(--tether-selected) 70%, transparent); border-color: color-mix(in srgb, var(--tether-primary) 45%, transparent); }
+
+/* Update trigger and notice placement, shared by reader and Folio. */
+
+#update-package[hidden]{display:none}
+#update-package{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:6px;margin:0;border:0;border-radius:4px;background:transparent;color:var(--crepe-color-outline,var(--muted));cursor:pointer}
+#update-package:hover,#update-package[aria-expanded=true]{background:var(--crepe-color-hover,var(--hover))}
+#update-package:focus-visible{outline:2px solid var(--crepe-color-primary,var(--accent));outline-offset:1px}
+#update-package .update-dot{position:absolute;right:1px;top:1px;width:7px;height:7px;border-radius:50%;background:var(--tether-annotation)}
+#update-notice[data-update-popover]:not([hidden]){position:fixed;z-index:32;top:40px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);max-height:calc(100dvh - 52px);overflow:auto;margin:0}
+#update-notice[data-update-popover] :is(button,a){cursor:pointer}
+
+.tether-skill-review{--review-bg:var(--wm-page-background,var(--bg,Canvas));--review-text:var(--wm-page-color,var(--text,CanvasText));--review-panel:var(--wm-color-surface,var(--panel,Canvas));--review-line:var(--wm-color-outline,var(--line,GrayText));--review-accent:var(--wm-color-primary,var(--accent,Highlight));width:min(880px,90vw);max-height:85vh;overflow:auto;box-sizing:border-box;}
+.tether-skill-review h2{font-family:var(--wm-font-heading,inherit);font-size:20px;margin:0 32px 12px 0}.tether-skill-review h3{font-size:14px;margin:0 0 8px}.tether-skill-review p{margin:8px 0 16px}
+.tether-skill-review button:hover{border-color:var(--review-accent)}.tether-skill-review button:focus-visible{outline:2px solid var(--review-accent);outline-offset:2px}.tether-skill-review button:disabled{opacity:.55;cursor:default}
+.tether-skill-review button[data-copied]{background:color-mix(in srgb,var(--review-accent) 30%,var(--review-bg));border-color:var(--review-accent);color:var(--review-text)}
+.tether-skill-review .review-close{position:absolute;right:16px;top:16px;padding:2px 9px;background:transparent;border:0;font-size:20px}
+.tether-skill-review .review-card + .review-card{border-top:1px solid var(--review-line);margin-top:20px;padding-top:20px}
+.tether-skill-review .review-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.tether-skill-review summary{cursor:pointer;color:var(--review-accent)}
+.tether-skill-review .review-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px;margin-top:12px}
+.tether-skill-review pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;font:12px/1.5 ui-monospace,monospace;padding:12px;border:1px solid var(--review-line);border-radius:7px;background:var(--review-panel)}
+
+.tether-offer{--offer-scale:var(--wm-ui-scale,1);--offer-text:var(--wm-color-on-surface,var(--wm-page-color,var(--text,CanvasText)));--offer-line:color-mix(in srgb,var(--wm-color-outline,var(--line,GrayText)),transparent 35%);--offer-accent:var(--wm-color-primary,var(--accent,Highlight));box-sizing:border-box;width:calc(100% - calc(32px * var(--offer-scale)));max-width:calc(660px * var(--offer-scale));max-height:45vh;overflow:auto;flex-shrink:0;margin:calc(12px * var(--offer-scale)) auto;padding:calc(18px * var(--offer-scale)) calc(22px * var(--offer-scale));text-align:left;white-space:normal}
+.tether-offer h2{margin:0 0 .5em;font:600 calc(18px * var(--offer-scale))/1.3 var(--wm-font-heading,inherit);color:var(--wm-color-on-background,inherit)}
+.tether-offer p{margin:.5em 0}.tether-offer p:empty{display:none}
+.tether-offer code{overflow-wrap:anywhere;font:.9em var(--wm-font-code,ui-monospace,monospace);color:var(--wm-color-inline-code,inherit)}
+.tether-offer select{max-width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--offer-line);border-radius:calc(5px * var(--offer-scale));padding:.25em .4em}
+.tether-offer .offer-actions{display:flex;gap:calc(10px * var(--offer-scale));align-items:center;flex-wrap:wrap;margin-top:calc(14px * var(--offer-scale))}
+.tether-offer button:hover{background:var(--wm-color-hover,var(--hover,transparent))}
+.tether-offer button:focus-visible,.tether-offer a:focus-visible{outline:2px solid var(--offer-accent);outline-offset:2px}
+.tether-offer button:disabled{opacity:.55;cursor:default}
+.tether-offer button[data-primary]{background:var(--offer-accent);border-color:var(--offer-accent);color:var(--wm-color-background,var(--bg,Canvas))}
+.tether-offer button[data-primary]:hover{background:color-mix(in srgb,var(--offer-accent),var(--offer-text) 12%)}
+.tether-offer a{color:var(--offer-accent)}
+
+.tether-relaunch { position: fixed; inset: 0; margin: auto; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; z-index: 1000; }
+
+/* Native visibility wins over component layout, including hidden menu actions.
+   Keep this scoped: the same sheet is embedded in host-owned pages. */
+:is(.tether-menu, .tether-pill, .tether-badge, .tether-toast, .tether-notice, .tether-dialog,
+    .tether-drawer, .tether-thread-card, .tether-message, .tether-reply, .tether-comment-surface,
+    .tether-go, .tether-field, .tether-chip, .tether-button)[hidden],
+:is(.tether-menu, .tether-pill, .tether-dialog, .tether-notice, .tether-drawer,
+    .tether-thread-card, .tether-message, .tether-reply, .tether-comment-surface, .tether-field) [hidden] {
+  display: none !important;
+}
