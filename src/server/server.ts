@@ -1,7 +1,7 @@
 import { creationPath, createMarkdown } from "../documents/create-markdown";
 import { assertAuthority } from "../cli/relocation";
 import { localFlySettings } from "./fly-settings";
-import { isApplicationAsset, type WebResponder } from "../web/bundle";
+import { isApplicationAsset, isFolioAsset, type WebResponder } from "../web/bundle";
 import { createSharedLibrary } from "./shared-library";
 import { imageResponse, ImageAssets } from "../documents/image-assets";
 import { ChatStateError } from "../../integrations/paseo/chat/model";
@@ -1865,7 +1865,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       } catch (cause) { return controlError(cause); }
       return error("not_found", "Control endpoint not found.", 404);
     }
-    if (request.method === "GET" && isApplicationAsset(pathname)) {
+    if (request.method === "GET" && (isApplicationAsset(pathname) || isFolioAsset(pathname))) {
       const assets = options.webAssets ?? options.web?.assets;
       if (assets) return assets(request);
     }

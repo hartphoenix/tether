@@ -163,10 +163,12 @@ try {
       await page.getByRole("button", { name: "Simulate passkey sign-in" }).click();
       await page.waitForURL("**/existing/settings/");
       await page.getByText("File machines (3)", { exact: true }).click();
-      await page.setViewportSize({ width: 375, height: 650 });
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      assert((await page.getByRole("button", { name: "Edit Renamed Mac", exact: true }).boundingBox())!.height < 40);
-      await page.mouse.move(180, 350); await page.mouse.wheel(0, 800); await page.waitForFunction(() => scrollY > 0);
+      if (!process.argv.includes("--desktop")) {
+        await page.setViewportSize({ width: 375, height: 650 });
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert((await page.getByRole("button", { name: "Edit Renamed Mac", exact: true }).boundingBox())!.height < 40);
+        await page.mouse.move(180, 350); await page.mouse.wheel(0, 800); await page.waitForFunction(() => scrollY > 0);
+      }
       assert.deepEqual(errors, []);
       await context.close();
     } finally { await browser.close(); }
@@ -212,5 +214,5 @@ try {
       } finally { await browser.close(); }
     }
   } finally { await resetStage.close(); }
-  console.log("Settings staging passed: Chromium/WebKit, full-page setup, all four app choices, multiple computers then hub selection, drafts/history, cross-page feedback, reset, machine editing and narrow scrolling.");
+  console.log(`Settings staging passed: Chromium/WebKit, full-page setup, all four app choices, multiple computers then hub selection, drafts/history, cross-page feedback, reset, machine editing ${process.argv.includes("--desktop") ? "on desktop" : "and narrow scrolling"}.`);
 } finally { await stage.close(); await rm(directory, { recursive: true, force: true }); }

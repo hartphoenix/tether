@@ -1,9 +1,10 @@
+import { mountFolioPage } from "./folio-client";
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { folioHtml, folioTheme } from "../src/web/folio-page";
+import { folioHtml, folioTheme, type FolioPageOptions } from "../src/web/folio-page";
 
-function runPage(snapshot: Record<string, unknown>, savedView?: string, settingsOnly = false, hostState?: { visible: boolean; folioRevision?: string }) {
-  const html = folioHtml({ pickerAvailable: true, settingsOnly });
+function runPage(snapshot: Record<string, unknown>, savedView?: string, settingsOnly = false, hostState?: { visible: boolean; folioRevision?: string }, options: FolioPageOptions = {}) {
+  const html = folioHtml({ pickerAvailable: true, settingsOnly, ...options });
   const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1/r/test/" });
   Object.defineProperty(dom.window.HTMLDialogElement.prototype, "showModal", { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(dom.window.HTMLDialogElement.prototype, "close", { value: function(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new dom.window.Event("close")); } });
@@ -35,9 +36,7 @@ function runPage(snapshot: Record<string, unknown>, savedView?: string, settings
     }
     return Response.json({ ok: true });
   } });
-  const script = dom.window.document.querySelector("script")?.textContent;
-  if (!script) throw new Error("Folio script missing");
-  dom.window.eval(script);
+  mountFolioPage(dom);
   const refresh = async (value?: Record<string, unknown>) => {
     if (value) currentSnapshot = withIds(value);
     dom.window.dispatchEvent(new dom.window.Event('online'));
@@ -83,8 +82,8 @@ test("renders Folio Active and Archive views with organization controls", async 
   await Bun.sleep(0);
 
   expect(html).toContain("<title>Tether Folio</title>");
-  expect(html).toContain("Export with annotations");
-  expect(html).toContain("Restart service");
+  expect(dom.window.document.body.textContent).toContain("Export with annotations");
+  expect(dom.window.document.body.textContent).toContain("Restart service");
   expect(dom.window.document.querySelector("#app-menu")?.textContent).not.toContain("Getting started");
   expect(dom.window.document.querySelector("#clear-unpinned")).toBeNull();
   expect([...dom.window.document.querySelectorAll(".name")].map((node) => node.textContent)).toEqual(["one.md"]);
@@ -136,12 +135,27 @@ test("confirms immediate-retention clearing before sending the mutation", async 
   expect(requests).toContainEqual({ endpoint: "action", body: { documentId: "one", action: "archive", confirmed: true } });
 });
 
-test("does not render unavailable native and service actions", () => {
+test("standalone page is rendered by the bundle with no inline behavior", () => {
   const html = folioHtml({ pickFiles: false, importPackages: false, exportPackages: false, serviceControls: false });
   expect(html).toContain('"pickFiles":false');
   expect(html).toContain('"serviceControls":false');
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
-  expect(() => new Function(script ?? "")).not.toThrow();
+  const dom = new JSDOM(html);
+  expect(dom.window.document.querySelector("#list")).toBeNull();
+  expect(dom.window.document.querySelector('script[type="module"]')?.getAttribute("src")).toBe("/assets/folio.js");
+  expect([...dom.window.document.scripts].filter(script => script.type !== "application/json").every(script => !script.textContent?.trim())).toBe(true);
+  dom.window.close();
+});
+
+test("module hides unavailable native, import, export and service actions", async () => {
+  const { dom } = runPage({ sequence: 1, files: [{ id: "one", path: "/one.md", name: "One", view: "active" }] }, undefined, false, undefined,
+    { pickFiles: false, importPackages: false, exportPackages: false, locateFiles: false, serviceControls: false });
+  await Bun.sleep(0);
+  const doc = dom.window.document;
+  doc.querySelector<HTMLButtonElement>(".file")!.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true }));
+  for (const selector of ['#add', '[data-action="export"]', '[data-action="locate"]', '[data-app-action="import"]', '[data-app-action="restart"]', '[data-app-action="quit"]']) {
+    expect(doc.querySelector<HTMLElement>(selector)?.hidden).toBe(true);
+  }
+  dom.window.close();
 });
 
 test("groups before sorting, keeps paths in hover text, and supports keyboard context menus", async () => {
@@ -353,7 +367,7 @@ test("ordinary Folio errors stay in a viewport popup until Close or Escape", asy
     source.focus(); source.click(); await Bun.sleep(0);
     const popup = doc.querySelector<HTMLDialogElement>("#error-popup")!;
     expect(popup.open).toBe(true);
-    expect(popup.parentElement).toBe(doc.body);
+    expect(popup.parentElement?.id).toBe("folio-root");
     expect(dom.window.getComputedStyle(popup).position).toBe("fixed");
     expect(doc.querySelector("#error-message")?.textContent).toBe("Access denied <details>");
     expect(popup.querySelector("details")).toBeNull();

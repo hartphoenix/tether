@@ -3,15 +3,18 @@ import css from '../src/web/components.css' with { type: 'text' };
 import { folioHtml } from '../src/web/folio-page';
 import { builtInThemes } from '../src/shared/themes';
 
+const folioSource = await Bun.file(new URL('../src/web/folio.ts', import.meta.url)).text();
+
 describe('shared components', () => {
   test('all Folio themes and Settings load the same sheet and publish the palette', () => {
     for (const { value } of builtInThemes) {
       for (const settingsOnly of [false, true]) {
         const html = folioHtml({ theme: value, settingsOnly });
-        expect(html).toContain(css);
+        expect(html).toContain('href="/assets/folio.css"');
+        expect(folioSource).toContain('import "./components.css"');
         expect(html).toContain('--wm-color-annotation:');
         expect(html).toContain('data-wm-scheme=');
-        expect(html.match(/Shared component contract/g)).toHaveLength(1);
+        expect(folioSource.match(/import "\.\/components\.css"/g)).toHaveLength(1);
       }
     }
   });
@@ -62,7 +65,7 @@ test('desktop component skins have one stylesheet owner', async () => {
   for (const [path, source] of sources) {
     for (const [, selector, body] of source.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       // A trigger may react to an open menu without owning that menu's skin.
-      const targetSelector = selector!.replace(/:has\([^()]*\)/g, '');
+      const targetSelector = selector!.replace(/:has\((?:[^()]|\([^()]*\))*\)/g, '');
       if (!hooks.test(targetSelector) && !/\[data-tether-chat="(?:menu|badge)"\]|\.tether-collection-number/.test(targetSelector) && !/\.(?:milkdown-toolbar|top-bar-heading-(?:dropdown|option)|language-list-item|list-wrapper)(?![\w-])/.test(selector!)) continue;
       for (const declaration of body!.split(';')) {
         const property = declaration.split(':')[0]!.trim();

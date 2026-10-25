@@ -7,7 +7,7 @@ export async function buildWeb(outdir?: string): Promise<Map<string, Uint8Array<
   const root = dirname(fileURLToPath(import.meta.url));
   const fonts = new Map<string, Uint8Array<ArrayBuffer>>();
   const result = await Bun.build({
-    entrypoints: [join(root, 'app.ts'), join(root, 'index.html')],
+    entrypoints: [join(root, 'app.ts'), join(root, 'index.html'), join(root, 'folio-entry.ts')],
     minify: true, splitting: true, naming: '[name]-[hash].[ext]', target: 'browser',
     external: ['*.woff2', '*.woff', '*.ttf'],
     plugins: [{ name: 'external-fonts', setup(build) {
@@ -29,6 +29,12 @@ export async function buildWeb(outdir?: string): Promise<Map<string, Uint8Array<
   if (!result.success) throw new Error(result.logs.map(String).join('\n'));
   const assets = new Map<string, Uint8Array<ArrayBuffer>>(fonts);
   for (const output of result.outputs) assets.set(basename(output.path), new Uint8Array(await output.arrayBuffer()));
+  // The server-rendered Folio shell has stable URLs; chunks remain content-addressed.
+  for (const extension of ['js', 'css']) {
+    const name = [...assets.keys()].find(name => name.startsWith('folio-entry-') && name.endsWith(`.${extension}`));
+    if (!name) throw new Error(`Missing Folio ${extension} bundle`);
+    assets.set(`folio.${extension}`, assets.get(name)!);
+  }
   const htmlName = [...assets.keys()].find(name => name.endsWith('.html'))!;
   const html = await new HTMLRewriter()
     .on('script[src],link[href]', { element(node) {

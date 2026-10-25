@@ -6,6 +6,7 @@ import { buildWeb } from './build';
 export type WebResponder = ((request: Request) => Response) & { assets?: WebResponder };
 export const ASSET_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const isApplicationAsset = (path: string) => /^\/assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|png|woff2?|ttf)$/.test(path);
+export const isFolioAsset = (path: string) => /^\/assets\/folio\.(?:js|css)$/.test(path);
 const contentTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.png': 'image/png',
@@ -39,10 +40,10 @@ export async function createWebBundleResponder(cacheDir?: string): Promise<WebRe
     const pathname = new URL(request.url).pathname;
     const name = pathname.endsWith('/') ? 'index.html' : pathname.split('/').at(-1)!;
     const asset = assets.get(name);
-    if (!asset || (pathname.startsWith('/assets/') && !isApplicationAsset(pathname))) return Response.json({ error: { code: 'not_found', message: 'Application asset unavailable. Reload to use the current build.' } }, { status: 404, headers: { 'cache-control': 'no-store' } });
+    if (!asset || (pathname.startsWith('/assets/') && !isApplicationAsset(pathname) && !isFolioAsset(pathname))) return Response.json({ error: { code: 'not_found', message: 'Application asset unavailable. Reload to use the current build.' } }, { status: 404, headers: { 'cache-control': 'no-store' } });
     const gzip = /(?:^|,)\s*gzip\s*(?:;\s*q=(?!0(?:\.0*)?(?:\s*,|\s*$))[0-9.]+)?\s*(?:,|$)/.test(request.headers.get('accept-encoding') ?? '') && compressed.has(name);
     return new Response(gzip ? compressed.get(name)! : asset, { headers: {
-      'cache-control': name === 'index.html' ? 'no-store' : 'public, max-age=31536000, immutable',
+      'cache-control': !isApplicationAsset(`/assets/${name}`) ? 'no-store' : 'public, max-age=31536000, immutable',
       'content-type': contentTypes[extname(name)] ?? 'application/octet-stream',
       'x-content-type-options': 'nosniff', 'vary': 'Accept-Encoding',
       ...(gzip ? { 'content-encoding': 'gzip' } : {}),

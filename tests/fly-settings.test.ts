@@ -13,11 +13,13 @@ function fixture(state: any, request?: (action: string) => Promise<any>, localOw
   };
   Object.defineProperty(dom.window.HTMLDialogElement.prototype, "showModal", { value() { this.open = true; } });
   Object.defineProperty(dom.window.HTMLDialogElement.prototype, "close", { value() { this.open = false; } });
-  let scheduled: (() => Promise<void>) | undefined;
-  dom.window.setTimeout = ((callback: () => Promise<void>, delay: number) => { if (delay === 3000) scheduled = callback; return 1; }) as any;
-  dom.window.eval(`(${mountFlySettings.toString()})(document.querySelector('#fly'),request,${localOwner})`);
+  let scheduled: (() => Promise<void>) | undefined, nextTimer = 0;
+  const timers = new Map<number, { callback: () => Promise<void>; delay: number }>();
+  dom.window.setTimeout = ((callback: () => Promise<void>, delay: number) => { if (delay === 3000) scheduled = callback; const id = ++nextTimer; timers.set(id, { callback, delay }); return id; }) as any;
+  dom.window.clearTimeout = (id) => { timers.delete(id!); };
+  const dispose = dom.window.eval(`(${mountFlySettings.toString()})(document.querySelector('#fly'),request,${localOwner})`) as () => void;
   const click = (label: string) => { const button = [...dom.window.document.querySelectorAll('button')].find(button => button.textContent === label); if (!button) throw new Error(`Missing button: ${label}`); button.click(); };
-  return { dom, calls, click, disconnect: () => { offline = true; }, poll: async () => { await scheduled?.(); } };
+  return { dom, calls, click, dispose, timers, disconnect: () => { offline = true; }, poll: async () => { await scheduled?.(); } };
 }
 const state = { configured: true, enabled: true, origin: "https://hub.example", localMachineId: "local", machines: [{ id: "local", name: "Mac", qualifyPaths: false }, { id: "remote", name: "Phoenix", qualifyPaths: true }], clients: [], attempts: [] };
 
@@ -159,4 +161,56 @@ test("successful setup leaves the wizard even when draft storage is unavailable"
     expect(f.calls.filter(call => call.action === 'attempt')).toHaveLength(1);
     expect(f.dom.window.document.querySelector('h3')?.textContent).toBe('Tether Fly');
   } finally { f.dom.window.close(); }
+});
+
+test("disposing Fly removes its body modal and makes retained controls inert", async () => {
+  const f = fixture(state);
+  try {
+    await Bun.sleep(0); f.click("Disable Tether Fly…");
+    const dialog = f.dom.window.document.querySelector('dialog')!;
+    const confirm = dialog.querySelector('button')!;
+    expect(dialog.open).toBe(true);
+    f.dispose(); f.dom.window.document.querySelector('#fly')!.replaceChildren();
+    expect(f.dom.window.document.querySelector('dialog')).toBeNull();
+    const before = f.calls.length;
+    confirm.click(); await f.poll(); await Bun.sleep(0);
+    expect(f.calls.length).toBe(before);
+    expect(f.timers.size).toBe(0);
+  } finally { f.dispose(); f.dom.window.close(); }
+});
+
+test("disposing enrollment clears its timeout and message listener and closes its child", async () => {
+  const f = fixture(state, async () => ({ verificationUrl: "https://hub.example/auth/enroll", code: "fixture" }));
+  let closed = 0, messages = 0;
+  const listeners = new Set<unknown>();
+  const add = f.dom.window.addEventListener.bind(f.dom.window), remove = f.dom.window.removeEventListener.bind(f.dom.window);
+  f.dom.window.addEventListener = ((type: string, listener: any, options: any) => { if (type === 'message') listeners.add(listener); add(type, listener, options); }) as typeof add;
+  f.dom.window.removeEventListener = ((type: string, listener: any, options: any) => { if (type === 'message') listeners.delete(listener); remove(type, listener, options); }) as typeof remove;
+  const child = { location: { href: "about:blank" }, close() { closed++; }, postMessage() { messages++; } };
+  (f.dom.window as any).open = () => child;
+  try {
+    await Bun.sleep(0); f.click("Set up or recover owner passkey"); await Bun.sleep(0);
+    expect([...f.timers.values()].map(timer => timer.delay)).toContain(300_000);
+    expect(listeners.size).toBe(1);
+    f.dispose();
+    expect(listeners.size).toBe(0);
+    expect(f.timers.size).toBe(0); expect(closed).toBe(1);
+    f.dom.window.dispatchEvent(new f.dom.window.MessageEvent('message', { origin: 'https://hub.example', source: child as any, data: { type: 'tether-enrollment-ready' } }));
+    expect(messages).toBe(0);
+  } finally { f.dispose(); f.dom.window.close(); }
+});
+
+test("disposing pending enrollment prevents a late response from navigating its child", async () => {
+  let release!: (value: any) => void;
+  const f = fixture(state, async () => new Promise(resolve => { release = resolve; }));
+  let closed = 0;
+  const child = { location: { href: "about:blank" }, close() { closed++; }, postMessage() {} };
+  (f.dom.window as any).open = () => child;
+  try {
+    await Bun.sleep(0); f.click("Set up or recover owner passkey"); f.dispose();
+    expect(closed).toBe(1);
+    release({ verificationUrl: "https://hub.example/auth/enroll", code: "fixture" }); await Bun.sleep(0);
+    expect(child.location.href).toBe("about:blank"); expect(f.timers.size).toBe(0);
+    expect(f.dom.window.document.querySelector('[role=status]')!.textContent).toBe('');
+  } finally { f.dispose(); f.dom.window.close(); }
 });

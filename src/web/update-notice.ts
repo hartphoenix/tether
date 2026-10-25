@@ -1,7 +1,9 @@
 import type { AgentSkillReview } from "../cli/agent-skills";
 
-/** Serialized into the standalone Folio page; keep this function self-contained. */
-export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement): void {
+/** Shared reader and Folio update UI; the mount owns its listeners and polling. */
+export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement): () => void {
+  const lifecycle = new AbortController();
+  const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
   let popupOpen = false;
   const closePopup = () => {
     popupOpen = false;
@@ -13,11 +15,11 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
       popupOpen = !popupOpen; element.hidden = !popupOpen;
       packageButton.setAttribute("aria-expanded", String(popupOpen));
     };
-    document.addEventListener("pointerdown", event => {
+    listen(document, "pointerdown", event => {
       if (event.target instanceof Node && !element.contains(event.target) && !packageButton.contains(event.target)) closePopup();
     });
-    document.addEventListener("keydown", event => {
-      if (event.key === "Escape" && popupOpen) { closePopup(); packageButton.focus(); }
+    listen(document, "keydown", event => {
+      if ((event as KeyboardEvent).key === "Escape" && popupOpen) { closePopup(); packageButton.focus(); }
     });
   }
   let pending = false;
@@ -51,7 +53,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     finishReview = () => { content.replaceChildren(); status.textContent = "All agent instructions have been reviewed."; };
     const close = document.createElement("button"); close.textContent = "×"; close.setAttribute("aria-label", "Close"); close.className = "review-close"; close.onclick = () => dialog.close();
     dialog.append(title, explanation, status, content, close);
-    dialog.addEventListener("close", () => { dialog.remove(); reviewDialog = undefined; finishReview = undefined; element.querySelector<HTMLButtonElement>("[data-skill-review]")?.focus(); });
+    listen(dialog, "close", () => { dialog.remove(); reviewDialog = undefined; finishReview = undefined; element.querySelector<HTMLButtonElement>("[data-skill-review]")?.focus(); });
     document.body.append(dialog); dialog.showModal();
     let busy = false;
     const button = (label: string, action: () => Promise<void>) => {
@@ -129,7 +131,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   let offerBusy = false;
   // A completed offer stays until its Done button, even after status reads stop offering it.
   let offerDone = false;
-  element.addEventListener("tether-notice-mounted", () => { if (offerElement) element.after(offerElement); });
+  listen(element, "tether-notice-mounted", () => { if (offerElement) element.after(offerElement); });
   const renderOffer = (state: any) => {
     if (offerBusy || offerDone) return;
     const offer = state.installing ? null : state.tetherballOffer;
@@ -256,6 +258,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   let notesRequested = false;
   const check = async (force = false) => {
+    if (lifecycle.signal.aborted) return;
     // A manual check always answers, even when a background check is in flight.
     if (force) { quietFailure = false; show("Checking for updates…"); }
     if (pending) { forceQueued ||= force; return; }
@@ -263,9 +266,10 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     if ((document.hidden || (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible === false) && !force) return;
     pending = true;
     try {
-      const response = await fetch(`${api}/updates${force ? "/check" : ""}`, { cache: "no-store", ...(force ? { method: "POST", headers: { "content-type": "application/json" }, body: "{}" } : {}), signal: AbortSignal.timeout(30_000) });
+      const response = await fetch(`${api}/updates${force ? "/check" : ""}`, { cache: "no-store", ...(force ? { method: "POST", headers: { "content-type": "application/json" }, body: "{}" } : {}), signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(30_000)]) });
       if (!response.ok) throw new Error("Unavailable");
       const state = await response.json();
+      if (lifecycle.signal.aborted) return;
       last = state;
       renderOffer(state);
       // After an update, the first view to notice opens the new release notes in a new tab.
@@ -292,23 +296,26 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
       }
       render(state, force);
     } catch {
+      if (lifecycle.signal.aborted) return;
       if (installing && Date.now() - started > 300_000) message("Update is taking longer. Run tether to reconnect.");
       // Failed passive checks never interrupt work or erase an existing notice.
       else if (force) show("Couldn't reach Tether to check for updates. Run tether to reconnect. ", retry("Try again"), settle());
     } finally {
       pending = false;
+      if (lifecycle.signal.aborted) return;
       if (forceQueued) { forceQueued = false; void check(true); }
       else if (!document.hidden && (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible !== false) checkTimer = setTimeout(() => void check(), installing ? 2000 : 60_000);
     }
   };
   if (menuCheck) menuCheck.onclick = () => void check(true);
   void check();
-  addEventListener("pagehide", () => clearTimeout(checkTimer));
-  addEventListener("pageshow", () => void check());
-  document.addEventListener("visibilitychange", () => void check());
+  listen(window, "pagehide", () => clearTimeout(checkTimer));
+  listen(window, "pageshow", () => void check());
+  listen(document, "visibilitychange", () => void check());
   let hostVisible = (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible !== false;
-  addEventListener("tether-host-state", () => {
+  listen(window, "tether-host-state", () => {
     const visible = (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible !== false;
     if (visible !== hostVisible) { hostVisible = visible; void check(); }
   });
+  return () => { lifecycle.abort(); clearTimeout(checkTimer); clearTimeout(hideTimer); reviewDialog?.remove(); offerElement?.remove(); };
 }

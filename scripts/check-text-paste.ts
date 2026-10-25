@@ -1,3 +1,4 @@
+import { createWebBundleResponder } from "../src/web/bundle";
 import { chromium } from 'playwright';
 import { basename } from 'node:path';
 import { folioHtml } from '../src/web/folio-page';
@@ -6,8 +7,10 @@ import { folioHtml } from '../src/web/folio-page';
 const build = await Bun.build({ entrypoints: ['./src/web/annotations-ui.ts', './src/web/text-paste.ts', './src/web/agent-menu.ts'], target: 'browser', format: 'esm' });
 if (!build.success) throw new Error(String(build.logs));
 const assets = new Map(build.outputs.map(output => ['/' + basename(output.path), output]));
+const folioAssets = await createWebBundleResponder();
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
   const path = new URL(request.url).pathname;
+  if (path.startsWith("/assets/")) return folioAssets(request);
   if (path === '/folio') return new Response(folioHtml(), { headers: { 'content-type': 'text/html' } });
   if (path.startsWith('/api/')) return Response.json({ instanceId: 'test', sequence: 1, files: [], filters: [], retention: { mode: 'forever' } });
   if (path !== '/') return assets.has(path) ? new Response(assets.get(path)) : new Response(null, { status: 404 });

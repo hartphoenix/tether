@@ -46,6 +46,13 @@ type MountOptions = {
 const launchPaths: Record<ViewKind, string> = { folio: "/recents/launch", reader: "/launch" };
 const sessionPaths: Record<ViewKind, RegExp> = { folio: /^\/r\/[A-Za-z0-9_-]+\/$/, reader: /^\/s\/[A-Za-z0-9_-]+\/$/ };
 
+/** Only the committed page or its exact Folio boot asset may use the bounded opener. */
+export function isFolioBridgeSource(source: URL, current: URL, kind: ViewKind): boolean {
+  if (source.origin !== current.origin || source.username || source.password) return false;
+  return source.pathname === current.pathname || (kind === "folio" &&
+    source.pathname === "/assets/folio.js" && !source.search && !source.hash);
+}
+
 const sessions = new Map<string, string>();
 const mounts = new Set<() => void>();
 
@@ -234,7 +241,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
           if (!live() || !domReady || !committedUrl || !options.onOpenBrowser || !event.message?.startsWith(prefix)) return;
           try {
             const current = new URL(committedUrl), source = new URL(event.sourceId ?? "");
-            if (source.origin !== current.origin || source.pathname !== current.pathname) return;
+            if (!isFolioBridgeSource(source, current, kind)) return;
             const target = sharedOrigin ? sharedUrl(event.message.slice(prefix.length)) : localUrl(event.message.slice(prefix.length), kind);
             if (sharedOrigin) {
               if (current.pathname !== "/folio/" || !(target.pathname === "/settings/" || target.pathname.startsWith("/reader/")) || target.searchParams.has("next")) return;

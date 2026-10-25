@@ -1,3 +1,4 @@
+import { mountFolioPage } from "./folio-client";
 import { setState, disconnect } from "../integrations/paseo/client/state";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { disposeFolioViews, folioViewKey, mountFolioWebview, type FolioViewState } from "../integrations/paseo/client/web-folio";
@@ -322,9 +323,9 @@ test("Settings requests open a browser pane without navigating or replacing the 
       fetch: async () => Response.json({ sequence: 1, files: [], preferences: folioTheme(), retention: { mode: "forever" } }),
       setInterval: () => 0,
     });
-    dom.window.console.info = (message: string) => guest.emit("console-message", { message, sourceId: dom.window.location.href });
+    dom.window.console.info = (message: string) => guest.emit("console-message", { message, sourceId: new URL("/assets/folio.js", dom.window.location.href).href });
     try {
-      dom.window.eval(dom.window.document.querySelector("script")!.textContent!);
+      mountFolioPage(dom);
       await tick();
       const settings = dom.window.document.querySelector<HTMLButtonElement>('[data-app-action="settings"]')!;
       settings.click(); settings.click();
@@ -369,10 +370,10 @@ test("browser requests are restricted to the loaded Folio and approved destinati
   const opened: string[] = [];
   const current = mount({ onOpenBrowser: url => opened.push(url) });
   await tick(); const guest = guests[0]!;
-  const message = (url: string, sourceId = session) => guest.emit("console-message", { message: "tether:open-browser:" + url, sourceId });
+  const message = (url: string, sourceId = `${origin}/assets/folio.js`) => guest.emit("console-message", { message: "tether:open-browser:" + url, sourceId });
   message(`${origin}/r/view-a/settings`); // Not ready yet.
   guest.ready();
-  message(`${origin}/r/view-a/settings`, "https://elsewhere.example/");
+  for (const source of ["https://elsewhere.example/assets/folio.js", `${origin}/assets/other.js`, `${origin}/assets/folio.js?untrusted=1`, `${origin}/assets/folio.js#other`, `${origin}/r/other/`, `${origin}/assets/folio.js/extra`]) message(`${origin}/r/view-a/settings`, source);
   for (const target of ["https://elsewhere.example/settings", `${origin}/r/other/settings`, `${origin}/control/stop`, `${origin}/r/view-a/settings?extra=1`]) message(target);
   expect(opened).toEqual([]);
   message(`${origin}/r/view-a/settings`);
@@ -389,10 +390,10 @@ test("shared document requests use the same pane opener and leave Folio ready", 
   await tick(); const guest = guests[0]!; guest.ready(root);
   const reader = `https://hub.example/reader/d/${crypto.randomUUID()}/`;
   for (const target of ["https://elsewhere.example/settings/", "https://hub.example/auth/login", "https://hub.example/settings/?next=/folio/", "https://hub.example/folio/"]) {
-    guest.emit("console-message", { message: "tether:open-browser:" + target, sourceId: root });
+    guest.emit("console-message", { message: "tether:open-browser:" + target, sourceId: "https://hub.example/assets/folio.js" });
   }
   expect(opened).toEqual([]);
-  guest.emit("console-message", { message: "tether:open-browser:" + reader, sourceId: root });
+  guest.emit("console-message", { message: "tether:open-browser:" + reader, sourceId: "https://hub.example/assets/folio.js" });
   expect(opened).toEqual([reader]); expect(current.states.at(-1)).toBe("ready"); expect(guest.removed).toBe(false);
 });
 
