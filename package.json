@@ -16,7 +16,7 @@
     "check:topbar": "bun scripts/check-top-bar.ts",
     "check:icons": "bun scripts/check-icon-assignments.ts",
     "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts && bun scripts/check-shared-reader.ts",
-    "check:geometry": "bun scripts/check-geometry.ts && bun scripts/check-code-block-lifecycle.ts && bun scripts/check-code-block-annotations.ts && bun scripts/check-settings-scroll.ts --desktop",
+    "check:geometry": "bun scripts/check-geometry.ts && bun scripts/check-code-block-lifecycle.ts && bun scripts/check-code-block-annotations.ts && bun scripts/check-settings-scroll.ts --desktop && bun scripts/check-markdown-rendering.ts",
     "build:web": "bun scripts/build-web.ts",
     "build:release": "bun scripts/build-release.ts",
     "stage:phone": "bun scripts/phone-reader-stage.ts",
