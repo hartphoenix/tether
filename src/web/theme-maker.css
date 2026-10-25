@@ -152,7 +152,7 @@
 }
 .wm-theme-maker label .wm-maker-confirm { bottom: auto; top: 100%; }
 
-:root[data-wm-designed] :is(.wm-annotation-rail, .wm-comment-popover, .wm-thread-popover, .wm-popover, .wm-footnote-popover) {
+:root[data-wm-designed] :is(.wm-annotation-rail, .wm-thread-popover, .wm-popover, .wm-footnote-popover) {
   color: var(--wm-color-on-background); background: var(--wm-color-surface); border-color: var(--wm-color-outline);
 }
 :root[data-wm-designed] :is(.wm-thread-quote, .wm-thread-summary:hover, .wm-thread-summary:focus-visible, .wm-button-secondary) { background: var(--wm-color-hover); }

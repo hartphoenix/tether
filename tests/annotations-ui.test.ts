@@ -402,7 +402,7 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   const decorations = () => annotationUiPluginKey.getState(state)!.decorations.find();
   const drafts = () => decorations().filter(decoration => decoration.spec.draft);
   const form = () => document.querySelector<HTMLFormElement>('.wm-annotation-form')!;
-  const cancel = () => form().querySelector<HTMLButtonElement>('.wm-button-secondary')!.click();
+  const cancel = () => form().querySelector<HTMLButtonElement>('button[type=button]')!.click();
   const submit = () => {
     form().querySelector('textarea')!.value = 'Please revise';
     form().dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
@@ -437,12 +437,16 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   expect(drafts()).toHaveLength(0);
   expect(decorations()).toHaveLength(2); // Saved highlight and count badge.
 
-  // An older save finishing must not dismiss a replacement composer.
+  // Starting another comment cannot replace a dirty field, including during save.
   ui.openCommentComposer(selected);
   submit();
+  const saving = form();
   ui.openCommentComposer(anchor('beta', { projectionStart: 13, projectionEnd: 17 }));
+  expect(form()).toBe(saving);
   finishSave!();
   await settle();
+  expect(form()).toBeNull();
+  ui.openCommentComposer(anchor('beta', { projectionStart: 13, projectionEnd: 17 }));
   expect(form()).not.toBeNull();
   expect(drafts().map(({ from, to }) => [from, to])).toEqual([[14, 18]]);
   cancel();
@@ -560,7 +564,7 @@ test('duplicate draft stays on the selected occurrence through edits and submits
   form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
   expect(submitted?.projectionStart).toBe(original.projectionStart + 7);
   expect(submitted?.exact).toBe('target');
-  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
   ui.openCommentComposer(stored);
   expect(notice).toContain('Couldn’t locate');
   expect(document.querySelector('.wm-annotation-composer')).toBeNull();
@@ -664,4 +668,119 @@ test('agent names and dots open one menu in document, historical and viewer mess
       for (const author of mount.querySelectorAll('[data-author-id="agent"]')) expect(author.textContent).toBe(name);
     }
   } finally { viewer.destroy(); ui.destroy(); }
+});
+
+test('unreceived canvas editing preserves drafts on failure and retires on receipt or reply', async () => {
+  const win = installDom();
+  const root = document.createElement('div');
+  const trigger = document.createElement('span');
+  document.body.append(root, trigger);
+  let current = { ...thread(), actor: 'human', unreceived: true };
+  const edits: string[] = [], deletes: string[] = [];
+  let fail = true;
+  let release: (() => void) | undefined;
+  const ui = createAnnotationUi({ root,
+    onEdit: async ({ body }) => {
+      if (fail) throw new Error('Try again');
+      await new Promise<void>(resolve => { release = resolve; });
+      edits.push(body); current = { ...current, body }; ui.setState({ threads: [current] });
+    },
+    onDelete: ({ targetId }) => { deletes.push(targetId); ui.setState({ threads: [] }); },
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  const composer = () => document.querySelector<HTMLElement>('.wm-comment-popover');
+  const click = (label: string) => [...composer()!.querySelectorAll('button')].find(button => button.textContent === label)!.click();
+  const submit = () => composer()!.querySelector('form')!.dispatchEvent(new win.Event('submit', { cancelable: true }));
+  ui.setState({ threads: [current] });
+  ui.openThread(current.id, trigger);
+  expect(ui.isRailOpen()).toBe(false);
+  expect(composer()!.querySelector('textarea')!.value).toBe(current.body);
+  composer()!.querySelector('textarea')!.value = '  Revised\n\nbody  ';
+  submit(); await settle();
+  expect(composer()!.textContent).toContain('Try again');
+  expect(composer()!.querySelector('textarea')!.value).toBe('  Revised\n\nbody  ');
+  fail = false;
+  submit(); submit(); // A repeated keyboard/button submit cannot duplicate the mutation.
+  release!(); await settle();
+  expect(edits).toEqual(['  Revised\n\nbody  ']); expect(composer()).toBeNull();
+  ui.openThread(current.id, trigger); click('Delete'); await settle();
+  expect(deletes).toEqual([current.id]); expect(composer()).toBeNull();
+  for (const received of [{ ...current, unreceived: false }, { ...current, replies: [{ id: 'reply', actor: 'human', body: 'More', createdAt: current.createdAt }] }]) {
+    ui.setState({ threads: [current] }); ui.openThread(current.id, trigger);
+    expect(composer()).not.toBeNull();
+    ui.setState({ threads: [received] }); expect(composer()).toBeNull();
+    ui.openThread(current.id, trigger); expect(document.querySelector('.wm-thread-popover')).not.toBeNull();
+  }
+  // Drawer cards continue opening inline, even for an unreceived thread.
+  ui.setState({ threads: [current] }); ui.setRailOpen(true); ui.openThread(current.id);
+  expect(composer()).toBeNull(); expect(root.querySelector('.wm-thread-card.is-active')).not.toBeNull();
+  ui.destroy();
+});
+
+test('dirty comments survive repeat passage clicks, Escape, click-away, receipt and reply', () => {
+  const win = installDom();
+  for (const drawer of [false, true]) for (const reply of [false, true]) {
+    const root = document.createElement('div'), highlight = document.createElement('span'), badge = document.createElement('button');
+    document.body.append(root, highlight, badge);
+    const current = thread({ actor: 'human', unreceived: true });
+    const edits: string[] = [], selected: string[] = [];
+    const ui = createAnnotationUi({ root, onEdit: ({ body }) => { edits.push(body); }, onSelectThread: thread => { selected.push(thread.id); } });
+    ui.setState({ threads: [current] });
+    ui.setRailOpen(drawer);
+    ui.openThread(current.id, highlight);
+    const field = document.querySelector<HTMLTextAreaElement>('.wm-comment-popover textarea')!;
+    field.value = 'Unsaved revised draft'; field.setSelectionRange(3, 7);
+    for (const trigger of [highlight, badge]) {
+      ui.openThread(current.id, trigger);
+      expect(document.querySelector('.wm-comment-popover textarea')).toBe(field);
+      expect(field.value).toBe('Unsaved revised draft');
+    }
+    field.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new win.MouseEvent('pointerdown', { bubbles: true }));
+    document.body.click();
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe('Unsaved revised draft');
+    // Own drawer card, other received/unreceived passages, and a new selection cannot replace the field.
+    const other = thread({ id: 'c-2', actor: 'human', unreceived: true });
+    const receivedOther = thread({ id: 'c-3', actor: 'agent', unreceived: false });
+    ui.setState({ threads: [current, other, receivedOther] });
+    ui.openThread(current.id);
+    const beforeNavigation = [...selected];
+    ui.openThread(other.id, badge);
+    ui.openThread(receivedOther.id, highlight);
+    ui.openCommentComposer(other.anchor);
+    expect(selected).toEqual(beforeNavigation);
+    expect(root.querySelector('.wm-thread-card.is-active')?.getAttribute('data-thread-id')).toBe(current.id);
+    expect(field.isConnected).toBe(true); expect(field.value).toBe('Unsaved revised draft');
+    const received = reply ? { ...current, replies: [{ id: 'r-1', actor: 'human', body: 'Follow-up', createdAt: current.createdAt }] }
+      : { ...current, unreceived: false };
+    ui.setState({ threads: [received] });
+    expect(document.querySelector('.wm-comment-popover')).toBeNull();
+    const surface = drawer ? root : document.querySelector('.wm-thread-popover')!;
+    const editor = surface.querySelector<HTMLTextAreaElement>('[data-message-id="c-1"] textarea')!;
+    expect(editor.value).toBe('Unsaved revised draft');
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([3, 7]);
+    expect(edits).toEqual([]); // Receipt must never silently save.
+    ui.setState({ threads: [received] });
+    ui.openThread(current.id, badge);
+    expect(surface.isConnected || document.querySelector('.wm-thread-popover')?.contains(editor)).toBe(true);
+    expect(editor.isConnected).toBe(true);
+    expect(editor.value).toBe('Unsaved revised draft');
+    const save = [...editor.parentElement!.querySelectorAll('button')].find(button => button.textContent === 'Save')!;
+    save.click(); expect(edits).toEqual(['Unsaved revised draft']);
+    ui.destroy(); root.remove(); highlight.remove(); badge.remove();
+  }
+  const root = document.createElement('div'); document.body.append(root);
+  const ui = createAnnotationUi({ root }); ui.openCommentComposer(thread().anchor);
+  const field = document.querySelector<HTMLTextAreaElement>('.wm-comment-popover textarea')!;
+  field.value = 'An unsaved new comment';
+  field.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  document.body.dispatchEvent(new win.MouseEvent('pointerdown', { bubbles: true })); document.body.click();
+  const unreceived = thread({ actor: 'human', unreceived: true });
+  const received = thread({ id: 'c-2', actor: 'agent' });
+  ui.setState({ threads: [unreceived, received] });
+  for (const candidate of [unreceived, received]) for (const trigger of [undefined, root]) ui.openThread(candidate.id, trigger);
+  ui.openCommentComposer(received.anchor);
+  expect(field.isConnected).toBe(true); expect(field.value).toBe('An unsaved new comment');
+  ui.destroy();
 });

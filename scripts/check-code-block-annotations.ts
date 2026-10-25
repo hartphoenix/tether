@@ -48,9 +48,9 @@ try {
 
       for (const target of [".cm-line .wm-annotation-highlight", ".cm-line .wm-annotation-count"]) {
         await page.locator(target).first().click();
-        await page.locator(".wm-thread-popover").waitFor({ state: "visible" });
-        await page.locator(".wm-thread-popover").getByRole("button", { name: "Close" }).click();
-        await page.locator(".wm-thread-popover").waitFor({ state: "hidden" });
+        await page.locator(".wm-comment-popover").waitFor({ state: "visible" });
+        await page.locator(".wm-comment-popover").getByRole("button", { name: "Cancel" }).click();
+        await page.locator(".wm-comment-popover").waitFor({ state: "hidden" });
       }
       console.log(`${name}: code selection, highlight, badge, and thread opening passed`);
     } finally {
