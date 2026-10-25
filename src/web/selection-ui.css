@@ -1,4 +1,4 @@
-.wm-context-menu,
+
 .wm-popover {
   position: fixed;
   z-index: 32;
@@ -10,10 +10,14 @@
   box-shadow: var(--wm-shadow);
   font: 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
+.wm-context-menu{
+  position: fixed;
+  z-index: 32;
+  box-sizing: border-box;
+}
 
 .wm-context-menu {
   min-width: 170px;
-  padding: 4px;
 }
 
 .wm-menu-item{
@@ -21,23 +25,15 @@
   align-items: center;
   box-sizing: border-box;
   width: 100%;
-  border: 0;
-  border-radius: 5px;
-  color: inherit;
-  background: transparent;
   cursor: pointer;
-  font: inherit;
-  text-align: left;
 }
 
 .wm-menu-item {
   min-height: 34px;
-  padding: 7px 10px;
 }
 
 .wm-menu-item:hover,
 .wm-menu-item:focus-visible{
-  background: #f0e9df;
   outline: 0;
 }
 
@@ -148,8 +144,6 @@
   color: #a1382c;
   font-size: 12px;
 }
-
-:root[data-wm-theme$="-dark"] .wm-context-menu,
 :root[data-wm-theme$="-dark"] .wm-popover {
     color: #eee8df;
     background: #28231e;
@@ -164,11 +158,6 @@
 :root[data-wm-theme$="-dark"] .wm-context,
 :root[data-wm-theme$="-dark"] .wm-button-secondary {
     color: #c4b9ae;
-}
-
-:root[data-wm-theme$="-dark"] .wm-menu-item:hover,
-:root[data-wm-theme$="-dark"] .wm-menu-item:focus-visible {
-    background: #3b332b;
 }
 
 :root[data-wm-theme$="-dark"] .wm-input,

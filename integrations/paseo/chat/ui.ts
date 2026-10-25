@@ -1,3 +1,4 @@
+import { mountComponentStyles } from "../../../src/web/component-styles";
 import { pasteTextInput } from "../../../src/web/text-paste";
 import { contrastRatio } from "../../../src/shared/themes";
 import type { CollectionHost } from "./collections";
@@ -15,6 +16,7 @@ import type { Draft } from "./model";
 export type UiChat = { controller: ChatController; input: HTMLTextAreaElement; ready: Promise<unknown>; notice: string; refresh: () => Promise<void>; recover: () => Promise<void>; reconcile: () => Promise<void> };
 export function button(label: string, action: () => void) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = action; return b; }
 export function startChatUi(chats: Map<string, UiChat>, collections: CollectionHost) {
+  const releaseComponents = mountComponentStyles(document);
   const style = document.createElement("style"); style.textContent = chatCss + commentWindowCss; document.head.append(style);
   const menu = document.createElement("div"); menu.dataset.tetherChat = "menu"; menu.hidden = true; menu.style.display = "none"; menu.setAttribute("role", "toolbar"); menu.setAttribute("aria-label", "Selected passage"); document.body.append(menu);
   let passage: Passage | null = null, stopped = false;
@@ -108,7 +110,10 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     const preset = Object.values(themePresets).find(p => p.colors.background.toLowerCase() === background && p.colors["on-background"].toLowerCase() === foreground);
     const palette = preset?.colors;
     // Custom highlights inherit from the transcript, so their color lives on the root. Match the reader's annotation mix.
-    document.documentElement.style.setProperty("--tc-highlight", palette ? `color-mix(in srgb,${palette.annotation} ${preset!.base === "tether-dark" ? 58 : 42}%,transparent)` : "color-mix(in srgb,var(--colors-accent) 24%,transparent)");
+    const root = document.documentElement;
+    root.dataset.tetherChatScheme = preset?.base.endsWith("-dark") || (!preset && css.colorScheme.includes("dark")) ? "dark" : "light";
+    root.style.setProperty("--tc-annotation", palette?.annotation ?? "var(--colors-accent)");
+    root.style.setProperty("--tc-on-annotation", palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)");
     const vars: Record<string, string> = {
       annotation: palette?.annotation ?? "var(--colors-accent)",
       "on-annotation": palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)",
@@ -216,7 +221,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", keydown, true); document.addEventListener("click", clickPassage);
   window.addEventListener("resize", resize); document.addEventListener("scroll", hideMenu, true);
   return { flush, render, refreshMarks, dispose() {
-    stopped = true; collections.dispose(); observer.disconnect(); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); document.documentElement.style.removeProperty("--tc-highlight");
+    stopped = true; collections.dispose(); observer.disconnect(); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); releaseComponents(); document.documentElement.style.removeProperty("--tc-annotation"); document.documentElement.style.removeProperty("--tc-on-annotation"); delete document.documentElement.dataset.tetherChatScheme;
     for (const p of panels.values()) p.node.remove();
     (globalThis as any).CSS?.highlights?.delete("tether-chat-pending");
     document.removeEventListener("selectionchange", selectionChanged); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", keydown, true); document.removeEventListener("click", clickPassage);

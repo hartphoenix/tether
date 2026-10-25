@@ -1,6 +1,6 @@
 import { locateEditorVisual, mapEditorVisualAnchor } from "./visual-blocks";
 import { commentWindowCss } from "../shared/comment-window";
-import { smoothScroll } from "./motion";
+import { componentMotion, smoothScroll } from "./motion";
 import { placeOverlay } from './overlay';
 import { iconSvg } from "./icons";
 import { renderCommentBody } from "./comment-body";
@@ -1165,7 +1165,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         const collapsed = card.dataset.threadId !== activeThreadId;
         // Keep exiting content painted while the measured card clips it away.
         if (collapsed) details.hidden = false;
-        const animation = card.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 200, easing: 'ease-out' });
+        const animation = card.animate([{ height: `${from}px` }, { height: `${to}px` }], componentMotion(card, 'card'));
         threadAnimations.set(card, animation);
         animation.onfinish = () => { if (threadAnimations.get(card) !== animation) return; threadAnimations.delete(card); details.hidden = collapsed; };
       }
@@ -1183,7 +1183,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (!railOpen && rail.contains(document.activeElement)) (options.visualDrawer ? root.closest('dialog')?.querySelector<HTMLElement>('.wm-diagram-viewport') : document.querySelector<HTMLElement>('#comment'))?.focus({ preventScroll: true });
     if (!animate || (rail.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true) || !rail.animate) { rail.hidden = !railOpen; return; }
     rail.hidden = false;
-    drawerAnimation = rail.animate([{ transform: fromTransform, opacity: fromOpacity }, { transform: railOpen ? 'translateX(0)' : 'translateX(100%)', opacity: railOpen ? 1 : 0 }], { duration: 200, easing: 'ease-out' });
+    drawerAnimation = rail.animate([{ transform: fromTransform, opacity: fromOpacity }, { transform: railOpen ? 'translateX(0)' : 'translateX(100%)', opacity: railOpen ? 1 : 0 }], componentMotion(rail, 'drawer'));
     drawerAnimation.onfinish = () => { rail.hidden = !railOpen; drawerAnimation = undefined; };
   }
 

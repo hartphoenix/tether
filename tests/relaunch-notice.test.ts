@@ -1,3 +1,4 @@
+import componentStyles from "../src/web/components.css" with { type: "text" };
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { renderRelaunchNotice } from "../src/web/relaunch-notice";
@@ -9,6 +10,7 @@ test("shows a viewport-centered modal, copies with confirmation, and restores fo
   const dom = new JSDOM('<button id="source">Open</button><div id="notice"></div>');
   Object.defineProperty(dom.window.HTMLDialogElement.prototype, "showModal", { value: function(this: HTMLDialogElement) { this.open = true; } });
   const doc = dom.window.document;
+  const style = doc.createElement("style"); style.textContent = componentStyles; doc.head.append(style);
   const source = doc.querySelector<HTMLButtonElement>("#source")!;
   const notice = doc.querySelector<HTMLElement>("#notice")!;
   source.focus();
@@ -21,8 +23,8 @@ test("shows a viewport-centered modal, copies with confirmation, and restores fo
   expect(renderRelaunchNotice(notice, "Could not open link: " + message)).toBe(true);
   const dialog = doc.querySelector<HTMLDialogElement>("dialog")!;
   expect(dialog.open).toBe(true);
-  expect(dialog.style.position).toBe("fixed");
-  expect(dialog.style.margin).toBe("auto");
+  expect(dom.window.getComputedStyle(dialog).position).toBe("fixed");
+  expect(dom.window.getComputedStyle(dialog).margin).toBe("auto");
   expect(dialog.querySelector("code")?.textContent).toBe(command);
   expect(notice.textContent).toBe("");
   const [copy, close] = dialog.querySelectorAll("button");

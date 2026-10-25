@@ -11,7 +11,7 @@ export function renderRelaunchNotice(element: HTMLElement, message: string): boo
   dialog.dataset.tetherRelaunch = "true";
   dialog.setAttribute("aria-label", "Reconnect Tether to cmux");
   dialog.setAttribute("aria-describedby", "tether-relaunch-instructions");
-  dialog.style.cssText = "position:fixed;inset:0;margin:auto;width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:22px;border:1px solid var(--line,GrayText);border-radius:12px;background:var(--panel2,Canvas);color:var(--text,CanvasText);box-shadow:0 12px 40px #0005;font:14px system-ui;z-index:1000";
+  dialog.className = "tether-dialog tether-relaunch";
   const title = doc.createElement("h2");
   title.textContent = "Reconnect Tether to cmux";
   title.style.cssText = "font-size:18px;margin:0 0 12px";
@@ -51,7 +51,7 @@ export function renderRelaunchNotice(element: HTMLElement, message: string): boo
   dialog.addEventListener("cancel", event => { event.preventDefault(); dismiss(); });
   for (const button of [copy, close]) {
     button.type = "button";
-    button.style.cssText = "flex:0 0 auto;white-space:nowrap;font:inherit;color:inherit;background:var(--panel,ButtonFace);border:1px solid var(--line,GrayText);border-radius:6px;padding:8px 12px;cursor:pointer";
+
   }
   actions.append(copy, close);
   dialog.append(title, instructions, code, feedback, actions);

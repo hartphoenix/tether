@@ -21,7 +21,6 @@ import { installDiagramTrace } from "./diagram-trace";
 import { installReaderFind } from "./reader-find";
 import { installMenuMotion } from "./motion";
 import { createRailResize } from "./rail-resize";
-import { updateControlStyles } from "./update-controls";
 import { mountUpdateNotice } from "./update-notice";
 import { iconSvg, reviewToolbarSvg } from "./icons";
 import { decreaseQuoteLevel } from "./editor-commands";
@@ -1180,9 +1179,6 @@ addEventListener("pagehide", event => {
 if (viewIsVisible()) connection.wake();
 
 
-const updateStyle = document.createElement("style");
-updateStyle.textContent = updateControlStyles;
-document.head.append(updateStyle);
 const updateButton = document.createElement("button");
 updateButton.id = "update-package";
 updateButton.type = "button";

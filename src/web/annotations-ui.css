@@ -88,11 +88,6 @@
 }
 
 .wm-pending-badge {
-  border-radius: 999px;
-  padding: calc(2px * var(--wm-thread-ui-scale, 1)) calc(7px * var(--wm-thread-ui-scale, 1));
-  color: #5e3f11;
-  background: #f3d486;
-  font-size: calc(11px * var(--wm-thread-ui-scale, 1));
   white-space: nowrap;
 }
 
@@ -213,7 +208,6 @@
 .wm-orphan-group h3 { color: var(--wm-annotation-muted); }
 
 .wm-annotation-highlight { border-radius: 2px; cursor: pointer; }
-.wm-annotation-highlight { background: color-mix(in srgb, var(--wm-color-annotation, #f1be5c) 42%, transparent); }
 .wm-annotation-highlight.wm-annotation-resolved { opacity: .6; }
 
 .wm-annotation-count {
@@ -222,13 +216,7 @@
   min-width: 16px;
   height: 16px;
   margin-left: 2px;
-  padding: 0 4px;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  color: #735b45;
-  background: var(--wm-annotation-surface, #fffdf9);
   cursor: pointer;
-  font: 700 9px/14px system-ui, sans-serif;
   vertical-align: super;
 }
 /* Code lines are shorter than prose; raise the badge without growing the line. */
@@ -297,11 +285,8 @@
 :root[data-wm-theme$="-dark"] .wm-annotation-textarea,
 :root[data-wm-theme$="-dark"] .wm-button { color: #eee8df; background: #302a24; border-color: #64584d; }
 :root[data-wm-theme$="-dark"] .wm-footnote-popover { color: #eee8df; }
-
-:root[data-wm-theme$="-dark"] .wm-annotation-highlight { background: color-mix(in srgb, var(--wm-color-annotation, #ffbe3e) 58%, transparent); }
 :root[data-wm-theme$="-dark"] .wm-comment-popover,
 :root[data-wm-theme$="-dark"] .wm-thread-popover { color: #eee8df; background: #28231e; border-color: #514940; }
-:root[data-wm-theme$="-dark"] .wm-annotation-count { color: #f2d28b; background: #28231e; }
 
 /* The new comment window can be dragged; the selection tooltip steps aside while it's open. */
 .wm-comment-popover.wm-draggable { cursor: move; }
@@ -318,14 +303,8 @@ body:has(> .wm-annotation-composer) .milkdown .milkdown-toolbar { display: none;
 .wm-annotation-rail.is-batch .wm-rail-heading { margin-left: var(--wm-batch-gutter); }
 .wm-thread-select.wm-select-all { top: 50%; translate: 0 -50%; }
 button.wm-pending-badge {
-  border: 0;
-  font-family: inherit;
   cursor: pointer;
   transition: color .2s ease-out, background-color .2s ease-out;
-}
-.wm-annotation-rail.is-batch .wm-pending-badge {
-  color: var(--wm-color-background, #fff);
-  background: var(--wm-color-primary, #735b45);
 }
 /* Cards restore clipping only after their checkboxes finish fading out. */
 .wm-thread-card {
@@ -351,6 +330,6 @@ button.wm-pending-badge {
   transition: opacity .2s ease-out, visibility .2s;
 }
 .wm-annotation-rail.is-batch .wm-thread-select { visibility: visible; opacity: 1; }
-@media (prefers-reduced-motion: reduce) {
-  button.wm-pending-badge, .wm-thread-card, .wm-thread-select, .wm-rail-heading { transition: none; }
+@media (prefers-reduced-motion: reduce) { .wm-thread-card, .wm-thread-select, .wm-rail-heading { transition: none; }
+  button.wm-pending-badge{ transition: none; }
 }

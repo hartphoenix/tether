@@ -1,4 +1,5 @@
 @import "@milkdown/crepe/theme/common/style.css";
+@import "./components.css";
 
 :root {
   --wm-ui-scale: 1;
@@ -19,16 +20,7 @@ body {
   color: var(--wm-page-color, #e7e9ec);
 }
 
-#conflict button {
-  border: 1px solid #444b55;
-  border-radius: 6px;
-  background: #24282e;
-  color: inherit;
-  font: inherit;
-}
-
-#conflict button { padding: 5px 9px; cursor: pointer; }
-#conflict button:hover { background: #30363e; }
+#conflict button { cursor: pointer; }
 
 #conflict {
   flex-shrink: 0;
@@ -37,18 +29,13 @@ body {
   top: 0;
   align-items: center;
   gap: 9px;
-  padding: 8px 14px;
-  border-bottom: 1px solid #745f2d;
-  background: #382f1e;
-  color: #f1d997;
-  font-size: 13px;
 }
 
 #conflict:not([hidden]) { display: flex; }
 #conflict span { flex: 1; }
 
 #editor { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; height: 100%; }
-#workspace { flex: 1; min-height: 0; --wm-rail-width: 0px; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) var(--wm-rail-width); transition: grid-template-columns 200ms ease-out; }
+#workspace { flex: 1; min-height: 0; --wm-rail-width: 0px; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) var(--wm-rail-width); transition: grid-template-columns var(--tether-drawer-duration) var(--tether-ease); }
 
 #workspace:has(.wm-annotation-rail[data-open="true"]) {
   --wm-rail-width: var(--wm-saved-rail-width, 300px);
@@ -157,9 +144,13 @@ body {
   flex-wrap: nowrap;
 }
 
-.milkdown .milkdown-top-bar,
-:root #workspace > #conflict.is-review {
+.milkdown .milkdown-top-bar{
   background: color-mix(in srgb, var(--wm-color-surface, var(--crepe-color-surface, var(--crepe-color-background))) 70%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+:root #workspace > #conflict.is-review {
+  background: color-mix(in srgb, var(--wm-color-surface) 70%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
@@ -250,7 +241,7 @@ body {
 }
 
 @media (max-width: 640px) {
-  #conflict { align-items: flex-start; flex-wrap: wrap; padding-inline: 9px; }
+  #conflict { align-items: flex-start; flex-wrap: wrap; }
   .milkdown .ProseMirror { padding: 19.2px 16px 80px; }
 
   #workspace:has(.wm-annotation-rail[data-open="true"]) {
@@ -272,14 +263,7 @@ body {
   margin: 12px auto;
   width: fit-content;
   max-width: calc(100% - 48px);
-  padding: 8px 12px;
-  border: 1px solid currentColor;
-  border-radius: 6px;
-  background: var(--wm-page-background, #17191c);
-  color: var(--wm-page-color, #e7e9ec);
-  font: 13px/1.5 system-ui, sans-serif;
 }
-#update-notice button, #update-notice a { color: inherit; }
 
 /* Reader and Folio share a 36px baseline and the same interface scale. */
 .milkdown .milkdown-top-bar .top-bar-heading-selector { padding: calc(3px * var(--wm-ui-scale)) calc(6px * var(--wm-ui-scale)); }
@@ -287,10 +271,6 @@ body {
 .milkdown .milkdown-top-bar .top-bar-item { width: calc(28px * var(--wm-ui-scale)); height: calc(28px * var(--wm-ui-scale)); margin: calc(3px * var(--wm-ui-scale)) calc(6px * var(--wm-ui-scale)); }
 .milkdown .milkdown-top-bar .top-bar-item svg,
 .milkdown .milkdown-top-bar .tether-icon { width: calc(16px * var(--wm-ui-scale)); height: calc(16px * var(--wm-ui-scale)); }
-
-:root[data-wm-designed] #conflict { background: color-mix(in srgb, var(--wm-color-annotation) 18%, var(--wm-color-background)); border-color: var(--wm-color-annotation); color: var(--wm-color-on-background); }
-:root[data-wm-designed] #conflict button { background: var(--wm-color-surface); color: var(--wm-color-on-surface); border-color: var(--wm-color-outline); }
-:root[data-wm-designed] #conflict button:hover { background: var(--wm-color-hover); }
 #save-review { font-weight: 600; }
 .wm-rail-resizer { position: absolute; z-index: 5; inset: 0 auto 0 0; width: 6px; cursor: col-resize; touch-action: none; }
 .wm-rail-resizer:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -2px; }
@@ -421,24 +401,16 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
 
 .wm-insert-menu {
   min-width: calc(170px * var(--wm-ui-scale, 1));
-  padding: calc(6px * var(--wm-ui-scale, 1));
-  border-radius: calc(12px * var(--wm-ui-scale, 1));
-  box-shadow: var(--wm-shadow);
-  font: calc(13px * var(--wm-ui-scale, 1))/1.5 var(--wm-review-ui-font, 'Hanken Grotesk', system-ui, sans-serif);
 }
-:root[data-wm-designed] .wm-context-menu.wm-insert-menu { border-color: color-mix(in srgb, var(--wm-color-outline), transparent 65%); }
 .wm-insert-menu .wm-menu-item {
   display: grid;
   grid-template-columns: calc(24px * var(--wm-ui-scale, 1)) 1fr;
   gap: calc(10px * var(--wm-ui-scale, 1));
   align-items: center;
   min-height: calc(34px * var(--wm-ui-scale, 1));
-  padding: calc(7px * var(--wm-ui-scale, 1)) calc(10px * var(--wm-ui-scale, 1));
-  border-radius: calc(5px * var(--wm-ui-scale, 1));
 }
 .wm-insert-icon { display: flex; align-items: center; justify-content: center; }
 .wm-insert-icon svg { width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1)); fill: currentColor; }
-.wm-insert-menu .wm-menu-item:hover, .wm-insert-menu .wm-menu-item:focus-visible { background: var(--wm-color-hover, #f0e9df); }
 
 .wm-diagram-stage { position: relative; }
 .wm-diagram-stage .wm-region-overlay { position: absolute; display: block; max-width: none; overflow: visible; touch-action: none; }
@@ -449,7 +421,7 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
 .wm-saved-visual { position: absolute; inset: 70px 20px 20px; overflow: auto; background: var(--wm-color-surface); z-index: 5; }
 .wm-saved-visual img { display: block; max-width: 100%; }
 .milkdown-code-block, .milkdown-image-block { position: relative; }
-.wm-visual-badge { position: absolute; right: 4px; top: -24px; border-radius: 12px; min-width: 24px; cursor: pointer; z-index: 2; }
+.wm-visual-badge { position: absolute; right: 4px; top: -24px; min-width: 24px; cursor: pointer; z-index: 2; }
 .wm-reselecting, .wm-reselecting * { cursor: text !important; }
 .wm-historical-visual { position: relative; max-width: 100%; }
 .wm-historical-visual > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -482,7 +454,7 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
 .wm-region-composer .wm-annotation-actions { display: flex; justify-content: space-between; }
 .wm-visual-regions { position: absolute; pointer-events: none; z-index: 2; }
 .wm-visual-region { position: absolute; border-radius: var(--wm-region-radius); border: 2px solid var(--wm-color-annotation, #f1be5c); background: color-mix(in srgb, var(--wm-color-annotation, #f1be5c) 25%, transparent); }
-:root .wm-visual-regions button.wm-visual-badge, :root button.wm-visual-fallback { position: absolute; right: calc(-8px * var(--wm-ui-scale, 1)); top: calc(-8px * var(--wm-ui-scale, 1)); border-style: solid; border-color: var(--wm-annotation-ring, #b88924); background: var(--wm-color-annotation, #f1be5c); color: var(--wm-annotation-ink, #18212b); cursor: pointer; pointer-events: auto; }
+:root .wm-visual-regions button.wm-visual-badge, :root button.wm-visual-fallback { position: absolute; right: calc(-8px * var(--wm-ui-scale, 1)); top: calc(-8px * var(--wm-ui-scale, 1)); cursor: pointer; pointer-events: auto; }
 :root button.wm-visual-fallback { right: 4px; top: -24px; }
 .wm-region-overlay rect, .wm-historical-visual rect { fill: color-mix(in srgb, var(--wm-color-annotation, #f1be5c) 25%, transparent); stroke: var(--wm-color-annotation, #f1be5c); }
 .wm-region-overlay { z-index: 3; pointer-events: none; }
@@ -505,16 +477,11 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
   }
 }
 
-
 /* Text and visual region markers share sizing and the interface preference. */
 :root button:is(.wm-annotation-count, .wm-visual-badge) {
   min-width: calc(16px * var(--wm-ui-scale, 1));
   width: auto;
   height: calc(16px * var(--wm-ui-scale, 1));
-  padding: 0 calc(4px * var(--wm-ui-scale, 1));
-  border-width: calc(1px * var(--wm-ui-scale, 1));
-  border-radius: 999px;
-  font: 700 calc(9px * var(--wm-ui-scale, 1))/calc(14px * var(--wm-ui-scale, 1)) system-ui, sans-serif;
 }
 
 :root { --wm-region-radius: calc(4px * var(--wm-ui-scale, 1)); }
@@ -537,7 +504,7 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
 :root .milkdown .milkdown-code-block .tools .tools-button-group button.wm-visual-comment svg { fill: none; stroke: currentColor; }
 .wm-diagram-viewer[open]:not(:has(.wm-region-composer)) {
   display: grid; grid-template-columns: minmax(0, 1fr) 0px; grid-template-rows: auto minmax(0, 1fr);
-  transition: grid-template-columns 200ms ease-out;
+  transition: grid-template-columns var(--tether-drawer-duration) var(--tether-ease);
 }
 .wm-diagram-viewer[open].has-visual-threads:not(:has(.wm-region-composer)) { grid-template-columns: minmax(0, 1fr) min(360px, 40vw); }
 .wm-diagram-viewer .wm-diagram-controls { grid-column: 1 / -1; }

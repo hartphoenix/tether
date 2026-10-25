@@ -73,10 +73,6 @@
 .wm-thread-sizing-menu {
   position: fixed; z-index: 50;
   width: min(calc(240px * var(--wm-ui-scale, 1)), 80vw);
-  padding: calc(12px * var(--wm-ui-scale, 1));
-  border: 1px solid var(--wm-color-outline); border-radius: calc(7px * var(--wm-ui-scale, 1));
-  background: var(--wm-color-surface); color: var(--wm-color-on-surface-variant); box-shadow: var(--wm-shadow);
-  font: calc(12px * var(--wm-ui-scale, 1))/1.5 system-ui;
 }
 .wm-thread-sizing-menu label { display: grid; grid-template-columns: 1fr auto; gap: .5em; }
 .wm-thread-sizing-menu label + label { margin-top: 1em; }
@@ -184,18 +180,7 @@
 
 /* Agents sign their work in a registry-assigned palette color. Themes may override these on :root. */
 :root {
-  --tether-agent-1: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 135));
-  --tether-agent-2: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 270));
-  --tether-agent-3: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 45));
-  --tether-agent-4: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 180));
-  --tether-agent-5: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 315));
-  --tether-agent-6: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 90));
-  --tether-agent-7: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 225));
-  --tether-agent-8: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 112.5));
-  --tether-agent-9: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 337.5));
-  --tether-agent-10: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 202.5));
-  --tether-agent-11: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 67.5));
-  --tether-agent-12: oklch(from var(--wm-color-primary, #735b45) var(--wm-series-l, .6) var(--wm-series-c, .1) calc(h + 292.5));
+
   --tether-go-size: 40px;
   --tether-go-fg: var(--wm-color-background, #fffdf9);
 }
@@ -216,12 +201,9 @@
 .wm-agent-icon .tether-icon { width: 1.2em; height: 1.2em; stroke-width: 2.25; }
 .wm-agent-rename {
   position: fixed; z-index: 60; box-sizing: border-box; width: min(18rem, calc(100vw - 16px)); margin: 0;
-  padding: calc(6px * var(--wm-ui-scale, 1)); border: 1px solid var(--wm-annotation-border, rgb(0 0 0 / .15));
-  border-radius: calc(6px * var(--wm-ui-scale, 1)); background: var(--wm-annotation-surface, #fffdf9);
-  box-shadow: 0 6px 20px rgb(0 0 0 / .18); font: calc(13px * var(--wm-ui-scale, 1))/1.4 var(--wm-review-ui-font, system-ui);
 }
-.wm-agent-rename input { box-sizing: border-box; width: 100%; font: inherit; color: inherit; }
-.wm-agent-rename-error { margin: calc(6px * var(--wm-ui-scale, 1)) 0 0; color: var(--wm-color-danger, #b3261e); }
+.wm-agent-rename input { box-sizing: border-box; width: 100%; }
+.wm-agent-rename-error { margin: calc(6px * var(--wm-ui-scale, 1)) 0 0; }
 
 /* Go buttons: one per waiting agent, stacked from the drawer's bottom-right corner. */
 .wm-turn-stack {
@@ -245,11 +227,6 @@
   overflow: hidden;
   min-width: 0;
   max-width: calc(160px * var(--wm-ui-scale, 1));
-  padding: calc(2px * var(--wm-ui-scale, 1)) calc(7px * var(--wm-ui-scale, 1));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--wm-annotation-surface) 88%, transparent);
-  color: color-mix(in oklab, var(--wm-agent-color) 70%, currentColor);
-  font-size: calc(11px * var(--wm-thread-ui-scale, 1));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
