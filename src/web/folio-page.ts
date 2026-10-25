@@ -28,5 +28,5 @@ export function folioHtml(options: FolioPageOptions = {}): string {
   html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none}
   body{background:var(--bg);color:var(--text)}
   ${options.settingsOnly ? settingsStyles : ""}
-  </style></head><body><div id="folio-root"></div><script id="folio-options" type="application/json">${config}</script><script type="module" src="/assets/folio.js"></script></body></html>`;
+  </style></head><body><div id="folio-root"><section id="folio-boot" role="status" style="margin:24px;font:14px/1.5 system-ui"><p>Loading Tether… If this message remains, reload to try again.</p><a href="" style="color:inherit">Reload Tether</a></section></div><script id="folio-options" type="application/json">${config}</script><script type="module" src="/assets/folio.js"></script></body></html>`;
 }

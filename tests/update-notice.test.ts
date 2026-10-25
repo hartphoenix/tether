@@ -186,7 +186,6 @@ test("dismissing an app update does not dismiss an outstanding skill review", as
   p.dom.window.close();
 });
 
-
 test("Folio menu checks package updates while the idle notification stays hidden", async () => {
   const p = page(); await Bun.sleep(0);
   try {
@@ -201,7 +200,6 @@ test("Folio menu checks package updates while the idle notification stays hidden
     expect(p.notice.hidden).toBe(true);
   } finally { p.dom.window.close(); }
 });
-
 
 test("package trigger opens update controls and hides when the update is dismissed", async () => {
   const p = page(true); await Bun.sleep(0);
@@ -339,5 +337,15 @@ test("unmounting the update notice removes its wake listeners", async () => {
   p.dom.window.document.querySelector<HTMLButtonElement>("#menu-check")!.click();
   await Bun.sleep(0);
   expect(p.reads.length).toBe(reads);
+  p.dom.window.close();
+});
+
+test("disposed notices do not reattach offers on a canvas mount event", async () => {
+  const p = page(); await Bun.sleep(0);
+  p.state({ managed: true, available: null, tetherballOffer: { revision: "same", destinations: [] } }); p.refresh(); await Bun.sleep(0);
+  const card = p.dom.window.document.querySelector("[data-tetherball-offer]")!;
+  p.dispose(); card.remove();
+  p.notice.dispatchEvent(new p.dom.window.Event("tether-notice-mounted"));
+  expect(card.isConnected).toBe(false);
   p.dom.window.close();
 });

@@ -32,7 +32,7 @@ export function smoothScroll(node: HTMLElement, top: number, left = node.scrollL
 /** Observe only the mounting surface when a page contains several modules. */
 export function installMenuMotion(doc: Document, root: HTMLElement = doc.body): () => void {
   const win = doc.defaultView!;
-  const selector = '.wm-theme-menu,.wm-zoom-menu,.wm-file-menu,.wm-comment-popover,.wm-thread-popover,.wm-tool-overflow-menu,.top-bar-heading-dropdown,.language-picker,.organization-panel,#row-menu,#app-menu';
+  const selector = '.wm-theme-menu,.wm-zoom-menu,.wm-file-menu,.wm-comment-popover,.wm-thread-popover,.wm-tool-overflow-menu,.top-bar-heading-dropdown,.language-picker,.organization-panel,[data-folio-id="row-menu"],[data-folio-id="app-menu"]';
   const visible = new WeakSet<Element>();
   const animations = new Map<Element, Animation>();
   const scan = () => {
@@ -42,7 +42,7 @@ export function installMenuMotion(doc: Document, root: HTMLElement = doc.body): 
       if (visible.has(menu)) continue;
       visible.add(menu);
       if (win.matchMedia('(prefers-reduced-motion: reduce)').matches || !menu.animate) continue;
-      const trigger = menu.id === 'app-menu' ? root.querySelector('#more') : menu.previousElementSibling ?? menu.parentElement;
+      const trigger = menu.dataset.folioId === 'app-menu' ? root.querySelector('[data-folio-id="more"]') : menu.previousElementSibling ?? menu.parentElement;
       const box = menu.getBoundingClientRect(), origin = trigger?.getBoundingClientRect();
       menu.style.transformOrigin = menu.dataset.wmMenuOrigin ?? `${origin && origin.left > box.left + box.width / 2 ? 'right' : 'left'} ${origin && origin.top > box.top ? 'bottom' : 'top'}`;
       animations.get(menu)?.cancel();

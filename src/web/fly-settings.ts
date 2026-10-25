@@ -1,8 +1,16 @@
 /** Self-contained so local and shared Settings use exactly the same application. */
-export function mountFlySettings(root: HTMLElement, request: (action: string, body?: unknown) => Promise<any>, localOwner: boolean, stepUrls = false) {
+export function mountFlySettings(root: HTMLElement, send: (action: string, body?: unknown) => Promise<any>, localOwner: boolean, stepUrls = false, idPrefix = `fly-${crypto.randomUUID()}-`) {
   const lifecycle = new AbortController();
   const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
   let state: any, timer: ReturnType<typeof setTimeout>, disposed = false, editing = false, inWizard = false;
+  const dialogs = new Set<HTMLDialogElement>();
+  const enrollments = new Set<() => void>();
+  const request = async (action: string, body?: unknown) => {
+    if (disposed) throw new DOMException("Settings unmounted", "AbortError");
+    const result = await send(action, body);
+    if (disposed) throw new DOMException("Settings unmounted", "AbortError");
+    return result;
+  };
   let restoreStep: (() => void) | undefined;
   const navigate = (hash: string) => {
     if (!stepUrls || location.hash === hash) return;
@@ -10,14 +18,14 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => { const element = document.createElement(tag); element.textContent = text; return element; };
-  const error = node("p"); error.id = "fly-feedback"; error.className = "tether-notice"; error.setAttribute("role", "status");
+  const error = node("p"); error.id = idPrefix + "fly-feedback"; error.dataset.folioId = "fly-feedback"; error.className = "tether-notice"; error.setAttribute("role", "status");
   const content = node("section"); root.append(content, error);
   const protectDraft = (event: Event) => { const form = (event.target as HTMLElement).closest("form"); if (form) { form.dataset.dirty = "true"; editing = true; } };
-  content.addEventListener("input", protectDraft);
-  content.addEventListener("change", protectDraft);
+  listen(content, "input", protectDraft);
+  listen(content, "change", protectDraft);
   listen(document, "click", event => { for (const picker of root.querySelectorAll<HTMLDetailsElement>(".hub-picker[open]")) if (!picker.contains(event.target as Node)) picker.open = false; });
-  const run = async (action: () => Promise<void>) => { error.textContent = ""; try { await action(); } catch (cause) { error.textContent = (cause as Error).message; } };
-  const button = (label: string, action: () => void) => { const element = node("button", label); element.type = "button"; element.onclick = action; return element; };
+  const run = async (action: () => Promise<void>) => { if (disposed) return; error.textContent = ""; try { await action(); } catch (cause) { if (!disposed) error.textContent = (cause as Error).message; } };
+  const button = (label: string, action: () => void) => { const element = node("button", label); element.type = "button"; element.onclick = () => { if (!disposed) action(); }; return element; };
   const field = (label: string, value: string, type = "text") => {
     const element = node("label", label), input = node("input"); input.type = type; input.value = value; element.append(input); return { element, input };
   };
@@ -74,7 +82,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
   };
   const wizard = (previous?: any, relocate = false) => {
     relocate ||= previous?.answers.relocate === true;
-    clearTimeout(timer); inWizard = true; root.closest("#settings-dialog")?.classList.add("fly-setup-page");
+    clearTimeout(timer); inWizard = true; root.closest('[data-folio-id="settings-dialog"],#settings-dialog')?.classList.add("fly-setup-page");
     const routeId = previous?.id ?? (relocate ? "relocate" : "setup");
     const draftKey = stepUrls ? "tether.fly.draft:" + location.pathname.split("/")[1] + ":" + routeId : "tether.fly.draft";
     const hubId = state.hubMachineId ?? state.localMachineId;
@@ -121,7 +129,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
         const current = state.machines.find((machine: any) => machine.id === answers.machineId) ?? hub;
         showSelected(current);
         for (const machine of state.machines) {
-          const option = node("label"), radio = node("input"); radio.type = "radio"; radio.name = "hub-machine"; radio.value = machine.id;
+          const option = node("label"), radio = node("input"); radio.type = "radio"; radio.name = idPrefix + "hub-machine"; radio.value = machine.id;
           radio.checked = machine.id === current.id; radio.disabled = machine.connected === false && machine.id !== hubId;
           radio.onchange = () => { answers.machineId = machine.id; answers.machine = machine.name; answers.qualifyPaths = machine.qualifyPaths; save(machine.name); showSelected(machine); picker.open = false; selected.focus(); };
           radio.onclick = () => { picker.open = false; selected.focus(); };
@@ -157,7 +165,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
   };
   const resumeWizard = () => { const target = location.hash.split("/")[1]; wizard(state.attempts?.find((attempt: any) => attempt.id === target), target === "relocate"); };
   const renderSettings = () => {
-    root.closest("#settings-dialog")?.classList.remove("fly-setup-page");
+    root.closest('[data-folio-id="settings-dialog"],#settings-dialog')?.classList.remove("fly-setup-page");
     const expanded = new Set([...content.querySelectorAll("details[open]")].map(group => group.querySelector("summary")?.textContent));
     content.replaceChildren();
     content.append(node("h3", "Tether Fly"), hint("Use one library across your computers and browsers."));
@@ -172,13 +180,29 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
       security.append(hint("Passkeys sign you in securely on the hub. Recovery replaces your owner sign-in credential."), button("Set up or recover owner passkey", () => void run(async () => {
         const child = window.open("about:blank", "tether-owner-enrollment");
         if (!child) throw new Error("Allow this Settings page to open the enrollment page, then retry.");
-        let result: any;
-        try { result = await request("recover"); } catch (cause) { child.close(); throw cause; }
-        const origin = new URL(result.verificationUrl).origin;
-        const receive = (event: MessageEvent) => {
-          if (event.origin === origin && event.source === child && event.data?.type === "tether-enrollment-ready") { child.postMessage({ type: "tether-enrollment", code: result.code }, origin); window.removeEventListener("message", receive); }
+        let enrollmentTimer: ReturnType<typeof setTimeout> | undefined;
+        let receive: ((event: MessageEvent) => void) | undefined;
+        let finished = false;
+        const finish = (cancel: boolean) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(enrollmentTimer);
+          if (receive) window.removeEventListener("message", receive);
+          enrollments.delete(cancelEnrollment);
+          if (cancel) child.close();
         };
-        listen(window, "message", receive as EventListener); setTimeout(() => window.removeEventListener("message", receive), 300_000);
+        const cancelEnrollment = () => finish(true);
+        enrollments.add(cancelEnrollment);
+        let result: any;
+        try { result = await request("recover"); } catch (cause) { cancelEnrollment(); throw cause; }
+        const origin = new URL(result.verificationUrl).origin;
+        receive = (event: MessageEvent) => {
+          if (!disposed && event.origin === origin && event.source === child && event.data?.type === "tether-enrollment-ready") {
+            child.postMessage({ type: "tether-enrollment", code: result.code }, origin); finish(false);
+          }
+        };
+        listen(window, "message", receive as EventListener);
+        enrollmentTimer = setTimeout(cancelEnrollment, 300_000);
         child.location.href = result.verificationUrl;
         error.textContent = "Finish passkey enrollment in the HTTPS page, then return here.";
       })));
@@ -187,7 +211,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
       const password = field(state.passwordConfigured ? "Change fallback password" : "Create fallback password", "", "password"); password.input.autocomplete = "new-password"; password.input.maxLength = 128;
       const passwordForm = node("form");
       password.input.required = true; password.input.minLength = 15;
-      const passwordHelp = hint("Use a unique password or passphrase of 15–128 characters if you cannot use a passkey."); passwordHelp.id = "password-help"; password.input.setAttribute("aria-describedby", passwordHelp.id);
+      const passwordHelp = hint("Use a unique password or passphrase of 15–128 characters if you cannot use a passkey."); passwordHelp.id = idPrefix + "password-help"; password.input.setAttribute("aria-describedby", passwordHelp.id);
       const savePassword = button("Save password", () => {}); savePassword.type = "submit";
       passwordForm.onsubmit = event => { event.preventDefault(); void run(async () => { savePassword.disabled = true; try { await action("password", { password: password.input.value }, "Password saved."); } finally { savePassword.disabled = false; } }); };
       passwordForm.append(password.element, passwordHelp, actions(savePassword)); security.append(passwordForm);
@@ -239,10 +263,12 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
       const advanced = disclosure("Hub controls", content);
       advanced.append(hint("Configure internet access, disconnect clients, or move the hub to another computer."), button("Internet access", () => wizard()), button("Choose hub", () => wizard(undefined, true)));
       if (state.enabled) advanced.append(button("Disable Tether Fly…", () => {
-        const dialog = node("dialog"); dialog.className = "settings-confirm tether-dialog tether-dialog--stacked"; dialog.setAttribute("aria-label", "Disable Tether Fly"); dialog.append(node("p", "Disable this hub?"), button("Disable all Tether Fly connections", () => { dialog.close(); dialog.remove(); void run(() => action("enabled", { enabled: false, confirmed: true })); }), button("Disable this machine and relocate Tether to a different one", () => { dialog.close(); dialog.remove(); wizard(undefined, true); }), button("Cancel", () => { dialog.close(); dialog.remove(); })); document.body.append(dialog); dialog.showModal();
+        const dialog = node("dialog"); dialogs.add(dialog);
+        listen(dialog, "close", () => { dialogs.delete(dialog); dialog.remove(); });
+        dialog.className = "settings-confirm tether-dialog tether-dialog--stacked"; dialog.setAttribute("aria-label", "Disable Tether Fly"); dialog.append(node("p", "Disable this hub?"), button("Disable all Tether Fly connections", () => { dialog.close(); dialog.remove(); void run(() => action("enabled", { enabled: false, confirmed: true })); }), button("Disable this machine and relocate Tether to a different one", () => { dialog.close(); dialog.remove(); wizard(undefined, true); }), button("Cancel", () => { dialog.close(); dialog.remove(); })); document.body.append(dialog); dialog.showModal();
       }));
       else if (localOwner) advanced.append(button("Enable Tether Fly again", () => void run(() => action("enabled", { enabled: true, confirmed: true }))));
-      if (!localOwner) content.append(button("Sign out", () => void run(async () => { await fetch("/auth/logout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); location.assign("/auth/login?next=/settings/"); })));
+      if (!localOwner) content.append(button("Sign out", () => void run(async () => { await fetch("/auth/logout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: lifecycle.signal }); if (disposed) return; location.assign("/auth/login?next=/settings/"); })));
     }
     for (const group of content.querySelectorAll("details")) if (expanded.has(group.querySelector("summary")?.textContent)) group.open = true;
   };
@@ -254,15 +280,22 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
   }
   async function poll() {
     try { const next = await request("status"); if (!disposed && !inWizard && !editing && JSON.stringify(next) !== JSON.stringify(state) && !root.contains(document.activeElement)) { state = next; renderSettings(); } }
-    catch { error.textContent = "Waiting for the hub; this page will reconnect."; }
+    catch { if (!disposed) error.textContent = "Waiting for the hub; this page will reconnect."; }
     if (!disposed && !inWizard) timer = setTimeout(() => void poll(), document.hidden ? 10_000 : 3000);
   }
-  listen(window, "pagehide", () => { disposed = true; clearTimeout(timer); });
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true; lifecycle.abort(); clearTimeout(timer);
+    for (const cancel of [...enrollments]) cancel();
+    for (const dialog of dialogs) { if (dialog.open) dialog.close(); dialog.replaceChildren(); dialog.remove(); }
+    dialogs.clear();
+  };
+  listen(window, "pagehide", dispose);
   if (stepUrls) listen(window, "hashchange", () => {
     if (!state) return;
     if (location.hash.startsWith("#fly/")) { if (restoreStep) restoreStep(); else resumeWizard(); }
     else if (inWizard) { restoreStep = undefined; inWizard = false; editing = false; renderSettings(); void poll(); }
   });
   void run(refresh);
-  return () => { disposed = true; lifecycle.abort(); clearTimeout(timer); };
+  return dispose;
 }

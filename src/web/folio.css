@@ -1,3 +1,4 @@
+:root { --tether-folio-styles: loaded; }
 :where(.tether-folio),
 :where(.tether-folio) * {
   box-sizing: border-box;
@@ -150,8 +151,8 @@
 :where(.tether-folio) .empty {
   color: var(--muted);
 }
-:where(.tether-folio) #freshness[hidden],
-:where(.tether-folio) #status:empty {
+:where(.tether-folio) :is(#freshness,[data-folio-id="freshness"])[hidden],
+:where(.tether-folio) :is(#status,[data-folio-id="status"]):empty {
   display: none;
 }
 :where(.tether-folio) .footer {
@@ -161,7 +162,7 @@
   margin-top: calc(14px * var(--wm-ui-scale));
   min-height: calc(38px * var(--wm-ui-scale));
 }
-:where(.tether-folio) .footer #status {
+:where(.tether-folio) .footer :is(#status,[data-folio-id="status"]) {
   margin-right: auto;
 }
 :where(.tether-folio) .selection-actions {
@@ -203,7 +204,7 @@
 :where(.tether-folio) .settings-row input {
   width: calc(75px * var(--wm-ui-scale));
 }
-:where(.tether-folio) #package-input {
+:where(.tether-folio) :is(#package-input,[data-folio-id="package-input"]) {
   display: none;
 }
 @media (max-width: 700px) {
@@ -213,7 +214,7 @@
   :where(.tether-folio) .toolbar {
     grid-template-columns: 1fr 1fr;
   }
-  :where(.tether-folio) .toolbar #filter {
+  :where(.tether-folio) .toolbar :is(#filter,[data-folio-id="filter"]) {
     grid-column: 1/-1;
   }
   :where(.tether-folio) .top {
@@ -297,7 +298,7 @@
   gap: calc(8px * var(--wm-ui-scale));
   margin-bottom: calc(18px * var(--wm-ui-scale));
 }
-:where(.tether-folio) .toolbar #filter {
+:where(.tether-folio) .toolbar :is(#filter,[data-folio-id="filter"]) {
   flex: 1;
   width: 0;
   border-color: transparent;
@@ -315,7 +316,7 @@
   display: none;
 }
 :where(.tether-folio) .organization[open] > summary,
-.tether-folio:has(#app-menu.open) #more {
+.tether-folio:has(:is(#app-menu,[data-folio-id="app-menu"]).open) :is(#more,[data-folio-id="more"]) {
   background: var(--selected);
 }
 :where(.tether-folio) .organization-panel {
@@ -471,7 +472,7 @@
 :where(.tether-folio) .file:focus-visible .name {
   transform: none;
 }
-:where(.tether-folio) .toolbar #filter.has-filter {
+:where(.tether-folio) .toolbar :is(#filter,[data-folio-id="filter"]).has-filter {
   background: var(--selected);
   border-color: var(--accent);
   box-shadow: inset calc(3px * var(--wm-ui-scale)) 0 0 var(--accent);
@@ -484,7 +485,7 @@
   min-width: 0;
   align-items: center;
 }
-:where(.tether-folio) .toolbar .filter-entry #filter.has-filter {
+:where(.tether-folio) .toolbar .filter-entry :is(#filter,[data-folio-id="filter"]).has-filter {
   padding-right: calc(66px * var(--wm-ui-scale));
 }
 :where(.tether-folio) .filter-entry .icon {
@@ -496,10 +497,10 @@
   padding: calc(4px * var(--wm-ui-scale));
   font-size: calc(14px * 9 / 11 * var(--wm-ui-scale));
 }
-:where(.tether-folio) .filter-entry #filter-save {
+:where(.tether-folio) .filter-entry :is(#filter-save,[data-folio-id="filter-save"]) {
   right: calc(34px * var(--wm-ui-scale));
 }
-:where(.tether-folio) .filter-entry #filter-clear {
+:where(.tether-folio) .filter-entry :is(#filter-clear,[data-folio-id="filter-clear"]) {
   right: calc(6px * var(--wm-ui-scale));
 }
 :where(.tether-folio) .filter-entry .tether-icon {
@@ -509,7 +510,7 @@
 :where(.tether-folio) .filter-entry input::-webkit-search-cancel-button {
   -webkit-appearance: none;
 }
-:where(.tether-folio) #filter-bank {
+:where(.tether-folio) :is(#filter-bank,[data-folio-id="filter-bank"]) {
   display: flex;
   flex-wrap: nowrap;
   gap: calc(6px * var(--wm-ui-scale));
@@ -519,19 +520,19 @@
   margin: calc(-10px * var(--wm-ui-scale)) 0 calc(12px * var(--wm-ui-scale));
   min-width: 0;
 }
-:where(.tether-folio) #filter-bank:empty {
+:where(.tether-folio) :is(#filter-bank,[data-folio-id="filter-bank"]):empty {
   display: none;
 }
 :where(.tether-folio) .filter-pill {
   flex: 0 0 auto;
 }
-:where(.tether-folio) #update-notice:not([hidden]) {
+:where(.tether-folio) :is(#update-notice,[data-folio-id="update-notice"]):not([hidden]) {
   flex-shrink: 0;
   margin: calc(12px * var(--wm-ui-scale)) auto;
   width: fit-content;
   max-width: calc(100% - calc(48px * var(--wm-ui-scale)));
 }
-:where(.tether-folio) #error-popup {
+:where(.tether-folio) :is(#error-popup,[data-folio-id="error-popup"]) {
   position: fixed;
   inset: 0;
   margin: auto;
@@ -542,19 +543,19 @@
   max-height: calc(100dvh - calc(32px * var(--wm-ui-scale)));
   overflow: auto;
 }
-:where(.tether-folio) #error-message {
+:where(.tether-folio) :is(#error-message,[data-folio-id="error-message"]) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0 0 calc(18px * var(--wm-ui-scale));
 }
-:where(.tether-folio) #filter-toggle[aria-pressed="true"] {
+:where(.tether-folio) :is(#filter-toggle,[data-folio-id="filter-toggle"])[aria-pressed="true"] {
   background: var(--selected);
   color: var(--accent);
 }
 :where(.tether-folio) .organization {
   margin-left: auto;
 }
-:where(.tether-folio) #app-menu {
+:where(.tether-folio) :is(#app-menu,[data-folio-id="app-menu"]) {
   position: fixed;
   top: var(--folio-header-height);
   right: 0;
@@ -581,7 +582,7 @@
 .tether-folio.selecting .folio-content > * {
   flex-shrink: 0;
 }
-.tether-folio.selecting #list {
+.tether-folio.selecting :is(#list,[data-folio-id="list"]) {
   flex-grow: 1;
 }
 /* Selection slides rows right and fades in a persistent checkbox, matching the threads drawer. */
@@ -666,7 +667,7 @@
   padding: calc(18px * var(--wm-ui-scale)) var(--folio-gutter)
     calc(28px * var(--wm-ui-scale));
 }
-.tether-folio:has(> #update-notice:not([hidden]):not([data-update-popover]))
+.tether-folio:has(> :is(#update-notice,[data-folio-id="update-notice"]):not([hidden]):not([data-update-popover]))
   .folio-scroll {
   margin-top: 0;
   padding-top: 0;
@@ -706,11 +707,11 @@
 }
 :where(.tether-folio) .top .tab,
 :where(.tether-folio) .top .icon,
-:where(.tether-folio) .top #update-package {
+:where(.tether-folio) .top :is(#update-package,[data-folio-id="update-package"]) {
   height: calc(28px * var(--wm-ui-scale));
 }
 :where(.tether-folio) .top .icon,
-:where(.tether-folio) .top #update-package {
+:where(.tether-folio) .top :is(#update-package,[data-folio-id="update-package"]) {
   width: calc(28px * var(--wm-ui-scale));
   padding: calc(6px * var(--wm-ui-scale));
 }
@@ -718,7 +719,7 @@
   width: calc(16px * var(--wm-ui-scale));
   height: calc(16px * var(--wm-ui-scale));
 }
-:where(.tether-folio) #update-notice[data-update-popover]:not([hidden]) {
+:where(.tether-folio) :is(#update-notice,[data-folio-id="update-notice"])[data-update-popover]:not([hidden]) {
   top: calc(40px * var(--wm-ui-scale));
   max-height: calc(100dvh - calc(52px * var(--wm-ui-scale)));
 }
@@ -738,11 +739,11 @@
 }
 :where(.tether-folio) .top .tab,
 :where(.tether-folio) .top .icon,
-:where(.tether-folio) .top #update-package {
+:where(.tether-folio) .top :is(#update-package,[data-folio-id="update-package"]) {
   height: calc(28px * var(--wm-ui-scale));
 }
 :where(.tether-folio) .top .icon,
-:where(.tether-folio) .top #update-package {
+:where(.tether-folio) .top :is(#update-package,[data-folio-id="update-package"]) {
   width: calc(28px * var(--wm-ui-scale));
   padding: calc(6px * var(--wm-ui-scale));
 }
@@ -750,15 +751,15 @@
   width: calc(16px * var(--wm-ui-scale));
   height: calc(16px * var(--wm-ui-scale));
 }
-:where(.tether-folio) #settings-dialog {
+:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) {
   max-height: calc(100dvh - 24px);
   overflow: auto;
 }
-:where(.tether-folio) #settings-dialog input[type="range"] {
+:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) input[type="range"] {
   accent-color: var(--accent);
   cursor: pointer;
 }
-:where(.tether-folio) #settings-dialog :is(select, input[type="number"]) {
+:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) :is(select, input[type="number"]) {
   background: var(--panel);
   color: var(--muted);
   border: calc(1px * var(--wm-ui-scale)) solid var(--line);
@@ -771,7 +772,7 @@
   flex: 1;
   min-width: 0;
 }
-:where(.tether-folio) #settings-dialog .retention-select select {
+:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) .retention-select select {
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
@@ -790,7 +791,7 @@
   border-bottom: 1px solid currentColor;
   transform: translateY(-75%) rotate(45deg);
 }
-:where(.tether-folio) #settings-dialog :is(input, select):focus-visible {
+:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) :is(input, select):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

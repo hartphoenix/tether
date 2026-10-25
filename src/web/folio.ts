@@ -41,6 +41,8 @@ const failure = (cause: unknown): ActionError =>
 export type FolioOptions = FolioPageOptions & {
   /** The caller can supply a host/workspace storage key; default keeps standalone preferences. */
   stateKey?: string;
+  /** Standalone uses an empty prefix; embedded mounts default to unique IDs. */
+  idPrefix?: string;
   /** Standalone uses the document element; a drawer can keep appearance on its container. */
   themeRoot?: HTMLElement;
 };
@@ -65,6 +67,20 @@ export function mountFolio(
 ): () => void {
   root.classList.add("tether-folio");
   root.innerHTML = folioMarkup(options);
+  const idPrefix = options.idPrefix ?? `folio-${crypto.randomUUID()}-`;
+  const idMap = new Map<string, string>();
+  for (const node of root.querySelectorAll<HTMLElement>("[id]")) {
+    const original = node.id, id = idPrefix + original;
+    const existing = document.getElementById(id);
+    if (existing && !root.contains(existing)) throw new Error(`Folio ID already mounted: ${id}`);
+    idMap.set(original, id); node.dataset.folioId = original; node.id = id;
+  }
+  for (const node of root.querySelectorAll<HTMLElement>("[for],[list],[aria-labelledby],[aria-describedby],[aria-controls]")) {
+    for (const attribute of ["for", "list", "aria-labelledby", "aria-describedby", "aria-controls"]) {
+      const value = node.getAttribute(attribute);
+      if (value) node.setAttribute(attribute, value.split(/\s+/).map(id => idMap.get(id) ?? id).join(" "));
+    }
+  }
   const themeRoot = options.themeRoot ?? root;
   if (options.uiScale !== undefined || !getComputedStyle(root).getPropertyValue("--wm-ui-scale")) {
     themeRoot.style.setProperty("--wm-ui-scale", String(options.uiScale ?? 1));
@@ -75,7 +91,7 @@ export function mountFolio(
     K extends keyof (WindowEventMap &
       DocumentEventMap & { "tether-host-state": Event }),
   >(
-    target: Window | Document,
+    target: Window | Document | HTMLElement,
     type: K,
     listener: (
       event: (WindowEventMap &
@@ -91,12 +107,12 @@ export function mountFolio(
   disposers.push(installMenuMotion(document, root));
   if (options.pageFind)
     disposers.push(
-      installPageFind({ roots: () => [root.querySelector("#list")!] }),
+      installPageFind({ roots: () => [root.querySelector('[data-folio-id="list"]')!] }),
     );
   const api = options.apiBase ?? "./api",
     caps = folioCapabilities(options);
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
-    root.querySelector<T>(selector)!;
+    root.querySelector<T>(selector.replace(/#([\w-]+)/g, '[data-folio-id="$1"]'))!;
   const list = $("#list"),
     status = $("#status"),
     freshness = $("#freshness"),
@@ -1336,6 +1352,9 @@ export function mountFolio(
   };
   $<HTMLButtonElement>("#confirm-cancel").onclick = closeConfirm;
   confirmAction.onclick = () => pendingConfirm?.();
+  for (const type of ["pointerdown", "contextmenu", "focusin"] as const) listen(document, type, event => {
+    if (!root.contains(event.target as Node)) { closeMenus(); $<HTMLDetailsElement>(".organization").open = false; }
+  });
   listen(document, "click", (event) => {
     if (!(event.target as HTMLElement).closest<HTMLElement>(".organization"))
       $<HTMLDetailsElement>(".organization").open = false;
@@ -1350,7 +1369,8 @@ export function mountFolio(
     )
       appMenu.classList.remove("open");
   });
-  listen(document, "keydown", (event) => {
+  listen(root, "keydown", (event) => {
+    if (root.closest("[hidden],[inert]")) return;
     const menu = root.querySelector<HTMLElement>(".menu.open");
     if (menu && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       event.preventDefault();
@@ -1582,6 +1602,7 @@ export function mountFolio(
           jsonPost("fly/" + action, body as Record<string, unknown>),
         !caps.shared,
         options.settingsStepUrls === true,
+        idPrefix,
       ),
     );
   }

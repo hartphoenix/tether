@@ -53,7 +53,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     finishReview = () => { content.replaceChildren(); status.textContent = "All agent instructions have been reviewed."; };
     const close = document.createElement("button"); close.textContent = "×"; close.setAttribute("aria-label", "Close"); close.className = "review-close"; close.onclick = () => dialog.close();
     dialog.append(title, explanation, status, content, close);
-    dialog.addEventListener("close", () => { dialog.remove(); reviewDialog = undefined; finishReview = undefined; element.querySelector<HTMLButtonElement>("[data-skill-review]")?.focus(); });
+    listen(dialog, "close", () => { dialog.remove(); reviewDialog = undefined; finishReview = undefined; element.querySelector<HTMLButtonElement>("[data-skill-review]")?.focus(); });
     document.body.append(dialog); dialog.showModal();
     let busy = false;
     const button = (label: string, action: () => Promise<void>) => {
@@ -131,7 +131,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   let offerBusy = false;
   // A completed offer stays until its Done button, even after status reads stop offering it.
   let offerDone = false;
-  element.addEventListener("tether-notice-mounted", () => { if (offerElement) element.after(offerElement); });
+  listen(element, "tether-notice-mounted", () => { if (offerElement) element.after(offerElement); });
   const renderOffer = (state: any) => {
     if (offerBusy || offerDone) return;
     const offer = state.installing ? null : state.tetherballOffer;

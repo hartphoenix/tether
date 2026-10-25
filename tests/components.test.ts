@@ -65,7 +65,7 @@ test('desktop component skins have one stylesheet owner', async () => {
   for (const [path, source] of sources) {
     for (const [, selector, body] of source.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       // A trigger may react to an open menu without owning that menu's skin.
-      const targetSelector = selector!.replace(/:has\([^()]*\)/g, '');
+      const targetSelector = selector!.replace(/:has\((?:[^()]|\([^()]*\))*\)/g, '');
       if (!hooks.test(targetSelector) && !/\[data-tether-chat="(?:menu|badge)"\]|\.tether-collection-number/.test(targetSelector) && !/\.(?:milkdown-toolbar|top-bar-heading-(?:dropdown|option)|language-list-item|list-wrapper)(?![\w-])/.test(selector!)) continue;
       for (const declaration of body!.split(';')) {
         const property = declaration.split(':')[0]!.trim();
