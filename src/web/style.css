@@ -4,7 +4,7 @@
 
 :root {
   --wm-ui-scale: 1;
-  --wm-topbar-height: calc(36px * max(1, var(--wm-ui-scale)));
+  --wm-topbar-height: calc(44px * max(1, var(--wm-ui-scale)));
   font-family: system-ui, sans-serif;
   background: var(--wm-page-background, #17191c);
   color: var(--wm-page-color, #e7e9ec);
@@ -122,19 +122,16 @@ body {
 .milkdown .milkdown-top-bar {
   position: relative;
   flex-shrink: 0;
-  /* Match Folio's border-inclusive height instead of growing around the controls. */
+  /* Keep the bar border-inclusive at every interface scale. */
   height: var(--wm-topbar-height);
   min-height: var(--wm-topbar-height);
   z-index: 18;
   top: 0;
   left: 0;
   flex-wrap: nowrap;
-}
-
-.milkdown .milkdown-top-bar{
-  background: color-mix(in srgb, var(--wm-color-surface, var(--crepe-color-surface, var(--crepe-color-background))) 70%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  padding: 0;
+  border-bottom: 1px solid var(--tether-line);
+  background: var(--tether-bg);
 }
 :root #workspace > #conflict.is-review {
   background: color-mix(in srgb, var(--wm-color-surface) 70%, transparent);
@@ -173,15 +170,18 @@ body {
 }
 
 .milkdown .milkdown-top-bar .top-bar-inner {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   width: auto;
+  gap: calc(2px * var(--wm-ui-scale));
+  padding: 0;
   flex-wrap: nowrap;
 }
 
-.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-heading-label { min-width: 24px; font-weight: 300; }
-
 .milkdown .milkdown-top-bar .top-bar-divider { display: none; }
+
+.milkdown .milkdown-top-bar .top-bar-heading-selector { padding: 0; }
+.milkdown .milkdown-top-bar .top-bar-heading-dropdown { right: 0; left: auto; width: max-content; min-width: 0; }
 
 .milkdown .ProseMirror th,
 .milkdown .ProseMirror td {
@@ -232,27 +232,10 @@ body {
   max-width: calc(100% - 48px);
 }
 
-/* Reader and Folio share a 36px baseline and the same interface scale. */
-.milkdown .milkdown-top-bar .top-bar-heading-selector { padding: calc(3px * var(--wm-ui-scale)) calc(6px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-heading-button { height: calc(28px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-item { width: calc(28px * var(--wm-ui-scale)); height: calc(28px * var(--wm-ui-scale)); margin: calc(3px * var(--wm-ui-scale)) calc(6px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-item svg,
-.milkdown .milkdown-top-bar .tether-icon { width: calc(16px * var(--wm-ui-scale)); height: calc(16px * var(--wm-ui-scale)); }
 #save-review { font-weight: 600; }
 .wm-rail-resizer { position: absolute; z-index: 5; inset: 0 auto 0 0; width: 6px; cursor: col-resize; touch-action: none; }
 .wm-rail-resizer:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -2px; }
 @media (max-width: 640px) { .wm-rail-resizer { display: none; } }
-
-.milkdown .milkdown-top-bar .top-bar-heading-button { font-size: calc(14px * var(--wm-ui-scale)); padding: calc(2px * var(--wm-ui-scale)) calc(6px * var(--wm-ui-scale)); gap: calc(3px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-heading-label { min-width: calc(18px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-heading-button svg { width: calc(20px * var(--wm-ui-scale)); height: calc(20px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-inner { padding: 0; }
-.milkdown .milkdown-top-bar { padding-inline: calc(12px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-heading-label { font-size: calc(14px * var(--wm-ui-scale)); line-height: calc(20px * var(--wm-ui-scale)); }
-/* A small chevron tucked against the style label keeps the Block style button narrow. */
-.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-chevron { width: calc(9px * var(--wm-ui-scale)); height: calc(9px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-chevron svg { width: calc(9px * var(--wm-ui-scale)); height: calc(9px * var(--wm-ui-scale)); }
-.milkdown .milkdown-top-bar .top-bar-heading-dropdown { width: max-content; min-width: 0; }
 
 .wm-thread-card { box-sizing: border-box; overflow: clip; flex-shrink: 0; }
 .wm-annotation-rail-scroll { overflow-anchor: none; }

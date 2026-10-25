@@ -112,20 +112,21 @@ try {
    await selected.click({button:'right',position:{x:8,y:8}});
    const insertMenu=page.getByRole('menu',{name:'Insert',exact:true});
    const names=await insertMenu.locator('[role=menuitem] > span:last-child').allTextContents();
-   const matchingColors=await insertMenu.evaluate(menu=>{
-    const toolbar=document.querySelector('.milkdown-top-bar')!;
-    const toolbarIcon=toolbar.querySelector('.top-bar-item svg')!;
+   const colors=await insertMenu.evaluate(menu=>{
     const label=menu.querySelector('[role="menuitem"] > span:last-child')!;
     const icon=menu.querySelector('svg')!;
-    // The toolbar deliberately uses a translucent surface; the menu is opaque.
-    const surface=document.createElement('span');
-    surface.style.backgroundColor='var(--wm-color-surface)';menu.append(surface);
-    const surfaceColor=getComputedStyle(surface).backgroundColor;surface.remove();
-    return getComputedStyle(menu).backgroundColor===surfaceColor
-      && getComputedStyle(label).color===getComputedStyle(toolbarIcon).color
-      && getComputedStyle(icon).fill===getComputedStyle(toolbarIcon).fill;
+    // Menu labels and symbols use the shared text token; toolbar icons can be muted.
+    const probe=document.createElement('span');
+    probe.style.backgroundColor='var(--tether-surface)';
+    probe.style.color='var(--tether-text)';
+    menu.append(probe);
+    const expected=getComputedStyle(probe);
+    const colors={surface:getComputedStyle(menu).backgroundColor, label:getComputedStyle(label).color,
+      icon:getComputedStyle(icon).fill, expectedSurface:expected.backgroundColor, expectedText:expected.color};
+    probe.remove();return colors;
    });
-   if(!matchingColors)throw Error('Insert menu surface or toolbar foreground colors differ');
+   if(colors.surface!==colors.expectedSurface || colors.label!==colors.expectedText || colors.icon!==colors.expectedText)
+    throw Error('Insert menu differs from shared menu tokens: '+JSON.stringify(colors));
    for(const name of ['Footnote','Code block','Math block','Image','Table','Blockquote','Horizontal rule','Bulleted list','Numbered list','Task list'])if(!names.includes(name))throw Error('Missing Insert action: '+name+'; actual: '+names.join(', '));
    for(const name of ['Heading 1','Heading 2','Heading 3','Heading 4','Heading 5','Heading 6','Bold','Italic','Strikethrough','Inline code','Link','Comment'])if(names.includes(name))throw Error('Duplicate selection-toolbar action: '+name);
    if(await insertMenu.locator('.wm-insert-icon').count()!==names.length)throw Error('Insert action missing icon');

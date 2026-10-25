@@ -279,7 +279,7 @@ async function topology(page: Page, scale: number) {
   const bottom = await page.locator('.ProseMirror p').last().boundingBox();
   check(bottom && bottom.y >= 0 && bottom.y + bottom.height <= 800, `last paragraph unreachable at ${scale}`);
   const toolbar = await page.locator('.milkdown-top-bar').boundingBox();
-  check(toolbar && toolbar.height === 36 && Math.abs(toolbar.y) < 1, `toolbar not sticky at ${scale}`);
+  check(toolbar && toolbar.height === 44 && Math.abs(toolbar.y) < 1, `toolbar not sticky at ${scale}`);
   await page.evaluate(() => {
     const {view, selection} = (window as any).audit; selection.close();
     const paragraph = view.state.schema.nodes.paragraph.create(null, view.state.schema.text('A long wrapped passage with many words. '.repeat(150)));
@@ -371,7 +371,7 @@ async function appearanceGeometry(page: Page) {
   for (const scale of [.7, 1, 1.5]) {
     await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
     await assertOverflow('.wm-annotation-rail-scroll');
-    check(await page.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) === 36 * Math.max(1, scale), 'topbar scale floor');
+    check(await page.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) === 44 * Math.max(1, scale), 'topbar scale floor');
   }
   await page.evaluate(() => { const a = (window as any).audit.annotations; a.setRailOpen(false); a.openThread('overflow'); });
   await assertOverflow('.wm-thread-popover');

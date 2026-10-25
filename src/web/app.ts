@@ -24,7 +24,7 @@ import { installReaderFind } from "./reader-find";
 import { installMenuMotion } from "./motion";
 import { createRailResize } from "./rail-resize";
 import { mountUpdateNotice } from "./update-notice";
-import { iconSvg, reviewToolbarSvg } from "./icons";
+import { blockStyleIconSvg, iconSvg, reviewToolbarSvg } from "./icons";
 import { decreaseQuoteLevel } from "./editor-commands";
 import { Crepe } from "@milkdown/crepe";
 import { EditorStatus, editorStateOptionsCtx, editorViewCtx } from "@milkdown/kit/core";
@@ -277,7 +277,7 @@ function compactTopBar(): void {
     overflow.className = "wm-tool-overflow";
     const trigger = document.createElement("button");
     trigger.type = "button";
-    trigger.className = "wm-overflow-trigger";
+    trigger.className = "wm-overflow-trigger tether-tool-button";
     trigger.innerHTML = iconSvg("type");
     trigger.title = "More formatting tools";
     trigger.setAttribute("aria-label", trigger.title);
@@ -294,7 +294,7 @@ function compactTopBar(): void {
       const open = menu.hidden;
       if (open) {
         const bounds = overflow!.getBoundingClientRect();
-        menu.style.maxWidth = `${Math.max(160, window.innerWidth - bounds.left - 12)}px`;
+        menu.style.maxWidth = `${Math.max(160, bounds.right - 12)}px`;
       }
       menu.hidden = !open;
       trigger.setAttribute("aria-expanded", String(open));
@@ -317,7 +317,7 @@ function compactTopBar(): void {
     const code = document.createElement("button");
     code.type = "button";
     code.dataset.insertCode = "true";
-    code.className = "wm-comment-button";
+    code.className = "tether-tool-button";
     code.innerHTML = iconSvg("square-code");
     code.title = "Insert code block";
     code.setAttribute("aria-label", code.title);
@@ -330,8 +330,8 @@ function compactTopBar(): void {
     });
     menu.append(code);
   }
-  // Edit Markdown source leads, then the overflow trigger, then Crepe's Block style.
-  if (inner.firstElementChild !== sourceButton || sourceButton.nextElementSibling !== overflow) inner.prepend(sourceButton, overflow);
+  // Formatting tools lead the right group, followed by Crepe's Block style.
+  if (inner.firstElementChild !== overflow) inner.prepend(overflow);
   const tools = [...inner.children].filter((element) => element.classList.contains("top-bar-item") || element.classList.contains("top-bar-divider"));
   if (tools.length) menu.append(...tools);
   const inlineCode = menu.querySelectorAll(".top-bar-item")[topBarLabels.indexOf("Inline code")];
@@ -342,7 +342,7 @@ function compactTopBar(): void {
     const decrease = document.createElement("button");
     decrease.type = "button";
     decrease.dataset.decreaseQuote = "true";
-    decrease.className = "wm-comment-button";
+    decrease.className = "tether-tool-button";
     decrease.innerHTML = iconSvg("indent-decrease");
     labelIconButton(decrease, "Decrease quote level");
     decrease.addEventListener("pointerdown", event => event.preventDefault());
@@ -360,6 +360,10 @@ function compactTopBar(): void {
 function integrateToolbarControls(): void {
   const topBar = editorRoot.querySelector<HTMLElement>(".milkdown-top-bar");
   if (!topBar) return;
+  // Keep every control in one movable root, including on source-view remounts.
+  toolbarControls.querySelector(".top-bar-inner")?.remove();
+  const inner = topBar.querySelector(".top-bar-inner");
+  if (inner) toolbarControls.querySelector(".wm-topbar-separator")!.before(inner);
   topBar.append(toolbarControls);
   toolbarControls.hidden = false;
   compactTopBar();
@@ -378,7 +382,11 @@ function labelIconButton(button: HTMLButtonElement, label: string): void {
 function labelCrepeTools(): void {
   compactTopBar();
   const styleButton = editorRoot.querySelector<HTMLButtonElement>(".top-bar-heading-button");
-  if (styleButton) labelIconButton(styleButton, "Block style");
+  if (styleButton) {
+    if (!styleButton.querySelector('[data-tether-icon="block-style"]')) styleButton.insertAdjacentHTML("afterbegin", blockStyleIconSvg);
+    labelIconButton(styleButton, "Block style");
+    styleButton.title = `Block style · ${styleButton.querySelector(".top-bar-heading-label")?.textContent ?? "P"}`;
+  }
   editorRoot.querySelectorAll<HTMLButtonElement>(".top-bar-item").forEach((button, index) => {
     const label = topBarLabels[index];
     if (label) labelIconButton(button, label);

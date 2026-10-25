@@ -56,10 +56,10 @@ for (const [icon, labels] of [
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
-  const controls = await page.locator('svg.lucide').evaluateAll(icons => icons.flatMap(svg => {
+  const controls = await page.locator('svg.lucide, svg[data-tether-icon]').evaluateAll(icons => icons.flatMap(svg => {
     const control = svg.closest('button, summary, [role="menuitem"]');
     if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack, .wm-phone-controls')) return [];
-    const icon = [...svg.classList].find(name => name.startsWith('lucide-'))?.slice(7);
+    const icon = svg.getAttribute('data-tether-icon') ?? [...svg.classList].find(name => name.startsWith('lucide-'))?.slice(7);
     let label = control.getAttribute('aria-label') || control.textContent?.trim() || control.getAttribute('title');
     if (control.matches('[data-view="archive"]')) label = 'Show archive';
     if (control.id === 'select' && label === 'Finish selecting') label = 'Finish selecting documents';
@@ -101,6 +101,7 @@ try {
       await folio.goto((await controlRecentsLaunch(config)).url);
       await folio.locator('#freshness').waitFor({ state: 'hidden' });
       await expectIcon(reader.locator('#theme'), 'palette');
+      assert.equal(await reader.getByRole('button', { name: 'Block style', exact: true }).locator('[data-tether-icon="block-style"]').count(), 1);
       await expectIcon(folio.getByLabel('View options', { exact: true }), 'arrow-down-wide-narrow');
       await expectIcon(folio.locator('#select'), 'square-check');
       await expectIcon(folio.locator('[data-app-action="restart"]'), 'rotate-cw');

@@ -70,3 +70,6 @@ export const reviewToolbarSvg = {
   seen: reviewActionSvg.seen,
   revert: reviewActionSvg.revert,
 } as const;
+
+// The makeover reference's heading glyph identifies the Paragraph / H1–H6 selector.
+export const blockStyleIconSvg = '<svg class="tether-icon" data-tether-icon="block-style" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6v12M11 6v12M3 12h8M15 8h6M15 12h6M15 16h6"/></svg>';
