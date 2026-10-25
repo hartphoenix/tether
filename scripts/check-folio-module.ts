@@ -110,7 +110,7 @@ try {
       }
       const consumed = await page.locator('#right').evaluate(root => {
         root.setAttribute('hidden', '');
-        const event = new KeyboardEvent('ArrowDown', { bubbles: true, cancelable: true });
+        const event = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
         root.querySelector('button')!.dispatchEvent(event);
         root.removeAttribute('hidden');
         return event.defaultPrevented;
