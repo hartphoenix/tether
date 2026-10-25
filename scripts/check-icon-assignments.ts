@@ -76,6 +76,19 @@ async function expectIcon(control: Locator, icon: string) {
   assert.equal(await control.locator(`svg.lucide-${icon}`).count(), 1, `${await control.textContent()}: expected ${icon}`);
 }
 
+async function expectMenuStroke(control: Locator) {
+  const icon = await control.locator('svg').evaluate(element => {
+    const svg = element as SVGSVGElement, bounds = svg.getBoundingClientRect();
+    const strokes = [...svg.querySelectorAll('path, line, polyline, circle')]
+      .filter(shape => getComputedStyle(shape).stroke !== 'none')
+      .map(shape => parseFloat(getComputedStyle(shape).strokeWidth) * bounds.width / svg.viewBox.baseVal.width);
+    return { width: bounds.width, height: bounds.height, strokes };
+  });
+  assert.equal(icon.width, 16); assert.equal(icon.height, 16);
+  assert(icon.strokes.length > 0);
+  for (const stroke of icon.strokes) assert(Math.abs(stroke - 16 * 2 / 24) < .001, `Menu stroke weight: ${stroke}px`);
+}
+
 const scratch = await mkdtemp(join(tmpdir(), 'tether-icons-'));
 const config = resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') });
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
@@ -141,6 +154,7 @@ try {
         assert.equal(await folio.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), design.colors.background);
         await openChangeMenu();
         await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
+        await expectMenuStroke(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }));
         await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');
         await expectIcon(reader.getByRole('menuitem', { name: 'Revert this change', exact: true }), 'undo-2');
         await collect(reader, assignments);
@@ -178,6 +192,7 @@ try {
       const chat = reader.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
       await chat.waitFor();
       assert.equal(await chat.locator('svg.phosphor-chat-circle-text').count(), 1);
+      await expectMenuStroke(chat);
       await collect(reader, assignments);
       assert.deepEqual([...assignments.get('chat-circle-text')!], ['Go to agent chat']);
       await reader.keyboard.press('Escape');

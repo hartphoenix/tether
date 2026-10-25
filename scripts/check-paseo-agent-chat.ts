@@ -5,10 +5,13 @@ import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
+import { controlRequest } from '../src/server/lifecycle';
+import { PaseoHostAdapter } from '../src/hosts/paseo';
 import { createWebBundleResponder } from '../src/web/bundle';
 import { runCli } from '../src/cli/main';
 import { builtInDesign, type CustomTheme } from '../src/shared/themes';
 import { Hub } from '../integrations/paseo/server/hub';
+import { readPaseoHostId } from '../integrations/paseo/server/turn-sdk';
 import { acceptBatch, lendAgentOpener, lendOpener, runOrHold, sourceKey } from '../integrations/paseo/client/state';
 import { openAgentChat } from '../integrations/paseo/client/agent-chat';
 
@@ -17,8 +20,11 @@ const config = resolveConfig({ profile: 'test', runtimeDir: join(directory, 'run
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), startupGraceMs: 600_000 });
 const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
 const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-agent-chat', name: 'Chat review plum', colors: { ...builtInDesign('tether')!.colors, primary: '#713a82', annotation: '#a84667', selected: '#dec6eb', background: '#f7f1fa' } };
-const cli = async (args: string[], agent = 'original', host = 'host') => {
-  const result = await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: host } });
+const cli = async (args: string[], agent = 'original', host = 'host', routing?: Record<string, string>) => {
+  const result = await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: host, ...routing },
+    // In-process CLI dependency: production receives these explicit variables via its runner.
+    ...(routing ? { host: new PaseoHostAdapter({ env: routing, enqueue: intent => controlRequest(config, '/control/hosts/paseo/enqueue', intent) }) } : {}),
+  });
   assert.equal(result.exitCode, 0, JSON.stringify(result.response));
   return (result.response as any).data;
 };
@@ -27,25 +33,29 @@ try {
   if (screenshots) await mkdir(screenshots, { recursive: true });
   for (const [name, engine] of Object.entries({ chromium, webkit })) {
     const browser = await engine.launch();
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const connection = { generation: name, tetherPath: '', profile: 'test' };
     const host = `host-${name}`;
-    const hub = new Hub({ connection, agentChatHost: () => host, waitSeconds: 0, run: args => cli(args) });
+    const home = join(directory, name);
+    await mkdir(home); await writeFile(join(home, 'server-id'), host);
+    let connectedHost: string | undefined;
+    const hub = new Hub({ connection, agentChatHost: () => connectedHost, readerHost: () => readPaseoHostId(home), waitSeconds: 0, run: (args, routing) => cli(args, 'original', host, routing) });
     try {
       const path = join(directory, `${name}.md`), roleId = `paseo:${name}`;
       await writeFile(path, '# Agent chat\n\nA passage for review.\n');
       await cli(['turn', 'register', path, '--actor', `Builder ${name}`], name, host);
       const grant = await daemon.service.open(path), body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
-      let page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      let page = await context.newPage();
       page.setDefaultTimeout(12000);
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-      const launch = async (hostName: string, hostId = host) => {
+      const launch = async (hostName: string, hostId = host, url?: string) => {
         page.removeAllListeners('pageerror'); await page.close();
-        page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        page = await context.newPage();
         page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message));
         go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
         chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
-        await page.goto(daemon.mintTicket(grant, { host: hostName, hostId, workspaceId: 'workspace' }).url);
+        await page.goto(url ?? daemon.mintTicket(grant, { host: hostName, hostId, workspaceId: 'workspace' }).url);
         await page.locator('.ProseMirror').waitFor();
         await page.locator('#comment').click();
       };
@@ -57,18 +67,37 @@ try {
         assert.equal((await (await response).json()).available, available);
         if (available) await chat.waitFor(); else assert.equal(await chat.count(), 0);
       };
-      await launch('paseo');
+      // Panel restoration can launch before the turn adapter has a connected host.
+      await hub.pullOnce(); await hub.open(path, 'workspace'); await hub.pullOnce();
+      const restored = (await hub.pump(-1, true, false)).intents[0]!;
+      assert(restored && restored.kind !== 'agent-chat');
+      await launch('paseo', host, restored.url); await hub.ack([restored.id]);
+      const savedReader = page.url();
       // No navigator, then only a navigator on another Paseo host.
       await openMenu(false); await page.keyboard.press('Escape');
       await cli(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'unrelated-host']);
       await openMenu(false); await page.keyboard.press('Escape');
+      connectedHost = host;
       await hub.pump(-1, true, true); await hub.pullOnce();
+      // The already-cached reader becomes navigable without clearing or renewing it.
+      assert.equal(page.url(), savedReader);
+      await openMenu(true); await page.keyboard.press('Escape');
+      // A launch during reconnection binds the same identity and keeps ordinary reading.
+      connectedHost = undefined;
+      await hub.open(path, 'workspace'); await hub.pullOnce();
+      const reconnect = (await hub.pump(-1, true, false)).intents[0]!;
+      assert(reconnect && reconnect.kind !== 'agent-chat');
+      await launch('paseo', host, reconnect.url); await hub.ack([reconnect.id]);
+      const reconnectReader = page.url();
+      connectedHost = host;
+      await hub.pump(-1, true, true); await hub.pullOnce();
+      await openMenu(true); await page.keyboard.press('Escape');
       for (const outside of ['browser', 'cmux', 'wave']) {
         await launch(outside); await openMenu(false); await page.keyboard.press('Escape');
       }
       await launch('paseo', 'unrelated-host'); await openMenu(false); await page.keyboard.press('Escape');
       await launch('paseo', ''); await openMenu(false); await page.keyboard.press('Escape');
-      await launch('paseo');
+      await launch('paseo', host, reconnectReader);
       for (const theme of ['tether', 'tether-dark', 'paseo-claude', custom.id] as const) {
         const design = theme === custom.id ? custom : builtInDesign(theme)!;
         await page.evaluate(async mutation => {
@@ -113,7 +142,7 @@ try {
       await page.waitForTimeout(100);
       assert.equal(await chat.count(), 0);
       assert.deepEqual(errors, []);
-      console.log(`PASS ${name}: reader/session capability gates, Go/signature menus, four themes, daemon → hub → panel openAgent, execution-time takeover`);
+      console.log(`PASS ${name}: startup/reconnect session recovery, reader/session capability gates, Go/signature menus, four themes, daemon → hub → panel openAgent, execution-time takeover`);
     } finally { hub.stop(); await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

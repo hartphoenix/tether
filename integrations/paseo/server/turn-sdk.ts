@@ -18,6 +18,18 @@ export type TurnAgentHandle = {
 };
 export type TurnHost = { hostId: string; home: string; agent(id: string): TurnAgentHandle; disconnected(fn: () => void): () => void; close(): Promise<void> };
 
+function paseoHome(): string {
+  const raw = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
+  return resolve(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw);
+}
+
+/** Local daemon identity, shared with the SDK connector and independent of Go leases. */
+export async function readPaseoHostId(home = paseoHome()): Promise<string> {
+  const hostId = await readFile(join(home, "server-id"), "utf8").then(value => value.trim(), () => "");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(hostId)) throw new Error("Paseo host identity is unavailable.");
+  return hostId;
+}
+
 /**
  * Paseo 0.11.2 compatibility seam: its plugin context has no startup API.
  * Resolve the installed CLI's authenticated local connector and public SDK
@@ -27,10 +39,8 @@ export async function connectTurnHost(): Promise<TurnHost> {
   const runtime = createRequire(process.argv[1]!);
   const connector = await import(pathToFileURL(runtime.resolve("@getpaseo/cli/dist/utils/client.js")).href);
   const sdk = await import(pathToFileURL(runtime.resolve("@getpaseo/client")).href);
-  const raw = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
-  const home = resolve(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw);
-  const hostId = (await readFile(join(home, "server-id"), "utf8")).trim();
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(hostId)) throw new Error("Paseo host identity is unavailable.");
+  const home = paseoHome();
+  const hostId = await readPaseoHostId(home);
   const client = await connector.connectToDaemon({ target: { kind: "instance", home }, timeout: 10_000 });
   const api = sdk.createPaseoApi(client);
   return {
