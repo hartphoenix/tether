@@ -3,15 +3,18 @@ import css from '../src/web/components.css' with { type: 'text' };
 import { folioHtml } from '../src/web/folio-page';
 import { builtInThemes } from '../src/shared/themes';
 
+const folioSource = await Bun.file(new URL('../src/web/folio.ts', import.meta.url)).text();
+
 describe('shared components', () => {
   test('all Folio themes and Settings load the same sheet and publish the palette', () => {
     for (const { value } of builtInThemes) {
       for (const settingsOnly of [false, true]) {
         const html = folioHtml({ theme: value, settingsOnly });
-        expect(html).toContain(css);
+        expect(html).toContain('href="/assets/folio.css"');
+        expect(folioSource).toContain('import "./components.css"');
         expect(html).toContain('--wm-color-annotation:');
         expect(html).toContain('data-wm-scheme=');
-        expect(html.match(/Shared component contract/g)).toHaveLength(1);
+        expect(folioSource.match(/import "\.\/components\.css"/g)).toHaveLength(1);
       }
     }
   });

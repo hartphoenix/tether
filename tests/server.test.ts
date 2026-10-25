@@ -1,3 +1,4 @@
+import { mountFolioPage } from "./folio-client";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -194,10 +195,14 @@ describe("browser launch authorization", () => {
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await icon.arrayBuffer())).toEqual(Buffer.from(await Bun.file("src/web/favicon.png").arrayBuffer()));
-    expect(page).toContain("Reveal in Finder");
-    expect(page.includes("Open in Default App")).toBe(true);
-    expect(page).toMatch(/data-action="archive"><svg[^]*?<span class="menu-label">Archive<\/span><\/button>/);
-    expect(page).toContain("Move to Trash");
+    const dom = new JSDOM(page, { runScripts: "outside-only", url: daemon.origin });
+    mountFolioPage(dom);
+    const rendered = dom.window.document.body.innerHTML;
+    expect(rendered).toContain("Reveal in Finder");
+    expect(rendered.includes("Open in Default App")).toBe(true);
+    expect(rendered).toMatch(/data-action="archive"><svg[^]*?<span class="menu-label">Archive<\/span><\/button>/);
+    expect(rendered).toContain("Move to Trash");
+    dom.window.close();
     expect((await action(file.other, "reveal")).status).toBe(200);
     expect((await action(file.other, "default")).status).toBe(200);
     expect((await action(file.other, "remove")).status).toBe(200);
@@ -215,7 +220,8 @@ describe("browser launch authorization", () => {
     daemons.push(daemon); await daemon.ready;
     const session = await exchangeRecents(daemon, file.config);
     const page = await (await fetch(recentsUrl(daemon, session.location), { headers: { cookie: session.cookie } })).text();
-    const dom = new JSDOM(page);
+    const dom = new JSDOM(page, { runScripts: "outside-only", url: daemon.origin });
+    mountFolioPage(dom);
     expect(dom.window.document.title).toBe("Tether Folio");
     expect(dom.window.document.querySelector('[data-view="archive"]')).not.toBeNull();
     expect(dom.window.document.querySelector('#retention-mode')).not.toBeNull();

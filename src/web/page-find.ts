@@ -1,6 +1,6 @@
 export type FindSource = { key?: unknown; text: string; range(from: number, to: number): Range | null; reveal?(from: number): void };
 
-/** Page-local Find; self-contained for the server-rendered Folio page. */
+/** Page-local Find shared by the reader and Folio. */
 export function installPageFind(options: { roots: () => Element[]; sources?: () => FindSource[] }): () => void {
   const bar = document.createElement('section');
   bar.className = 'wm-find'; bar.hidden = true; bar.setAttribute('role', 'search'); bar.setAttribute('aria-label', 'Find on page');

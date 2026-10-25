@@ -1,9 +1,12 @@
+import { createWebBundleResponder } from "../src/web/bundle";
 import { chromium, webkit } from 'playwright';
 import assert from 'node:assert/strict';
 import { folioHtml, folioTheme } from '../src/web/folio-page';
 
+const folioAssets = await createWebBundleResponder();
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
   const path = new URL(request.url).pathname;
+  if (path.startsWith("/assets/")) return folioAssets(request);
   if (path === '/settings') return new Response(folioHtml({ settingsOnly: true, apiBase: '/api' }), { headers: { 'Content-Type': 'text/html' } });
   if (path === '/api/snapshot') return Response.json({ sequence: 1, files: [], retention: { mode: 'days', days: 30 }, preferences: folioTheme() });
   if (path === '/api/fly/status') return Response.json({ configured: true, enabled: true, origin: 'https://hub.example', machines: [{ id: 'local', name: 'Test machine', connected: true }], clients: [], attempts: [] });

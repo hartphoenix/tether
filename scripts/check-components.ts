@@ -1,3 +1,4 @@
+import { createWebBundleResponder } from "../src/web/bundle";
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -31,8 +32,10 @@ const html = `<!doctype html><link rel="stylesheet" href="/components-fixture.cs
 <span id="selected-color" style="background:var(--tether-selected)"></span>
 <span id="primary-color" style="background:var(--tether-primary)"></span>
 </div><div id="scroll"><div>Scroll motion</div></div></div></main><div id="notice" class="wm-notice tether-notice tether-notice--compact">Role takeover prompt copied.</div><script type="module" src="/components-fixture.js"></script>`;
+const folioAssets = await createWebBundleResponder();
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
   const path = new URL(request.url).pathname;
+  if (path.startsWith("/assets/")) return folioAssets(request);
   if (path === '/') return new Response(html, { headers: { 'content-type': 'text/html' } });
   if (path === '/folio' || path === '/settings') return new Response(folioHtml({ settingsOnly: path === '/settings', apiBase: '/api' }), { headers: { 'content-type': 'text/html' } });
   if (path === '/api/snapshot') return Response.json({ sequence: 1, files: [], retention: { mode: 'days', days: 30 }, preferences: folioTheme() });

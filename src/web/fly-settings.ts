@@ -1,5 +1,7 @@
 /** Self-contained so local and shared Settings use exactly the same application. */
 export function mountFlySettings(root: HTMLElement, request: (action: string, body?: unknown) => Promise<any>, localOwner: boolean, stepUrls = false) {
+  const lifecycle = new AbortController();
+  const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
   let state: any, timer: ReturnType<typeof setTimeout>, disposed = false, editing = false, inWizard = false;
   let restoreStep: (() => void) | undefined;
   const navigate = (hash: string) => {
@@ -13,7 +15,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
   const protectDraft = (event: Event) => { const form = (event.target as HTMLElement).closest("form"); if (form) { form.dataset.dirty = "true"; editing = true; } };
   content.addEventListener("input", protectDraft);
   content.addEventListener("change", protectDraft);
-  document.addEventListener("click", event => { for (const picker of root.querySelectorAll<HTMLDetailsElement>(".hub-picker[open]")) if (!picker.contains(event.target as Node)) picker.open = false; });
+  listen(document, "click", event => { for (const picker of root.querySelectorAll<HTMLDetailsElement>(".hub-picker[open]")) if (!picker.contains(event.target as Node)) picker.open = false; });
   const run = async (action: () => Promise<void>) => { error.textContent = ""; try { await action(); } catch (cause) { error.textContent = (cause as Error).message; } };
   const button = (label: string, action: () => void) => { const element = node("button", label); element.type = "button"; element.onclick = action; return element; };
   const field = (label: string, value: string, type = "text") => {
@@ -176,7 +178,7 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
         const receive = (event: MessageEvent) => {
           if (event.origin === origin && event.source === child && event.data?.type === "tether-enrollment-ready") { child.postMessage({ type: "tether-enrollment", code: result.code }, origin); window.removeEventListener("message", receive); }
         };
-        window.addEventListener("message", receive); setTimeout(() => window.removeEventListener("message", receive), 300_000);
+        listen(window, "message", receive as EventListener); setTimeout(() => window.removeEventListener("message", receive), 300_000);
         child.location.href = result.verificationUrl;
         error.textContent = "Finish passkey enrollment in the HTTPS page, then return here.";
       })));
@@ -255,11 +257,12 @@ export function mountFlySettings(root: HTMLElement, request: (action: string, bo
     catch { error.textContent = "Waiting for the hub; this page will reconnect."; }
     if (!disposed && !inWizard) timer = setTimeout(() => void poll(), document.hidden ? 10_000 : 3000);
   }
-  window.addEventListener("pagehide", () => { disposed = true; clearTimeout(timer); });
-  if (stepUrls) window.addEventListener("hashchange", () => {
+  listen(window, "pagehide", () => { disposed = true; clearTimeout(timer); });
+  if (stepUrls) listen(window, "hashchange", () => {
     if (!state) return;
     if (location.hash.startsWith("#fly/")) { if (restoreStep) restoreStep(); else resumeWizard(); }
     else if (inWizard) { restoreStep = undefined; inWizard = false; editing = false; renderSettings(); void poll(); }
   });
   void run(refresh);
+  return () => { disposed = true; lifecycle.abort(); clearTimeout(timer); };
 }

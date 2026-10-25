@@ -1,3 +1,4 @@
+import { createWebBundleResponder } from "../src/web/bundle";
 /** Local-only Settings preview. All API mutations affect disposable simulation state. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,6 +6,7 @@ import { folioHtml, folioTheme } from "../src/web/folio-page";
 import { createSimulation, simulate } from "./settings-stage/model";
 
 export async function startSettingsStage(options: { port?: number; proxyOrigin?: string; feedbackFile?: string } = {}) {
+  const folioAssets = await createWebBundleResponder();
   const feedbackFile = options.feedbackFile ?? join(import.meta.dir, "../.local/settings-stage/feedback.json");
   // A reset marker invalidates saved browser notes as well as already-open tabs.
   const feedbackGeneration = await readFile(feedbackFile + ".reset", "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return ""; throw error; });
@@ -22,6 +24,7 @@ export async function startSettingsStage(options: { port?: number; proxyOrigin?:
     if (!allowed.includes(url.origin) || request.headers.get("host") !== url.host) return new Response("Invalid staging host", { status: 403 });
     if (!["GET", "POST"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
     if (request.method === "POST" && request.headers.get("origin") !== url.origin) return new Response("Invalid staging origin", { status: 403 });
+    if (url.pathname.startsWith("/assets/")) return folioAssets(request);
     const headers = new Headers({ "cache-control": "no-store", "x-content-type-options": "nosniff" });
     const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
     if (url.pathname === "/health") return json({ service: "tether-settings-stage" });
@@ -92,9 +95,9 @@ export async function startSettingsStage(options: { port?: number; proxyOrigin?:
       html = html.replace("<head>", `<head><script>const stageFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await stageFetch(...args);const next=response.headers.get('x-stage-navigate');if(next&&response.ok)setTimeout(()=>location.assign(next),0);return response};</script>`);
       html = html.replace("</head>", `<style>#stage-controls{display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line);padding:0 0 20px;margin-bottom:28px;font-size:13px}#stage-controls nav{display:flex;flex-wrap:wrap;align-items:center;gap:14px}#stage-controls a{color:var(--accent)}#stage-controls [aria-current]{font-weight:700}#stage-controls button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text)}#stage-controls span{color:var(--muted)}${flow ? "#general-settings,#settings-title{display:none}#fly-settings{margin:0;padding:0;border:0}" : ""}${signIn ? "#fly-settings{display:none}" : ""}</style></head>`);
       html = html.replace("<body>", `<body>${ribbon}`);
-      if (flow) html = html.replace('<div id="general-settings">', `<a class="setup-back" href="/${mode}/settings/">← Settings</a><div id="general-settings">`);
-      if (signIn) html = html.replace('<div id="general-settings">', '<section class="settings-section"><h3>Sign in to your hub</h3><p>The simulated installation is ready. This stands in for owner passkey enrollment and browser sign-in.</p><button data-stage-action="sign-in">Simulate passkey sign-in</button></section><div id="general-settings">');
-      html = html.replace("</body>", '<script type="module" src="/stage.js"></script></body>');
+      if (flow) html = html.replace("</body>", `<template id="stage-before-settings"><a class="setup-back" href="/${mode}/settings/">← Settings</a></template></body>`);
+      if (signIn) html = html.replace("</body>", '<template id="stage-sign-in"><section class="settings-section"><h3>Sign in to your hub</h3><p>The simulated installation is ready. This stands in for owner passkey enrollment and browser sign-in.</p><button data-stage-action="sign-in">Simulate passkey sign-in</button></section></template></body>');
+      html = html.replace("</body>", '<script type="module">import "/assets/folio.js";for(const id of ["stage-before-settings","stage-sign-in"]){const template=document.getElementById(id);if(template)document.getElementById("general-settings").before(template.content.cloneNode(true));}await import("/stage.js");</script></body>');
       headers.set("content-type", "text/html"); return new Response(html, { headers });
     } catch (error) { return json({ error: { message: (error as Error).message } }, 400); }
   } });

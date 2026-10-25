@@ -1,4 +1,4 @@
-/** Self-contained so Folio can embed the same lifecycle without a second bundle. */
+/** Shared reader and Folio reconnect lifecycle. */
 export function createReconnectLoop(options: {
   run: (signal: AbortSignal) => Promise<void>;
   onError: (error: unknown) => void;

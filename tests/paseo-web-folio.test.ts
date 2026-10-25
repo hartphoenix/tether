@@ -1,3 +1,4 @@
+import { mountFolioPage } from "./folio-client";
 import { setState, disconnect } from "../integrations/paseo/client/state";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { disposeFolioViews, folioViewKey, mountFolioWebview, type FolioViewState } from "../integrations/paseo/client/web-folio";
@@ -324,7 +325,7 @@ test("Settings requests open a browser pane without navigating or replacing the 
     });
     dom.window.console.info = (message: string) => guest.emit("console-message", { message, sourceId: dom.window.location.href });
     try {
-      dom.window.eval(dom.window.document.querySelector("script")!.textContent!);
+      mountFolioPage(dom);
       await tick();
       const settings = dom.window.document.querySelector<HTMLButtonElement>('[data-app-action="settings"]')!;
       settings.click(); settings.click();

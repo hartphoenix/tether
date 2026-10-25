@@ -5,11 +5,12 @@ import { mountUpdateNotice } from "../src/web/update-notice";
 function page(withPackageButton = false) {
   const dom = new JSDOM('<p id="notice" hidden></p><button id="menu-check" hidden>Check for updates</button><button id="package" hidden aria-expanded="false">Update Available</button>', { runScripts: "outside-only", url: "http://127.0.0.1/r/test/", pretendToBeVisual: true });
   const requests: { endpoint: string; body: unknown }[] = [];
+  const reads: string[] = [];
   let state: unknown = { available: { tag: "v0.2.0", version: "0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" } };
   let offline = false;
-  Object.assign(dom.window, { AbortSignal });
   Object.defineProperty(dom.window, "setInterval", { value: () => 0 });
   Object.defineProperty(dom.window, "fetch", { value: async (endpoint: string, init?: RequestInit) => {
+    reads.push(endpoint);
     if (offline) throw new Error("Offline");
     if (init?.body) {
       requests.push({ endpoint, body: JSON.parse(String(init.body)) });
@@ -20,8 +21,8 @@ function page(withPackageButton = false) {
     }
     return Response.json(state);
   } });
-  dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'),'./api',undefined,undefined,true,document.querySelector('#menu-check'),${withPackageButton ? "document.querySelector('#package')" : "undefined"})`);
-  return { dom, requests, notice: dom.window.document.querySelector<HTMLElement>("#notice")!, offline: () => { offline = true; }, state: (value: unknown) => { state = value; }, refresh: () => dom.window.dispatchEvent(new dom.window.Event("pageshow")) };
+  const dispose = dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'),'./api',undefined,undefined,true,document.querySelector('#menu-check'),${withPackageButton ? "document.querySelector('#package')" : "undefined"})`);
+  return { dom, requests, reads, dispose: dispose as () => void, notice: dom.window.document.querySelector<HTMLElement>("#notice")!, offline: () => { offline = true; }, state: (value: unknown) => { state = value; }, refresh: () => dom.window.dispatchEvent(new dom.window.Event("pageshow")) };
 }
 
 test("update notice offers notes, immediate install, and persistent dismissal action", async () => {
@@ -61,7 +62,7 @@ async function fixture(beforeInstall?: () => Promise<void>) {
   const dom = new JSDOM('<aside id="notice"></aside>', { url: "http://127.0.0.1:8420/s/view/", pretendToBeVisual: true, runScripts: "outside-only" });
   const calls: string[] = [], errors: string[] = [];
   const state = { managed: true, available: { version: "0.2.0", tag: "v0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" }, installing: false, failed: false };
-  Object.assign(dom.window, { AbortSignal, beforeInstall, report: (message: string) => errors.push(message), setInterval: () => 0,
+  Object.assign(dom.window, { beforeInstall, report: (message: string) => errors.push(message), setInterval: () => 0,
     fetch: async (path: string) => { calls.push(path); return Response.json(state); } });
   dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'), '/s/view/api', report, beforeInstall, false)`);
   const settle = () => new Promise(resolve => setTimeout(resolve, 10)); await settle();
@@ -115,7 +116,7 @@ async function reviewFixture() {
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
   dom.window.HTMLDialogElement.prototype.close = function () { this.dispatchEvent(new dom.window.Event("close")); };
   Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text: string) => { copied.push(text); } } });
-  Object.assign(dom.window, { AbortSignal, setInterval: () => 0, fetch: async (path: string, init?: RequestInit) => {
+  Object.assign(dom.window, { setInterval: () => 0, fetch: async (path: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined; calls.push({ path, body });
     if (path.endsWith("/skills")) return Response.json(hasReview ? [{ id: review.id, path: review.path }] : []);
     if (path.endsWith("/skills/read")) return Response.json(review);
@@ -327,4 +328,16 @@ test("pending release notes are requested once per view", async () => {
   p.refresh(); await Bun.sleep(0); p.refresh(); await Bun.sleep(0);
   try { expect(p.requests.filter(request => request.endpoint === "./api/updates/release-notes/open")).toEqual([{ endpoint: "./api/updates/release-notes/open", body: {} }]); }
   finally { p.dom.window.close(); }
+});
+
+test("unmounting the update notice removes its wake listeners", async () => {
+  const p = page(true); await Bun.sleep(0);
+  p.dispose();
+  const reads = p.reads.length;
+  p.refresh();
+  p.dom.window.document.dispatchEvent(new p.dom.window.Event("visibilitychange"));
+  p.dom.window.document.querySelector<HTMLButtonElement>("#menu-check")!.click();
+  await Bun.sleep(0);
+  expect(p.reads.length).toBe(reads);
+  p.dom.window.close();
 });
