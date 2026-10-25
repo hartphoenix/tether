@@ -341,7 +341,7 @@ export function createAnnotationDecorations(
     const color = actorColor(thread.actor);
     const className = [
       "wm-annotation-highlight tether-highlight",
-      thread.id === activeThreadId ? "is-selected" : "",
+      thread.id === activeThreadId && !thread.resolved ? "is-selected" : "",
       `wm-annotation-${color}`,
       thread.resolved ? "wm-annotation-resolved" : "",
     ].filter(Boolean).join(" ");
@@ -543,9 +543,11 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         threadPopover?.remove();
         threadPopover = null;
       }
-      if (composerThreadId && !state.threads.some(thread => thread.id === composerThreadId && canEditUnreceived(thread))) {
-        closeComposer();
-      }
+      const composingThread = state.threads.find(thread => thread.id === composerThreadId && !thread.deleted);
+      const field = composer?.querySelector("textarea");
+      const receivedDraft = composingThread && !canEditUnreceived(composingThread) && hasComposerDraft() && field && field.value !== composingThread.body
+        ? { thread: composingThread, body: field.value, start: field.selectionStart, end: field.selectionEnd } : null;
+      if (composerThreadId && (!composingThread || !canEditUnreceived(composingThread))) closeComposer();
       renderRail();
       if (focused?.isConnected && !focused.closest('[hidden],[inert]')) focused.focus({ preventScroll: true });
       if (removedActive || threadAnimations.size) updateExpansion(nextThreadId ?? activeThreadId ?? undefined);
@@ -554,6 +556,19 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       const active = activeThreadId && state.threads.find((thread) => thread.id === activeThreadId && !thread.deleted);
       // Refresh an explicitly opened popover; a selected thread is not an open request.
       if (active && threadPopover && !railOpen) showThreadPopover(active);
+      // Receipt retires unreceived actions, but never submits or discards an edit.
+      if (receivedDraft) {
+        controller.openThread(receivedDraft.thread.id);
+        const surface = railOpen ? rail : threadPopover;
+        const message = [...surface!.querySelectorAll<HTMLElement>('[data-message-id]')]
+          .find(node => node.dataset.messageId === receivedDraft.thread.id);
+        message?.querySelector<HTMLButtonElement>('.wm-inline-edit')?.click();
+        const editor = message?.querySelector('textarea');
+        if (editor) {
+          editor.value = receivedDraft.body;
+          editor.setSelectionRange(receivedDraft.start, receivedDraft.end);
+        }
+      }
     },
     attachEditorView(view) {
       editorView = view;
@@ -597,16 +612,23 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (destroyed) return;
       const thread = state.threads.find((candidate) => candidate.id === threadId);
       if (!thread) return;
+      // Keep the selection cue attached to the draft that Save will edit.
+      if (hasComposerDraft() && composerThreadId !== threadId) {
+        composer?.querySelector("textarea")?.focus({ preventScroll: true });
+        return;
+      }
+      if (activeThreadId !== threadId) {
+        threadPopover?.remove();
+        threadPopover = null;
+      }
       activeThreadId = threadId;
-      threadPopover?.remove();
-      threadPopover = null;
       updateExpansion(threadId);
       if (trigger && !thread.anchor.visual && canEditUnreceived(thread)) {
         showCommentComposer(thread.anchor, thread, trigger);
         onSelectThread(thread);
         return;
       }
-      closeComposer();
+      if (!hasComposerDraft()) closeComposer();
       navigateToThread(thread, trigger);
       if (!railOpen) showThreadPopover(thread, trigger);
       onSelectThread(thread);
@@ -750,10 +772,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (previous) {
       const form = previous.querySelector('.wm-annotation-reply-form');
       if (form) details.querySelector('.wm-annotation-reply-form')?.replaceWith(form);
-      for (const editor of previous.querySelectorAll<HTMLElement>('[data-message-id]')) {
-        if (!editor.querySelector('textarea')) continue;
-        [...details.querySelectorAll<HTMLElement>('[data-message-id]')].find(node => node.dataset.messageId === editor.dataset.messageId)?.replaceWith(editor);
-      }
+      preserveMessageEditors(previous, details);
       previous.remove();
     }
     popover.append(close, details);
@@ -761,6 +780,16 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (focused?.isConnected) focused.focus({ preventScroll: true });
     threadPopover = popover;
     positionPopover(popover, thread.anchor, trigger);
+  }
+
+  function preserveMessageEditors(previous: HTMLElement, next: HTMLElement): void {
+    for (const editor of previous.querySelectorAll<HTMLElement>('[data-message-id]')) {
+      const replacement = [...next.querySelectorAll<HTMLElement>('[data-message-id]')].find(node => node.dataset.messageId === editor.dataset.messageId);
+      if (!replacement) continue;
+      const nextBody = messageBodies.get(replacement);
+      if (submittingMessages.has(editor) && submittingMessages.get(editor) === nextBody) continue;
+      if (editor.querySelector('textarea') || messageBodies.get(editor) === nextBody) replacement.replaceWith(editor);
+    }
   }
 
   function canEditUnreceived(thread: AnnotationThread): boolean {
@@ -775,7 +804,16 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     syncDecorations();
   }
 
+  function hasComposerDraft(): boolean {
+    const field = composer?.querySelector("textarea");
+    return Boolean(field && field.value !== field.defaultValue);
+  }
+
   function showCommentComposer(anchor?: AnnotationAnchor, thread?: AnnotationThread, trigger?: HTMLElement): void {
+    if (composer && ((thread && composerThreadId === thread.id) || hasComposerDraft())) {
+      composer.querySelector("textarea")?.focus({ preventScroll: true });
+      return;
+    }
     closeComposer();
     composerThreadId = thread?.id ?? null;
     composerAnchor = thread ? undefined : anchor;
@@ -795,7 +833,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     section.setAttribute("aria-label", thread ? "Edit comment" : "Comment");
     const textarea = createElement("textarea");
     textarea.rows = 3;
-    textarea.value = thread?.body ?? "";
+    textarea.defaultValue = thread?.body ?? "";
     textarea.placeholder = "Comment...";
     textarea.setAttribute("aria-label", "Comment");
     const error = createElement("p", "tether-comment-error");
@@ -853,7 +891,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         event.preventDefault();
         if (!busy) form.requestSubmit();
       }
-      if (event.key === "Escape" && !busy) close();
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -1178,13 +1215,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         if (stateButton) form.querySelector('.wm-button-secondary')?.replaceWith(stateButton);
         nextForm?.replaceWith(form);
       }
-      for (const editor of cached.card.querySelectorAll<HTMLElement>('[data-message-id]')) {
-        const replacement = [...card.querySelectorAll<HTMLElement>('[data-message-id]')].find(node => node.dataset.messageId === editor.dataset.messageId);
-        if (!replacement) continue;
-        const nextBody = messageBodies.get(replacement);
-        if (submittingMessages.has(editor) && submittingMessages.get(editor) === nextBody) continue;
-        if (editor.querySelector('textarea') || messageBodies.get(editor) === nextBody) replacement.replaceWith(editor);
-      }
+      preserveMessageEditors(cached.card, card);
       cached.card.className = card.className;
       cached.card.dataset.lastAssistant = card.dataset.lastAssistant;
       cached.card.replaceChildren(...card.childNodes);

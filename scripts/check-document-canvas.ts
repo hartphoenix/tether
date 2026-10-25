@@ -8,6 +8,7 @@ import { resolveConfig } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
 import type { DerivedThread } from '../src/core/annotation-ledger';
 import { builtInDesign, tetherDesign } from '../src/shared/themes';
+import { markdownProjection } from '../src/server/quote-anchor';
 
 // Keep browser lifecycles and daemon sessions independent between engines.
 if (!process.env.ENGINE) {
@@ -71,6 +72,9 @@ try {
           const style = getComputedStyle(node); return { outline: style.outlineStyle, shadow: style.boxShadow, bg: style.backgroundColor };
         });
         assert.equal(field.outline, 'none'); assert.equal(field.shadow, 'none');
+        await composer.locator('textarea').press('Escape');
+        await page.locator('.ProseMirror h1').click();
+        assert.equal(await composer.locator('textarea').inputValue(), 'Please clarify this passage.');
         await screenshot('comment-window');
         await composer.locator('textarea').press('Meta+Enter');
         await composer.waitFor({ state: 'hidden' }); await highlight.waitFor();
@@ -79,7 +83,18 @@ try {
           const box = node.getBoundingClientRect(); return { width: box.width, color: getComputedStyle(node).backgroundColor };
         });
         const badgeColor = await badge.evaluate(node => getComputedStyle(node).backgroundColor);
-        assert.notEqual(badgeColor, 'rgba(0, 0, 0, 0)', 'Badge must retain its annotation ground');
+        const annotationColor = await page.evaluate(() => {
+          const reference = document.createElement('span'); reference.style.background = 'var(--tether-annotation)';
+          document.body.append(reference); const color = getComputedStyle(reference).backgroundColor; reference.remove(); return color;
+        });
+        assert.equal(badgeColor, annotationColor, 'Badge must use the shared annotation token');
+        const variants = await page.evaluate(() => ['tether-badge--messages', 'tether-badge--pending is-selected'].map(variant => {
+          const reference = document.createElement('span'); reference.className = `tether-badge ${variant}`;
+          const inside = reference.cloneNode() as HTMLElement; document.body.append(reference); document.querySelector('.milkdown')!.append(inside);
+          const values = (node: HTMLElement) => { const style = getComputedStyle(node); return [style.backgroundColor, style.color, style.height, style.padding, style.fontWeight]; };
+          const result = [values(reference), values(inside)]; reference.remove(); inside.remove(); return result;
+        }));
+        for (const [outside, inside] of variants) assert.deepEqual(inside, outside, 'Milkdown must preserve shared badge variants');
         // Clicking either target keeps the passage painted and reopens its draft.
         await badge.click();
         assert.equal(await composer.locator('textarea').inputValue(), 'Please clarify this passage.');
@@ -97,6 +112,11 @@ try {
         await composer.getByRole('button', { name: 'Cancel', exact: true }).click();
         await screenshot('selected-highlight');
         await highlight.click(); await composer.locator('textarea').fill('Updated before receipt.');
+        for (const target of [highlight, badge]) {
+          await target.click(); assert.equal(await composer.locator('textarea').inputValue(), 'Updated before receipt.');
+        }
+        await composer.locator('textarea').press('Escape'); await page.locator('.ProseMirror h1').click();
+        assert.equal(await composer.locator('textarea').inputValue(), 'Updated before receipt.');
         await composer.getByRole('button', { name: 'Save', exact: true }).click();
         await composer.waitFor({ state: 'hidden' });
         let thread = (await threads())[0]!;
@@ -110,11 +130,17 @@ try {
         await composer.locator('textarea').press('Control+Enter'); await composer.waitFor({ state: 'hidden' });
         thread = (await threads())[0]!;
         await highlight.click(); await composer.waitFor();
+        await composer.locator('textarea').fill('Unsaved at acknowledgement.');
         const snapshot = await daemon.service.read(grant);
         const observed = daemon.service.store.observe({ documentId: grant.documentId! }, 'canvas-check', thread.latestEvent.seq, snapshot.bodyRevision);
         daemon.service.store.acknowledge({ documentId: grant.documentId! }, 'canvas-check', 'agent:canvas', observed.cursor);
         await composer.waitFor({ state: 'hidden' });
-        await badge.click(); await page.locator('.wm-thread-popover').waitFor();
+        const receivedEditor = page.locator('.wm-thread-popover [data-message-id] textarea');
+        await receivedEditor.waitFor();
+        assert.equal(await receivedEditor.inputValue(), 'Unsaved at acknowledgement.');
+        assert.equal((await threads())[0]!.comment.body, 'Ready for receipt.');
+        await badge.click(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at acknowledgement.');
+        await page.locator('.wm-thread-popover').getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.locator('.wm-thread-popover').getByRole('button', { name: 'Close comment', exact: true }).click();
         // A reply also ends unreceived editing; existing drawer editing remains available.
         await daemon.service.delete({ session: grant, actor: 'human', threadId: thread.id, targetId: thread.id });
@@ -132,10 +158,39 @@ try {
         await page.locator('#comment').click();
         await highlight.click(); await composer.waitFor();
         assert.equal(await composer.locator('textarea').inputValue(), 'Edited in the drawer.');
+        await composer.locator('textarea').fill('Unsaved at reply.');
         await daemon.service.reply({ session: grant, actor: 'human', threadId: thread.id, body: 'A follow-up.' });
         await composer.waitFor({ state: 'hidden' });
-        await highlight.click(); await page.locator('.wm-thread-popover').waitFor();
+        await receivedEditor.waitFor(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
+        assert.equal((await threads())[0]!.comment.body, 'Edited in the drawer.');
+        await highlight.click(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
+        await page.locator('.wm-thread-popover').getByRole('button', { name: 'Save', exact: true }).click();
+        await receivedEditor.waitFor({ state: 'hidden' });
+        assert.equal((await threads())[0]!.comment.body, 'Unsaved at reply.');
         await page.locator('.wm-thread-popover').getByRole('button', { name: 'Close comment', exact: true }).click();
+        // Selecting another thread restores the previous highlight; resolved skin stays unchanged.
+        const secondSnapshot = await daemon.service.read(grant);
+        const exact = 'Comments keep their place', start = markdownProjection(secondSnapshot.body).indexOf(exact);
+        await daemon.service.appendComment({ session: grant, actor: 'agent:canvas', body: 'Another thread.', expectedBodyRevision: secondSnapshot.bodyRevision,
+          anchor: { exact, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact.length, bodyRevision: secondSnapshot.bodyRevision } });
+        const second = (await threads()).find(candidate => candidate.id !== thread.id)!;
+        const otherHighlight = page.locator(`.wm-annotation-highlight[data-wm-annotation-id="${second.id}"]`);
+        await otherHighlight.waitFor();
+        await page.locator('#comment').click();
+        const appearance = (node: Element) => { const style = getComputedStyle(node); return { color: style.backgroundColor, glow: style.boxShadow, opacity: style.opacity }; };
+        const unselectedOther = await otherHighlight.evaluate(appearance);
+        await highlight.click(); await otherHighlight.click();
+        assert.equal(await highlight.evaluate(node => getComputedStyle(node).backgroundColor), original.color);
+        assert.equal(await highlight.evaluate(node => getComputedStyle(node).boxShadow), 'none');
+        await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
+        await page.getByRole('button', { name: 'Show resolved', exact: true }).click();
+        await page.locator('.wm-annotation-resolved').waitFor();
+        const resolved = await highlight.evaluate(appearance);
+        await otherHighlight.click(); await highlight.click();
+        assert.deepEqual(await otherHighlight.evaluate(appearance), unselectedOther);
+        assert.deepEqual(await highlight.evaluate(appearance), resolved, 'Resolved selection must preserve its color and glow');
+        assert.equal(await highlight.evaluate(node => node.classList.contains('is-selected')), false);
+        await page.locator('#comment').click();
         // Exercise footnotes on their own document, without another workflow's body writes.
         const footnotePath = join(root, `${engineName}-${theme}-footnote.md`);
         await writeFile(footnotePath, '# Footnotes\n\nA passage for a footnote.\n');

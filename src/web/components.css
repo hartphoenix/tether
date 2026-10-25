@@ -168,7 +168,7 @@
 .tether-pill--agent { overflow: hidden; }
 
 /* Badges retain annotation color even when their owning passage is selected. */
-.tether-badge, .milkdown .tether-badge {
+.tether-badge {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   min-width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1));
   padding: 0 calc(4px * var(--wm-ui-scale, 1)); border: 0; border-radius: 999px;
@@ -181,6 +181,8 @@
 .tether-badge--floating { box-shadow: 0 0 0 2px var(--tether-bg); }
 .tether-badge--pending.is-selected { background: var(--tether-selected); color: var(--tether-primary); }
 button.tether-badge { cursor: pointer; }
+/* Milkdown resets button backgrounds; only document annotation buttons need this override. */
+.milkdown button.wm-annotation-count { background: var(--tether-annotation); }
 
 .wm-annotation-highlight { background: var(--tether-highlight); }
 ::highlight(tether-chat-pending) { background: var(--tether-highlight); }
