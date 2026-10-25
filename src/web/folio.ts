@@ -885,7 +885,7 @@ export function mountFolio(
     actions.replaceChildren();
     const choice = (label: string, run: () => void) => {
       const button = document.createElement("button");
-      button.className = "button";
+      button.className = "tether-button";
       button.textContent = label;
       button.onclick = () => {
         closeRecovery();

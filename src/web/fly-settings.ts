@@ -40,7 +40,7 @@ export function mountFlySettings(root: HTMLElement, send: (action: string, body?
   };
   const showAttempt = (attempt: any) => {
     const section = attempt.phase === "verified" ? disclosure("Completed setup", content) : node("section");
-    section.className = "settings-section";
+    section.className = "settings-section tether-section";
     section.append(node("h4", attempt.phase === "verified" ? "Setup verified" : "Continue setup"));
     if (attempt.verification && attempt.phase === "verified") {
       section.append(node("p", "Verified: browser sign-in and file access, with the selected live checks confirmed by you."));
@@ -120,7 +120,7 @@ export function mountFlySettings(root: HTMLElement, send: (action: string, body?
       const progress = hint(`Step ${step + 1} of ${list.length}`); progress.setAttribute("aria-label", `Question ${step + 1} of ${list.length}`); content.append(progress);
       const save = (value: unknown) => { answers[question.key] = value; try { localStorage.setItem(draftKey, JSON.stringify(answers)); } catch {} };
       if (question.key === "hub") {
-        const picker = node("details"); picker.className = "hub-picker";
+        const picker = node("details"); picker.className = "hub-picker tether-input";
         const selected = node("summary"); selected.setAttribute("aria-label", question.title);
         picker.onkeydown = event => { if (event.key === "Escape") { event.preventDefault(); picker.open = false; selected.focus(); } };
         const choices = node("div"); choices.className = "hub-options tether-menu tether-menu--choices"; choices.setAttribute("role", "radiogroup"); choices.setAttribute("aria-label", question.title);
@@ -224,7 +224,7 @@ export function mountFlySettings(root: HTMLElement, send: (action: string, body?
       const focusEdit = (id: string) => [...content.querySelectorAll<HTMLButtonElement>("[data-edit-machine]")].find(button => button.dataset.editMachine === id)?.focus();
       const editMachine = (machine: any) => {
         editing = true; error.textContent = ""; table.hidden = true;
-        const group = node("form"); group.className = "settings-section"; group.setAttribute("aria-label", `Edit ${machine.name}`); group.append(node("h4", `${machine.name} · ${machine.connected ? "Available" : "Offline"}`));
+        const group = node("form"); group.className = "settings-section tether-section"; group.setAttribute("aria-label", `Edit ${machine.name}`); group.append(node("h4", `${machine.name} · ${machine.connected ? "Available" : "Offline"}`));
         const name = field("Machine name", machine.name), qualify = field("Include machine name in copied paths", "", "checkbox"); qualify.input.checked = machine.qualifyPaths;
         const sample = state.verificationDocuments?.find((document: any) => document.machineId === machine.id)?.path;
         const path = sample ?? "/path/document.md";

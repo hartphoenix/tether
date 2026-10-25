@@ -30,7 +30,7 @@ export function createThemeMaker(trigger: HTMLButtonElement, options: {
   save(theme: CustomTheme): Promise<void>; remove(id: string): Promise<void>;
   loadFont(font: ThemeFont): Promise<void>;
 }) {
-  const panel = element('aside'); panel.className = 'wm-theme-maker'; panel.hidden = true;
+  const panel = element('aside'); panel.className = 'wm-theme-maker tether-panel tether-form'; panel.hidden = true;
   panel.setAttribute('aria-label', 'Theme maker');
   document.body.append(panel);
   trigger.setAttribute('aria-expanded', 'false');
@@ -247,12 +247,12 @@ export function createThemeMaker(trigger: HTMLButtonElement, options: {
     });
     imports.append(label('Font', input), label('Use for', target), importButton, importedStatus); fields.append(imports);
     const actions = element('fieldset'); actions.className = 'wm-maker-actions';
-    saveButton = button(saved ? 'Save changes' : 'Save theme', save);
+    saveButton = button(saved ? 'Save changes' : 'Save theme', save); saveButton.className = 'primary';
     const cancel = button('Cancel', () => requestClose(cancel));
     actions.append(saveButton, cancel);
     if (saved) {
       const remove = button('Delete theme', () => confirm(remove, `Delete “${saved!.name}”?`, 'Delete', () => { void withBusy(() => options.remove(saved!.id)); }));
-      remove.className = 'wm-maker-delete'; actions.append(remove);
+      remove.className = 'wm-maker-delete danger'; actions.append(remove);
     }
     panel.append(header, error, fields, actions);
     baseline = snapshot(); updateSave();

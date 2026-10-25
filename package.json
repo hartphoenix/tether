@@ -20,7 +20,7 @@
     "build:release": "bun scripts/build-release.ts",
     "stage:phone": "bun scripts/phone-reader-stage.ts",
     "stage:settings": "bun scripts/settings-stage.ts",
-    "check:settings-stage": "bun scripts/check-settings-stage.ts",
+    "check:settings-stage": "bun scripts/check-settings-stage.ts --desktop && bun scripts/check-settings-surfaces.ts",
     "stage:phone:setup": "bun scripts/setup-phone-stage.ts",
     "check:suspension": "bun scripts/check-view-suspension.ts"
   },
