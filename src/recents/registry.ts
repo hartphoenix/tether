@@ -25,7 +25,7 @@ export type SavedFilter = { text: string; active: boolean };
 export type FolioSort = "opened" | "modified" | "activity" | "added" | "created" | "name";
 export type FolioRetention = { mode: "days"; days: number } | { mode: "forever" } | { mode: "immediate" };
 
-export type FolioAgent = { agentId: string; name: string; icon: string | null; colorSlot: number | null; state: string; label?: string; reason?: string };
+export type FolioAgent = { agentId: string; receiverId: string; name: string; icon: string | null; colorSlot: number | null; state: string; label?: string; reason?: string };
 
 export type FolioEntry = RecentEntry & {
   machine?: FileMachine;
@@ -75,6 +75,7 @@ export type ListFolioOptions = {
   view?: FolioView | "all";
   sort?: FolioSort;
   agentId?: string;
+  roleId?: string;
   needsAttention?: boolean;
   missing?: boolean;
   query?: string;
@@ -419,7 +420,8 @@ export class RecentsRegistry {
     const result: FolioEntry[] = [];
     for (const row of rows) {
       const agents = this.agents(row);
-      if (options.agentId && !agents.some(agent => agent.agentId === options.agentId)) continue;
+      if ((options.agentId || options.roleId) && !agents.some(agent =>
+        (!options.agentId || agent.receiverId === options.agentId) && (!options.roleId || agent.agentId === options.roleId))) continue;
       const view: FolioView = row.active ? "active" : "archive";
       if (options.view && options.view !== "all" && options.view !== view) continue;
       const hasConversation = Boolean(this.database.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('comment','reply') LIMIT 1").get(row.id));

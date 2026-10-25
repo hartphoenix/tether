@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PrivateStore } from "../src/storage/private-store";
 import { bodyRevision, deriveAnnotationState, type AnnotationEvent } from "../src/core/index";
 import { createDaemon } from "../src/server/server";
 import { resolveConfig, readControlToken } from "../src/server/config";
+import { RecentsRegistry, type FolioAgent } from "../src/recents/registry";
 import { runCli } from "../src/cli/main";
 
 const anchor = { exact: "Test", prefix: "", suffix: "", projectionStart: 2, projectionEnd: 6, bodyRevision: bodyRevision("# Test\n") };
@@ -82,7 +83,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     const folio = (await cli(["folio", "list", "--agent-id", "paseo:old"])).data;
     expect(folio.files).toHaveLength(2);
     const agent = folio.files[0].agents[0];
-    expect(agent).toMatchObject({ agentId: "paseo:old", name: "Builder", state: "ready" });
+    expect(agent).toMatchObject({ agentId: "paseo:old", receiverId: "paseo:old", name: "Builder", state: "ready" });
     expect(agent.icon).toBeString(); expect(agent.colorSlot).toBeGreaterThan(0);
     expect((await cli(["folio", "list", "--agent-id", "paseo:missing"])).data.files).toEqual([]);
     daemon.service.store.identities.rename("paseo:old", "Renamed");
@@ -127,9 +128,15 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     expect((await cli(["turn", "takeover", path, "--role-id", "paseo:old", "--expected-recipient", "paseo:old"], "new")).ok).toBe(true);
     expect((await control("hosts/paseo/agent-chat", { documentId: grant.documentId, roleId: intent.roleId, hostId: "host" })).data.agentId).toBe("new");
     expect((await control("hosts/paseo/agent-chat", { documentId: grant.documentId, roleId: intent.roleId, hostId: "different" })).status).toBe(409);
-    expect((await cli(["folio", "list", "--agent-id", "paseo:old"])).data.files).toHaveLength(2);
+    expect((await cli(["folio", "list", "--agent-id", "paseo:old"])).data.files).toEqual([]);
+    const membership = (await cli(["folio", "list", "--agent-id", "paseo:new"])).data.files;
+    expect(membership).toHaveLength(2);
+    expect(new Set(membership.flatMap((file: any) => file.agents.map((agent: any) => agent.agentId)))).toEqual(new Set(["paseo:old"]));
+    expect(membership.every((file: any) => file.agents.every((agent: any) => agent.receiverId === "paseo:new"))).toBe(true);
+    expect((await cli(["folio", "list", "--role-id", "paseo:old"])).data.files).toHaveLength(2);
     expect((await cli(["turn", "unregister", other], "new")).ok).toBe(true);
-    expect((await cli(["folio", "list", "--agent-id", "paseo:old"])).data.files).toHaveLength(1);
+    expect((await cli(["folio", "list", "--role-id", "paseo:old"])).data.files).toHaveLength(1);
+    expect((await cli(["folio", "list", "--agent-id", "paseo:new"])).data.files).toHaveLength(1);
   } finally { await daemon.stop(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -150,5 +157,25 @@ test("seen markers persist across restart and follow a document move", async () 
     expect(store.seen.marker(doc.id)).toEqual(marker);
     store.bodyRevisions.record(doc.id, "changed", "agent", 2);
     expect(store.seen.unread(doc.id)).toBe(true);
+  } finally { store.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("Folio session lookup collects every role's documents and deduplicates shared registrations", async () => {
+  const root = await mkdtemp("/tmp/tether-folio-roles-");
+  const store = new PrivateStore();
+  const registrations = new Map<string, FolioAgent[]>();
+  const agent = (agentId: string, receiverId: string): FolioAgent => ({ agentId, receiverId, name: agentId, icon: null, colorSlot: null, state: "ready" });
+  const registry = new RecentsRegistry({ path: join(root, "recents.json"), database: store.db, agents: row => registrations.get(row.path) ?? [] });
+  try {
+    const files = ["one.md", "two.md", "shared.md"].map(name => join(root, name));
+    for (const file of files) { await writeFile(file, "# Document\n"); await registry.add(file); }
+    const [first, second, shared] = await Promise.all(files.map(file => realpath(file)));
+    const a = agent("role:a", "paseo:current"), b = agent("role:b", "paseo:current"), c = agent("role:c", "paseo:other");
+    registrations.set(first!, [a]); registrations.set(second!, [b]); registrations.set(shared!, [a, b, c]);
+    expect(await registry.listFolio({ agentId: "paseo:current" })).toHaveLength(3);
+    expect(await registry.listFolio({ agentId: "paseo:previous" })).toEqual([]);
+    expect(await registry.listFolio({ roleId: "role:a" })).toHaveLength(2);
+    expect(await registry.listFolio({ agentId: "paseo:other", roleId: "role:a" })).toEqual([]);
   } finally { store.close(); await rm(root, { recursive: true, force: true }); }
 });

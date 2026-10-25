@@ -539,9 +539,9 @@ async function save(): Promise<boolean> {
     currentBodyRevision = result.bodyRevision;
     diskBody = result.body;
     currentLedgerRevision = result.ledgerRevision;
-    annotationState = result.annotations;
     savedEditorMarkdown = markdown;
     if (savedDoc) registerDocumentRevision(savedDoc, result.bodyRevision);
+    applyAnnotationState(result.annotations);
     // Do not clear a newer in-flight edit's recovery draft.
     if (currentMarkdown() === markdown) await draftPersistence.clear();
   } catch (error) {

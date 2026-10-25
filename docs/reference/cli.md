@@ -202,7 +202,7 @@ See [recovery](../guide/recovery.md). Tether never edits your shell startup file
 
 ## Folio reader metadata
 
-Folio snapshot entries include `agents` (each registration's stable `agentId`, current `name`, `icon`, `colorSlot`, Go `state`, and optional `label`/`reason`), `seen` (`{bodyRevision, threadSequence}` or null), and `unread`. `folio list --agent-id <role-id>` returns the documents registered to that role; use `--view all` to include archived documents. A takeover preserves that lookup because registrations belong to the role, not its current session.
+Folio snapshot entries include `agents` (each registration's stable role `agentId`, current session `receiverId`, `name`, `icon`, `colorSlot`, Go `state`, and optional `label`/`reason`), `seen` (`{bodyRevision, threadSequence}` or null), and `unread`. `folio list --agent-id <session-id>` returns documents whose roles currently deliver to that session, including all roles it holds. After takeover, the new session gains those memberships and the previous session loses them. `--role-id <role-id>` separately filters by stable role, which survives takeover; `--view all` includes archived documents.
 
 `unread` means another author changed the body or added thread activity after the reader's marker. Human edits and acknowledgements do not count. The first body observation establishes a baseline; later unattributed filesystem writes count as other-author changes. Reader focus and visibility advance the marker independently of pending acknowledgements and change-review controls.
 

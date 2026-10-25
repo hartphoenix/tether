@@ -287,7 +287,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     readBody: row => service.readFolioBody(row),
     agents: row => allTurnAgents(row.machine_id === privateStore.localMachineId ? row.path : "", row.id).map(agent => {
       const identity = privateStore.identities.resolve([agent.agentId], now())[0]!;
-      return { ...agent, name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot };
+      return { ...agent, receiverId: privateStore.identities.receiver(agent.agentId), name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot };
     }),
     inspectLocation: row => service.fileAccess(row.machine_id).inspect(row.path),
     deletePrivateData: async (path: string, onlyWithoutConversation?: boolean, documentId?: string) => {

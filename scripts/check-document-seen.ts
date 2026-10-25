@@ -45,6 +45,38 @@ try {
   await page.locator(".ProseMirror").click();
   await waitFor(() => daemon.service.store.seen.marker(id)?.bodyRevision === bodyRevision(second));
   assert.equal(daemon.service.store.seen.unread(id), false);
+  // A save can contain a comment that arrived after the last annotation poll.
+  // Capture its first seen report and require that the save response already rendered it.
+  await page.reload();
+  await page.locator(".ProseMirror").waitFor();
+  await page.locator(".ProseMirror").click();
+  await page.waitForTimeout(2000);
+  const message = "Agent comment arriving during autosave";
+  let added = false, reportedBeforeRender = false;
+  await page.route("**/api/seen", async route => {
+    if (route.request().postDataJSON()?.threadSequence > 0) {
+      reportedBeforeRender ||= !await page.getByText(message, { exact: true }).count();
+    }
+    await route.continue();
+  });
+  await page.route("**/api/file", async route => {
+    if (route.request().method() === "PUT" && !added) {
+      added = true;
+      const snapshot = await daemon.service.read(grant);
+      await daemon.service.appendComment({ session: grant, actor: "paseo:race-agent", body: message,
+        anchor: { exact: "Changed", prefix: "", suffix: " by another author.", projectionStart: 13, projectionEnd: 20, bodyRevision: snapshot.bodyRevision },
+        expectedBodyRevision: snapshot.bodyRevision, operationId: "autosave-race-comment" });
+    }
+    await route.continue();
+  });
+  await page.locator(".ProseMirror").press("End");
+  await page.keyboard.type(" human edit");
+  await waitFor(() => added);
+  await page.getByText(message, { exact: true }).first().waitFor({ state: "attached" });
+  await waitFor(() => daemon.service.store.seen.marker(id)?.threadSequence === 1);
+  assert.equal(added, true);
+  assert.equal(reportedBeforeRender, false, "The reader marked an unrendered comment seen");
+  assert.ok(await page.getByText(message, { exact: true }).count() > 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: reader focus and host-visibility gates preserve unread changes until the displayed version is seen.");
+  console.log("PASS: reader focus/visibility gates and the autosave/comment race preserve seen state until rendering.");
 } finally { await browser.close(); await daemon.stop(); await rm(root, { recursive: true, force: true }); }

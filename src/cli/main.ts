@@ -695,6 +695,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           ...(optionalFlag(parsed, "--query") ? { query: optionalFlag(parsed, "--query") } : {}),
           ...(optionalFlag(parsed, "--directory") ? { directory: optionalFlag(parsed, "--directory") } : {}),
           ...(optionalFlag(parsed, "--agent-id") ? { agentId: optionalFlag(parsed, "--agent-id") } : {}),
+          ...(optionalFlag(parsed, "--role-id") ? { roleId: optionalFlag(parsed, "--role-id") } : {}),
           ...(optionalFlag(parsed, "--repository") ? { repository: optionalFlag(parsed, "--repository") } : {}),
         })), exitCode: 0 };
       }
