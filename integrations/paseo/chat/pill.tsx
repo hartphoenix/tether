@@ -3,17 +3,15 @@ import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientCo
 import { useEffect, useRef } from "react";
 import { View } from "react-native";
 import type { CollectionHost } from "./collections";
+import { styleComposerPillIcon } from "./pill-style";
 
 function NoIcon() {
-  return <View ref={node => {
-    const element = node as unknown as HTMLElement | null;
-    if (element?.parentElement) {
-      element.parentElement.style.display = "none";
-      // The registered icon lives inside the host's pill; mark only this owner.
-      const pill = element.closest('button, [role="button"]');
-      if (pill instanceof HTMLElement) pill.classList.add("tether-pill", "tether-pill--host");
-    }
-  }} />;
+  const ref = useRef<View>(null);
+  useEffect(() => {
+    const element = ref.current as unknown as HTMLElement | null;
+    if (element?.closest) return styleComposerPillIcon(element);
+  }, []);
+  return <View ref={ref} />;
 }
 
 /** Use the same host-owned track and popover as the original Annotations pill. */

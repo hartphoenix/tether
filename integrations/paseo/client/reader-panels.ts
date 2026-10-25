@@ -20,8 +20,8 @@ export type ReaderDocument = { path: string; name: string; documentId?: string }
 export type ReaderComponent = (panelId: string) => ComponentType<PluginWorkspacePanelProps>;
 
 const PANELS_KEY = "tether.reader-panels.v1";
-// v2 discards sessions saved before restored views kept their panel surface; those open links as browser tabs.
-const SESSIONS_KEY = "tether.reader-sessions.v2";
+// v3 renews sessions that predate Paseo server binding for agent-chat navigation.
+const SESSIONS_KEY = "tether.reader-sessions.v3";
 const MAX_SAVED = 100;
 const RELAUNCH_MS = 30_000;
 

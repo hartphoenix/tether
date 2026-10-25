@@ -1,4 +1,5 @@
 import type { IdentityLookup } from './identities';
+import { agentChatSvg } from './icons';
 
 function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
@@ -32,6 +33,7 @@ function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dis
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
   x: number; y: number; rename(): void; takeover?: () => Promise<void>; add(): Promise<void>; notice(message: string): void;
+  chat?: { available(): Promise<boolean>; open(): Promise<void> };
 }): void {
   dismissAgentOverlay();
   const origin = document.activeElement as HTMLElement | null;
@@ -57,7 +59,7 @@ export function openAgentMenu(options: {
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
-      const buttons = Array.from(menu.querySelectorAll('button'));
+      const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not([hidden])'));
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
@@ -66,12 +68,23 @@ export function openAgentMenu(options: {
     ['Rename agent…', options.rename],
     ['Copy role takeover prompt', options.takeover],
     ['Add another agent', options.add],
+    ['Go to agent chat', options.chat?.open],
   ] as const) {
     if (!action) continue;
     const button = document.createElement('button');
     button.type = 'button';
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
+    if (label === 'Go to agent chat') {
+      button.insertAdjacentHTML('afterbegin', agentChatSvg);
+      button.hidden = true;
+      // Query the session capability on each opening: panels and role holders change.
+      void options.chat!.available().then(available => {
+        if (closed || !available) return;
+        button.hidden = false;
+        place();
+      }).catch(() => {});
+    }
     button.onclick = () => {
       close();
       try { void Promise.resolve(action()).catch(error => options.notice((error as Error).message)); }
@@ -81,8 +94,11 @@ export function openAgentMenu(options: {
   }
   menu.addEventListener('dismiss', () => close(false));
   const unmount = mountAgentOverlay(menu, origin, () => close(false));
-  menu.style.left = `${Math.max(8, Math.min(options.x, innerWidth - menu.offsetWidth - 8))}px`;
-  menu.style.top = `${Math.max(8, Math.min(options.y, innerHeight - menu.offsetHeight - 8))}px`;
+  const place = () => {
+    menu.style.left = `${Math.max(8, Math.min(options.x, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(options.y, innerHeight - menu.offsetHeight - 8))}px`;
+  };
+  place();
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keyboard, true);
   menu.querySelector('button')?.focus();
@@ -177,6 +193,7 @@ export function createAgentMenu(options: {
   hasGo: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
+  chat?: { available(id: string, documentId?: string): Promise<boolean>; open(id: string, documentId?: string): Promise<void> };
   notice: (message: string) => void;
 }) {
   const copyAssignment = async (request: AgentPromptRequest = {}) => {
@@ -192,6 +209,7 @@ export function createAgentMenu(options: {
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name) }),
         takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
         add: () => copyAssignment({ documentId, additional: true }),
+        chat: options.chat ? { available: () => options.chat!.available(id, documentId), open: () => options.chat!.open(id, documentId) } : undefined,
         notice: options.notice,
       });
     },

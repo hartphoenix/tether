@@ -7,6 +7,7 @@ import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { controlRecentsLaunch } from '../src/server/lifecycle';
 import { createWebBundleResponder } from '../src/web/bundle';
+import { runCli } from '../src/cli/main';
 import { builtInDesign, type CustomTheme } from '../src/shared/themes';
 
 // Labels are normalized by operation, never by the icon they happen to carry.
@@ -56,10 +57,10 @@ for (const [icon, labels] of [
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
-  const controls = await page.locator('svg.lucide, svg[data-tether-icon]').evaluateAll(icons => icons.flatMap(svg => {
+  const controls = await page.locator('svg.lucide, svg.phosphor, svg[data-tether-icon]').evaluateAll(icons => icons.flatMap(svg => {
     const control = svg.closest('button, summary, [role="menuitem"]');
     if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack, .wm-phone-controls')) return [];
-    const icon = svg.getAttribute('data-tether-icon') ?? [...svg.classList].find(name => name.startsWith('lucide-'))?.slice(7);
+    const icon = svg.getAttribute('data-tether-icon') ?? [...svg.classList].find(name => /^(lucide|phosphor)-/.test(name))?.replace(/^(lucide|phosphor)-/, '');
     let label = control.getAttribute('aria-label') || control.textContent?.trim() || control.getAttribute('title');
     if (control.matches('[data-view="archive"]')) label = 'Show archive';
     if (control.id === 'select' && label === 'Finish selecting') label = 'Finish selecting documents';
@@ -73,6 +74,19 @@ async function collect(page: Page, assignments: Map<string, Set<string>>) {
 }
 async function expectIcon(control: Locator, icon: string) {
   assert.equal(await control.locator(`svg.lucide-${icon}`).count(), 1, `${await control.textContent()}: expected ${icon}`);
+}
+
+async function expectMenuStroke(control: Locator) {
+  const icon = await control.locator('svg').evaluate(element => {
+    const svg = element as SVGSVGElement, bounds = svg.getBoundingClientRect();
+    const strokes = [...svg.querySelectorAll('path, line, polyline, circle')]
+      .filter(shape => getComputedStyle(shape).stroke !== 'none')
+      .map(shape => parseFloat(getComputedStyle(shape).strokeWidth) * bounds.width / svg.viewBox.baseVal.width);
+    return { width: bounds.width, height: bounds.height, strokes };
+  });
+  assert.equal(icon.width, 16); assert.equal(icon.height, 16);
+  assert(icon.strokes.length > 0);
+  for (const stroke of icon.strokes) assert(Math.abs(stroke - 16 * 2 / 24) < .001, `Menu stroke weight: ${stroke}px`);
 }
 
 const scratch = await mkdtemp(join(tmpdir(), 'tether-icons-'));
@@ -141,6 +155,7 @@ try {
         assert.equal(await folio.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), design.colors.background);
         await openChangeMenu();
         await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
+        await expectMenuStroke(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }));
         await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');
         await expectIcon(reader.getByRole('menuitem', { name: 'Revert this change', exact: true }), 'undo-2');
         await collect(reader, assignments);
@@ -164,6 +179,24 @@ try {
         await collect(folio, assignments);
         await folio.locator('#finish-selection').click();
       }
+      // The Paseo-only agent action participates in the same cross-surface guard.
+      const run = async (args: string[]) => {
+        const result = await runCli(args, { config, env: { PASEO_AGENT_ID: name, TETHER_PASEO_HOST_ID: 'icon-host' } });
+        assert.equal(result.exitCode, 0);
+      };
+      await run(['turn', 'register', path, '--actor', `Builder ${name}`]);
+      await run(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'icon-host']);
+      await reader.goto(daemon.mintTicket(await daemon.service.open(path), { host: 'paseo', hostId: 'icon-host', workspaceId: 'workspace' }).url);
+      await reader.locator('.ProseMirror').waitFor();
+      await reader.locator('#comment').click();
+      await reader.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button').click({ button: 'right' });
+      const chat = reader.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
+      await chat.waitFor();
+      assert.equal(await chat.locator('svg.phosphor-chat-circle-text').count(), 1);
+      await expectMenuStroke(chat);
+      await collect(reader, assignments);
+      assert.deepEqual([...assignments.get('chat-circle-text')!], ['Go to agent chat']);
+      await reader.keyboard.press('Escape');
       // The code-language picker remains functional without a search magnifier.
       const codePath = join(scratch, `${name}-code.md`);
       await writeFile(codePath, '# Code languages\n\n```typescript\nconst answer = 42;\n```\n');

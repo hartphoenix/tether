@@ -73,3 +73,7 @@ export const reviewToolbarSvg = {
 
 // The makeover reference's heading glyph identifies the Paragraph / H1–H6 selector.
 export const blockStyleIconSvg = '<svg class="tether-icon" data-tether-icon="block-style" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6v12M11 6v12M3 12h8M15 8h6M15 12h6M15 16h6"/></svg>';
+
+// Phosphor regular (MIT); see licenses/phosphor-icons-LICENSE.txt.
+// Match menu Lucide strokes: 2 / 24 = 21.333333 / 256.
+export const agentChatSvg = "<svg class=\"tether-icon phosphor phosphor-chat-circle-text\" aria-hidden=\"true\" focusable=\"false\" width=\"20\" height=\"20\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\"><rect width=\"256\" height=\"256\" fill=\"none\"/><line x1=\"96\" y1=\"112\" x2=\"160\" y2=\"112\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"21.333333\"/><line x1=\"96\" y1=\"144\" x2=\"160\" y2=\"144\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"21.333333\"/><path d=\"M79.93,211.11a96,96,0,1,0-35-35h0L32.42,213.46a8,8,0,0,0,10.12,10.12l37.39-12.47Z\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"21.333333\"/></svg>";

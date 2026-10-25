@@ -214,6 +214,10 @@ let turnAgents: readonly TurnAgent[] = [];
 const agentMenu = createAgentMenu({
   identity: identities.get,
   hasGo: id => turnAgents.some(agent => agent.agentId === id),
+  chat: {
+    available: async roleId => (await api<{ available: boolean }>(`api/agent-chat?${new URLSearchParams({ roleId })}`)).available,
+    open: async roleId => { await api('api/agent-chat', { method: 'POST', body: JSON.stringify({ roleId }) }); },
+  },
   saveName: async (id, name) => {
     const result = await api<{ identity: Identity; identityRevision: number }>('api/identities/rename', { method: 'POST', body: JSON.stringify({ id, name }) });
     identities.set(result.identity, result.identityRevision);

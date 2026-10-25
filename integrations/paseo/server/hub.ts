@@ -39,6 +39,8 @@ export type HubOptions = {
   /** Whether readers open as plugin panels; read on every pump. */
   readerPanels?: () => boolean;
   agentChatHost?: () => string | undefined;
+  /** Verified local identity, independent of the turn adapter's connection state. */
+  readerHost?: () => Promise<string>;
 };
 
 type Held = { intent: Intent; leaseUntil: number; expiresAt: number; notices: Map<string, Announced>; local?: boolean };
@@ -74,7 +76,7 @@ export class Hub {
   private status: HubStatus = { connected: false, tether: null, error: null };
 
   constructor(private readonly options: HubOptions) {
-    this.transport = options.transport ?? localTransport(options.run);
+    this.transport = options.transport ?? localTransport(options.run, options.readerHost);
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }

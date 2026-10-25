@@ -13,10 +13,12 @@ export type PaseoHostOptions = { enqueue: PullSink; env?: NodeJS.ProcessEnv; ori
 
 /** The Paseo launch context carried in the environment, innermost first. */
 export function paseoLaunchTarget(env: NodeJS.ProcessEnv = process.env): HostTarget | undefined {
+  const hostId = env.TETHER_PASEO_HOST_ID?.trim();
+  const host = { host: PASEO_HOST, ...(hostId ? { hostId } : {}) };
   const workspaceId = env.TETHER_PASEO_WORKSPACE_ID?.trim();
-  if (workspaceId) return { host: PASEO_HOST, workspaceId };
+  if (workspaceId) return { ...host, workspaceId };
   const terminalId = env.PASEO_TERMINAL_ID?.trim();
-  if (terminalId) return { host: PASEO_HOST, terminalId };
+  if (terminalId) return { ...host, terminalId };
   return undefined;
 }
 

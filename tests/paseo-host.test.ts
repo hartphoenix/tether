@@ -57,6 +57,7 @@ describe("paseo adapter", () => {
     expect(paseoLaunchTarget({ TETHER_PASEO_WORKSPACE_ID: "w1", PASEO_TERMINAL_ID: "t1" })).toEqual({ host: "paseo", workspaceId: "w1" });
     expect(paseoLaunchTarget({ PASEO_TERMINAL_ID: "t1" })).toEqual({ host: "paseo", terminalId: "t1" });
     expect(paseoLaunchTarget({ PASEO_AGENT_ID: "a1" })).toBeUndefined();
+    expect(paseoLaunchTarget({ TETHER_PASEO_WORKSPACE_ID: "w1", TETHER_PASEO_HOST_ID: "server" })).toEqual({ host: "paseo", hostId: "server", workspaceId: "w1" });
   });
 
   test("agent opens only notify and release their ticket; user opens consume it", async () => {

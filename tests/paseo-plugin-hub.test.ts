@@ -3,6 +3,8 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Hub, type PaseoLookup } from "../integrations/paseo/server/hub";
 import { createTetherRunner, TetherError } from "../integrations/paseo/server/tether-cli";
+import { readPaseoHostId } from "../integrations/paseo/server/turn-sdk";
+import { localTransport } from "../integrations/paseo/server/transport";
 
 type Batch = { cursor: number; folio: number; intents: unknown[]; instanceId: string };
 
@@ -93,7 +95,7 @@ describe("plugin hub", () => {
   test("native Folio preserves machine-qualified document IDs when local and remote paths match", async () => {
     const local = crypto.randomUUID(), remote = crypto.randomUUID(), path = "/same/document.md";
     const tether = fakeTether([{ ...entry(path, 1), id: local, machineId: "local" }, { ...entry(path, 2), id: remote, machineId: "remote" }]);
-    const hub = new Hub({ run: tether.run });
+    const hub = new Hub({ readerHost: async () => "test-host", run: tether.run });
     tether.push({ cursor: 0, folio: 1, intents: [], instanceId: "d1" }); await hub.pullOnce();
     expect((await hub.pump(-1, false)).folio?.map(file => ({ documentId: file.documentId, machineId: file.machineId }))).toEqual([{ documentId: local, machineId: "local" }, { documentId: remote, machineId: "remote" }]);
     await hub.open(`id:${remote}`, "ws-a"); await hub.pin(`id:${remote}`, true);
@@ -137,13 +139,13 @@ describe("plugin hub", () => {
 
   test("opening an announced document clears its notice only after the tab acknowledgement", async () => {
     const tether = fakeTether();
-    const hub = new Hub({ run: tether.run, pumpMs: 20 });
+    const hub = new Hub({ readerHost: async () => "test-host", run: tether.run, pumpMs: 20 });
     hub.start();
     tether.push({ cursor: 1, folio: 0, intents: [intent("a1", 1, { origin: "agent", url: undefined })], instanceId: "d1" });
     await settle();
     expect(Object.keys((await hub.pump(0, false)).notices)).toEqual(["ws-a"]);
     await hub.open("/w/a/doc.md", "ws-a");
-    expect(tether.envs.at(-1)).toEqual({ TETHER_PASEO_WORKSPACE_ID: "ws-a", TETHER_PASEO_ORIGIN: "user" });
+    expect(tether.envs.at(-1)).toEqual({ TETHER_PASEO_WORKSPACE_ID: "ws-a", TETHER_PASEO_ORIGIN: "user", TETHER_PASEO_HOST_ID: "test-host" });
     expect(Object.keys((await hub.pump(0, false)).notices)).toEqual(["ws-a"]);
     tether.push({ cursor: 2, folio: 0, intents: [intent("u1", 2)], instanceId: "d1" });
     await settle();
@@ -304,12 +306,12 @@ printf '{"protocol":1,"ok":true,"data":{"profile":"%s","workspace":"%s","termina
 test("Folio launch uses explicit workspace/user context and validates its result", async () => {
   const calls: Array<{ args: string[]; env: Record<string, string> | undefined }> = [];
   const launch = { url: "http://127.0.0.1:1234/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
-  const hub = new Hub({ run: async (args, env) => { calls.push({ args, env }); return launch; } });
+  const hub = new Hub({ readerHost: async () => "test-host", run: async (args, env) => { calls.push({ args, env }); return launch; } });
   expect(await hub.folioView("workspace-a")).toEqual(launch);
-  expect(calls).toEqual([{ args: ["folio", "--url", "--host", "paseo"], env: { TETHER_PASEO_WORKSPACE_ID: "workspace-a", TETHER_PASEO_ORIGIN: "user" } }]);
-  const invalid = new Hub({ run: async () => ({ url: "invalid" }) });
+  expect(calls).toEqual([{ args: ["folio", "--url", "--host", "paseo"], env: { TETHER_PASEO_WORKSPACE_ID: "workspace-a", TETHER_PASEO_ORIGIN: "user", TETHER_PASEO_HOST_ID: "test-host" } }]);
+  const invalid = new Hub({ readerHost: async () => "test-host", run: async () => ({ url: "invalid" }) });
   await expect(invalid.folioView("workspace-a")).rejects.toThrow();
-  const unavailable = new Hub({ run: async () => { throw new Error("Tether unavailable"); } });
+  const unavailable = new Hub({ readerHost: async () => "test-host", run: async () => { throw new Error("Tether unavailable"); } });
   await expect(unavailable.folioView("workspace-a")).rejects.toThrow("Tether unavailable");
 });
 
@@ -370,4 +372,34 @@ test("stop during workspace lookup prevents late intents and follow-up CLI calls
   await expect(pending).rejects.toThrow("connection changed");
   expect(tether.calls).toHaveLength(1);
   expect((await hub.pump(-1, true)).intents).toEqual([]);
+});
+
+
+test("plugin launches carry the current Paseo host identity", async () => {
+  const calls: Array<Record<string, string> | undefined> = [];
+  let hostId = "first-host";
+  const hub = new Hub({ readerHost: async () => hostId, agentChatHost: () => undefined, run: async (_args, env) => {
+    calls.push(env); return { url: "http://127.0.0.1:1234/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
+  } });
+  try {
+    await hub.folioView("workspace");
+    hostId = "replacement-host";
+    await hub.folioView("workspace");
+    expect(calls.map(env => env?.TETHER_PASEO_HOST_ID)).toEqual(["first-host", "replacement-host"]);
+  } finally { hub.stop(); }
+});
+
+test("reader launch waits for verified identity and never caches a missing or invalid binding", async () => {
+  const home = await mkdtemp("/tmp/tether-reader-host-");
+  const calls: Array<Record<string, string> | undefined> = [];
+  const transport = localTransport(async (_args, env) => { calls.push(env); }, () => readPaseoHostId(home));
+  try {
+    await expect(transport.open("/document.md", "workspace")).rejects.toThrow("identity is unavailable");
+    await writeFile(join(home, "server-id"), "invalid host");
+    await expect(transport.folio("workspace")).rejects.toThrow("identity is unavailable");
+    expect(calls).toEqual([]);
+    await writeFile(join(home, "server-id"), "verified-host\n");
+    await transport.open("/document.md", "workspace");
+    expect(calls).toEqual([{ TETHER_PASEO_WORKSPACE_ID: "workspace", TETHER_PASEO_ORIGIN: "user", TETHER_PASEO_HOST_ID: "verified-host" }]);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });

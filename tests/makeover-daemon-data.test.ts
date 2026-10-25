@@ -89,7 +89,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     daemon.service.store.identities.rename("paseo:old", "Renamed");
     expect((await control("folio/list", {})).data.files[0].agents[0].name).toBe("Renamed");
     const grant = await daemon.service.open(path);
-    const launch = await fetch(daemon.mintTicket(grant, { host: "paseo", workspaceId: "workspace" }).url, { redirect: "manual" });
+    const launch = await fetch(daemon.mintTicket(grant, { host: "paseo", hostId: "host", workspaceId: "workspace" }).url, { redirect: "manual" });
     const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
     const base = `${daemon.origin}${launch.headers.get("location")!}`;
     const api = async (route: string, body?: object) => {

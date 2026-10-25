@@ -94,9 +94,11 @@ test("environment keeps supported paths and explicit routing, without ambient cr
   const old = process.env.TETHER_TEST_CANARY;
   process.env.TETHER_TEST_CANARY = "synthetic-only";
   try {
-    const overrides = { HOME: "/example/home", TETHER_RUNTIME_DIR: "/example/runtime", XDG_CONFIG_HOME: "/example/config", TETHER_PASEO_WORKSPACE_ID: "ambient", TETHER_TEST_CANARY: "also-rejected" };
+    const overrides = { HOME: "/example/home", TETHER_RUNTIME_DIR: "/example/runtime", XDG_CONFIG_HOME: "/example/config", TETHER_PASEO_WORKSPACE_ID: "ambient", TETHER_PASEO_HOST_ID: "ambient-host", TETHER_TEST_CANARY: "also-rejected" };
     const env = childEnvironment("test", overrides);
     expect(env.TETHER_PASEO_WORKSPACE_ID).toBeUndefined();
+    expect(env.TETHER_PASEO_HOST_ID).toBeUndefined();
+    expect(childEnvironment("test", overrides, { TETHER_PASEO_HOST_ID: "explicit-host" }).TETHER_PASEO_HOST_ID).toBe("explicit-host");
     const run = createTetherRunner({ binary: () => binary, profile: () => "test", env: overrides });
     expect(await run([], { TETHER_PASEO_WORKSPACE_ID: "explicit", TETHER_PASEO_ORIGIN: "user" })).toEqual({ canary: null, home: "/example/home", runtime: "/example/runtime", config: "/example/config", workspace: "explicit", origin: "user", profile: "test" });
   } finally { if (old === undefined) delete process.env.TETHER_TEST_CANARY; else process.env.TETHER_TEST_CANARY = old; }

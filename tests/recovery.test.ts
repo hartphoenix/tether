@@ -135,6 +135,6 @@ test('default document zoom is captured once and leaves saved reader zoom unchan
 
 test('a restored view keeps the launch surface that decides how its reader opens links', () => {
   const store = new ViewStore(new Database(':memory:'));
-  store.put({ id: 'panel-view', kind: 'folio', path: null, verifier: 'v', createdAt: 1, target: { host: 'paseo', workspaceId: 'w1', surface: 'panel', unrelated: 'dropped' } });
-  expect(store.list().find(view => view.id === 'panel-view')?.target).toEqual({ host: 'paseo', workspaceId: 'w1', surface: 'panel' });
+  store.put({ id: 'panel-view', kind: 'folio', path: null, verifier: 'v', createdAt: 1, target: { host: 'paseo', hostId: 'paseo-server', workspaceId: 'w1', surface: 'panel', unrelated: 'dropped' } });
+  expect(store.list().find(view => view.id === 'panel-view')?.target).toEqual({ host: 'paseo', hostId: 'paseo-server', workspaceId: 'w1', surface: 'panel' });
 });

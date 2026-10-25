@@ -39,7 +39,7 @@ export function resolveTether(configured: string): string {
 // Inherited routing and arbitrary credentials are deliberately absent. Explicit routing
 // below is supplied only by plugin handlers, never copied from the Paseo environment.
 const inheritedNames = ["HOME", "USERPROFILE", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "TETHER_RUNTIME_DIR", "TETHER_CONFIG_DIR", "TETHER_INSTALL_ROOT"];
-const routingNames = ["TETHER_PASEO_WORKSPACE_ID", "TETHER_PASEO_ORIGIN"];
+const routingNames = ["TETHER_PASEO_WORKSPACE_ID", "TETHER_PASEO_ORIGIN", "TETHER_PASEO_HOST_ID"];
 
 export function childEnvironment(profile: string, overrides: Record<string, string> = {}, routing: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};

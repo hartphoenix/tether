@@ -63,3 +63,40 @@ test('agent menu uses the contextual document, gates takeover, keeps gestures sy
     dom.window.close();
   }
 });
+
+test('chat capability is fresh per menu, hidden from keyboard navigation, and never revives a dismissed menu', async () => {
+  const dom = new JSDOM('<!doctype html><body><button id="origin">Builder</button></body>', { pretendToBeVisual: true });
+  const keys = ['document', 'Event', 'innerWidth', 'innerHeight'] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: (dom.window as any)[key] });
+  try {
+    const notices: string[] = [], requests: string[] = [];
+    let finish!: (available: boolean) => void;
+    const menu = createAgentMenu({
+      identity: id => ({ id, name: 'Builder', kind: 'agent', icon: 'flame', colorSlot: 1 }),
+      hasGo: () => true, saveName: async () => {}, prompt: async () => '', notice: value => notices.push(value),
+      chat: {
+        available: (id, documentId) => { requests.push(`${id}/${documentId}`); return new Promise(resolve => { finish = resolve; }); },
+        open: async () => { throw Error('The panel closed'); },
+      },
+    });
+    const visible = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter(button => !button.hidden);
+    menu.open('role', 5, 5, 'document');
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End' }));
+    expect(document.activeElement?.textContent).toBe('Add another agent');
+    finish(false); await Promise.resolve(); expect(visible()).toHaveLength(3);
+    menu.open('role', 5, 5, 'document');
+    finish(true); await Promise.resolve(); expect(visible()).toHaveLength(4);
+    expect(visible().at(-1)?.querySelector('.phosphor-chat-circle-text')).not.toBeNull();
+    visible().at(-1)!.click(); await Bun.sleep(0);
+    expect(notices).toEqual(['The panel closed']);
+    menu.open('role', 5, 5, 'document');
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    finish(true); await Promise.resolve();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(requests).toEqual(['role/document', 'role/document', 'role/document']);
+  } finally {
+    keys.forEach((key, i) => { const descriptor = previous[i]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+    dom.window.close();
+  }
+});
