@@ -1,3 +1,4 @@
+import { bindAgentMenu } from './agent-menu';
 import { iconSvg } from "./icons";
 import { insertFootnote } from "./footnotes";
 import { placeOverlay, type ViewportRect } from './overlay';
@@ -18,7 +19,7 @@ import { reviewNoteIconSvg } from "../../integrations/paseo/chat/icon";
 
 export interface InsertMenuItem { label: string; icon: string; run: () => void; }
 
-export type ContextMenuEntry = InsertMenuItem | { kind: "attribution"; label: string; badge: HTMLElement | null };
+export type ContextMenuEntry = InsertMenuItem | { kind: "attribution"; label: string; badge: HTMLElement | null; openAgent?: (x: number, y: number) => void };
 
 export interface SelectionUiOptions {
   insertItems?: () => InsertMenuItem[];
@@ -361,7 +362,10 @@ class SelectionUi implements SelectionUiController {
     for (const action of items) {
       if ("kind" in action) {
         const heading = element("div", "wm-menu-attribution tether-menu-attribution");
-        heading.setAttribute("role", "presentation");
+        if (action.openAgent) {
+          heading.setAttribute('role', 'menuitem');
+          bindAgentMenu(heading, action.openAgent);
+        } else heading.setAttribute('role', 'presentation');
         if (action.badge) heading.append(action.badge);
         heading.append(element("span", undefined, action.label));
         menu.append(heading);

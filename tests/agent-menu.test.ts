@@ -1,0 +1,65 @@
+import { expect, test } from 'bun:test';
+import { JSDOM } from 'jsdom';
+import { bindAgentMenu, createAgentMenu, openAgentMenu, type AgentPromptRequest } from '../src/web/agent-menu';
+
+test('agent menu uses the contextual document, gates takeover, keeps gestures synchronous and restores focus', async () => {
+  const dom = new JSDOM('<!doctype html><body><span id="signature">Builder</span></body>', { pretendToBeVisual: true });
+  const keys = ['document', 'Event', 'innerWidth', 'innerHeight', 'navigator', 'ClipboardItem'] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  let clipboardStarted = false, promptResolved = false;
+  const writes: Promise<Blob>[] = [];
+  for (const key of keys.slice(0, 4)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: (dom.window as any)[key] });
+  Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: class { constructor(readonly values: Record<string, Promise<Blob>>) {} } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { async write(items: { values: Record<string, Promise<Blob>> }[]) {
+    clipboardStarted = true;
+    expect(promptResolved).toBe(false);
+    writes.push(items[0]!.values['text/plain']!);
+    await writes.at(-1);
+  } } } });
+  try {
+    const requests: AgentPromptRequest[] = [], renames: string[] = [];
+    let resolvePrompt!: (value: string) => void;
+    const menu = createAgentMenu({
+      identity: id => id === 'builder' ? { id, name: 'Builder', kind: 'agent', icon: 'flame', colorSlot: 1 } : undefined,
+      hasGo: (_id, doc) => doc === 'row-document',
+      saveName: async (_id, name) => { renames.push(name); },
+      prompt: request => { requests.push(request); return new Promise(resolve => { resolvePrompt = resolve; }); },
+      notice: () => {},
+    });
+    const signature = document.querySelector<HTMLElement>('#signature')!;
+    bindAgentMenu(signature, (x, y) => menu.open('builder', x, y, 'row-document'));
+    signature.focus();
+    signature.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+    const labels = () => [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent);
+    expect(labels()).toEqual(['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement?.textContent).toBe('Add another agent');
+    (document.activeElement as HTMLButtonElement).click();
+    expect(clipboardStarted).toBe(true);
+    expect(requests).toEqual([{ documentId: 'row-document', additional: true }]);
+    promptResolved = true; resolvePrompt('Join row-document');
+    expect(await (await writes[0]!).text()).toBe('Join row-document');
+    expect(document.activeElement).toBe(signature);
+    menu.open('builder', 10, 10, 'other-document');
+    expect(labels()).toEqual(['Rename agent…', 'Add another agent']);
+    (document.querySelector('[role="menuitem"]') as HTMLButtonElement).click();
+    const input = document.querySelector('input')!;
+    input.value = 'Reviewer';
+    input.form!.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+    await Promise.resolve();
+    expect(renames).toEqual(['Reviewer']);
+    expect(document.querySelector('form')).toBeNull();
+    menu.open('unknown', 0, 0);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    signature.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(signature);
+    openAgentMenu({ x: 0, y: 0, rename() {}, async add() {}, notice() {} });
+    document.body.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  } finally {
+    keys.forEach((key, i) => { const descriptor = previous[i]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+    dom.window.close();
+  }
+});

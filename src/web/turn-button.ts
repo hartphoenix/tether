@@ -1,7 +1,6 @@
 import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
-import { bindAgentRename } from './agent-rename';
-import { openAgentMenu } from './agent-menu';
+import { bindAgentMenu } from './agent-menu';
 
 export type TurnAgent = { agentId: string; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
 export type TurnPress = { signalId: string; cursor: string; sequence: number; agentId: string; state?: TurnAgent['state']; reason?: string };
@@ -17,7 +16,7 @@ export function createTurnControls(options: {
   request: (agentId: string) => Promise<TurnPress>;
   notice: (message: string) => void;
   identity?: IdentityLookup;
-  rename?: (agentId: string, x: number, y: number) => void;
+  agentMenu?: (agentId: string, x: number, y: number) => void;
   copyAssignment?: (agent?: TurnAgent, additional?: boolean) => Promise<void>;
 }) {
   const root = document.createElement('div');
@@ -32,7 +31,6 @@ export function createTurnControls(options: {
     item.className = 'wm-turn-agent';
     const caption = document.createElement('span');
     caption.className = 'wm-turn-caption tether-pill tether-pill--agent';
-    caption.setAttribute('aria-hidden', 'true');
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'wm-turn-button';
@@ -42,12 +40,8 @@ export function createTurnControls(options: {
     existing = { item, button, caption, pending: false };
     const current = existing;
     button.addEventListener('click', () => { void press(current); });
-    if (key && options.rename) for (const target of [caption, button]) bindAgentRename(target, (x, y) => {
-      const agent = current.agent;
-      if (!agent) return;
-      if (!options.copyAssignment) { options.rename!(agent.agentId, x, y); return; }
-      openAgentMenu({ x, y, rename: () => options.rename!(agent.agentId, x, y),
-        takeover: () => options.copyAssignment!(agent), add: () => options.copyAssignment!(undefined, true), notice: options.notice });
+    if (key && options.agentMenu) for (const target of [caption, button]) bindAgentMenu(target, (x, y) => {
+      if (current.agent) options.agentMenu!(current.agent.agentId, x, y);
     });
     slots.set(key, existing);
     return existing;
@@ -70,7 +64,9 @@ export function createTurnControls(options: {
     const color = identityColor(identity);
     if (color) item.style.setProperty('--wm-agent-color', color); else item.style.removeProperty('--wm-agent-color');
     if (identity?.icon && entry.icon !== identity.icon) { button.innerHTML = turnIcon(identity.icon); entry.icon = identity.icon; }
-    button.disabled = agent.state !== 'ready' || entry.pending;
+    // Keep unavailable agents focusable so their menu still works. press() guards delivery.
+    button.disabled = false;
+    button.setAttribute('aria-disabled', String(agent.state !== 'ready' || entry.pending));
     const description = `${name}${agent.label ? `: ${agent.label}` : ''}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
     button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);

@@ -6,7 +6,7 @@ import { iconSvg } from "./icons";
 import { renderCommentBody } from "./comment-body";
 import { keepContentEndVisible, overlayScrollHeader } from "./scroll-geometry";
 import { identityColor, identityIcon, identityName, type IdentityLookup } from "./identities";
-import { bindAgentRename } from "./agent-rename";
+import { bindAgentMenu } from "./agent-menu";
 import { Plugin, PluginKey, Selection } from "@milkdown/kit/prose/state";
 import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
@@ -95,8 +95,8 @@ export interface AnnotationUiOptions {
   localActor?: string;
   /** Current name, icon and color for an author ID. */
   identity?: IdentityLookup;
-  /** Right-click on an agent's name asks to rename it. */
-  onRenameAgent?: (id: string, x: number, y: number) => void;
+  /** Open the shared agent menu from an author's name or dot. */
+  onAgentMenu?: (id: string, x: number, y: number) => void;
   /** Optional lazy lookup keeps the controller independent of app state. */
   getEditorView?: () => EditorView | null;
 }
@@ -445,6 +445,7 @@ function showFootnotePopover(root: HTMLElement, reference: FootnoteReference, vi
 }
 
 export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiController {
+  const visualDrawers = new Set<AnnotationUiController>();
   const {
     root,
     editorRoot,
@@ -471,9 +472,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (actorMatches(actor, localActor)) return;
     const colored = element.closest<HTMLElement>(".wm-editable-annotation") ?? element;
     colored.style.setProperty("--wm-agent-color", identityColor(identity) ?? "var(--wm-annotation-muted)");
-    if (options.onRenameAgent && !element.dataset.renameBound) {
-      element.dataset.renameBound = "true";
-      bindAgentRename(element, (x, y) => options.onRenameAgent!(element.dataset.authorId!, x, y));
+    if (identity?.kind === 'agent' && options.onAgentMenu && !element.dataset.agentMenuBound) {
+      element.dataset.agentMenuBound = "true";
+      bindAgentMenu(element, (x, y) => options.onAgentMenu!(element.dataset.authorId!, x, y));
     }
   };
   const authorSignature = (thread: AnnotationThread) => [thread.actor, ...(thread.replies ?? []).map(reply => reply.actor)].map(actor => options.identity?.(actor) ?? actor);
@@ -580,13 +581,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     refreshIdentities() {
       if (destroyed) return;
       renderRail();
+      for (const drawer of visualDrawers) drawer.refreshIdentities();
       for (const element of root.ownerDocument.querySelectorAll<HTMLElement>("[data-author-id]")) if (root.contains(element) || threadPopover?.contains(element)) signAuthor(element, element.dataset.authorId!);
     },
     createVisualDrawer(drawerRoot, onOpenChange) {
-      return createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
+      const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
         editorRoot: undefined, getEditorView: undefined, sizingControl: undefined, fileControl: undefined, turnControl: undefined,
         onVisibleThreadsChange: undefined, onPendingCountChange: undefined,
         onSelectThread: undefined, onRailOpenChange: onOpenChange });
+      visualDrawers.add(drawer);
+      const destroy = drawer.destroy;
+      drawer.destroy = () => { visualDrawers.delete(drawer); destroy(); };
+      return drawer;
     },
     openThread(threadId, trigger) {
       if (destroyed) return;
@@ -620,6 +626,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       cancelReselect();
       if (destroyed) return;
       destroyed = true;
+      for (const drawer of visualDrawers) drawer.destroy();
       stopThreadScroll();
       drawerAnimation?.cancel();
       for (const animation of threadAnimations.values()) animation.cancel();
@@ -1046,6 +1053,11 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const actor = createElement("span", "wm-thread-actor");
     if (!actorMatches(latest.actor, localActor)) actor.classList.add("is-agent");
     signAuthor(actor, latest.actor);
+    if (options.identity?.(latest.actor)?.kind === 'agent' && options.onAgentMenu) {
+      dot.removeAttribute('aria-hidden');
+      dot.setAttribute('aria-label', authorName(latest.actor));
+      bindAgentMenu(dot, (x, y) => options.onAgentMenu!(latest.actor, x, y));
+    }
     identity.append(dot, actor);
     const labels = createElement("span", "wm-thread-labels");
     const status = createElement("span", "wm-thread-status");

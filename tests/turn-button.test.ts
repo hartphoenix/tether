@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { openAgentMenu } from "../src/web/agent-menu";
 import { createTurnControls } from "../src/web/turn-button";
 
 test("empty Go copies assignment; context menu offers rename and takeover without sending a turn", async () => {
@@ -12,7 +13,10 @@ test("empty Go copies assignment; context menu offers rename and takeover withou
     const controls = createTurnControls({
       request: async () => { presses++; throw new Error("Unexpected send"); },
       notice: () => {},
-      rename: () => { renames++; },
+      agentMenu: (id, x, y) => openAgentMenu({ x, y,
+        rename: () => { renames++; }, takeover: async () => { copies++; copiedId = id; },
+        add: async () => { copies++; copiedId = undefined; added = true; }, notice() {},
+      }),
       copyAssignment: async (agent, additional) => { copies++; copiedId = agent?.agentId; added = additional === true; },
     });
     document.body.append(controls.root);
@@ -43,6 +47,15 @@ test("empty Go copies assignment; context menu offers rename and takeover withou
     expect(added).toBe(true);
     expect(copiedId).toBeUndefined();
     expect(copies).toBe(3);
+    for (const state of ['working', 'queued', 'unavailable'] as const) {
+      controls.update([{ agentId: 'paseo:a', state }]);
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      button.click();
+      button.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+      expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+      document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
     expect(presses).toBe(0);
   } finally {
     keys.forEach((key, index) => {

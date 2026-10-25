@@ -625,3 +625,43 @@ test('collapsed earlier-wording comments preview the earlier quote', () => {
   expect(popover.querySelectorAll('.wm-annotation-reply-form')).toHaveLength(1);
   ui.destroy();
 });
+
+test('agent names and dots open one menu in document, historical and viewer messages', () => {
+  const win = installDom();
+  const root = document.createElement('div'), viewerRoot = document.createElement('div');
+  document.body.append(root, viewerRoot);
+  const opened: string[] = [];
+  let name = 'Builder';
+  const ui = createAnnotationUi({ root, localActor: 'human',
+    identity: id => id === 'agent' ? { id, name, kind: 'agent', icon: 'flame', colorSlot: 1 } : undefined,
+    onAgentMenu: id => { opened.push(id); },
+  });
+  const state = { threads: [thread({ actor: 'agent', replies: [
+    { id: 'r-1', actor: 'human', body: 'Question', createdAt: '2026-08-28T13:00:00Z' },
+    { id: 'r-2', actor: 'agent', body: 'Answer', createdAt: '2026-08-28T14:00:00Z' },
+  ] })] };
+  const viewer = ui.createVisualDrawer(viewerRoot, () => {});
+  try {
+    for (const [controller, mount] of [[ui, root], [viewer, viewerRoot]] as const) {
+      controller.setState(state);
+      controller.setRailOpen(true);
+      controller.openThread('c-1');
+      const names = mount.querySelectorAll<HTMLElement>('[data-author-id="agent"]');
+      expect(names.length).toBeGreaterThanOrEqual(3);
+      for (const name of names) {
+        expect(name.tabIndex).toBe(0);
+        name.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+        name.querySelector('.wm-agent-icon')!.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true }));
+      }
+      const dot = mount.querySelector('.wm-actor-dot')!;
+      dot.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+      expect(mount.querySelector('[data-author-id="human"]')?.hasAttribute('aria-haspopup')).toBe(false);
+      expect(opened.splice(0)).toEqual(Array(names.length * 2 + 1).fill('agent'));
+    }
+    name = 'Renamed viewer agent';
+    ui.refreshIdentities();
+    for (const mount of [root, viewerRoot]) {
+      for (const author of mount.querySelectorAll('[data-author-id="agent"]')) expect(author.textContent).toBe(name);
+    }
+  } finally { viewer.destroy(); ui.destroy(); }
+});

@@ -196,9 +196,6 @@
 .wm-thread-actor.is-agent { color: color-mix(in oklab, var(--wm-agent-color) 75%, currentColor); }
 .wm-agent-icon { display: inline-flex; margin-right: .3em; vertical-align: -.18em; color: var(--wm-agent-color); }
 .wm-agent-icon .tether-icon { width: 1.2em; height: 1.2em; stroke-width: 2.25; }
-.wm-agent-rename {
-  position: fixed; z-index: 60; box-sizing: border-box; width: min(18rem, calc(100vw - 16px)); margin: 0;
-}
 
 /* Go buttons: one per waiting agent, stacked from the drawer's bottom-right corner. */
 .wm-turn-stack {
@@ -244,8 +241,8 @@
   transition: transform 120ms ease-out, opacity 160ms ease-out;
 }
 .wm-turn-button .tether-icon { width: calc(var(--wm-go-size) * .5); height: calc(var(--wm-go-size) * .5); }
-.wm-turn-button:not(:disabled):hover { transform: scale(1.06); }
-.wm-turn-button:not(:disabled):active { transform: scale(.94); }
+.wm-turn-button:not(:disabled):not([aria-disabled="true"]):hover { transform: scale(1.06); }
+.wm-turn-button:not(:disabled):not([aria-disabled="true"]):active { transform: scale(.94); }
 .wm-annotation-rail .wm-turn-button:focus-visible { outline-color: var(--wm-agent-color); }
 .wm-turn-agent[data-state="none"] .wm-turn-button { cursor: default; opacity: .45; box-shadow: none; color: var(--wm-annotation-muted); background: transparent; border: calc(1.5px * var(--wm-ui-scale, 1)) dashed var(--wm-annotation-muted); }
 .wm-turn-agent[data-state="none"] .wm-turn-button:not(:disabled) { cursor: pointer; opacity: .7; }
@@ -279,7 +276,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .wm-turn-button { transition: none; }
-  .wm-turn-button:not(:disabled):hover, .wm-turn-button:not(:disabled):active { transform: none; }
+  .wm-turn-button:not(:disabled):not([aria-disabled="true"]):hover, .wm-turn-button:not(:disabled):not([aria-disabled="true"]):active { transform: none; }
   .wm-turn-agent.is-sent .wm-turn-button,
   .wm-turn-agent[data-state="working"] .wm-turn-button::after { animation: none; }
 }

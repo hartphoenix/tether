@@ -309,3 +309,9 @@ button.tether-badge { cursor: pointer; }
     .tether-thread-card, .tether-message, .tether-reply, .tether-comment-surface, .tether-field) [hidden] {
   display: none !important;
 }
+
+/* Agent overlays also mount in standalone Folio, without reader layout styles. */
+.wm-agent-menu, .wm-agent-rename { position: fixed; z-index: 60; }
+.wm-agent-menu { min-width: max-content; }
+.wm-agent-rename { box-sizing: border-box; width: min(18rem, calc(100vw - 16px)); margin: 0; }
+.tether-menu-attribution[aria-haspopup="menu"]:focus-visible { background: var(--tether-hover); outline: 0; }
