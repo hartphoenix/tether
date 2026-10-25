@@ -78,8 +78,7 @@
 .wm-empty-comments { margin: 8px 2px; color: var(--wm-annotation-muted); font-size: calc(12px * var(--wm-thread-ui-scale, 1)); }
 
 .wm-annotation-rail-header h2,
-.wm-orphan-group h3,
-.wm-annotation-composer-title {
+.wm-orphan-group h3 {
   margin: 0;
   color: inherit;
   font-size: calc(12px * var(--wm-thread-ui-scale, 1));
@@ -87,8 +86,7 @@
   letter-spacing: .02em;
 }
 
-.wm-thread-card,
-.wm-annotation-composer {
+.wm-thread-card {
   border: 1px solid var(--wm-annotation-border);
   border-radius: 7px;
   background: var(--wm-annotation-surface);
@@ -196,8 +194,6 @@
   font: inherit;
 }
 .wm-annotation-textarea:focus { border-color: #947b62; outline: 2px solid rgb(115 91 69 / 18%); }
-.wm-annotation-composer { padding: 10px; }
-.wm-annotation-composer-title { margin-bottom: 7px; }
 .wm-annotation-error { margin: 5px 0 0; color: #a1382c; font-size: calc(12px * var(--wm-thread-ui-scale, 1)); }
 .wm-annotation-form .wm-annotation-actions { margin-top: 7px; }
 .wm-orphan-group { display: grid; gap: 7px; margin-top: 8px; }
@@ -220,9 +216,12 @@
 .wm-thread-popover {
   position: fixed;
   z-index: 31;
-  width: min(340px, calc(100vw - 24px));
   max-height: min(560px, calc(100vh - 24px));
   overflow: auto;
+}
+
+.wm-thread-popover {
+  width: min(340px, calc(100vw - 24px));
   border: 1px solid var(--wm-annotation-border, #d3c8bc);
   border-radius: 8px;
   background: var(--wm-annotation-surface, #fffdf9);
@@ -279,7 +278,6 @@
 :root[data-wm-theme$="-dark"] .wm-annotation-textarea,
 :root[data-wm-theme$="-dark"] .wm-button { color: #eee8df; background: #302a24; border-color: #64584d; }
 :root[data-wm-theme$="-dark"] .wm-footnote-popover { color: #eee8df; }
-:root[data-wm-theme$="-dark"] .wm-comment-popover,
 :root[data-wm-theme$="-dark"] .wm-thread-popover { color: #eee8df; background: #28231e; border-color: #514940; }
 
 /* The new comment window can be dragged; the selection tooltip steps aside while it's open. */

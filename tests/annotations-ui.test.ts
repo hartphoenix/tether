@@ -402,7 +402,7 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   const decorations = () => annotationUiPluginKey.getState(state)!.decorations.find();
   const drafts = () => decorations().filter(decoration => decoration.spec.draft);
   const form = () => document.querySelector<HTMLFormElement>('.wm-annotation-form')!;
-  const cancel = () => form().querySelector<HTMLButtonElement>('.wm-button-secondary')!.click();
+  const cancel = () => form().querySelector<HTMLButtonElement>('button[type=button]')!.click();
   const submit = () => {
     form().querySelector('textarea')!.value = 'Please revise';
     form().dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
@@ -560,7 +560,7 @@ test('duplicate draft stays on the selected occurrence through edits and submits
   form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
   expect(submitted?.projectionStart).toBe(original.projectionStart + 7);
   expect(submitted?.exact).toBe('target');
-  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
   ui.openCommentComposer(stored);
   expect(notice).toContain('Couldn’t locate');
   expect(document.querySelector('.wm-annotation-composer')).toBeNull();
@@ -664,4 +664,51 @@ test('agent names and dots open one menu in document, historical and viewer mess
       for (const author of mount.querySelectorAll('[data-author-id="agent"]')) expect(author.textContent).toBe(name);
     }
   } finally { viewer.destroy(); ui.destroy(); }
+});
+
+test('unreceived canvas editing preserves drafts on failure and retires on receipt or reply', async () => {
+  const win = installDom();
+  const root = document.createElement('div');
+  const trigger = document.createElement('span');
+  document.body.append(root, trigger);
+  let current = { ...thread(), actor: 'human', unreceived: true };
+  const edits: string[] = [], deletes: string[] = [];
+  let fail = true;
+  let release: (() => void) | undefined;
+  const ui = createAnnotationUi({ root,
+    onEdit: async ({ body }) => {
+      if (fail) throw new Error('Try again');
+      await new Promise<void>(resolve => { release = resolve; });
+      edits.push(body); current = { ...current, body }; ui.setState({ threads: [current] });
+    },
+    onDelete: ({ targetId }) => { deletes.push(targetId); ui.setState({ threads: [] }); },
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  const composer = () => document.querySelector<HTMLElement>('.wm-comment-popover');
+  const click = (label: string) => [...composer()!.querySelectorAll('button')].find(button => button.textContent === label)!.click();
+  const submit = () => composer()!.querySelector('form')!.dispatchEvent(new win.Event('submit', { cancelable: true }));
+  ui.setState({ threads: [current] });
+  ui.openThread(current.id, trigger);
+  expect(ui.isRailOpen()).toBe(false);
+  expect(composer()!.querySelector('textarea')!.value).toBe(current.body);
+  composer()!.querySelector('textarea')!.value = '  Revised\n\nbody  ';
+  submit(); await settle();
+  expect(composer()!.textContent).toContain('Try again');
+  expect(composer()!.querySelector('textarea')!.value).toBe('  Revised\n\nbody  ');
+  fail = false;
+  submit(); submit(); // A repeated keyboard/button submit cannot duplicate the mutation.
+  release!(); await settle();
+  expect(edits).toEqual(['  Revised\n\nbody  ']); expect(composer()).toBeNull();
+  ui.openThread(current.id, trigger); click('Delete'); await settle();
+  expect(deletes).toEqual([current.id]); expect(composer()).toBeNull();
+  for (const received of [{ ...current, unreceived: false }, { ...current, replies: [{ id: 'reply', actor: 'human', body: 'More', createdAt: current.createdAt }] }]) {
+    ui.setState({ threads: [current] }); ui.openThread(current.id, trigger);
+    expect(composer()).not.toBeNull();
+    ui.setState({ threads: [received] }); expect(composer()).toBeNull();
+    ui.openThread(current.id, trigger); expect(document.querySelector('.wm-thread-popover')).not.toBeNull();
+  }
+  // Drawer cards continue opening inline, even for an unreceived thread.
+  ui.setState({ threads: [current] }); ui.setRailOpen(true); ui.openThread(current.id);
+  expect(composer()).toBeNull(); expect(root.querySelector('.wm-thread-card.is-active')).not.toBeNull();
+  ui.destroy();
 });

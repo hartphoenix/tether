@@ -15,6 +15,7 @@
     "check:folio": "bun scripts/check-folio-module.ts",
     "check:icons": "bun scripts/check-icon-assignments.ts",
     "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts && bun scripts/check-shared-reader.ts",
+    "check:canvas": "bun scripts/check-document-canvas.ts",
     "check:geometry": "bun scripts/check-geometry.ts && bun scripts/check-code-block-lifecycle.ts && bun scripts/check-code-block-annotations.ts && bun scripts/check-settings-scroll.ts --desktop",
     "build:web": "bun scripts/build-web.ts",
     "build:release": "bun scripts/build-release.ts",

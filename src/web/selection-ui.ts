@@ -90,13 +90,6 @@ function button(text: string, className = "wm-button"): HTMLButtonElement {
   return node;
 }
 
-function labelFor(text: string, control: HTMLElement): HTMLLabelElement {
-  const label = element("label", "wm-field");
-  const caption = element("span", "wm-field-label", text);
-  label.append(caption, control);
-  return label;
-}
-
 function selectedText(view: EditorView): string {
   const { selection, doc } = view.state;
   if (!(selection instanceof TextSelection) || selection.empty) return "";
@@ -176,21 +169,21 @@ class SelectionUi implements SelectionUiController {
     this.editorView = view;
     this.selectionSnapshot = view.state.selection;
     const chosen = this.selectionSnapshot;
-    const popover = element("section", "wm-popover wm-comment-popover wm-footnote-composer");
+    const popover = element("section", "wm-comment-popover wm-footnote-composer tether-comment-surface");
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", "Insert footnote");
-    const heading = element("h2", "wm-annotation-composer-title", "New footnote");
-    const note = element("textarea", "wm-annotation-textarea");
+    const heading = element("h2", "tether-comment-title", "New footnote");
+    const note = element("textarea");
     note.rows = 3;
     note.placeholder = "footnote text...";
     note.setAttribute("aria-label", "Footnote text");
-    const error = element("p", "wm-annotation-error");
+    const error = element("p", "tether-comment-error");
     error.setAttribute("role", "alert");
     error.hidden = true;
-    const cancel = button("Cancel", "wm-button wm-button-secondary");
-    const submit = button("Insert footnote", "wm-button wm-button-primary");
+    const cancel = button("Cancel", "tether-button");
+    const submit = button("Insert footnote", "tether-button primary");
     submit.type = "submit";
-    const actions = element("div", "wm-annotation-actions");
+    const actions = element("div", "tether-comment-actions");
     actions.append(cancel, submit);
     const form = element("form", "wm-annotation-form");
     form.append(heading, note, error, actions);
@@ -220,23 +213,23 @@ class SelectionUi implements SelectionUiController {
     this.editorView = view;
     this.selectionSnapshot = view.state.selection;
     const noteSelection = this.selectionSnapshot;
-    const popover = element("section", "wm-popover wm-dialog");
+    const popover = element("section", "wm-comment-popover tether-comment-surface");
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", "Add review note");
-    const heading = element("h2", "wm-dialog-title", "Add review note");
-    const context = element("p", "wm-context", `Selected text: “${text.slice(0, 180)}${text.length > 180 ? "…" : ""}”`);
-    const textarea = element("textarea", "wm-textarea");
+    const heading = element("h2", "tether-comment-title", "Add review note");
+    const context = element("p", "tether-comment-context", `Selected text: “${text.slice(0, 180)}${text.length > 180 ? "…" : ""}”`);
+    const textarea = element("textarea");
     textarea.rows = 5;
     textarea.placeholder = "Write a review note…";
     textarea.setAttribute("aria-label", "Review note");
-    const error = element("p", "wm-error");
+    const error = element("p", "tether-comment-error");
     error.setAttribute("role", "alert");
     error.hidden = true;
-    const cancel = button("Cancel", "wm-button wm-button-secondary");
-    const save = button("Add note", "wm-button wm-button-primary");
-    const actions = element("div", "wm-actions");
+    const cancel = button("Cancel", "tether-button");
+    const save = button("Add note", "tether-button primary");
+    const actions = element("div", "tether-comment-actions");
     actions.append(cancel, save);
-    popover.append(heading, context, labelFor("Review note", textarea), error, actions);
+    popover.append(heading, context, textarea, error, actions);
     cancel.addEventListener("click", () => this.close());
     const submit = (): void => {
       const note = textarea.value.trim();

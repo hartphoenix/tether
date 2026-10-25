@@ -1,5 +1,4 @@
 import { locateEditorVisual, mapEditorVisualAnchor } from "./visual-blocks";
-import { commentWindowCss } from "../shared/comment-window";
 import { componentMotion, smoothScroll } from "./motion";
 import { placeOverlay } from './overlay';
 import { iconSvg } from "./icons";
@@ -262,7 +261,7 @@ function createAnnotationPlugin(controller: AnnotationUiControllerLike): Plugin<
   const plugin = new Plugin<AnnotationPluginState>({
     key: annotationUiPluginKey,
     state: {
-      init: (_config, state) => ({ threads: [], draftAnchor: null, decorations: DecorationSet.create(state.doc, []) }),
+      init: (_config, state) => ({ threads: [], draftAnchor: null, activeThreadId: null, decorations: DecorationSet.create(state.doc, []) }),
       apply: (transaction, previous, _oldState, newState) => {
         const meta = transaction.getMeta(annotationUiPluginKey) as AnnotationPluginMeta | undefined;
         if (meta || transaction.docChanged) {
@@ -277,7 +276,8 @@ function createAnnotationPlugin(controller: AnnotationUiControllerLike): Plugin<
               selectedRanges.set(draftAnchor, from < to ? { doc: newState.doc, from, to } : null);
             }
           }
-          return { threads, draftAnchor, decorations: createAnnotationDecorations(newState.doc, threads, draftAnchor) };
+          const activeThreadId = meta?.activeThreadId === undefined ? previous.activeThreadId : meta.activeThreadId;
+          return { threads, draftAnchor, activeThreadId, decorations: createAnnotationDecorations(newState.doc, threads, draftAnchor, activeThreadId) };
         }
         return previous;
       },
@@ -303,12 +303,14 @@ function createAnnotationPlugin(controller: AnnotationUiControllerLike): Plugin<
 interface AnnotationPluginState {
   threads: readonly AnnotationThread[];
   draftAnchor: AnnotationAnchor | null;
+  activeThreadId: string | null;
   decorations: DecorationSet;
 }
 
 interface AnnotationPluginMeta {
   threads: readonly AnnotationThread[];
   draftAnchor?: AnnotationAnchor | null;
+  activeThreadId?: string | null;
 }
 
 interface AnnotationUiControllerLike {
@@ -321,12 +323,13 @@ export function createAnnotationDecorations(
   doc: ProseMirrorNode,
   threads: readonly AnnotationThread[],
   draftAnchor: AnnotationAnchor | null = null,
+  activeThreadId: string | null = null,
 ): DecorationSet {
   const decorations: Decoration[] = [];
   if (draftAnchor) {
     for (const range of resolveAnchor(doc, draftAnchor)?.ranges ?? []) {
       decorations.push(Decoration.inline(range.from, range.to, {
-        class: "wm-annotation-highlight",
+        class: "wm-annotation-highlight tether-highlight",
       }, { draft: true }));
     }
   }
@@ -337,7 +340,8 @@ export function createAnnotationDecorations(
     if (!resolved) continue;
     const color = actorColor(thread.actor);
     const className = [
-      "wm-annotation-highlight",
+      "wm-annotation-highlight tether-highlight",
+      thread.id === activeThreadId ? "is-selected" : "",
       `wm-annotation-${color}`,
       thread.resolved ? "wm-annotation-resolved" : "",
     ].filter(Boolean).join(" ");
@@ -486,6 +490,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   let activeThreadId: string | null = null;
   let composer: HTMLElement | null = null;
   let composerAnchor: AnnotationAnchor | undefined;
+  let composerThreadId: string | null = null;
   let threadPopover: HTMLElement | null = null;
   let railOpen = false;
   let showResolved = Boolean(options.visualDrawer);
@@ -538,6 +543,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         threadPopover?.remove();
         threadPopover = null;
       }
+      if (composerThreadId && !state.threads.some(thread => thread.id === composerThreadId && canEditUnreceived(thread))) {
+        closeComposer();
+      }
       renderRail();
       if (focused?.isConnected && !focused.closest('[hidden],[inert]')) focused.focus({ preventScroll: true });
       if (removedActive || threadAnimations.size) updateExpansion(nextThreadId ?? activeThreadId ?? undefined);
@@ -562,21 +570,12 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         onNotice("Couldn’t locate the selected passage. Select it again before commenting.");
         return;
       }
-      composer?.remove();
-      composerAnchor = nextAnchor;
       // Supplied quote anchors also become a live range while composing.
-      if (view && composerAnchor && !selectedRanges.has(composerAnchor)) {
-        const ranges = resolveAnchor(view.state.doc, composerAnchor)!.ranges;
-        selectedRanges.set(composerAnchor, { doc: view.state.doc, from: ranges[0].from, to: ranges.at(-1)!.to });
+      if (view && nextAnchor && !selectedRanges.has(nextAnchor)) {
+        const ranges = resolveAnchor(view.state.doc, nextAnchor)!.ranges;
+        selectedRanges.set(nextAnchor, { doc: view.state.doc, from: ranges[0].from, to: ranges.at(-1)!.to });
       }
-      composer = createCommentComposer(composerAnchor);
-      document.body.append(composer);
-      syncDecorations();
-      positionPopover(composer, composerAnchor);
-      // Once placed, the new comment window stays where it is (or where it's dragged) while the page scrolls.
-      placements.get(composer)?.(); placements.delete(composer);
-      makeDraggable(composer);
-      composer.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+      showCommentComposer(nextAnchor);
     },
     refreshIdentities() {
       if (destroyed) return;
@@ -602,6 +601,12 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       threadPopover?.remove();
       threadPopover = null;
       updateExpansion(threadId);
+      if (trigger && !thread.anchor.visual && canEditUnreceived(thread)) {
+        showCommentComposer(thread.anchor, thread, trigger);
+        onSelectThread(thread);
+        return;
+      }
+      closeComposer();
       navigateToThread(thread, trigger);
       if (!railOpen) showThreadPopover(thread, trigger);
       onSelectThread(thread);
@@ -739,6 +744,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       popover.remove();
       threadPopover = null;
       activeThreadId = null;
+      syncDecorations();
       renderRail();
     });
     if (previous) {
@@ -757,27 +763,50 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     positionPopover(popover, thread.anchor, trigger);
   }
 
-  function createCommentComposer(anchor?: AnnotationAnchor): HTMLElement {
-    if (!document.getElementById("tether-comment-window-style")) {
-      const style = document.createElement("style"); style.id = "tether-comment-window-style"; style.textContent = commentWindowCss; document.head.append(style);
-    }
-    const section = createElement("section", "wm-annotation-composer wm-comment-popover tether-comment-window");
-    section.setAttribute("aria-label", "Comment");
-    const textarea = createElement("textarea", "wm-annotation-textarea");
+  function canEditUnreceived(thread: AnnotationThread): boolean {
+    return Boolean(thread.unreceived && !thread.deleted && !thread.replies?.length && actorMatches(thread.actor, localActor));
+  }
+
+  function closeComposer(): void {
+    composer?.remove();
+    composer = null;
+    composerAnchor = undefined;
+    composerThreadId = null;
+    syncDecorations();
+  }
+
+  function showCommentComposer(anchor?: AnnotationAnchor, thread?: AnnotationThread, trigger?: HTMLElement): void {
+    closeComposer();
+    composerThreadId = thread?.id ?? null;
+    composerAnchor = thread ? undefined : anchor;
+    composer = createCommentComposer(anchor, thread);
+    document.body.append(composer);
+    syncDecorations();
+    positionPopover(composer, anchor, trigger);
+    // Float in place after initial placement, including while the page scrolls.
+    placements.get(composer)?.(); placements.delete(composer);
+    makeDraggable(composer);
+    composer.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true });
+  }
+
+  function createCommentComposer(anchor?: AnnotationAnchor, thread?: AnnotationThread): HTMLElement {
+    const section = createElement("section", "wm-annotation-composer wm-comment-popover tether-comment-surface");
+    section.setAttribute("role", "dialog");
+    section.setAttribute("aria-label", thread ? "Edit comment" : "Comment");
+    const textarea = createElement("textarea");
     textarea.rows = 3;
+    textarea.value = thread?.body ?? "";
     textarea.placeholder = "Comment...";
     textarea.setAttribute("aria-label", "Comment");
-    const error = createElement("p", "wm-annotation-error");
+    const error = createElement("p", "tether-comment-error");
     error.hidden = true;
-    const actions = createElement("div", "wm-annotation-actions");
-    const cancel = createElement("button", "wm-button wm-button-secondary");
+    const actions = createElement("div", "tether-comment-actions");
+    const cancel = createElement("button", "tether-button");
     cancel.type = "button";
     cancel.textContent = "Cancel";
-    const submit = createElement("button", "wm-button wm-button-primary");
+    const submit = createElement("button", "tether-button primary");
     submit.type = "submit";
-    submit.textContent = "Comment";
-    actions.classList.add("tether-comment-actions");
-    submit.dataset.primary = "";
+    submit.textContent = thread ? "Save" : "Comment";
     actions.append(cancel, submit);
     const form = createElement("form", "wm-annotation-form");
     form.append(textarea, error, actions);
@@ -787,14 +816,62 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (composer === section) {
         composer = null;
         composerAnchor = undefined;
+        composerThreadId = null;
         syncDecorations();
       }
       section.remove();
     };
     cancel.addEventListener("click", close);
+    let busy = false;
+    const currentThread = () => state.threads.find(candidate => candidate.id === thread?.id && canEditUnreceived(candidate));
+    const run = (operation: () => void | Promise<void>) => {
+      if (busy) return;
+      busy = true;
+      error.hidden = true;
+      for (const button of actions.querySelectorAll('button')) setBusy(button, true);
+      const execute = async () => { await operation(); };
+      execute().then(close).catch((reason: unknown) => {
+        busy = false;
+        for (const button of actions.querySelectorAll('button')) setBusy(button, false);
+        error.textContent = reason instanceof Error ? reason.message : "Comment could not be saved.";
+        error.hidden = false;
+      });
+    };
+    if (thread && options.onDelete) {
+      const remove = createElement("button", "tether-button danger");
+      remove.type = "button";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", () => run(() => {
+        const latest = currentThread();
+        if (!latest) throw new Error("This comment has been received. Open its thread to edit it.");
+        return options.onDelete!({ thread: latest, targetId: latest.id });
+      }));
+      actions.prepend(remove);
+    }
+    textarea.addEventListener("keydown", event => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        if (!busy) form.requestSubmit();
+      }
+      if (event.key === "Escape" && !busy) close();
+    });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (busy) return;
       const body = textarea.value;
+      if (!body.trim()) {
+        error.textContent = "A comment cannot be empty.";
+        error.hidden = false;
+        return;
+      }
+      if (thread) {
+        run(() => {
+          const latest = currentThread();
+          if (!latest || !options.onEdit) throw new Error("This comment has been received. Open its thread to edit it.");
+          return options.onEdit({ thread: latest, targetId: latest.id, body });
+        });
+        return;
+      }
       const view = currentView();
       const located = anchor ? (view ? currentAnchor(view.state.doc, anchor) : anchor) : (view ? captureAnchor(view) : null);
       // Re-locating the passage keeps the earlier wording a review comment was made on.
@@ -804,15 +881,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         error.hidden = false;
         return;
       }
-      if (!body.trim()) {
-        error.textContent = "A comment cannot be empty.";
-        error.hidden = false;
-        return;
-      }
-      error.hidden = true;
-      setBusy(submit, true);
+
       const submittedSelection = view?.state.selection;
-      Promise.resolve(onCreateComment({ body, anchor: resolvedAnchor })).then(() => {
+      run(async () => {
+        await onCreateComment({ body, anchor: resolvedAnchor });
         // Checkbox toggles refocus the editor without moving its selection.
         // Retire the submitted range, but preserve any newer user selection.
         if (composer === section && view && !view.isDestroyed && currentView() === view &&
@@ -826,11 +898,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
             code?.dispatch({ selection: { anchor: $to.parentOffset } });
           }
         }
-        close();
-      }).catch((reason: unknown) => {
-        setBusy(submit, false);
-        error.textContent = reason instanceof Error ? reason.message : "Comment could not be created.";
-        error.hidden = false;
       });
     });
     return section;
@@ -937,6 +1004,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
             threadPopover?.remove();
             threadPopover = null;
             activeThreadId = null;
+            syncDecorations();
             renderRail();
           })
           .catch((reason: unknown) => {
@@ -1028,7 +1096,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   function syncDecorations(view = currentView()): void {
     options.onVisibleThreadsChange?.(visibleThreads());
     if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(annotationUiPluginKey, {
-      threads: visibleThreads(), draftAnchor: composerAnchor ?? null,
+      threads: visibleThreads(), draftAnchor: composerAnchor ?? null, activeThreadId,
     } satisfies AnnotationPluginMeta));
   }
 
@@ -1151,6 +1219,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   }
 
   function updateExpansion(alignId?: string): void {
+    syncDecorations();
     stopThreadScroll();
     const before = new Map([...cards.values()].map(({ card }) => [card, card.getBoundingClientRect().height]));
     for (const animation of threadAnimations.values()) animation.cancel();

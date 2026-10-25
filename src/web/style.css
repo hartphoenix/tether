@@ -306,7 +306,6 @@ html[data-wm-scheme="light"] img[src$="#gh-dark-mode-only"] { display: none; }
 #editor .milkdown .ProseMirror sup[data-type="footnote_reference"] + sup[data-type="footnote_reference"] {
   margin-inline-start: 0.3em;
 }
-.wm-footnote-composer .wm-annotation-actions { justify-content: space-between; }
 .wm-mermaid { overflow-x: auto; text-align: center; }
 .wm-mermaid svg { max-width: 100%; height: auto; }
 #editor dl[data-type="footnote_definition"] > dt { cursor: pointer; }
@@ -367,8 +366,7 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
 }
 
 .wm-footnote-composer .wm-annotation-form { display: flex; flex-direction: column; gap: calc(12px * var(--wm-ui-scale, 1)); }
-.wm-footnote-composer .wm-annotation-form > *,
-.wm-footnote-composer .wm-annotation-composer-title { margin: 0; }
+.wm-footnote-composer .wm-annotation-form > * { margin: 0; }
 
 .wm-footnote-actions {
   display: flex; justify-content: flex-end; margin-top: calc(8px * var(--wm-ui-scale, 1));

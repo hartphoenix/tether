@@ -6,19 +6,18 @@
   --wm-review-code-font: ui-monospace, monospace;
 }
 .wm-annotation-rail,
-.wm-thread-popover,
-.wm-comment-popover {
+.wm-thread-popover {
   --wm-annotation-muted: #71685f;
   --wm-annotation-border: #d3c8bc;
   --wm-annotation-surface: #fffdf9;
   font: calc(13px * var(--wm-thread-ui-scale, 1))/1.5 var(--wm-review-ui-font);
 }
-:root[data-wm-theme$="-dark"] :is(.wm-annotation-rail, .wm-thread-popover, .wm-comment-popover) {
+:root[data-wm-theme$="-dark"] :is(.wm-annotation-rail, .wm-thread-popover) {
   --wm-annotation-muted: #c4b9ae;
   --wm-annotation-border: #514940;
   --wm-annotation-surface: #28231e;
 }
-:root[data-wm-designed] :is(.wm-annotation-rail, .wm-thread-popover, .wm-comment-popover) {
+:root[data-wm-designed] :is(.wm-annotation-rail, .wm-thread-popover) {
   --wm-annotation-muted: var(--wm-color-on-surface-variant);
   --wm-annotation-border: color-mix(in srgb, var(--wm-color-outline), transparent 65%);
   --wm-annotation-surface: var(--wm-color-surface);
