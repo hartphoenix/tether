@@ -43,7 +43,7 @@ test("pump acknowledgements keep the generation of the delivered intent", async 
   disconnect();
   const acknowledgements: any[] = [];
   const opened: string[] = [];
-  const release = lendOpener(intent => opened.push(intent.id), () => {});
+  const release = lendOpener(intent => { opened.push(intent.id); }, () => {});
   let next!: (value: PumpBatch) => void;
   let first = true;
   const stop = startPump({

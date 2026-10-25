@@ -1,3 +1,4 @@
+import { useAgentOpener } from "./use-agent-opener";
 import { useThemeReport } from "./use-theme-report";
 import { themedLaunch, intentBrowserUrl, themeClientId } from "./theme-sync";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
@@ -62,6 +63,7 @@ function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorks
 
 /** The executor remains mounted through web loading, recovery, and native fallback. */
 export function FolioPanel(props: PluginWorkspacePanelProps) {
+  useAgentOpener(props);
   const connection = useTetherState(state => state.connection);
   const ack = useRpc(ackRpc);
   const settings = useTetherSettings();

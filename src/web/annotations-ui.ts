@@ -36,6 +36,7 @@ export interface AnnotationReply {
 }
 
 export interface AnnotationThread {
+  unreceived?: boolean;
   id: string;
   actor: string;
   createdAt: string;

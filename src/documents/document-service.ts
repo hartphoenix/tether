@@ -7,7 +7,7 @@ import { chmod, mkdir, open, realpath, rename, stat, unlink, writeFile } from "n
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { bodyRevision, deriveAnnotationState, validateAnnotationEvent, type AnnotationAnchor, type AnnotationEvent, type DerivedThread, type PendingAnnotation, type ReviewEvent, type Revision, validateAnnotationLedger } from "../core/index";
 import type { DocumentSnapshot, SerializableAnnotationState } from "../shared/contracts";
-import { PrivateStore, PrivateStoreConflictError, type MutationReceipt, type DocumentReference } from "../storage/index";
+import { PrivateStore, PrivateStoreConflictError, type MutationReceipt, type DocumentReference, type PrivateDocumentRow } from "../storage/index";
 import { RealPathMutationQueue } from "./mutation-queue";
 import { readSafe } from "./safe-files";
 import { withPathLock } from "./path-lock";
@@ -177,6 +177,16 @@ export class DocumentService {
     const current = await this.authorized(session);
     return { documentId: current.documentId, machineId: current.machineId, path: current.path, version: current.locationVersion };
   }
+  /** Folio already reads local files for titles; record the same observation without granting a session. */
+  async readFolioBody(document: PrivateDocumentRow): Promise<string> {
+    return this.queue.run(document.id, async () => {
+      const current = this.store.documentById(document.id);
+      if (!current || current.path !== document.path || current.machine_id !== this.store.localMachineId || current.location_version !== document.location_version) throw new DocumentAccessError();
+      const source = await this.readText(document.path);
+      this.observeBody(document.id, source);
+      return source;
+    });
+  }
   private observeBody(documentId: string, source: string): void {
     const turns = this.bodyTurns.get(documentId) ?? [];
     const sole = turns.length === 1 ? turns[0] : undefined;
@@ -210,6 +220,13 @@ export class DocumentService {
       });
     } finally { this.close(session); }
   }
+  async markSeen(session: DocumentSession, marker: { bodyRevision: string; threadSequence: number }): Promise<boolean> {
+    return this.queue.run(session.documentId, async () => {
+      await this.location(session);
+      this.assertAuthorized(session, session.path);
+      return this.store.seen.advance(session.documentId, marker);
+    });
+  }
   async revisionChain(session: DocumentSession, from: string) {
     await this.readSource(session);
     return this.store.bodyRevisions.chain(session.documentId, from);
@@ -219,7 +236,7 @@ export class DocumentService {
     this.store.bodyRevisions.finishAll();
   }
   private annotationState(path: DocumentReference, revision: string): SerializableAnnotationState {
-    const state = deriveAnnotationState(this.store.ledger(path, revision));
+    const state = this.store.annotationState(path, revision);
     return { header: state.header, events: state.events, threads: state.threads, acknowledgements: this.store.acknowledgements(path), maxSequence: state.maxSequence, unresolvedCount: state.unresolvedCount };
   }
   private snapshot(reference: DocumentReference, source: string): DocumentSnapshot {
@@ -297,7 +314,7 @@ export class DocumentService {
   }
   async evidence(session: DocumentSession | string, threadId: string) {
     const { reference, source } = await this.readSource(session);
-    const thread = deriveAnnotationState(this.store.ledger(reference, bodyRevision(source))).byThread.get(threadId);
+    const thread = this.store.annotationState(reference, bodyRevision(source)).byThread.get(threadId);
     if (!thread?.anchor.visual) throw new Error("Thread has no visual evidence.");
     return readEvidence(this.store, reference, thread.anchor.visual.evidence);
   }
@@ -426,7 +443,7 @@ export class DocumentService {
     const revision = bodyRevision(source);
     const document = this.store.document(reference)!;
     const events = this.store.events(reference);
-    const state = deriveAnnotationState(this.store.ledger(reference, revision));
+    const state = this.store.annotationState(reference, revision);
     const acknowledgement = this.store.acknowledgement(reference, consumer);
     const watermark = (acknowledgement as { throughSeq?: number } | null)?.throughSeq ?? 0;
     const acknowledgedBodyRevision = (acknowledgement as { bodyRevision?: string } | null)?.bodyRevision;
@@ -445,7 +462,7 @@ export class DocumentService {
 
   async thread(session: DocumentSession | string, threadId: string): Promise<ThreadRead> {
     const { path, source, reference } = await this.readSource(session);
-    const thread = deriveAnnotationState(this.store.ledger(reference, bodyRevision(source))).byThread.get(threadId);
+    const thread = this.store.annotationState(reference, bodyRevision(source)).byThread.get(threadId);
     if (!thread) throw Object.assign(new Error("Annotation thread not found."), { code: "thread_not_found", status: 404 });
     return { path, thread, sequence: thread.latestEvent.seq };
   }
@@ -455,7 +472,7 @@ export class DocumentService {
     const { path, source, reference } = await this.readSource(session);
     const before = options.beforeSequence ?? Number.MAX_SAFE_INTEGER;
     const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
-    const matching = deriveAnnotationState(this.store.ledger(reference, bodyRevision(source))).threads
+    const matching = this.store.annotationState(reference, bodyRevision(source)).threads
       .filter((thread) => !thread.deleted && (!options.status || thread.status === options.status) && thread.latestEvent.seq < before)
       .sort((a, b) => b.latestEvent.seq - a.latestEvent.seq);
     const threads = matching.slice(0, limit);
@@ -516,7 +533,7 @@ export class DocumentService {
         source = await this.readText(path);
         this.store.ensureDocument(path, this.now()); reference = path;
       } else ({ path, source, reference } = await this.readSource(session));
-      const threads = deriveAnnotationState(this.store.ledger(reference, bodyRevision(source))).threads.filter((thread) => !thread.deleted && thread.status === "open");
+      const threads = this.store.annotationState(reference, bodyRevision(source)).threads.filter((thread) => !thread.deleted && thread.status === "open");
       const original = basename(path); const extension = extname(original); const stem = original.slice(0, -extension.length);
       let name = original;
       for (let suffix = 2; names.has(name.toLocaleLowerCase()); suffix++) name = `${stem} (${suffix})${extension}`;

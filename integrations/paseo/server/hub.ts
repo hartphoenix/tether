@@ -1,6 +1,6 @@
 import { localTransport, type LibraryTransport } from "./transport";
 import type { Connection, FolioEntry, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
-import { folioViewSchema, sharedReaderSchema, type SharedReader, type FolioView } from "../shared/contracts";
+import { folioEntrySchema, folioViewSchema, sharedReaderSchema, type SharedReader, type FolioView } from "../shared/contracts";
 import type { TetherRunner } from "./tether-cli";
 
 /** One intent as `tether paseo wait` returns it. */
@@ -12,7 +12,8 @@ type TetherIntent = {
   documentId?: string;
   machineId?: string;
   sharedReader?: SharedReader;
-  kind: "document" | "recents";
+  kind: "document" | "recents" | "agent-chat";
+  roleId?: string;
   origin: "user" | "agent";
   target?: Record<string, string>;
   expiresAt: number;
@@ -37,6 +38,7 @@ export type HubOptions = {
   buttons?: () => boolean;
   /** Whether readers open as plugin panels; read on every pump. */
   readerPanels?: () => boolean;
+  agentChatHost?: () => string | undefined;
 };
 
 type Held = { intent: Intent; leaseUntil: number; expiresAt: number; notices: Map<string, Announced>; local?: boolean };
@@ -60,6 +62,7 @@ export class Hub {
   private stopped = false;
   private revision = 0;
   private folioRevision = 0;
+  private agentChatUntil = 0;
   private cursor = 0;
   private folioVersion = -1;
   private instanceId: string | null = null;
@@ -133,7 +136,7 @@ export class Hub {
   /** One `tether paseo wait` round: absorb intents, then refresh Folio if it changed. */
   async pullOnce(): Promise<void> {
     this.assertActive();
-    const batch = await this.transport.pull(this.cursor, this.folioVersion, this.options.waitSeconds ?? 20);
+    const batch = await this.transport.pull(this.cursor, this.folioVersion, this.options.waitSeconds ?? 20, this.agentChatUntil > this.now() ? this.options.agentChatHost?.() : undefined);
     this.assertActive();
     if (this.options.connection?.shared && batch.libraryId && batch.origin) {
       if (!/^[a-f0-9-]{36}$/i.test(batch.libraryId) || new URL(batch.origin).origin !== batch.origin || !batch.origin.startsWith("https://")) throw new Error("Invalid shared library identity.");
@@ -153,6 +156,14 @@ export class Hub {
     for (const intent of batch.intents) {
       this.cursor = Math.max(this.cursor, intent.seq);
       if (this.held.has(intent.id)) continue;
+      if (intent.kind === "agent-chat") {
+        const workspaceId = await this.workspaceFor(intent.target);
+        this.assertActive();
+        if (intent.origin !== "user" || !workspaceId || !intent.roleId || !intent.documentId) { acknowledged.push(intent.id); continue; }
+        this.held.set(intent.id, { intent: { kind: "agent-chat", id: intent.id, roleId: intent.roleId, documentId: intent.documentId, workspaceId }, leaseUntil: 0, expiresAt: intent.expiresAt, notices: new Map() });
+        this.changed();
+        continue;
+      }
       if (intent.origin === "agent" || intent.kind !== "document") {
         acknowledged.push(intent.id);
         if (intent.origin === "agent" && (intent.path || intent.sharedReader)) {
@@ -215,6 +226,7 @@ export class Hub {
       repository: typeof file.repository === "string" ? file.repository : null,
       pinned: file.pinned === true,
       missing: file.missing === true,
+      ...folioEntrySchema.pick({ agents: true, seen: true, unread: true }).parse(file),
       attentionCount: typeof file.attentionCount === "number" ? file.attentionCount : 0,
       openedAt: typeof file.openedAt === "number" ? file.openedAt : 0,
     }));
@@ -243,18 +255,19 @@ export class Hub {
   }
 
   /** Long-poll for clients. Executors lease intents; others only read state. */
-  async pump(revision: number, executor: boolean): Promise<PumpBatch> {
+  async pump(revision: number, executor: boolean, agentChat = false): Promise<PumpBatch> {
+    if (agentChat) this.agentChatUntil = this.now() + 55_000;
     let expired = false;
     const deadline = setTimeout(() => { expired = true; this.wake(); }, this.options.pumpMs ?? 25_000);
     try {
-      while (this.running && !expired && this.revision <= revision && !(executor && this.offerable().length)) {
+      while (this.running && !expired && this.revision <= revision && !(executor && this.offerable().some(held => held.intent.kind !== "agent-chat" || agentChat))) {
         // Wake early for a lease that lapses before the deadline.
         const lapses = executor ? [...this.held.values()].map(held => held.leaseUntil - this.now()).filter(ms => ms > 0) : [];
         await this.nextChange(lapses.length ? Math.min(...lapses) : undefined);
       }
     } finally { clearTimeout(deadline); }
     const leaseUntil = this.now() + (this.options.leaseMs ?? 10_000);
-    const intents = executor ? this.offerable().map(held => { held.leaseUntil = leaseUntil; return held.intent; }) : [];
+    const intents = executor ? this.offerable().filter(held => held.intent.kind !== "agent-chat" || agentChat).map(held => { held.leaseUntil = leaseUntil; return held.intent; }) : [];
     return {
       connection: this.options.connection ?? null,
       revision: this.revision,
@@ -316,6 +329,16 @@ export class Hub {
     const id = crypto.randomUUID();
     this.held.set(id, { intent: { id, url: reader.url, sharedReader: reader, workspaceId }, leaseUntil: 0, expiresAt: this.now() + 30_000, notices: new Map([[workspaceId, notice!]]), local: true });
     this.changed();
+  }
+
+  async agentChat(documentId: string, roleId: string) {
+    this.assertActive();
+    const hostId = this.options.agentChatHost?.();
+    if (!hostId || !this.transport.agentChat) throw new Error("Agent chat navigation is unavailable.");
+    const receiver = await this.transport.agentChat(documentId, roleId, hostId);
+    this.assertActive();
+    if (receiver.hostId !== this.options.agentChatHost?.()) throw new Error("The role changed Paseo hosts.");
+    return receiver;
   }
 
   async theme(clientId: string, theme: string | null): Promise<{ updated: boolean }> {

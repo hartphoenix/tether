@@ -8,7 +8,9 @@ export type PullIntentInput = {
   documentId?: string;
   machineId?: string;
   sharedReader?: { origin: string; documentId: string; url: string };
-  kind: "document" | "recents";
+  kind: "document" | "recents" | "agent-chat";
+  roleId?: string;
+  agentChatHost?: string;
   origin: PullOrigin;
   target?: HostTarget;
   sourceUrl?: string;
@@ -35,6 +37,7 @@ type Channel = { intents: PullIntent[]; lastWait: number; waiting: number; waite
  */
 export class PullQueue {
   private readonly channels = new Map<string, Channel>();
+  private readonly agentChatHosts = new Map<string, number>();
   private seq = 0;
   private folio = 0;
 
@@ -64,8 +67,12 @@ export class PullQueue {
     return [...this.channels.keys()].some(host => this.present(host));
   }
 
+  supportsAgentChat(host: string, agentChatHost: string): boolean {
+    return this.present(host) && (this.agentChatHosts.get(JSON.stringify([host, agentChatHost])) ?? 0) > this.now;
+  }
+
   enqueue(host: string, input: PullIntentInput): PullIntent {
-    if (!this.present(host)) throw new PullHostUnavailableError(host);
+    if (!this.present(host) || input.kind === "agent-chat" && (!input.agentChatHost || !input.roleId || !this.supportsAgentChat(host, input.agentChatHost))) throw new PullHostUnavailableError(host);
     const channel = this.channel(host);
     this.prune(channel);
     const intent: PullIntent = { ...input, seq: ++this.seq, id: crypto.randomUUID(), expiresAt: this.now + this.options.ttlMs };
@@ -80,17 +87,19 @@ export class PullQueue {
     for (const channel of this.channels.values()) for (const waiter of [...channel.waiters]) waiter.wake();
   }
 
-  private batch(channel: Channel, after: number): PullBatch {
+  private batch(channel: Channel, after: number, agentChatHost?: string): PullBatch {
     this.prune(channel);
-    return { cursor: this.seq, folio: this.folio, intents: channel.intents.filter(intent => intent.seq > after) };
+    return { cursor: this.seq, folio: this.folio, intents: channel.intents.filter(intent => intent.seq > after && (intent.kind !== "agent-chat" || !!agentChatHost && intent.agentChatHost === agentChatHost)) };
   }
 
   /** Resolve at once when intents newer than `after` or a newer Folio version exist; otherwise at the timeout. */
-  async wait(host: string, after: number, folio: number, timeoutMs: number, signal?: AbortSignal): Promise<PullBatch> {
+  async wait(host: string, after: number, folio: number, timeoutMs: number, signal?: AbortSignal, agentChatHost?: string): Promise<PullBatch> {
     const channel = this.channel(host);
     channel.waiting += 1;
+    const capabilityKey = JSON.stringify([host, agentChatHost]);
+    if (agentChatHost) this.agentChatHosts.set(capabilityKey, this.now + timeoutMs + (this.options.presenceMs ?? 30_000));
     try {
-      const ready = () => this.folio > folio || this.batch(channel, after).intents.length > 0;
+      const ready = () => this.folio > folio || this.batch(channel, after, agentChatHost).intents.length > 0;
       if (!ready() && timeoutMs > 0 && !signal?.aborted) {
         await new Promise<void>(resolve => {
           const waiter: Waiter = { wake: () => { if (ready()) finish(); }, finish: () => finish() };
@@ -105,7 +114,7 @@ export class PullQueue {
           signal?.addEventListener("abort", finish, { once: true });
         });
       }
-      return this.batch(channel, after);
+      return this.batch(channel, after, agentChatHost);
     } finally {
       channel.waiting -= 1;
       channel.lastWait = this.now;

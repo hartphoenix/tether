@@ -1,6 +1,7 @@
 import { hostname, tmpdir } from "node:os";
 import { Machines } from "./machines";
 import { Identities } from "./identities";
+import { DocumentSeen } from "./document-seen";
 import { BodyRevisions } from "./body-revisions";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
@@ -79,6 +80,7 @@ export class PrivateStore {
   readonly machines: Machines;
   readonly identities: Identities;
   readonly bodyRevisions: BodyRevisions;
+  readonly seen: DocumentSeen;
 
   constructor(path = ":memory:") {
     this.path = path;
@@ -212,6 +214,7 @@ export class PrivateStore {
       UPDATE acknowledgements SET observation_order=COALESCE((SELECT observation_order FROM review_observations WHERE review_observations.cursor=acknowledgements.cursor),0) WHERE observation_order=0;
       UPDATE observation_clock SET value=MAX(value,COALESCE((SELECT MAX(observation_order) FROM review_observations),0)) WHERE id=1;`);
     this.bodyRevisions = new BodyRevisions(this.db);
+    this.seen = new DocumentSeen(this.db);
     if (path !== ":memory:") chmodSync(path, 0o600);
   }
 
@@ -265,6 +268,14 @@ export class PrivateStore {
       baseBodyRevision,
       createdAt: new Date(document.added_at).toISOString(),
     }, this.events(path));
+  }
+
+  annotationState(path: DocumentReference, revision: string) {
+    return deriveAnnotationState(this.ledger(path, revision), undefined, this.acknowledgements(path));
+  }
+
+  acknowledgementRevision(path: DocumentReference): string {
+    return ledgerRevision(JSON.stringify(this.acknowledgements(path)));
   }
 
   conversationRevision(path: DocumentReference): string {
@@ -386,11 +397,11 @@ export class PrivateStore {
     return row ? { consumer: row.consumer, actor: row.actor, cursor: row.cursor, throughSeq: row.through_seq, bodyRevision: row.body_revision, updatedAt: row.updated_at } : null;
   }
 
-  acknowledgements(path: DocumentReference): Record<string, unknown>[] {
+  acknowledgements(path: DocumentReference): Array<{ consumer: string; actor: string; cursor: string; throughSeq: number; bodyRevision: string; updatedAt: number }> {
     const document = this.document(path);
     if (!document) return [];
     return (this.db.query("SELECT consumer,actor,cursor,through_seq,body_revision,updated_at FROM acknowledgements WHERE document_id = ? ORDER BY consumer")
-      .all(document.id) as Array<Record<string, unknown>>).map((row) => ({
+      .all(document.id) as Array<{ consumer: string; actor: string; cursor: string; through_seq: number; body_revision: string; updated_at: number }>).map((row) => ({
         consumer: row.consumer, actor: row.actor, cursor: row.cursor, throughSeq: row.through_seq,
         bodyRevision: row.body_revision, updatedAt: row.updated_at,
       }));
@@ -465,6 +476,8 @@ export class PrivateStore {
       this.db.query("DELETE FROM visual_evidence WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM body_revisions WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM body_reviews WHERE document_id = ?").run(document.id);
+      this.db.query("DELETE FROM document_seen WHERE document_id = ?").run(document.id);
+      this.db.query("DELETE FROM document_body_activity WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM mutations WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM review_observations WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM agent_continuations WHERE document_id = ?").run(document.id);

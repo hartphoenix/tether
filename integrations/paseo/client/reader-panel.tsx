@@ -1,3 +1,4 @@
+import { useAgentOpener } from "./use-agent-opener";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -95,6 +96,7 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
 /** One component per document panel; the panel ID names the document. */
 export function readerPanelComponent(panelId: string) {
   return function TetherReaderPanel(props: PluginWorkspacePanelProps) {
+    useAgentOpener(props);
     const connection = useTetherState(state => state.connection);
     const document = readerDocument(panelId);
     const muted = { color: props.theme.colors.foregroundMuted, padding: 12 };
