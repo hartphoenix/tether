@@ -9,14 +9,14 @@
   <script type="module" src="./app.ts"></script>
 </head>
 <body>
-  <span id="notice" class="wm-notice" role="status" aria-live="polite">Starting…</span>
+  <span id="notice" class="wm-notice tether-notice tether-notice--compact" role="status" aria-live="polite">Starting…</span>
   <span id="toolbar-controls" class="wm-integrated-controls" hidden>
     <button id="source" class="wm-comment-button" type="button" aria-label="Edit Markdown source" title="Edit Markdown source" aria-pressed="false"><span data-icon="code-xml"></span></button>
     <span class="wm-zoom-control">
       <button id="zoom" class="wm-comment-button" type="button" aria-label="Zoom" title="Zoom" aria-expanded="false">
         <span data-icon="zoom-in"></span>
       </button>
-      <span id="zoom-menu" class="wm-zoom-menu" hidden>
+      <span id="zoom-menu" class="wm-zoom-menu tether-menu" hidden>
         <input id="zoom-slider" type="range" min="75" max="175" step="5" value="100" aria-label="Document zoom">
         <output id="zoom-label" for="zoom-slider">100%</output>
       </span>
@@ -25,16 +25,16 @@
       <button id="theme" class="wm-comment-button" type="button" aria-label="Theme" title="Theme" aria-expanded="false">
         <span data-icon="paint-roller"></span>
       </button>
-      <span id="theme-menu" class="wm-theme-menu" hidden></span>
+      <span id="theme-menu" class="wm-theme-menu tether-menu tether-menu--list tether-menu--theme" hidden></span>
     </span>
     <button id="theme-maker" type="button" aria-expanded="false">Theme maker…</button>
     <button id="comment" class="wm-comment-button wm-threads-button" type="button" aria-label="Threads" title="Threads" aria-pressed="false">
       <span data-icon="tether-mark"></span>
-      <span id="pending-count" class="wm-pending-count" hidden>0</span>
+      <span id="pending-count" class="wm-pending-count tether-badge tether-badge--floating" hidden>0</span>
     </button>
   </span>
   <div id="workspace">
-    <aside id="conflict" hidden>
+    <aside class="tether-notice tether-notice--warning" id="conflict" hidden>
       <div class="wm-review-context">
         <span id="conflict-message">This file changed elsewhere. Your unsaved version has not been overwritten.</span>
         <div class="wm-review-navigation" role="group" aria-label="Review navigation" hidden>

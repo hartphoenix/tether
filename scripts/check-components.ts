@@ -17,9 +17,19 @@ const screenshotThemes = new Set(['tether', 'tether-dark', 'paseo-midnight', 'cu
 const html = `<!doctype html><link rel="stylesheet" href="/components-fixture.css">
 <style>body{overflow:auto;padding:40px;gap:24px;background:var(--tether-bg)}h1{font:500 24px system-ui}#specimens{display:grid;gap:24px;max-width:800px}#agents{display:flex;flex-wrap:wrap;gap:18px}.agent{display:flex;align-items:center;gap:8px}.dot{width:12px;height:12px;border-radius:50%;background:var(--wm-agent-color)}#badges{display:flex;gap:16px;align-items:center}.specimen{padding:24px;border:1px solid var(--tether-line);border-radius:10px}#scroll{overflow:auto;width:200px;height:80px}#scroll>div{height:1000px}.wm-notice{top:auto;bottom:24px;right:24px}.wm-agent-menu{min-width:210px}</style>
 <main id="editor"><h1>Shared components</h1><div id="specimens">
-<section class="specimen" id="highlights"><p>Review <span class="wm-annotation-highlight">the marked passage</span><button class="wm-annotation-count">2</button> and its conversation.</p><p><span class="tether-highlight is-selected">The passage in focus</span><button class="wm-annotation-count">1</button></p><div id="agents">${Array.from({length:12},(_,i)=>`<div class="agent" style="--wm-agent-color:var(--tether-agent-${i+1})"><span class="dot"></span><span class="wm-turn-caption">Agent ${i+1}</span></div>`).join('')}</div></section>
-<section id="badges" class="specimen"><span class="tether-badge">3</span><span class="wm-pending-badge">3 open threads</span><span class="wm-thread-count">2 messages</span><span data-tether-chat="badge" style="position:static">4</span></section>
-<div id="scroll"><div>Scroll motion</div></div></div></main><div id="notice" class="wm-notice">Role takeover prompt copied.</div><script type="module" src="/components-fixture.js"></script>`;
+<section class="specimen" id="highlights"><p>Review <span class="wm-annotation-highlight">the marked passage</span><button class="wm-annotation-count tether-badge">2</button> and its conversation.</p><p><span class="tether-highlight is-selected">The passage in focus</span><button class="wm-annotation-count tether-badge">1</button></p><div id="agents">${Array.from({length:12},(_,i)=>`<div class="agent" style="--wm-agent-color:var(--tether-agent-${i+1})"><span class="dot"></span><span class="wm-turn-caption tether-pill tether-pill--agent">Agent ${i+1}</span></div>`).join('')}</div></section>
+<section id="badges" class="specimen"><span class="tether-badge">3</span><span class="wm-pending-badge tether-badge tether-badge--pending">3 open threads</span><span class="wm-thread-count tether-badge tether-badge--messages">2 messages</span><span class="tether-badge" data-tether-chat="badge" style="position:static">4</span></section>
+<div id="variants" style="position:absolute;left:-10000px">
+<div class="tether-dialog"><button class="primary">Primary</button></div>
+<div class="tether-offer tether-notice"><button data-primary>Offer</button></div>
+<div class="tether-skill-review tether-dialog"><button class="review-close">Close</button></div>
+<div class="wm-thread-sizing-menu tether-menu tether-menu--compound"></div>
+<div class="tether-menu tether-menu--list tether-menu--theme"><button class="tether-menu-edit">Edit</button></div>
+<span class="tether-badge tether-badge--pending is-selected">Selected</span>
+<span class="tether-pill tether-pill--filter active"><button>Filter</button></span>
+<span id="selected-color" style="background:var(--tether-selected)"></span>
+<span id="primary-color" style="background:var(--tether-primary)"></span>
+</div><div id="scroll"><div>Scroll motion</div></div></div></main><div id="notice" class="wm-notice tether-notice tether-notice--compact">Role takeover prompt copied.</div><script type="module" src="/components-fixture.js"></script>`;
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
   const path = new URL(request.url).pathname;
   if (path === '/') return new Response(html, { headers: { 'content-type': 'text/html' } });
@@ -38,6 +48,7 @@ try {
       await page.waitForFunction(() => !!(window as any).fixture);
       for (const [name, design] of themes) {
         await page.evaluate(design => (window as any).fixture.theme(design), design);
+        await page.waitForTimeout(220); // Let themed badge colors finish their shared transition.
         const state = await page.evaluate(() => {
           const css = getComputedStyle(document.documentElement);
           const colors = Array.from(document.querySelectorAll<HTMLElement>('.dot'), node => getComputedStyle(node).backgroundColor);
@@ -49,6 +60,29 @@ try {
         assert.equal(state.badge, state.chat, `${name}: chat badge drift`);
         assert.notEqual(state.glow, 'none', name);
         assert.equal(state.motion.duration, 200);
+        const variants = await page.evaluate(() => {
+          const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+          const close = style('.review-close'), pending = style('.wm-pending-badge');
+          return {
+            primary: style('.tether-dialog .primary').backgroundColor,
+            offer: style('.tether-offer [data-primary]').backgroundColor,
+            selected: style('#selected-color').backgroundColor, accent: style('#primary-color').backgroundColor,
+            close: [close.borderTopWidth, close.padding, close.fontSize],
+            compound: style('.tether-menu--compound').padding,
+            pending: [pending.fontSize, pending.padding, pending.minHeight],
+            selectedBadge: style('.tether-badge--pending.is-selected').backgroundColor,
+            edit: style('.tether-menu-edit').padding,
+            filter: style('.tether-pill--filter.active').backgroundColor,
+          };
+        });
+        assert.equal(variants.primary, variants.selected, `${name}: dialog primary`);
+        assert.equal(variants.offer, variants.accent, `${name}: offer primary`);
+        assert.deepEqual(variants.close, ['0px', '2px 9px', '20px'], `${name}: review close`);
+        assert.equal(variants.compound, '12px', `${name}: compound menu`);
+        assert.deepEqual(variants.pending, ['11px', '2px 7px', '20px'], `${name}: pending badge`);
+        assert.equal(variants.selectedBadge, variants.selected, `${name}: selected badge`);
+        assert.equal(variants.edit, '0px', `${name}: theme edit`);
+        assert.equal(variants.filter, variants.selected, `${name}: active filter`);
         await page.evaluate(() => (window as any).fixture.menu());
         await page.getByRole('menuitem', { name: 'Rename agent…' }).waitFor();
         await page.keyboard.press('ArrowDown');

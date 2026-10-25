@@ -87,10 +87,6 @@
   letter-spacing: .02em;
 }
 
-.wm-pending-badge {
-  white-space: nowrap;
-}
-
 .wm-thread-card,
 .wm-annotation-composer {
   border: 1px solid var(--wm-annotation-border);
@@ -213,8 +209,6 @@
 .wm-annotation-count {
   position: relative;
   top: -.55em;
-  min-width: 16px;
-  height: 16px;
   margin-left: 2px;
   cursor: pointer;
   vertical-align: super;
@@ -295,6 +289,7 @@ body:has(> .wm-annotation-composer) .milkdown .milkdown-toolbar { display: none;
 
 /* The pill always takes its own row beneath the title. */
 .wm-annotation-rail-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+
 .wm-pending-badge { grid-column: 1 / -1; justify-self: start; }
 
 /* Batch resolve: the attention pill toggles a checkbox gutter beside unresolved cards. */
@@ -302,10 +297,6 @@ body:has(> .wm-annotation-composer) .milkdown .milkdown-toolbar { display: none;
 .wm-rail-heading { position: relative; min-width: 0; transition: margin-left .2s ease-out; }
 .wm-annotation-rail.is-batch .wm-rail-heading { margin-left: var(--wm-batch-gutter); }
 .wm-thread-select.wm-select-all { top: 50%; translate: 0 -50%; }
-button.wm-pending-badge {
-  cursor: pointer;
-  transition: color .2s ease-out, background-color .2s ease-out;
-}
 /* Cards restore clipping only after their checkboxes finish fading out. */
 .wm-thread-card {
   position: relative;
@@ -330,6 +321,4 @@ button.wm-pending-badge {
   transition: opacity .2s ease-out, visibility .2s;
 }
 .wm-annotation-rail.is-batch .wm-thread-select { visibility: visible; opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .wm-thread-card, .wm-thread-select, .wm-rail-heading { transition: none; }
-  button.wm-pending-badge{ transition: none; }
-}
+@media (prefers-reduced-motion: reduce) { .wm-thread-card, .wm-thread-select, .wm-rail-heading { transition: none; } }

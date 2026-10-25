@@ -14,18 +14,15 @@ export function renderRelaunchNotice(element: HTMLElement, message: string): boo
   dialog.className = "tether-dialog tether-relaunch";
   const title = doc.createElement("h2");
   title.textContent = "Reconnect Tether to cmux";
-  title.style.cssText = "font-size:18px;margin:0 0 12px";
   const instructions = doc.createElement("p");
   instructions.id = "tether-relaunch-instructions";
   instructions.textContent = "Tether lost its connection to cmux. Copy this command, run it in any cmux terminal, then try again.";
   const code = doc.createElement("code");
   code.textContent = match[1]!;
-  code.style.cssText = "display:block;user-select:all;overflow-wrap:anywhere;white-space:pre-wrap;padding:12px 0";
   const feedback = doc.createElement("p");
   feedback.setAttribute("role", "status");
-  feedback.style.cssText = "margin:8px 0";
   const actions = doc.createElement("div");
-  actions.style.cssText = "display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px";
+  actions.className = "tether-dialog-actions";
   const copy = doc.createElement("button");
   copy.textContent = "Copy";
   copy.onclick = async () => {

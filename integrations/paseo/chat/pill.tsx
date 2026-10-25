@@ -11,7 +11,7 @@ function NoIcon() {
       element.parentElement.style.display = "none";
       // The registered icon lives inside the host's pill; mark only this owner.
       const pill = element.closest('button, [role="button"]');
-      if (pill instanceof HTMLElement) pill.dataset.tetherPill = "";
+      if (pill instanceof HTMLElement) pill.classList.add("tether-pill", "tether-pill--host");
     }
   }} />;
 }

@@ -5,7 +5,7 @@
 export function openAgentRename(options: { x: number; y: number; name: string; save: (name: string) => Promise<void> }): HTMLFormElement {
   document.querySelector('.wm-agent-rename')?.remove();
   const form = document.createElement('form');
-  form.className = 'wm-agent-rename';
+  form.className = 'wm-agent-rename tether-menu tether-menu--rename';
   form.setAttribute('aria-label', `Rename ${options.name}`);
   const input = document.createElement('input');
   input.type = 'text';
@@ -13,7 +13,7 @@ export function openAgentRename(options: { x: number; y: number; name: string; s
   input.maxLength = 80;
   input.setAttribute('aria-label', 'Agent name');
   const error = document.createElement('p');
-  error.className = 'wm-agent-rename-error';
+  error.className = 'wm-agent-rename-error tether-menu-error';
   error.hidden = true;
   form.append(input, error);
   const close = () => { form.remove(); document.removeEventListener('pointerdown', outside, true); };

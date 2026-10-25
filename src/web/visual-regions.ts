@@ -89,7 +89,7 @@ export function regionLayer(source: SVGSVGElement | HTMLImageElement, parent: HT
         box.className = 'wm-visual-region';
         Object.assign(box.style, { left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.width * 100}%`, height: `${region.height * 100}%` });
         const badge = document.createElement('button');
-        badge.type = 'button'; badge.className = 'wm-visual-badge'; badge.textContent = entry.label;
+        badge.type = 'button'; badge.className = 'wm-visual-badge tether-badge'; badge.textContent = entry.label;
         badge.setAttribute('aria-label', `${entry.label} messages in thread`);
         badge.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
         badge.onclick = event => { event.preventDefault(); event.stopPropagation(); entry.open(); };

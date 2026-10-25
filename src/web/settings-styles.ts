@@ -10,7 +10,7 @@ body{display:block;height:auto;min-height:100dvh;overflow:visible;padding:28px 2
 #settings-dialog p{margin:0 0 1em}
 #settings-dialog .settings-hint{color:var(--muted);font-size:.9em;margin:.3em 0 1em}
 .settings-section{padding:1.5em;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:1em}
-#settings-dialog label{display:block;font-weight:500}
+:where(#settings-dialog) label{display:block;font-weight:500}
 #settings-dialog input,#settings-dialog select,#settings-dialog textarea{font:inherit;color:var(--text);accent-color:var(--accent)}
 #settings-dialog input:not([type=range]):not([type=checkbox]),#settings-dialog select,#settings-dialog textarea{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.65em .8em;max-width:100%;min-width:0}
 #settings-dialog label>input:not([type=checkbox]){display:block;width:100%;margin-top:.4em}
@@ -24,7 +24,7 @@ body{display:block;height:auto;min-height:100dvh;overflow:visible;padding:28px 2
 #settings-dialog .settings-row select{flex:1}
 #settings-dialog .settings-row input{width:6em}
 #settings-dialog button{min-height:40px;white-space:normal}
-.settings-confirm button{min-height:40px;white-space:normal}
+
 #settings-dialog :is(input,select,textarea,a,summary):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6em;margin:1em 0 0}
 #settings-dialog .dialog-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6em;margin:1em 0 0}
@@ -38,8 +38,7 @@ body{display:block;height:auto;min-height:100dvh;overflow:visible;padding:28px 2
 #fly-settings .hub-picker{position:relative;padding:0;border:1px solid var(--line);border-radius:7px;background:var(--bg);margin:.5em 0 1em}
 #fly-settings .hub-picker>summary{padding:.65em .8em;margin:0}
 #fly-settings .hub-options{position:absolute;top:100%;left:0;right:0;z-index:10}
-#fly-settings .hub-options label{display:flex;align-items:center;gap:.65em;cursor:pointer}
-#fly-settings .hub-options label:has(:disabled){opacity:.6;cursor:default}
+
 #fly-settings .settings-actions{margin-bottom:1em}
 #fly-settings a{color:var(--accent);overflow-wrap:anywhere}
 #fly-settings details{border-top:1px solid var(--line);padding:1em 0}
@@ -64,6 +63,6 @@ body{display:block;height:auto;min-height:100dvh;overflow:visible;padding:28px 2
 #fly-feedback{position:sticky;bottom:1em;margin-top:1em}
 #fly-feedback:empty{display:none}
 .settings-confirm{max-width:min(32em,calc(100% - 2em))}
-.settings-confirm button{display:block;width:100%;margin-top:.7em}
+
 @media(max-width:480px){body{padding:20px 12px}.settings-section{padding:1em}#settings-dialog .dialog-actions>button{flex:1}#settings-feedback{flex-basis:100%}}
 `;

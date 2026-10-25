@@ -10,32 +10,6 @@
   box-shadow: var(--wm-shadow);
   font: 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-.wm-context-menu{
-  position: fixed;
-  z-index: 32;
-  box-sizing: border-box;
-}
-
-.wm-context-menu {
-  min-width: 170px;
-}
-
-.wm-menu-item{
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  cursor: pointer;
-}
-
-.wm-menu-item {
-  min-height: 34px;
-}
-
-.wm-menu-item:hover,
-.wm-menu-item:focus-visible{
-  outline: 0;
-}
 
 .wm-popover {
   width: min(360px, calc(100vw - 16px));
@@ -172,24 +146,4 @@
     color: #d7cabe;
 }
 
-/* Attribution is a quiet heading, outside the menu's action/focus sequence. */
-.wm-menu-attribution {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  min-height: 34px;
-  max-width: 280px;
-  font: inherit;
-  font-weight: 400;
-  color: color-mix(in srgb, currentColor 72%, transparent);
-  cursor: default;
-  overflow-wrap: anywhere;
-}
-.wm-menu-attribution .wm-agent-icon { flex: none; margin: 0; }
-.wm-menu-attribution + .wm-menu-item {
-  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-  margin-top: 3px;
-}
+.wm-context-menu { position: fixed; z-index: 32; }

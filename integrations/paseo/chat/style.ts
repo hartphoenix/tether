@@ -1,13 +1,11 @@
 export const chatCss = `
-[data-tether-chat] { box-sizing:border-box; color:var(--colors-foreground); font:13px system-ui; }
-[data-tether-chat] button { font:inherit; color:inherit; background:transparent; border:1px solid var(--colors-border); border-radius:6px; padding:5px 8px; cursor:pointer; }
-[data-tether-chat] button:hover { background:var(--colors-surface2); }
-[data-tether-chat] button:focus-visible,[data-tether-chat] textarea:focus-visible { outline:2px solid var(--colors-accent); outline-offset:2px; }
-[data-tether-chat] button:disabled { opacity:.5; cursor:default; }
+:where([data-tether-chat]) { box-sizing:border-box; color:var(--colors-foreground); font:13px system-ui; }
+:where([data-tether-chat="card"], [data-tether-chat="batch"]) button { font:inherit; color:inherit; background:transparent; border:1px solid var(--colors-border); border-radius:6px; padding:5px 8px; cursor:pointer; }
+:where([data-tether-chat="card"], [data-tether-chat="batch"]) button:hover { background:var(--colors-surface2); }
+:where([data-tether-chat="card"], [data-tether-chat="batch"]) button:focus-visible,[data-tether-chat] textarea:focus-visible { outline:2px solid var(--colors-accent); outline-offset:2px; }
+:where([data-tether-chat="card"], [data-tether-chat="batch"]) button:disabled { opacity:.5; cursor:default; }
 [data-tether-chat="menu"] { position:fixed; z-index:2147483000; }
-[data-tether-chat="menu"] { display:flex; gap:4px; }
-[data-tether-chat="menu"] button { width:30px; height:30px; padding:4px; }
-[data-tether-chat] svg { width:20px; height:20px; display:block; }
+:where([data-tether-chat]) svg { width:20px; height:20px; display:block; }
 [data-tether-chat="card"] { position:fixed; z-index:2147483000; width:340px; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow:auto; touch-action:none; user-select:none; }
 [data-tether-chat="badge"] { position:absolute; z-index:5; cursor:pointer; user-select:none; }
 [data-tether-chat="batch"] { margin:-8px -12px; min-width:280px; max-width: min(480px,calc(100vw - 32px)); }

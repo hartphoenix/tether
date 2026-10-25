@@ -353,14 +353,14 @@ class SelectionUi implements SelectionUiController {
 
   private openMenu(view: EditorView, x: number, y: number, items: ContextMenuEntry[] = this.insertItems(), label = "Insert"): void {
     this.selectionSnapshot = view.state.selection;
-    const menu = element("div", "wm-context-menu wm-insert-menu");
+    const menu = element("div", "wm-context-menu wm-insert-menu tether-menu tether-menu--list tether-menu--context");
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", label);
     const authors = items.filter((item): item is Extract<ContextMenuEntry, { kind: string }> => "kind" in item);
     if (authors.length) menu.setAttribute("aria-description", `Edited by ${authors.map(item => item.label).join(", ")}`);
     for (const action of items) {
       if ("kind" in action) {
-        const heading = element("div", "wm-menu-attribution");
+        const heading = element("div", "wm-menu-attribution tether-menu-attribution");
         heading.setAttribute("role", "presentation");
         if (action.badge) heading.append(action.badge);
         heading.append(element("span", undefined, action.label));
@@ -369,7 +369,7 @@ class SelectionUi implements SelectionUiController {
       }
       const item = button("", "wm-menu-item");
       item.setAttribute("role", "menuitem");
-      const icon = element("span", "wm-insert-icon");
+      const icon = element("span", "wm-insert-icon tether-menu-symbol");
       icon.setAttribute("aria-hidden", "true");
       icon.innerHTML = action.icon;
       item.append(icon, element("span", undefined, action.label));

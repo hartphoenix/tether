@@ -359,7 +359,7 @@ export function createAnnotationDecorations(
     decorations.push(Decoration.widget(position, () => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "wm-annotation-count";
+      button.className = "wm-annotation-count tether-badge";
       button.dataset.wmAnnotationId = badge.threadId;
       button.setAttribute("aria-label", `${badge.count} messages in thread`);
       button.textContent = String(badge.count);
@@ -1057,7 +1057,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     }
     const excerpt = createElement("span", "wm-thread-excerpt");
     excerpt.textContent = latest.body;
-    const count = createElement("span", "wm-thread-count");
+    const count = createElement("span", "wm-thread-count tether-badge tether-badge--messages");
     const replyCount = thread.replies?.length ?? 0;
     count.textContent = replyCount ? `${replyCount} ${replyCount === 1 ? "reply" : "replies"}` : "Comment";
     const expandedTitle = createElement("span", "wm-thread-expanded-title");
@@ -1201,7 +1201,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const title = createElement("h2");
     title.textContent = "Threads";
     heading.append(selectAll, title);
-    const badge = createElement("button", "wm-pending-badge");
+    const badge = createElement("button", "wm-pending-badge tether-badge tether-badge--pending");
     badge.type = "button";
     badge.addEventListener("click", () => {
       if (!batchResolving) { setBatchResolving(true); return; }
@@ -1271,6 +1271,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       badge.title = "Select threads to resolve";
       badge.setAttribute("aria-label", `${pending} open ${pending === 1 ? "thread needs" : "threads need"} your attention`);
     }
+    badge.classList.toggle("is-selected", batchResolving);
     badge.hidden = !batchResolving && pending === 0;
     filter.setAttribute("aria-pressed", String(showResolved));
   }

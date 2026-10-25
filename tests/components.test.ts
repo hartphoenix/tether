@@ -43,3 +43,36 @@ test('host stylesheet survives overlapping chat and fallback mounts', async () =
   expect(doc.querySelectorAll('[data-tether-components]')).toHaveLength(0);
   dom.window.close();
 });
+
+test('desktop component skins have one stylesheet owner', async () => {
+  // Legacy hooks may position a component or hide it, but cannot grow another skin.
+  // Phone and the full-page Settings presentation deliberately remain separate.
+  const hooks = /\.(?:wm-(?:theme-menu|theme-(?:row|choice|icon|label|edit)|tool-overflow-menu|zoom-menu|file-menu|context-menu|menu-(?:item|attribution)|thread-sizing-menu|agent-rename(?:-error)?|turn-caption|pending-(?:count|badge)|annotation-count|visual-(?:badge|fallback)|thread-count|notice|maker-confirm|move-dialog|changes-dialog)|menu|filter-pill|attention|settings-confirm|hub-options)(?![\w-])|#(?:status|freshness|fly-feedback|error-popup|app-menu|row-menu)(?![\w-])/;
+  const skin = /^(?:background(?:-.+)?|border(?:-.+)?|box-shadow|color|font(?:-.+)?|line-height|padding(?:-.+)?|text-align|text-overflow|white-space|transition(?:-.+)?|opacity)$/;
+  const badges = /\.(?:wm-(?:pending-(?:count|badge)|annotation-count|visual-(?:badge|fallback)|thread-count)|attention)(?![\w-])/;
+  const sources: [string, string][] = [];
+  for await (const path of new Bun.Glob('src/web/*.css').scan('.')) {
+    if (path.endsWith('/components.css') || path.endsWith('/phone-reader.css')) continue;
+    sources.push([path, await Bun.file(path).text()]);
+  }
+  sources.push(['Folio', folioHtml().split('<style>')[1]!.split('</style>')[0]!.replace(css, '')]);
+  sources.push(['Settings', (await import('../src/web/settings-styles')).settingsStyles]);
+  sources.push(['Paseo chat', (await import('../integrations/paseo/chat/style')).chatCss]);
+  const violations: string[] = [];
+  for (const [path, source] of sources) {
+    for (const [, selector, body] of source.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      // A trigger may react to an open menu without owning that menu's skin.
+      const targetSelector = selector!.replace(/:has\([^()]*\)/g, '');
+      if (!hooks.test(targetSelector) && !/\[data-tether-chat="(?:menu|badge)"\]|\.tether-collection-number/.test(targetSelector) && !/\.(?:milkdown-toolbar|top-bar-heading-(?:dropdown|option)|language-list-item|list-wrapper)(?![\w-])/.test(selector!)) continue;
+      for (const declaration of body!.split(';')) {
+        const property = declaration.split(':')[0]!.trim();
+        if (skin.test(property) || (badges.test(selector!) && /^(?:min-)?(?:width|height)$/.test(property))) {
+          violations.push(`${path}: ${selector!.trim()} owns ${property}`);
+        }
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+  expect(await Bun.file('src/web/relaunch-notice.ts').text()).not.toContain('.style.cssText');
+  expect(await Bun.file('src/web/themes.ts').text()).not.toContain('separator.style');
+});

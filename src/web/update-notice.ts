@@ -43,7 +43,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     const dialog = document.createElement("dialog");
     reviewDialog = dialog;
     dialog.setAttribute("aria-label", "Review agent instructions");
-    dialog.className = "tether-skill-review";
+    dialog.className = "tether-skill-review tether-dialog";
     const title = document.createElement("h2"); title.textContent = "Review agent instructions";
     const explanation = document.createElement("p"); explanation.textContent = "Tether has updated instructions. Accept them, keep your copy, or work through a merge with your agent. Your app update can finish either way.";
     const status = document.createElement("p"); status.setAttribute("role", "status");
@@ -138,7 +138,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     offerElement?.remove();
     offerKey = offer.revision;
     const card = document.createElement("section"); offerElement = card;
-    card.className = "tether-offer";
+    card.className = "tether-offer tether-notice";
     card.dataset.tetherballOffer = "";
     card.setAttribute("aria-label", "Optional Tetherball skill");
     const title = document.createElement("h2"); title.textContent = "Think together with Tetherball";

@@ -15,7 +15,7 @@ export function mountComponentStyles(doc: Document): () => void {
 /** A host fallback reports errors using Tether's own transient-message skin. */
 export function showComponentNotice(doc: Document, message: string): void {
   const release = mountComponentStyles(doc);
-  const notice = doc.createElement('div'); notice.className = 'tether-toast'; notice.setAttribute('role', 'status'); notice.textContent = message;
+  const notice = doc.createElement('div'); notice.className = 'tether-toast tether-notice'; notice.setAttribute('role', 'status'); notice.textContent = message;
   doc.body.append(notice);
   setTimeout(() => { notice.remove(); release(); }, 6000);
 }

@@ -54,12 +54,13 @@ test("clipboard failure leaves the command selectable and never claims success",
     writeText: async () => { throw new Error("Denied"); },
   } });
   renderRelaunchNotice(dom.window.document.querySelector("div")!, message);
+  const style = dom.window.document.createElement("style"); style.textContent = componentStyles; dom.window.document.head.append(style);
   const dialog = dom.window.document.querySelector("dialog")!;
   dialog.querySelector("button")!.click();
   await Bun.sleep(0);
   expect(dialog.querySelector("button")!.textContent).toBe("Copy");
   expect(dialog.querySelector('[role="status"]')?.textContent).toContain("Could not copy");
-  expect(dialog.querySelector("code")!.style.userSelect).toBe("all");
+  expect(dom.window.getComputedStyle(dialog.querySelector("code")!).userSelect).toBe("all");
   dom.window.close();
 });
 
