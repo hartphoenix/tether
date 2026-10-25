@@ -74,7 +74,7 @@ export class Hub {
   private status: HubStatus = { connected: false, tether: null, error: null };
 
   constructor(private readonly options: HubOptions) {
-    this.transport = options.transport ?? localTransport(options.run);
+    this.transport = options.transport ?? localTransport(options.run, options.agentChatHost);
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }

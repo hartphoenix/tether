@@ -186,9 +186,12 @@ test("an unreadable layout keeps every saved panel", () => {
 });
 
 test("reader sessions persist by key and are discarded on failure", () => {
-  const storage = memoryStorage();
+  const legacy = { k1: "http://127.0.0.1:1/s/legacy/" };
+  const storage = memoryStorage({ "tether.reader-sessions.v2": legacy });
   const { client } = fakeClient();
   stop = readers.startReaderPanels(client, component, storage);
+  expect(readers.savedSession("k1")).toBeUndefined(); // Renew the launch to bind its Paseo server.
+  expect(storage.read("tether.reader-sessions.v2")).toEqual(legacy);
   readers.saveSession("k1", "http://127.0.0.1:1/s/view/");
   expect(readers.savedSession("k1")).toBe("http://127.0.0.1:1/s/view/");
   readers.saveSession("k1", undefined);

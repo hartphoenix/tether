@@ -371,3 +371,18 @@ test("stop during workspace lookup prevents late intents and follow-up CLI calls
   expect(tether.calls).toHaveLength(1);
   expect((await hub.pump(-1, true)).intents).toEqual([]);
 });
+
+
+test("plugin launches carry the current Paseo host identity", async () => {
+  const calls: Array<Record<string, string> | undefined> = [];
+  let hostId = "first-host";
+  const hub = new Hub({ agentChatHost: () => hostId, run: async (_args, env) => {
+    calls.push(env); return { url: "http://127.0.0.1:1234/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
+  } });
+  try {
+    await hub.folioView("workspace");
+    hostId = "replacement-host";
+    await hub.folioView("workspace");
+    expect(calls.map(env => env?.TETHER_PASEO_HOST_ID)).toEqual(["first-host", "replacement-host"]);
+  } finally { hub.stop(); }
+});

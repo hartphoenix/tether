@@ -1337,7 +1337,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const body = request.method === "POST" ? await requestJson(request) : Object.fromEntries(new URL(request.url).searchParams);
         const roleId = validAgentId(body.roleId);
         const receiver = agentChatReceiver(session.grant.documentId, roleId);
-        const available = session.target?.host === PASEO_HOST && !!session.target.workspaceId && !!receiver && pullQueue.supportsAgentChat(PASEO_HOST, receiver.hostId);
+        const available = session.target?.host === PASEO_HOST && !!session.target.workspaceId && !!receiver && session.target.hostId === receiver.hostId && pullQueue.supportsAgentChat(PASEO_HOST, receiver.hostId);
         if (request.method === "GET") return json({ available });
         if (!available || !receiver) return error("agent_chat_unavailable", "This role's Paseo chat is unavailable in this view.", 409);
         const intent = pullQueue.enqueue(PASEO_HOST, { kind: "agent-chat", origin: "user", roleId, documentId: session.grant.documentId, agentChatHost: receiver.hostId, target: session.target });

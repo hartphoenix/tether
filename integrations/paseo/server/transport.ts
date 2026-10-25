@@ -13,16 +13,20 @@ export type LibraryTransport = {
   folio(workspaceId: string): Promise<FolioView>;
 };
 
-export function localTransport(run: TetherRunner): LibraryTransport {
+export function localTransport(run: TetherRunner, hostId?: () => string | undefined): LibraryTransport {
+  const routing = (workspaceId: string) => {
+    const id = hostId?.();
+    return { TETHER_PASEO_WORKSPACE_ID: workspaceId, TETHER_PASEO_ORIGIN: "user", ...(id ? { TETHER_PASEO_HOST_ID: id } : {}) };
+  };
   return {
     pull: (cursor, folio, timeout, agentChatHost) => run(["paseo", "wait", "--after", String(cursor), "--folio", String(folio), "--timeout", String(timeout), ...(agentChatHost ? ["--agent-chat-host", agentChatHost] : [])]) as Promise<WaitBatch>,
     agentChat: (documentId, roleId, hostId) => run(["paseo", "agent-chat", documentId, roleId, "--host-id", hostId]) as Promise<{ agentId: string; hostId: string }>,
     acknowledge: ids => run(["paseo", "ack", ...ids]),
     list: () => run(["folio", "list", "--view", "active", "--sort", "opened"]) as ReturnType<LibraryTransport["list"]>,
-    open: async (path, workspaceId) => { await run(["open", path, "--host", "paseo"], { TETHER_PASEO_WORKSPACE_ID: workspaceId, TETHER_PASEO_ORIGIN: "user" }); },
+    open: async (path, workspaceId) => { await run(["open", path, "--host", "paseo"], routing(workspaceId)); },
     pin: (path, pinned) => run(["folio", "pin", path, ...(pinned ? [] : ["--off"])]),
     theme: (id, theme) => run(["paseo", "theme", id, theme ?? "unknown"]),
-    folio: workspaceId => run(["folio", "--url", "--host", "paseo"], { TETHER_PASEO_WORKSPACE_ID: workspaceId, TETHER_PASEO_ORIGIN: "user" }) as Promise<FolioView>,
+    folio: workspaceId => run(["folio", "--url", "--host", "paseo"], routing(workspaceId)) as Promise<FolioView>,
   };
 }
 

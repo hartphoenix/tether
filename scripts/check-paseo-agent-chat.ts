@@ -1,0 +1,119 @@
+/** Reader → daemon → plugin hub → mounted panel navigation, without a native host. */
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { createDaemon } from '../src/server/server';
+import { resolveConfig } from '../src/server/config';
+import { createWebBundleResponder } from '../src/web/bundle';
+import { runCli } from '../src/cli/main';
+import { builtInDesign, type CustomTheme } from '../src/shared/themes';
+import { Hub } from '../integrations/paseo/server/hub';
+import { acceptBatch, lendAgentOpener, lendOpener, runOrHold, sourceKey } from '../integrations/paseo/client/state';
+import { openAgentChat } from '../integrations/paseo/client/agent-chat';
+
+const directory = await mkdtemp('/tmp/tether-agent-chat-');
+const config = resolveConfig({ profile: 'test', runtimeDir: join(directory, 'runtime'), configDir: join(directory, 'config') });
+const daemon = createDaemon({ config, web: await createWebBundleResponder(), startupGraceMs: 600_000 });
+const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
+const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-agent-chat', name: 'Chat review plum', colors: { ...builtInDesign('tether')!.colors, primary: '#713a82', annotation: '#a84667', selected: '#dec6eb', background: '#f7f1fa' } };
+const cli = async (args: string[], agent = 'original', host = 'host') => {
+  const result = await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: host } });
+  assert.equal(result.exitCode, 0, JSON.stringify(result.response));
+  return (result.response as any).data;
+};
+try {
+  await daemon.ready;
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  for (const [name, engine] of Object.entries({ chromium, webkit })) {
+    const browser = await engine.launch();
+    const connection = { generation: name, tetherPath: '', profile: 'test' };
+    const host = `host-${name}`;
+    const hub = new Hub({ connection, agentChatHost: () => host, waitSeconds: 0, run: args => cli(args) });
+    try {
+      const path = join(directory, `${name}.md`), roleId = `paseo:${name}`;
+      await writeFile(path, '# Agent chat\n\nA passage for review.\n');
+      await cli(['turn', 'register', path, '--actor', `Builder ${name}`], name, host);
+      const grant = await daemon.service.open(path), body = await daemon.service.read(grant);
+      await daemon.service.appendComment({ session: grant, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
+      let page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      page.setDefaultTimeout(12000);
+      const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+      const launch = async (hostName: string, hostId = host) => {
+        page.removeAllListeners('pageerror'); await page.close();
+        page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message));
+        go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+        chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
+        await page.goto(daemon.mintTicket(grant, { host: hostName, hostId, workspaceId: 'workspace' }).url);
+        await page.locator('.ProseMirror').waitFor();
+        await page.locator('#comment').click();
+      };
+      let go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+      let chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
+      const openMenu = async (available: boolean) => {
+        const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/api/agent-chat'));
+        await go.click({ button: 'right' });
+        assert.equal((await (await response).json()).available, available);
+        if (available) await chat.waitFor(); else assert.equal(await chat.count(), 0);
+      };
+      await launch('paseo');
+      // No navigator, then only a navigator on another Paseo host.
+      await openMenu(false); await page.keyboard.press('Escape');
+      await cli(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'unrelated-host']);
+      await openMenu(false); await page.keyboard.press('Escape');
+      await hub.pump(-1, true, true); await hub.pullOnce();
+      for (const outside of ['browser', 'cmux', 'wave']) {
+        await launch(outside); await openMenu(false); await page.keyboard.press('Escape');
+      }
+      await launch('paseo', 'unrelated-host'); await openMenu(false); await page.keyboard.press('Escape');
+      await launch('paseo', ''); await openMenu(false); await page.keyboard.press('Escape');
+      await launch('paseo');
+      for (const theme of ['tether', 'tether-dark', 'paseo-claude', custom.id] as const) {
+        const design = theme === custom.id ? custom : builtInDesign(theme)!;
+        await page.evaluate(async mutation => {
+          const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mutation) });
+          if (!response.ok) throw Error('Theme update failed');
+        }, { theme, ...(theme === custom.id ? { saveTheme: custom } : {}) });
+        await page.waitForFunction(colors => document.documentElement.style.getPropertyValue('--wm-color-background') === colors.background, design.colors);
+        await openMenu(true);
+        assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent', 'Go to agent chat']);
+        assert.equal(await chat.locator('svg.phosphor-chat-circle-text').count(), 1);
+        await page.keyboard.press('End'); assert.equal(await page.locator(':focus').textContent(), 'Go to agent chat');
+        if (screenshots && name === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-agent-menu.png`) });
+        await page.keyboard.press('Escape');
+      }
+      // The same action from a signed message queues a role, never a cached session ID.
+      await page.locator('.wm-thread-summary').click();
+      await page.locator(`.wm-message-author[data-author-id="${roleId}"]`).first().press('ContextMenu');
+      await chat.waitFor();
+      const queued = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/api/agent-chat'));
+      await chat.click(); assert.equal((await queued).status(), 200);
+      await cli(['turn', 'takeover', path, '--role-id', roleId, '--expected-recipient', roleId], `${name}-replacement`, host);
+      await hub.pullOnce();
+      const batch = await hub.pump(-1, true, true);
+      assert.equal(batch.intents.length, 1);
+      assert.equal(batch.intents[0]!.kind, 'agent-chat');
+      acceptBatch(batch);
+      const opened: unknown[] = [], acked: string[] = [];
+      const ack = (intent: { id: string }) => { acked.push(intent.id); };
+      const releaseBrowser = lendOpener(() => { throw Error('Chat reached a browser opener'); }, ack);
+      const release = lendAgentOpener(intent => openAgentChat(intent, input => hub.agentChat(input.documentId, input.roleId), input => { opened.push(input); }, 'panel-server', () => true), ack);
+      try {
+        const intent = batch.intents[0]!;
+        runOrHold({ ...intent, generation: name, source: sourceKey() }, ack);
+        await page.waitForTimeout(100);
+        assert.deepEqual(opened, [{ agentId: `${name}-replacement`, serverId: 'panel-server' }]);
+        assert.deepEqual(acked, [intent.id]);
+        await hub.ack([intent.id]);
+      } finally { release(); releaseBrowser(); }
+      // A role without a current Go session remains renameable, with chat hidden.
+      await cli(['turn', 'unregister', path], `${name}-replacement`, host);
+      await page.locator(`.wm-message-author[data-author-id="${roleId}"]`).first().press('ContextMenu');
+      await page.waitForTimeout(100);
+      assert.equal(await chat.count(), 0);
+      assert.deepEqual(errors, []);
+      console.log(`PASS ${name}: reader/session capability gates, Go/signature menus, four themes, daemon → hub → panel openAgent, execution-time takeover`);
+    } finally { hub.stop(); await browser.close(); }
+  }
+} finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

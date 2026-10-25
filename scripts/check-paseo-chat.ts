@@ -1,3 +1,6 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { builtInDesign, contrastRatio } from "../src/shared/themes";
 import { themePresets } from "../src/shared/theme-presets";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -8,12 +11,27 @@ import { formatDrafts, parseChatRequest } from "../integrations/paseo/chat/model
 const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const build = await Bun.build({ entrypoints: ["integrations/paseo/chat/client.ts"], target: "browser" });
 if (!build.success) throw new Error(build.logs.join("\n"));
+const pillBuild = await Bun.build({ entrypoints: ["integrations/paseo/chat/pill-style.ts"], target: "browser" });
+if (!pillBuild.success) throw Error(pillBuild.logs.join("\n"));
+const pillSource = await pillBuild.outputs[0].text();
+const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
+if (screenshots) await mkdir(screenshots, { recursive: true });
 const source = await build.outputs[0].text(), owner = new PrivateStore(), store = new ChatStore(owner.db);
 const browser = await chromium.launch({ headless: true });
 const saved = (agent = a) => store.read(JSON.stringify(["host", agent]));
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   page.setDefaultTimeout(10000);
+  const applyTheme = async (theme: 'tether' | 'tether-dark' | 'paseo-claude' | 'custom') => {
+    const colors = theme === 'custom' ? { ...themePresets.tether.colors, background: '#f7f1fa', primary: '#713a82', annotation: '#a84667' } : builtInDesign(theme)!.colors;
+    const ink = contrastRatio(colors.primary, '#18212b') >= contrastRatio(colors.primary, '#ffffff') ? '#18212b' : '#ffffff';
+    await page.evaluate(({ colors, dark, ink }) => {
+      const root = document.documentElement;
+      root.style.colorScheme = dark ? 'dark' : 'light';
+      for (const [key, value] of Object.entries({ surface0: colors.background, surface1: colors.surface, surface2: colors['surface-low'], foreground: colors['on-background'], 'foreground-muted': colors['on-surface-variant'], border: colors.outline, accent: colors.primary, 'accent-foreground': ink })) root.style.setProperty(`--colors-${key}`, value);
+    }, { colors, dark: theme === 'tether-dark' || theme === 'paseo-claude', ink });
+    await page.waitForTimeout(600); // Adapter's theme refresh interval.
+  };
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
   await page.route("http://localhost/chat", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }));
   await page.goto("http://localhost/chat");
@@ -28,9 +46,10 @@ try {
     const accepted = pending?.messageId && await page.evaluate(id => (window as any).receipts.has(id), pending.messageId);
     return { accepted: !!accepted, state: accepted ? store.operate({ host, agent, operation: { kind: "accepted", id: pending!.id, messageId: pending!.messageId } }) : state };
   });
-  await page.setContent(`<style>:root { --colors-foreground:#eee; --colors-foreground-muted:#ccc; --colors-surface0:#171717; --colors-surface1:#242424; --colors-surface2:#333; --colors-border:#666; --colors-border-accent:#aaa; --colors-accent:#e7a641; --colors-accent-foreground:#111; } body {background:#171717;color:#eee;display:flex;gap:30px;padding:30px;font:16px system-ui} section.pane {width:450px} .scroll {height:250px;overflow:auto;border:1px solid #777} .content {min-height:650px;padding:20px} p {margin-top:20px} textarea[data-composer-input] {height:70px;width:340px} .tool {width:250px;overflow:auto} pre {width:1400px}</style>
+  await page.setContent(`<style>:root { --colors-foreground:#eee; --colors-foreground-muted:#ccc; --colors-surface0:#171717; --colors-surface1:#242424; --colors-surface2:#333; --colors-border:#666; --colors-border-accent:#aaa; --colors-accent:#e7a641; --colors-accent-foreground:#111; } body {background:var(--colors-surface0);color:var(--colors-foreground);display:flex;gap:30px;padding:30px;font:16px system-ui} .fixture-pill {height:28px;padding:0 10px;background:#444;border:2px solid #666;border-radius:6px;display:inline-flex;cursor:pointer} .fixture-pill span {font-size:14px;color:#999} section.pane {width:450px} .scroll {height:250px;overflow:auto;border:1px solid #777} .content {min-height:650px;padding:20px} p {margin-top:20px} textarea[data-composer-input] {height:70px;width:340px} .tool {width:250px;overflow:auto} pre {width:1400px}</style>
   ${["a", "b"].map(key => `<section class="pane" id="${key}"><div class="scroll" data-testid="agent-chat-scroll"><div class="content"><div data-message-id="row-${key}" data-testid="assistant-message"><p>First passage in chat ${key} with useful text.</p><p>Second passage in chat ${key}.</p><div class="tool"><pre data-pmono>Long tool line with a unique anchor and more content ${"abcdef ".repeat(50)}</pre></div></div></div></div><div data-testid="message-input-root"><textarea data-composer-input></textarea><button aria-label="Send">Send</button></div></section>`).join("")}<section id="new"><div data-testid="message-input-root"><textarea data-composer-input></textarea></div></section>`);
-  await page.evaluate(async ({ source, a, b }) => {
+  await page.evaluate(async ({ source, pillSource, a, b }) => {
+    const pill = await import(URL.createObjectURL(new Blob([pillSource], { type: "text/javascript" })));
     const w = window as any; w.paseoDesktop = {}; w.sent = []; w.queues = new Map(); w.props = {}; w.receipts = new Set(); w.lose = false; w.newSends = 0;
     w.native = { async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } }, async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
     w.original = w.native.sendAgentMessage;
@@ -63,15 +82,15 @@ try {
       return {
         update(key: string, input: HTMLTextAreaElement, panel: HTMLElement, label: string, visible: boolean) {
           let host = hosts.get(key);
-          if (!host) { host = document.createElement('details'); host.dataset.tetherChat = 'collection-host'; const padded = document.createElement('div'); padded.style.padding = '12px'; padded.append(panel); host.append(document.createElement('summary'), padded); input.closest('[data-testid="message-input-root"]')!.before(host); hosts.set(key, host); }
-          host.querySelector('summary').textContent = label; host.hidden = !visible;
+          if (!host) { host = document.createElement('details'); host.dataset.tetherChat = 'collection-host'; const padded = document.createElement('div'); padded.style.padding = '12px'; padded.append(panel); const summary = document.createElement('summary'); summary.setAttribute('role', 'button'); summary.className = 'fixture-pill'; summary.innerHTML = '<div><div></div></div><span></span>'; host.append(summary, padded); host.releasePill = pill.styleComposerPillIcon(summary.querySelector('div div'));  input.closest('[data-testid="message-input-root"]')!.before(host); hosts.set(key, host); }
+          host.querySelector('summary span').textContent = label; host.hidden = !visible;
         },
-        remove(key: string) { hosts.get(key)?.remove(); hosts.delete(key); },
-        dispose() { for (const host of hosts.values()) host.remove(); hosts.clear(); },
+        remove(key: string) { hosts.get(key)?.releasePill(); hosts.get(key)?.remove(); hosts.delete(key); },
+        dispose() { for (const host of hosts.values()) { host.releasePill(); host.remove(); } hosts.clear(); },
       };
     })());
     w.stop = w.start();
-  }, { source, a, b });
+  }, { source, pillSource, a, b });
   const input = page.locator('#a textarea[data-composer-input]');
   await page.waitForFunction(() => document.querySelector('#a summary')?.textContent?.includes("0 annotations"));
   await page.locator('#new textarea').fill("create"); await page.locator('#new textarea').press("Enter");
@@ -94,41 +113,32 @@ try {
   await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
   assert.equal(await page.locator('[data-tether-chat="card"] header,[data-tether-chat="card"] blockquote').count(), 0);
   assert.equal(await page.locator('[data-tether-chat="card"] textarea').getAttribute('placeholder'), 'Comment...');
-  // Compare actual reader and chat composers under the four reviewed palettes.
-  const readerBuild = await Bun.build({ entrypoints: ['src/web/annotations-ui.ts'], target: 'browser' });
-  if (!readerBuild.success) throw new Error(readerBuild.logs.join('\n'));
-  const readerCss = (await Promise.all(['annotations-ui', 'theme-maker', 'thread-layout'].map(name => Bun.file(`src/web/${name}.css`).text()))).join('\n');
-  await page.evaluate(async ({ source, css }) => {
+  // Compare the chat composer against the shared component in isolation. The
+  // reader adopts this same component in the concurrent canvas step.
+  await page.evaluate(() => {
     const w = window as any; w.previousThemeStyle = document.documentElement.getAttribute('style');
-    const style = document.createElement('style'); style.id = 'reader-comparison'; style.textContent = css; document.head.prepend(style);
-    const root = document.createElement('div'); root.id = 'reader-comparison-root'; document.body.append(root);
-    const mod = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
-    w.readerComparison = mod.createAnnotationUi({ root, editorRoot: root, getEditorView: () => null });
-    w.readerComparison.openCommentComposer();
-    document.documentElement.dataset.wmDesigned = 'true';
-  }, { source: await readerBuild.outputs[0].text(), css: readerCss });
-  for (const theme of ['tether', 'tether-dark', 'light-treason', 'dark-academia'] as const) {
-    await page.evaluate(colors => {
-      const style = document.documentElement.style;
-      for (const [key, value] of Object.entries(colors)) style.setProperty(`--wm-color-${key}`, value);
-      for (const [key, value] of Object.entries({ surface0: colors.background, surface1: colors.surface, foreground: colors['on-background'], 'foreground-muted': colors['on-surface-variant'] })) style.setProperty(`--colors-${key}`, value);
-    }, themePresets[theme].colors);
-    await page.waitForTimeout(600); // Adapter's theme refresh interval.
+    const reference = document.createElement('section'); reference.id = 'shared-comment-reference'; reference.className = 'tether-comment-surface';
+    reference.style.cssText = 'position:fixed;left:-1000px';
+    reference.innerHTML = '<textarea placeholder="Comment..."></textarea><p class="tether-comment-error" role="status"></p><footer class="tether-comment-actions"><button class="tether-button">Cancel</button><button class="tether-button primary">Comment</button></footer>';
+    document.body.append(reference);
+  });
+  for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
+    await applyTheme(theme);
     const pair = await page.evaluate(() => {
-      const properties = ['backgroundColor', 'color', 'borderTopColor', 'borderTopWidth', 'borderRadius', 'boxShadow', 'fontSize', 'fontFamily', 'padding', 'height'];
-      return ['[data-tether-chat="card"]', '.wm-annotation-composer'].map(selector => {
+      const properties = ['backgroundColor', 'color', 'borderTopColor', 'borderTopWidth', 'borderRadius', 'boxShadow', 'fontSize', 'fontFamily', 'padding', 'height', 'outlineStyle'];
+      return ['[data-tether-chat="card"]', '#shared-comment-reference'].map(selector => {
         const root = document.querySelector(selector)!;
         return [root, root.querySelector('textarea')!, ...root.querySelectorAll('button')].map(node => {
           const css = getComputedStyle(node); return Object.fromEntries(properties.map(key => [key, (css as any)[key]]));
         });
       });
     });
-    assert.deepEqual(pair[0], pair[1], `${theme}: reader and chat styles differ`);
+    assert.deepEqual(pair[0], pair[1], `${theme}: chat differs from the shared comment window`);
+    if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-comment-window.png`) });
   }
   await page.evaluate(() => {
-    const w = window as any; w.readerComparison.destroy();
-    document.querySelector('#reader-comparison')!.remove(); document.querySelector('#reader-comparison-root')!.remove();
-    delete document.documentElement.dataset.wmDesigned;
+    document.querySelector('#shared-comment-reference')!.remove();
+    const w = window as any;
     if (w.previousThemeStyle === null) document.documentElement.removeAttribute('style'); else document.documentElement.setAttribute('style', w.previousThemeStyle);
   });
   await page.getByRole("textbox", { name: "Comment", exact: true }).fill("first feedback");
@@ -143,6 +153,22 @@ try {
   await page.waitForFunction(() => document.querySelector('#b summary')?.textContent?.startsWith("1 annotation"));
   await select("a", 1); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#a summary')?.textContent?.startsWith("1 annotation"));
+  // A host render can replace its classes without remounting the registered icon.
+  await page.locator('#a summary').evaluate(pill => { pill.setAttribute('class', 'fixture-pill'); });
+  await page.waitForFunction(() => document.querySelector('#a summary')?.classList.contains('tether-pill--host'));
+  // Native-like pill markup uses the production ownership hook, with no host selectors added.
+  for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
+    await applyTheme(theme);
+    const skin = await page.locator('#a summary').evaluate(pill => {
+      const parent = getComputedStyle(pill), label = getComputedStyle(pill.querySelector('span')!);
+      const badge = getComputedStyle(document.querySelector('#a [data-tether-chat="badge"]')!);
+      return { font: parent.font, labelFont: label.font, color: parent.color, labelColor: label.color, size: parent.fontSize, radius: parent.borderRadius, badgeSize: badge.fontSize, badgeRadius: badge.borderRadius };
+    });
+    assert.equal(skin.font, skin.labelFont); assert.equal(skin.color, skin.labelColor);
+    assert.equal(skin.size, '11px'); assert.equal(skin.radius, '999px');
+    assert.equal(skin.badgeSize, '9px'); assert.equal(skin.badgeRadius, '999px');
+    if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-pill-badges.png`) });
+  }
   await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 3);
   assert.equal(saved(b).drafts.length, 1); assert.equal(saved().drafts.length, 0);
   // Save failure stays open; a deliberate second dismissal retries the original card.

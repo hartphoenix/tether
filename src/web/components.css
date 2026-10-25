@@ -147,7 +147,7 @@
 .tether-menu--choices label:has(:disabled) { opacity: .6; cursor: default; }
 
 /* Pills include captions, cursor labels, keyboard hints and saved filters. */
-.tether-pill {
+.tether-pill, .tether-pill.tether-pill--host {
   padding: calc(2px * var(--wm-ui-scale, 1)) calc(8px * var(--wm-ui-scale, 1));
   border: 0; border-radius: 999px;
   background: color-mix(in srgb, var(--tether-bg) 88%, transparent);
@@ -164,7 +164,9 @@
 .tether-pill--filter svg { width: calc(13px * var(--wm-ui-scale, 1)); height: calc(13px * var(--wm-ui-scale, 1)); }
 .tether-pill--filter button:hover { background: var(--tether-hover); }
 
-.tether-pill--host { border: 1px solid var(--tether-card-line); color: var(--tether-text); cursor: pointer; }
+.tether-pill.tether-pill--host { border: 1px solid var(--tether-card-line); color: var(--tether-text); cursor: pointer; height: auto; }
+/* Paseo owns the label; its explicit font and color must inherit the pill skin. */
+.tether-pill.tether-pill--host * { font: inherit; color: inherit; }
 .tether-pill--agent { overflow: hidden; }
 
 /* Badges retain annotation color even when their owning passage is selected. */
@@ -255,8 +257,18 @@ button.tether-badge { cursor: pointer; }
 .tether-reply:is(:focus-within, .is-active) textarea { height: 88px; }
 .tether-reply-actions { display: none; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .tether-reply:is(:focus-within, .is-active) .tether-reply-actions { display: flex; }
-.tether-comment-surface { width: 360px; max-width: calc(100vw - 24px); padding: 12px; border: 1px solid var(--tether-card-line); border-radius: 10px; background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow); }
-.tether-comment-surface textarea { width: 100%; min-height: 104px; padding: 9px 11px; resize: vertical; font-size: 15px; }
+.tether-comment-surface { box-sizing: border-box; font: 13px/1.45 var(--tether-ui-font); width: 360px; max-width: calc(100vw - 24px); padding: 12px; border: 1px solid var(--tether-card-line); border-radius: 10px; background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow); }
+.tether-comment-surface textarea { width: 100%; min-height: 104px; padding: 9px 11px; resize: vertical; font-size: var(--wm-comment-text-size, 15px); outline: none; box-shadow: none; }
+.tether-comment-surface form { margin: 0; }
+.tether-comment-surface textarea:focus { outline: none; box-shadow: none; }
+.tether-comment-surface textarea::placeholder { color: var(--tether-muted); }
+.tether-comment-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.tether-comment-actions .danger { color: var(--tether-error); margin-right: auto; }
+.tether-comment-surface button:focus-visible { outline: 2px solid var(--tether-primary); outline-offset: 2px; }
+.tether-comment-surface button:disabled { opacity: .6; cursor: default; }
+.tether-comment-title { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: inherit; }
+.tether-comment-context { margin: 0 0 10px; font-size: 12px; color: var(--tether-muted); }
+.tether-comment-error { margin: 5px 0 0; color: var(--tether-error); font-size: 12px; }
 .tether-go { width: 40px; height: 40px; border: 1px solid var(--tether-card-line); border-radius: 50%; background: var(--tether-bg); color: var(--wm-agent-color); display: grid; place-items: center; cursor: pointer; }
 .tether-go svg { width: 20px; height: 20px; }
 .tether-go:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

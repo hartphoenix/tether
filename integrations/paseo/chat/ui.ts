@@ -2,7 +2,6 @@ import { mountComponentStyles } from "../../../src/web/component-styles";
 import { pasteTextInput } from "../../../src/web/text-paste";
 import { contrastRatio } from "../../../src/shared/themes";
 import type { CollectionHost } from "./collections";
-import { commentWindowCss } from "../../../src/shared/comment-window";
 import { themePresets } from "../../../src/shared/theme-presets";
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
@@ -17,7 +16,7 @@ export type UiChat = { controller: ChatController; input: HTMLTextAreaElement; r
 export function button(label: string, action: () => void) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = action; return b; }
 export function startChatUi(chats: Map<string, UiChat>, collections: CollectionHost) {
   const releaseComponents = mountComponentStyles(document);
-  const style = document.createElement("style"); style.textContent = chatCss + commentWindowCss; document.head.append(style);
+  const style = document.createElement("style"); style.textContent = chatCss; document.head.append(style);
   const menu = document.createElement("div"); menu.dataset.tetherChat = "menu"; menu.className = "tether-menu tether-menu--toolbar"; menu.hidden = true; menu.style.display = "none"; menu.setAttribute("role", "toolbar"); menu.setAttribute("aria-label", "Selected passage"); document.body.append(menu);
   let passage: Passage | null = null, stopped = false;
   let preferred: { x: number; y: number } | null = null;
@@ -55,18 +54,18 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     const chat = chats.get(key); if (!chat) return;
     await chat.ready; if (stopped) return;
     const node = document.createElement("section"); node.dataset.tetherChat = "card"; node.setAttribute("role", "dialog"); node.setAttribute("aria-label", "Comment on passage");
-    node.classList.add("tether-comment-window");
+    node.classList.add("tether-comment-surface");
     const field = document.createElement("textarea"); field.value = draft.feedback; field.placeholder = "Comment..."; field.setAttribute("aria-label", "Comment");
     field.addEventListener("paste", pasteTextInput);
     field.readOnly = !!chat.controller.state.submission?.draftIds.includes(draft.id);
-    const error = document.createElement("p"); error.setAttribute("role", "status");
+    const error = document.createElement("p"); error.setAttribute("role", "status"); error.className = "tether-comment-error";
     if (field.readOnly) error.textContent = "Awaiting delivery. Recover the batch before editing.";
     const footer = document.createElement("footer"); footer.className = "tether-comment-actions";
     const cancel = button("Cancel", () => { close(); refreshMarks(); });
-    const submit = button("Comment", () => { void flush().catch(() => {}); }); submit.dataset.primary = ""; submit.disabled = field.readOnly;
+    const submit = button("Comment", () => { void flush().catch(() => {}); }); cancel.className = "tether-button"; submit.className = "tether-button primary"; submit.disabled = field.readOnly;
     footer.append(cancel, submit);
     node.append(field, error, footer); document.body.append(node);
-    syncCardTheme(node);
+    syncChatTheme();
     card = { key, draft, sourceRange, persisted: chat.controller.state.drafts.some(d => d.id === draft.id), node, field, error };
     const inputRect = chat.input.getBoundingClientRect();
     const start = preferred ?? { x: rect?.left ?? inputRect.left, y: rect ? rect.bottom + 8 : Math.max(8, inputRect.top - node.offsetHeight - 8) };
@@ -103,7 +102,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     const match = marks.find(m => [...m.range.getClientRects()].some(r => event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom));
     if (match) { const draft = chats.get(match.key)?.controller.state.drafts.find(d => d.id === match.id); if (draft) void open(match.key, draft, match.range.getBoundingClientRect(), match.range).catch(() => {}); }
   };
-  function syncCardTheme(node: HTMLElement) {
+  function syncChatTheme() {
     const css = getComputedStyle(document.documentElement);
     const background = css.getPropertyValue("--colors-surface0").trim().toLowerCase();
     const foreground = css.getPropertyValue("--colors-foreground").trim().toLowerCase();
@@ -114,19 +113,10 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     root.dataset.tetherChatScheme = preset?.base.endsWith("-dark") || (!preset && css.colorScheme.includes("dark")) ? "dark" : "light";
     root.style.setProperty("--tc-annotation", palette?.annotation ?? "var(--colors-accent)");
     root.style.setProperty("--tc-on-annotation", palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)");
-    const vars: Record<string, string> = {
-      annotation: palette?.annotation ?? "var(--colors-accent)",
-      "on-annotation": palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)",
-      surface: "var(--colors-surface1)", input: "var(--colors-surface0)", text: "var(--colors-foreground)", muted: "var(--colors-foreground-muted)",
-      outline: palette?.outline ?? "var(--colors-border)", control: palette?.["surface-low"] ?? "var(--colors-surface2)",
-      primary: palette?.secondary ?? "var(--colors-accent)", "on-primary": palette?.["on-secondary"] ?? "var(--colors-accent-foreground)",
-      border: `color-mix(in srgb,${palette?.outline ?? "var(--colors-foreground)"},transparent 65%)`,
-    };
-    for (const [key, value] of Object.entries(vars)) node.style.setProperty(`--tc-${key}`, value);
   }
   function render() {
-    if (card) syncCardTheme(card.node);
     if (stopped) return;
+    syncChatTheme();
     if (card?.persisted && !chats.get(card.key)?.controller.state.drafts.some(d => d.id === card!.draft.id) && card.field.value === card.draft.feedback) close();
     for (const [key, chat] of chats) {
       const root = chat.input.closest('[data-testid="message-input-root"]');
@@ -200,7 +190,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
         const oldPosition = mount.style.position, changedPosition = getComputedStyle(mount).position === "static";
         if (changedPosition) mount.style.position = "relative";
         const base = mount.getBoundingClientRect(), badge = button(String(index + 1), () => { void open(key, draft, range.getBoundingClientRect(), range).catch(() => {}); });
-        syncCardTheme(badge);
+        syncChatTheme();
         badge.dataset.tetherChat = "badge"; badge.classList.add("tether-badge"); badge.setAttribute("aria-label", `Edit annotation ${index + 1}`);
         badge.style.left = `${rect.left - base.left + mount.scrollLeft - mount.clientLeft}px`;
         badge.style.top = `${rect.top - base.top + mount.scrollTop - mount.clientTop - 9}px`;

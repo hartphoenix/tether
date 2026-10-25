@@ -1,12 +1,13 @@
 export const chatCss = `
 :where([data-tether-chat]) { box-sizing:border-box; color:var(--colors-foreground); font:13px system-ui; }
-:where([data-tether-chat="card"], [data-tether-chat="batch"]) button { font:inherit; color:inherit; background:transparent; border:1px solid var(--colors-border); border-radius:6px; padding:5px 8px; cursor:pointer; }
-:where([data-tether-chat="card"], [data-tether-chat="batch"]) button:hover { background:var(--colors-surface2); }
-:where([data-tether-chat="card"], [data-tether-chat="batch"]) button:focus-visible,[data-tether-chat] textarea:focus-visible { outline:2px solid var(--colors-accent); outline-offset:2px; }
-:where([data-tether-chat="card"], [data-tether-chat="batch"]) button:disabled { opacity:.5; cursor:default; }
+:where([data-tether-chat="batch"]) button { font:inherit; color:inherit; background:transparent; border:1px solid var(--colors-border); border-radius:6px; padding:5px 8px; cursor:pointer; }
+:where([data-tether-chat="batch"]) button:hover { background:var(--colors-surface2); }
+:where([data-tether-chat="batch"]) button:focus-visible { outline:2px solid var(--colors-accent); outline-offset:2px; }
+:where([data-tether-chat="batch"]) button:disabled { opacity:.5; cursor:default; }
 [data-tether-chat="menu"] { position:fixed; z-index:2147483000; }
 :where([data-tether-chat]) svg { width:20px; height:20px; display:block; }
-[data-tether-chat="card"] { position:fixed; z-index:2147483000; width:340px; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow:auto; touch-action:none; user-select:none; }
+[data-tether-chat="card"] { position:fixed; z-index:2147483000; max-height:calc(100vh - 16px); overflow:auto; touch-action:none; user-select:none; }
+[data-tether-chat="card"] textarea { user-select:text; touch-action:auto; cursor:text; }
 [data-tether-chat="badge"] { position:absolute; z-index:5; cursor:pointer; user-select:none; }
 [data-tether-chat="batch"] { margin:-8px -12px; min-width:280px; max-width: min(480px,calc(100vw - 32px)); }
 [data-tether-chat="batch"] ol { margin:0; padding:0; list-style:none; max-height:320px; overflow:auto; }
