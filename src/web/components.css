@@ -277,7 +277,7 @@ button.tether-badge { cursor: pointer; }
 }
 :where(.tether-dialog, .tether-form) input[type=range] { cursor: pointer; }
 :where(.tether-dialog, .tether-form) input[type=color] { padding: 0; border: 0; background: transparent; }
-.tether-panel { box-sizing: border-box; border: 1px solid var(--tether-card-line); background: var(--tether-low); color: var(--tether-text); box-shadow: var(--tether-shadow); font: calc(13px * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font); }
+.tether-panel { box-sizing: border-box; border: 1px solid var(--tether-card-line); background: var(--tether-low); color: var(--tether-text); box-shadow: var(--tether-shadow); font: calc(15px * 9 / 11 * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font); }
 .tether-section { background: var(--tether-surface); border: 1px solid var(--tether-card-line); border-radius: 10px; }
 
 /* Defined for phased adoption. These classes do not yet match existing drawers,
