@@ -1,3 +1,4 @@
+import "./surface-preview";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Agentation, getStorageKey, loadAnnotations, saveAnnotations, type Annotation, type AgentationProps } from "agentation";

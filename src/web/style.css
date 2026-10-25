@@ -1,5 +1,6 @@
 @import "@milkdown/crepe/theme/common/style.css";
 @import "./components.css";
+@import "./reader-banners.css";
 
 :root {
   --wm-ui-scale: 1;
@@ -19,20 +20,6 @@ body {
   background: var(--wm-page-background, #17191c);
   color: var(--wm-page-color, #e7e9ec);
 }
-
-#conflict button { cursor: pointer; }
-
-#conflict {
-  flex-shrink: 0;
-  position: sticky;
-  z-index: 19;
-  top: 0;
-  align-items: center;
-  gap: 9px;
-}
-
-#conflict:not([hidden]) { display: flex; }
-#conflict span { flex: 1; }
 
 #editor { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; height: 100%; }
 #workspace { flex: 1; min-height: 0; --wm-rail-width: 0px; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) var(--wm-rail-width); transition: grid-template-columns var(--tether-drawer-duration) var(--tether-ease); }

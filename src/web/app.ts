@@ -1,3 +1,4 @@
+import { renderReviewBar, FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE, RECOVERED_DRAFT_NOTICE } from "./reader-notices";
 import { pasteTextInput } from "./text-paste";
 import { createSeenReporter } from "./document-seen";
 import { viewIsVisible } from "./view-activity";
@@ -111,7 +112,6 @@ const pendingCount = document.querySelector<HTMLElement>("#pending-count")!;
 const editorRoot = document.querySelector<HTMLElement>("#editor")!;
 const annotationsRoot = document.querySelector<HTMLElement>("#annotations")!;
 const conflictBar = document.querySelector<HTMLElement>("#conflict")!;
-const conflictMessage = document.querySelector<HTMLElement>("#conflict-message")!;
 const reloadButton = document.querySelector<HTMLButtonElement>("#reload")!;
 const saveReviewButton = document.querySelector<HTMLButtonElement>("#save-review")!;
 const revertReviewButton = document.querySelector<HTMLButtonElement>("#revert-review")!;
@@ -445,23 +445,15 @@ function currentContent(markdown: string): string {
   return sourceEditor ? markdown : restoreMarkdown(markdown, currentFrontmatter);
 }
 /** The bar shows a conflict when there is one, otherwise the count of changes still to review. */
-function syncReviewBar(): void {
+function syncReviewBar(message?: string): void {
   const view = getEditorView();
   const hunks = !conflicted && view ? reviewState(view)?.hunks.length ?? 0 : 0;
-  const reviewing = hunks > 0;
-  nextChangeButton.hidden = previousChangeButton.hidden = saveReviewButton.hidden = revertReviewButton.hidden = !reviewing;
-  for (const group of conflictBar.querySelectorAll<HTMLElement>(".wm-review-navigation, .wm-review-actions")) group.hidden = !reviewing;
-  revertReviewButton.disabled = readOnly;
-  if (!reviewing) reviewNavigation.reset();
-  reloadButton.hidden = reviewing;
-  if (reviewing) conflictMessage.textContent = `${hunks} ${hunks === 1 ? "change" : "changes"} to review`;
-  conflictBar.classList.toggle("is-review", reviewing);
-  conflictBar.hidden = !conflicted && !reviewing;
+  renderReviewBar(conflictBar, { conflicted, hunks, readOnly, message });
+  if (!hunks) reviewNavigation.reset();
 }
-function showConflict(message = "This file changed elsewhere. Your unsaved version has not been overwritten."): void {
+function showConflict(message = FILE_CONFLICT_MESSAGE): void {
   conflicted = true;
-  conflictMessage.textContent = message;
-  syncReviewBar();
+  syncReviewBar(message);
   if (saveTimer != null) clearTimeout(saveTimer);
 }
 function clearConflict(): void {
@@ -1020,9 +1012,9 @@ async function start(): Promise<void> {
       const prepared = prepareMarkdown(recovery.body);
       currentFrontmatter = prepared.frontmatter;
       currentBodyRevision = recovery.baseRevision;
-      if (recovery.conflicted) showConflict("Recovered draft: the file changed. Review your draft before saving or reload the file.");
+      if (recovery.conflicted) showConflict(RECOVERED_DRAFT_CONFLICT_MESSAGE);
       crepe.editor.action(replaceAll(prepared.editorMarkdown));
-      if (!recovery.conflicted) chrome.setNotice("Recovered unsaved draft.");
+      if (!recovery.conflicted) chrome.setNotice(RECOVERED_DRAFT_NOTICE);
     }
     // Font and canvas layout can otherwise clamp a restored position to zero.
     await Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1000))]);

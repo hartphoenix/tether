@@ -3,6 +3,7 @@ import { createWebBundleResponder } from "../src/web/bundle";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { folioHtml, folioTheme } from "../src/web/folio-page";
+import { stageTheme, updateScenario } from "./settings-stage/surfaces";
 import { createSimulation, simulate } from "./settings-stage/model";
 
 export async function startSettingsStage(options: { port?: number; proxyOrigin?: string; feedbackFile?: string } = {}) {
@@ -12,9 +13,13 @@ export async function startSettingsStage(options: { port?: number; proxyOrigin?:
   const feedbackGeneration = await readFile(feedbackFile + ".reset", "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return ""; throw error; });
   const build = await Bun.build({ entrypoints: [join(import.meta.dir, "settings-stage/client.ts")], target: "browser", minify: true, define: { "process.env.NODE_ENV": JSON.stringify("production"), SETTINGS_FEEDBACK_GENERATION: JSON.stringify(feedbackGeneration) } });
   if (!build.success) throw new AggregateError(build.logs, "Settings staging build failed");
-  const javascript = await build.outputs[0]!.text();
+  const javascript = await build.outputs.find(output => output.path.endsWith(".js"))!.text();
+  const stylesheet = await build.outputs.find(output => output.path.endsWith(".css"))!.text();
+  const readerHtml = await Bun.file(join(import.meta.dir, "../src/web/index.html")).text();
+  const readerBanners = readerHtml.match(/<span id="notice"[^>]*>.*?<\/span>/s)![0] + readerHtml.match(/<aside[^>]*id="conflict".*?<\/aside>/s)![0];
   const proxy = options.proxyOrigin && new URL(options.proxyOrigin);
   if (proxy && (proxy.protocol !== "http:" || !proxy.hostname.endsWith(".localhost") || proxy.origin !== options.proxyOrigin)) throw new Error("Expected a local Paseo service origin.");
+  const updatePreviews = new Map<string, ReturnType<typeof updateScenario>>();
   const sessions = new Map<string, { mode: string; modes: Map<string, ReturnType<typeof fresh>> }>();
   function fresh(mode: string) { return { state: createSimulation(mode === "existing"), preferences: { ...folioTheme({ theme: "tether" }), uiScale: 1, committedUiScale: 1, defaultDocumentZoom: 100, commentTextSize: 16 }, retention: { mode: "days", days: 30 }, sequence: 1 }; }
   let feedbackWrites = Promise.resolve();
@@ -28,6 +33,14 @@ export async function startSettingsStage(options: { port?: number; proxyOrigin?:
     const headers = new Headers({ "cache-control": "no-store", "x-content-type-options": "nosniff" });
     const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
     if (url.pathname === "/health") return json({ service: "tether-settings-stage" });
+    if (url.pathname === "/stage.css") { headers.set("content-type", "text/css"); return new Response(stylesheet, { headers }); }
+    const updatePreview = url.pathname.match(/^\/stage\/updates\/(update|installing|failed)\/([a-f0-9-]+)\/updates(?:\/(install|dismiss))?$/);
+    if (updatePreview) {
+      const [, scenario, id, action] = updatePreview;
+      if (request.method === "POST" && action) updatePreviews.set(id!, action === "install" ? updateScenario("installing") : { managed: true, version: "0.1.6" });
+      if (!updatePreviews.has(id!)) updatePreviews.set(id!, updateScenario(scenario!));
+      return json(updatePreviews.get(id!));
+    }
     if (url.pathname === "/stage.js") { headers.set("content-type", "text/javascript"); return new Response(javascript, { headers }); }
     if (url.pathname === "/") return Response.redirect(url.origin + "/fresh/settings/", 302);
     try {
@@ -88,15 +101,17 @@ export async function startSettingsStage(options: { port?: number; proxyOrigin?:
       if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
       if (!["settings/", "setup/agent/", "setup/sign-in/", "setup/verify/", "setup/complete/", "folio/"].includes(path)) return new Response("Not found", { status: 404 });
       browser.mode = mode;
+      const theme = stageTheme(url.searchParams.get("theme"));
+      Object.assign(current.preferences, folioTheme({ design: theme }));
       const signIn = path === "setup/sign-in/", flow = path.startsWith("setup/");
-      const ribbon = `<aside id="stage-controls" aria-label="Staging controls"><strong>Settings staging</strong><span>Simulation only · no installation or real credentials</span><nav><a href="/fresh/settings/" ${mode === "fresh" ? 'aria-current="page"' : ""}>Fresh install</a><a href="/existing/settings/" ${mode === "existing" ? 'aria-current="page"' : ""}>Existing setup</a><button data-stage-action="reset">${mode === "fresh" ? "Reset to fresh install" : "Reset existing setup"}</button></nav>${state.phase === "agent" ? '<button data-stage-action="install">Run simulated installation</button><span>Approve the agent below, then run the simulation.</span>' : ""}${state.phase === "verify" ? '<span>All checks below are simulated; select and confirm them to finish.</span>' : ""}<span id="stage-feedback" role="status">Use Agentation at bottom right; Send includes saved notes from every page. Reset keeps annotations.</span><button id="stage-send-feedback">Send all feedback</button></aside>`;
-      let html = folioHtml({ settingsOnly: true, settingsStepUrls: true, apiBase: `/${mode}/api`, shared: true, serviceControls: false, theme: "tether" });
+      const ribbon = `<aside id="stage-controls" class="tether-form" aria-label="Staging controls"><strong>Settings staging</strong><span>Simulation only · no installation or real credentials</span><nav><a href="/fresh/settings/" ${mode === "fresh" ? 'aria-current="page"' : ""}>Fresh install</a><a href="/existing/settings/" ${mode === "existing" ? 'aria-current="page"' : ""}>Existing setup</a><button data-stage-action="reset">${mode === "fresh" ? "Reset to fresh install" : "Reset existing setup"}</button></nav>${state.phase === "agent" ? '<button data-stage-action="install">Run simulated installation</button><span>Approve the agent below, then run the simulation.</span>' : ""}${state.phase === "verify" ? '<span>All checks below are simulated; select and confirm them to finish.</span>' : ""}<span id="stage-feedback" role="status">Use Agentation at bottom right; Send includes saved notes from every page. Reset keeps annotations.</span><button id="stage-send-feedback">Send all feedback</button></aside>`;
+      let html = folioHtml({ settingsOnly: true, settingsStepUrls: true, apiBase: `/${mode}/api`, shared: true, serviceControls: false, theme: theme.base, design: theme });
       // Install the navigation bridge before the real Settings script issues requests.
       html = html.replace("<head>", `<head><script>const stageFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await stageFetch(...args);const next=response.headers.get('x-stage-navigate');if(next&&response.ok)setTimeout(()=>location.assign(next),0);return response};</script>`);
-      html = html.replace("</head>", `<style>#stage-controls{display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line);padding:0 0 20px;margin-bottom:28px;font-size:13px}#stage-controls nav{display:flex;flex-wrap:wrap;align-items:center;gap:14px}#stage-controls a{color:var(--accent)}#stage-controls [aria-current]{font-weight:700}#stage-controls button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text)}#stage-controls span{color:var(--muted)}${flow ? "#general-settings,#settings-title{display:none}#fly-settings{margin:0;padding:0;border:0}" : ""}${signIn ? "#fly-settings{display:none}" : ""}</style></head>`);
-      html = html.replace("<body>", `<body>${ribbon}`);
+      html = html.replace("</head>", `<link rel="stylesheet" href="/stage.css"><style>#stage-controls{display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line);padding:0 0 20px;margin-bottom:28px;font:13px/1.4 var(--tether-ui-font)}#stage-controls nav{display:flex;flex-wrap:wrap;align-items:center;gap:14px}#stage-controls a{color:var(--accent)}#stage-controls [aria-current]{font-weight:700}#stage-controls span{color:var(--muted)}${flow ? "#general-settings,#settings-title{display:none}#fly-settings{margin:0;padding:0;border:0}" : ""}${signIn ? "#fly-settings{display:none}" : ""}</style></head>`);
+      html = html.replace("<body>", `<body>${ribbon}<script id="stage-theme" type="application/json">${JSON.stringify(theme).replaceAll("<", "\\u003c")}</script><template id="stage-reader-banners">${readerBanners}</template>`);
       if (flow) html = html.replace("</body>", `<template id="stage-before-settings"><a class="setup-back" href="/${mode}/settings/">← Settings</a></template></body>`);
-      if (signIn) html = html.replace("</body>", '<template id="stage-sign-in"><section class="settings-section"><h3>Sign in to your hub</h3><p>The simulated installation is ready. This stands in for owner passkey enrollment and browser sign-in.</p><button data-stage-action="sign-in">Simulate passkey sign-in</button></section></template></body>');
+      if (signIn) html = html.replace("</body>", '<template id="stage-sign-in"><section class="settings-section tether-section"><h3>Sign in to your hub</h3><p>The simulated installation is ready. This stands in for owner passkey enrollment and browser sign-in.</p><button data-stage-action="sign-in">Simulate passkey sign-in</button></section></template></body>');
       html = html.replace("</body>", '<script type="module">import "/assets/folio.js";for(const id of ["stage-before-settings","stage-sign-in"]){const template=document.getElementById(id);if(template)document.getElementById("general-settings").before(template.content.cloneNode(true));}await import("/stage.js");</script></body>');
       headers.set("content-type", "text/html"); return new Response(html, { headers });
     } catch (error) { return json({ error: { message: (error as Error).message } }, 400); }

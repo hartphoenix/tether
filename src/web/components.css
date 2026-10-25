@@ -210,26 +210,40 @@ button.tether-badge { cursor: pointer; }
 .tether-dialog::backdrop { background: color-mix(in srgb, var(--tether-text) 32%, transparent); }
 .tether-dialog p { margin: 0 0 14px; }
 .tether-dialog h2 { font-size: 18px; margin: 0 0 12px; }
-:is(.tether-dialog, .tether-notice) button, .tether-button {
+:is(.tether-dialog, .tether-notice, .tether-form) button, .tether-button {
   border: 1px solid var(--tether-outline); border-radius: 7px; background: transparent; color: var(--tether-text);
   padding: 6px 12px; font: inherit; cursor: pointer;
 }
-:is(.tether-dialog, .tether-notice) button:where(:hover:not(:disabled)), .tether-button:hover { background: var(--tether-hover); }
-.tether-dialog :is(button, input, select):focus-visible { outline: 2px solid var(--tether-primary); outline-offset: 2px; }
-.tether-button.primary { background: color-mix(in srgb, var(--tether-selected) 55%, var(--tether-surface)); color: var(--tether-primary); border-color: transparent; }
+:is(.tether-dialog, .tether-notice, .tether-form) button:where(:hover:not(:disabled)), .tether-button:where(:hover:not(:disabled)) { background: var(--tether-hover); }
+:is(.tether-dialog, .tether-notice, .tether-form) :is(button, input, select, textarea, summary, a):focus-visible, .tether-button:focus-visible { outline: 2px solid var(--tether-primary); outline-offset: 2px; }
 
 .tether-dialog--changes { width: min(680px, 90vw); max-height: 85vh; overflow: auto; }
-.tether-dialog button:disabled { opacity: .5; cursor: default; }
-.tether-dialog button.primary { background: var(--tether-selected); color: var(--tether-primary); border-color: var(--tether-primary); }
+:is(.tether-dialog, .tether-notice, .tether-form) :disabled, .tether-button:disabled { opacity: .5; cursor: default; }
+.tether-button.primary, :is(.tether-dialog, .tether-form) button.primary { background: var(--tether-selected); color: var(--tether-primary); border-color: var(--tether-primary); }
 .tether-relaunch code { display: block; user-select: all; overflow-wrap: anywhere; white-space: pre-wrap; padding: 12px 0; }
 .tether-relaunch [role="status"] { margin: 8px 0; }
 .tether-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.tether-dialog--move input { display: block; box-sizing: border-box; width: 100%; margin-top: .6em; padding: .6em; font: inherit; }
-.tether-dialog--move form > div { display: flex; justify-content: flex-end; gap: .8em; }
 .tether-dialog--stacked button { min-height: 40px; white-space: normal; display: block; width: 100%; margin-top: .7em; }
 .tether-dialog--confirm p { margin: 0 0 calc(10px * var(--wm-ui-scale, 1)); }
 .tether-dialog--confirm button + button { margin-left: calc(8px * var(--wm-ui-scale, 1)); }
-.tether-dialog button.danger { color: var(--tether-error); }
+:is(.tether-dialog, .tether-form) button.danger { color: var(--tether-error); }
+
+/* Native form controls share the same ground as drawer filter fields. */
+:where(.tether-dialog, .tether-form, .tether-notice) :is(input, select, textarea) {
+  box-sizing: border-box; min-width: 0; max-width: 100%; font: inherit; color: var(--tether-text); accent-color: var(--tether-primary);
+}
+:where(.tether-dialog, .tether-form, .tether-notice) :is(input:where(:not([type=range], [type=checkbox], [type=radio], [type=color])), select, textarea), .tether-input {
+  padding: calc(7px * var(--wm-ui-scale, 1)) calc(10px * var(--wm-ui-scale, 1));
+}
+:is(.tether-dialog, .tether-form, .tether-notice) select {
+  appearance: none; padding-right: calc(30px * var(--wm-ui-scale, 1));
+  background-image: linear-gradient(45deg, transparent 50%, var(--tether-muted) 50%), linear-gradient(135deg, var(--tether-muted) 50%, transparent 50%);
+  background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat;
+}
+:where(.tether-dialog, .tether-form) input[type=range] { cursor: pointer; }
+:where(.tether-dialog, .tether-form) input[type=color] { padding: 0; border: 0; background: transparent; }
+.tether-panel { box-sizing: border-box; border: 1px solid var(--tether-card-line); background: var(--tether-low); color: var(--tether-text); box-shadow: var(--tether-shadow); font: calc(13px * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font); }
+.tether-section { background: var(--tether-surface); border: 1px solid var(--tether-card-line); border-radius: 10px; }
 
 /* Defined for phased adoption. These classes do not yet match existing drawers,
    cards, messages, replies or comment windows. */
@@ -250,7 +264,12 @@ button.tether-badge { cursor: pointer; }
 .tether-thread-card:not(.is-expanded) .tether-message-body { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tether-reply { display: none; margin-top: 10px; cursor: default; }
 .tether-thread-card.is-expanded .tether-reply { display: block; }
-.tether-reply textarea, .tether-comment-surface textarea, .tether-field { box-sizing: border-box; border: 1px solid var(--tether-card-line); border-radius: 7px; background: var(--tether-bg); color: var(--tether-text); font: 13px/1.45 var(--tether-ui-font); }
+/* The common field skin; wrappers and native controls differ only in layout. */
+.tether-reply textarea, .tether-comment-surface textarea, .tether-field, .tether-input,
+:where(.tether-dialog, .tether-form, .tether-notice) :is(input:where(:not([type=range], [type=checkbox], [type=radio], [type=color])), select, textarea) {
+  box-sizing: border-box; border: 1px solid var(--tether-card-line); border-radius: 7px; background-color: var(--tether-bg); color: var(--tether-text);
+}
+.tether-reply textarea, .tether-comment-surface textarea, .tether-field { font: 13px/1.45 var(--tether-ui-font); }
 .tether-reply textarea { display: block; width: 100%; height: 32px; min-height: 32px; padding: 6px 10px; resize: none; transition: height var(--tether-card-duration) var(--tether-ease); }
 .tether-reply:is(:focus-within, .is-active) textarea { height: 88px; }
 .tether-reply-actions { display: none; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
@@ -289,7 +308,6 @@ button.tether-badge { cursor: pointer; }
 .tether-offer h2{margin:0 0 .5em;font:600 calc(18px * var(--offer-scale))/1.3 var(--wm-font-heading,inherit);color:var(--wm-color-on-background,inherit)}
 .tether-offer p{margin:.5em 0}.tether-offer p:empty{display:none}
 .tether-offer code{overflow-wrap:anywhere;font:.9em var(--wm-font-code,ui-monospace,monospace);color:var(--wm-color-inline-code,inherit)}
-.tether-offer select{max-width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--offer-line);border-radius:calc(5px * var(--offer-scale));padding:.25em .4em}
 .tether-offer .offer-actions{display:flex;gap:calc(10px * var(--offer-scale));align-items:center;flex-wrap:wrap;margin-top:calc(14px * var(--offer-scale))}
 .tether-offer button:hover{background:var(--wm-color-hover,var(--hover,transparent))}
 .tether-offer button:focus-visible,.tether-offer a:focus-visible{outline:2px solid var(--offer-accent);outline-offset:2px}

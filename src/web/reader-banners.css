@@ -1,0 +1,14 @@
+/* Reader banner placement, also used by the Settings stage. */
+#conflict button { cursor: pointer; }
+
+#conflict {
+  flex-shrink: 0;
+  position: sticky;
+  z-index: 19;
+  top: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+#conflict:not([hidden]) { display: flex; }
+#conflict span { flex: 1; }

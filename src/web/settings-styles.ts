@@ -9,10 +9,8 @@ html{height:auto;overflow:auto}body{height:auto;overflow:visible}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) h4{font-size:1em;margin:0 0 .6em;font-weight:600}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) p{margin:0 0 1em}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) .settings-hint{color:var(--muted);font-size:.9em;margin:.3em 0 1em}
-.settings-section{padding:1.5em;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:1em}
+.settings-section{padding:1.5em;margin-bottom:1em}
 :where(:is(#settings-dialog,[data-folio-id="settings-dialog"])) label{display:block;font-weight:500}
-:is(#settings-dialog,[data-folio-id="settings-dialog"]) input,:is(#settings-dialog,[data-folio-id="settings-dialog"]) select,:is(#settings-dialog,[data-folio-id="settings-dialog"]) textarea{font:inherit;color:var(--text);accent-color:var(--accent)}
-:is(#settings-dialog,[data-folio-id="settings-dialog"]) input:not([type=range]):not([type=checkbox]),:is(#settings-dialog,[data-folio-id="settings-dialog"]) select,:is(#settings-dialog,[data-folio-id="settings-dialog"]) textarea{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.65em .8em;max-width:100%;min-width:0}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) label>input:not([type=checkbox]){display:block;width:100%;margin-top:.4em}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:.65em;font-weight:400;margin:1em 0}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) input[type=checkbox]{order:-1;flex:0 0 auto;width:1.15em;height:1.15em;margin:.2em 0}
@@ -25,7 +23,6 @@ html{height:auto;overflow:auto}body{height:auto;overflow:visible}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) .settings-row input{width:6em}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) button{min-height:40px;white-space:normal}
 
-:is(#settings-dialog,[data-folio-id="settings-dialog"]) :is(input,select,textarea,a,summary):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6em;margin:1em 0 0}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) .dialog-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6em;margin:1em 0 0}
 :is(#settings-feedback,[data-folio-id="settings-feedback"]){margin-right:auto;color:var(--muted);font-size:.9em}
@@ -35,7 +32,7 @@ html{height:auto;overflow:auto}body{height:auto;overflow:visible}
 .fly-setup-page :is(#fly-settings,[data-folio-id="fly-settings"]){margin:0;padding:0;border:0}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) .setup-back{display:inline-block;margin-bottom:1.5em;font-size:.9em}
 :is(#fly-settings,[data-folio-id="fly-settings"]) .setup-help{border:0;padding-top:0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .hub-picker{position:relative;padding:0;border:1px solid var(--line);border-radius:7px;background:var(--bg);margin:.5em 0 1em}
+:is(#fly-settings,[data-folio-id="fly-settings"]) .hub-picker{position:relative;padding:0;margin:.5em 0 1em}
 :is(#fly-settings,[data-folio-id="fly-settings"]) .hub-picker>summary{padding:.65em .8em;margin:0}
 :is(#fly-settings,[data-folio-id="fly-settings"]) .hub-options{position:absolute;top:100%;left:0;right:0;z-index:10}
 

@@ -14,10 +14,16 @@ The preview renders the real Settings interface against a disposable simulation.
 
 State survives page reloads while the server runs. Restarting the server resets simulations; it preserves submitted feedback. Settings controls change only simulated state, and passwords are never retained.
 
+## Preview surfaces
+
+Choose a **Theme** and **Surface** in the staging controls, then use **Show surface** to reopen it. The four reference themes are Tether Light, Tether Dark, Paseo Midnight and a custom blue palette. Surfaces include the theme maker, update available/installing/failed notices, relaunch, reconnect, draft recovery, both conflict banners and the move-file dialog. Settings and Fly setup remain usable below the preview; all actions use disposable state.
+
+The stage uses the production renderers, reader banner markup and shared styles. Run `bun scripts/check-settings-surfaces.ts` for the desktop browser checks, or set `TETHER_SCREENSHOTS=/absolute/output/path` to capture every surface in all four themes.
+
 ## Give feedback
 
 Activate Agentation at bottom right, select an element, and add a note. **Send Annotations** or **Send all feedback** saves notes from every staging page in this browser, grouped by page URL, to `.local/settings-stage/feedback.json` for an agent to read. Copy remains available for pasting feedback into a conversation.
 
 Wizard questions have distinct hash URLs; installation, sign-in, verification, and completion have distinct paths. Agentation uses hash-aware storage so each page keeps independent notes. Saved annotations survive navigation, reloads, and simulation resets. Reloading staging also imports accumulated browser notes automatically. Notes on other pages do not need to be submitted one page at a time.
 
-Run `bun run check:settings-stage` to verify all four app choices, connecting multiple computers before hub selection, relocation editing and reload, Agentation submission and page separation, reset, history, draft recovery, sign-out, and scrolling in Chromium and WebKit.
+Run `bun run check:settings-stage` to verify all four app choices, connecting multiple computers before hub selection, relocation editing and reload, Agentation submission and page separation, reset, history, draft recovery, sign-out, and the surface previews in desktop Chromium and WebKit.

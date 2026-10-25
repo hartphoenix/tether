@@ -194,13 +194,6 @@
   gap: calc(8px * var(--wm-ui-scale));
   align-items: center;
 }
-:where(.tether-folio) .settings-row select,
-:where(.tether-folio) .settings-row input {
-  background: var(--panel);
-  border: calc(1px * var(--wm-ui-scale)) solid var(--line);
-  border-radius: calc(6px * var(--wm-ui-scale));
-  padding: calc(7px * var(--wm-ui-scale));
-}
 :where(.tether-folio) .settings-row input {
   width: calc(75px * var(--wm-ui-scale));
 }
@@ -755,17 +748,6 @@
   max-height: calc(100dvh - 24px);
   overflow: auto;
 }
-:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) input[type="range"] {
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) :is(select, input[type="number"]) {
-  background: var(--panel);
-  color: var(--muted);
-  border: calc(1px * var(--wm-ui-scale)) solid var(--line);
-  border-radius: calc(4px * var(--wm-ui-scale));
-  padding: calc(6px * var(--wm-ui-scale)) calc(9px * var(--wm-ui-scale));
-}
 :where(.tether-folio) .retention-select {
   position: relative;
   display: inline-flex;
@@ -790,8 +772,4 @@
   border-right: 1px solid currentColor;
   border-bottom: 1px solid currentColor;
   transform: translateY(-75%) rotate(45deg);
-}
-:where(.tether-folio) :is(#settings-dialog,[data-folio-id="settings-dialog"]) :is(input, select):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
