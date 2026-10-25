@@ -4,18 +4,48 @@ function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
 }
 
+/** A rename can rebuild a card's summary; keep its replacement keyboard-accessible. */
+function focusReturn(origin: HTMLElement | null): () => void {
+  const card = origin?.closest('[data-thread-id]');
+  const className = origin?.className, authorId = origin?.dataset.authorId;
+  return () => {
+    const target = origin?.isConnected ? origin : [...(card?.querySelectorAll<HTMLElement>('[data-author-id], .wm-actor-dot') ?? [])]
+      .find(element => element.className === className && element.dataset.authorId === authorId);
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  };
+}
+
+/** Keep overlays inside their invoking modal's top layer and dispose them with it. */
+function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dismiss: () => void): () => void {
+  const dialog = origin?.closest<HTMLDialogElement>('dialog[open]');
+  (dialog ?? document.body).append(overlay);
+  if (!dialog) return () => {};
+  const observer = new MutationObserver(() => {
+    if (!dialog.isConnected || !dialog.open) dismiss();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+  dialog.addEventListener('close', dismiss);
+  return () => { observer.disconnect(); dialog.removeEventListener('close', dismiss); };
+}
+
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
   x: number; y: number; rename(): void; takeover?: () => Promise<void>; add(): Promise<void>; notice(message: string): void;
 }): void {
   dismissAgentOverlay();
   const origin = document.activeElement as HTMLElement | null;
+  const returnFocus = focusReturn(origin);
   const menu = document.createElement('div');
   menu.className = 'wm-agent-menu tether-menu tether-menu--list';
   menu.setAttribute('role', 'menu');
+  let closed = false;
   const close = (restoreFocus = true) => {
+    if (closed) return;
+    closed = true;
+    unmount();
     menu.remove();
-    if (restoreFocus && origin?.isConnected) origin.focus();
+    if (restoreFocus) returnFocus();
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', keyboard, true);
   };
@@ -50,7 +80,7 @@ export function openAgentMenu(options: {
     menu.append(button);
   }
   menu.addEventListener('dismiss', () => close(false));
-  document.body.append(menu);
+  const unmount = mountAgentOverlay(menu, origin, () => close(false));
   menu.style.left = `${Math.max(8, Math.min(options.x, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(options.y, innerHeight - menu.offsetHeight - 8))}px`;
   document.addEventListener('pointerdown', outside, true);
@@ -65,6 +95,7 @@ export function openAgentMenu(options: {
 export function openAgentRename(options: { x: number; y: number; name: string; save: (name: string) => Promise<void> }): HTMLFormElement {
   dismissAgentOverlay();
   const origin = document.activeElement as HTMLElement | null;
+  const returnFocus = focusReturn(origin);
   const form = document.createElement('form');
   form.className = 'wm-agent-rename tether-menu tether-menu--rename';
   form.setAttribute('aria-label', `Rename ${options.name}`);
@@ -77,7 +108,15 @@ export function openAgentRename(options: { x: number; y: number; name: string; s
   error.className = 'wm-agent-rename-error tether-menu-error';
   error.hidden = true;
   form.append(input, error);
-  const close = (restoreFocus = true) => { form.remove(); document.removeEventListener('pointerdown', outside, true); if (restoreFocus && origin?.isConnected) origin.focus(); };
+  let closed = false;
+  const close = (restoreFocus = true) => {
+    if (closed) return;
+    closed = true;
+    unmount();
+    form.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    if (restoreFocus) returnFocus();
+  };
   form.addEventListener('dismiss', () => close(false));
   const outside = (event: PointerEvent) => { if (!form.contains(event.target as Node)) close(false); };
   form.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } });
@@ -87,13 +126,14 @@ export function openAgentRename(options: { x: number; y: number; name: string; s
     if (!name || name === options.name) { close(); return; }
     input.disabled = true;
     options.save(name).then(() => close(), (reason: unknown) => {
+      if (closed) return;
       input.disabled = false;
       error.textContent = reason instanceof Error ? reason.message : 'The agent could not be renamed.';
       error.hidden = false;
       input.focus();
     });
   });
-  document.body.append(form);
+  const unmount = mountAgentOverlay(form, origin, () => close(false));
   const width = form.offsetWidth, height = form.offsetHeight;
   form.style.left = `${Math.max(8, Math.min(options.x, innerWidth - width - 8))}px`;
   form.style.top = `${Math.max(8, Math.min(options.y, innerHeight - height - 8))}px`;

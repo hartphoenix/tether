@@ -66,6 +66,7 @@ export function createChangeReviewMenu(options: {
         return { kind: "attribution", label: id ? identityName(options.identity, id) : "Author unknown", badge,
           openAgent: id && identity?.kind === 'agent' && options.onAgentMenu ? (x, y) => {
             options.closeMenus();
+            view.focus(); // The removed author heading cannot receive focus on dismissal.
             options.onAgentMenu!(id, x, y);
           } : undefined };
       });

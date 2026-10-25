@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { folioHtml } from '../src/web/folio-page';
 
 // Exercise the real composer and native editing history, which JSDOM cannot model.
-const build = await Bun.build({ entrypoints: ['./src/web/annotations-ui.ts', './src/web/text-paste.ts', './src/web/agent-rename.ts'], target: 'browser', format: 'esm' });
+const build = await Bun.build({ entrypoints: ['./src/web/annotations-ui.ts', './src/web/text-paste.ts', './src/web/agent-menu.ts'], target: 'browser', format: 'esm' });
 if (!build.success) throw new Error(String(build.logs));
 const assets = new Map(build.outputs.map(output => ['/' + basename(output.path), output]));
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
@@ -14,7 +14,7 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
   return new Response(`<!doctype html><div id="root"></div><script type="module">
     import { createAnnotationUi } from '/annotations-ui.js';
     import { pasteTextInput } from '/text-paste.js';
-    import { openAgentRename } from '/agent-rename.js';
+    import { openAgentRename } from '/agent-menu.js';
     document.addEventListener('paste', pasteTextInput);
     const ui = createAnnotationUi({ root: document.querySelector('#root') });
     window.testReply = () => {

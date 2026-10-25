@@ -445,6 +445,7 @@ function showFootnotePopover(root: HTMLElement, reference: FootnoteReference, vi
 }
 
 export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiController {
+  const visualDrawers = new Set<AnnotationUiController>();
   const {
     root,
     editorRoot,
@@ -580,13 +581,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     refreshIdentities() {
       if (destroyed) return;
       renderRail();
+      for (const drawer of visualDrawers) drawer.refreshIdentities();
       for (const element of root.ownerDocument.querySelectorAll<HTMLElement>("[data-author-id]")) if (root.contains(element) || threadPopover?.contains(element)) signAuthor(element, element.dataset.authorId!);
     },
     createVisualDrawer(drawerRoot, onOpenChange) {
-      return createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
+      const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
         editorRoot: undefined, getEditorView: undefined, sizingControl: undefined, fileControl: undefined, turnControl: undefined,
         onVisibleThreadsChange: undefined, onPendingCountChange: undefined,
         onSelectThread: undefined, onRailOpenChange: onOpenChange });
+      visualDrawers.add(drawer);
+      const destroy = drawer.destroy;
+      drawer.destroy = () => { visualDrawers.delete(drawer); destroy(); };
+      return drawer;
     },
     openThread(threadId, trigger) {
       if (destroyed) return;
@@ -620,6 +626,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       cancelReselect();
       if (destroyed) return;
       destroyed = true;
+      for (const drawer of visualDrawers) drawer.destroy();
       stopThreadScroll();
       drawerAnimation?.cancel();
       for (const animation of threadAnimations.values()) animation.cancel();

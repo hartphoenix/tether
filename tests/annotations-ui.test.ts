@@ -631,8 +631,9 @@ test('agent names and dots open one menu in document, historical and viewer mess
   const root = document.createElement('div'), viewerRoot = document.createElement('div');
   document.body.append(root, viewerRoot);
   const opened: string[] = [];
+  let name = 'Builder';
   const ui = createAnnotationUi({ root, localActor: 'human',
-    identity: id => id === 'agent' ? { id, name: 'Builder', kind: 'agent', icon: 'flame', colorSlot: 1 } : undefined,
+    identity: id => id === 'agent' ? { id, name, kind: 'agent', icon: 'flame', colorSlot: 1 } : undefined,
     onAgentMenu: id => { opened.push(id); },
   });
   const state = { threads: [thread({ actor: 'agent', replies: [
@@ -656,6 +657,11 @@ test('agent names and dots open one menu in document, historical and viewer mess
       dot.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
       expect(mount.querySelector('[data-author-id="human"]')?.hasAttribute('aria-haspopup')).toBe(false);
       expect(opened.splice(0)).toEqual(Array(names.length * 2 + 1).fill('agent'));
+    }
+    name = 'Renamed viewer agent';
+    ui.refreshIdentities();
+    for (const mount of [root, viewerRoot]) {
+      for (const author of mount.querySelectorAll('[data-author-id="agent"]')) expect(author.textContent).toBe(name);
     }
   } finally { viewer.destroy(); ui.destroy(); }
 });
