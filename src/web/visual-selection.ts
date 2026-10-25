@@ -92,7 +92,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     const setRedrawing = (value: boolean) => {
         redrawing = value;
         select.hidden = false;
-        select.innerHTML = iconSvg('message-square') + (value ? 'Redraw selection' : 'Comment');
+        select.innerHTML = iconSvg(value ? 'scan' : 'message-square') + (value ? 'Redraw selection' : 'Comment');
         select.setAttribute('aria-label', value ? 'Redraw selection' : 'Comment');
     };
     let snapped: string | undefined;

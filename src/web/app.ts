@@ -659,7 +659,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       defaultValue: prepared.editorMarkdown,
       features: { [Crepe.Feature.TopBar]: true, [Crepe.Feature.BlockEdit]: false },
       featureConfigs: {
-        [Crepe.Feature.CodeMirror]: { renderPreview: renderMermaidPreview, previewOnlyByDefault: true, previewLoading: "Rendering diagram…" },
+        // Crepe falls back on an empty string; whitespace keeps language filters icon-free.
+        [Crepe.Feature.CodeMirror]: { searchIcon: " ", renderPreview: renderMermaidPreview, previewOnlyByDefault: true, previewLoading: "Rendering diagram…" },
         [Crepe.Feature.ImageBlock]: { proxyDomURL: source => loadImageDisplayUrl(source, currentLocationVersion) },
         [Crepe.Feature.Placeholder]: { text: "..." },
         [Crepe.Feature.TopBar]: {

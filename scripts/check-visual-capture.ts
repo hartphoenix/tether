@@ -67,6 +67,7 @@ try {
                     await page.locator('.milkdown-code-block .wm-visual-comment').click();
                 const dialog = page.locator('dialog.wm-diagram-viewer');
                 await dialog.getByRole('button', { name: 'Comment', exact: true }).waitFor();
+                if (await dialog.locator('.wm-region-select svg.lucide-message-square').count() !== 1) throw Error('Comment must use message-square');
                 await page.waitForFunction(() => document.querySelector('.wm-region-overlay')?.getAttribute('style')?.includes('pointer-events: auto'));
                 await dialog.locator('.wm-region-overlay').click({ position: { x: 4, y: 4 } });
                 if (await dialog.locator('.wm-region-composer').count()) throw Error('A click created a region composer');
@@ -170,6 +171,8 @@ try {
             await page.addScriptTag({ content: script + '\nwindow.captureVisual=captureVisual;window.captureSvg=captureSvg;' });
             await page.waitForSelector('.wm-mermaid svg');
             await page.locator('.wm-visual-fallback').first().click();
+            await redraw.waitFor();
+            if (await redraw.locator('svg.lucide-scan').count() !== 1) throw Error('Redraw selection must use scan, not the Comment icon');
             await redraw.click();
             await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'tap an element or draw a region, [esc] to cancel');
             await page.keyboard.press('Escape');

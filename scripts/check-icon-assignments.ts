@@ -7,6 +7,7 @@ import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { controlRecentsLaunch } from '../src/server/lifecycle';
 import { createWebBundleResponder } from '../src/web/bundle';
+import { builtInDesign, type CustomTheme } from '../src/shared/themes';
 
 // Labels are normalized by operation, never by the icon they happen to carry.
 // Singular/bulk actions and a control's on/off labels are the same operation.
@@ -28,12 +29,13 @@ function operation(label: string): string {
   return label;
 }
 
-// Existing collisions outside 1b's replacement table: retain exact pairs for the
-// later drawer/viewer phases. A new label or icon collision still fails.
+// Phase 6 must revisit this bounded exception list: Phase 3 replaces Show resolved
+// with filters; the spec deliberately retains archive for both navigation and moving.
+// The host Folio mark (outside this Lucide scanner) is deferred to Phase 5.
+// Mocked empty/registered Go-slot glyphs express states of the same Go control.
 const deferred = new Map([
   ['square-check', new Set(['Select documents', 'Show resolved'])],
   ['archive', new Set(['Archive', 'Show archive'])],
-  ['message-square', new Set(['Comment', 'Redraw selection'])],
 ]);
 function assertUnique(assignments: Map<string, Set<string>>) {
   for (const [icon, labels] of assignments) {
@@ -49,13 +51,14 @@ for (const [icon, labels] of [
   ['square-check', ['Select documents', 'Mark seen']],
   ['rotate-cw', ['Restart service', 'Revert']],
   ['circle-chevrons-left', ['Show earlier wording', 'Show current wording']],
+  ['message-square', ['Comment', 'Redraw selection']],
 ] as const) assert.throws(() => assertUnique(new Map([[icon, new Set(labels)]])));
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
   const controls = await page.locator('svg.lucide').evaluateAll(icons => icons.flatMap(svg => {
     const control = svg.closest('button, summary, [role="menuitem"]');
-    if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack')) return [];
+    if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack, .wm-phone-controls')) return [];
     const icon = [...svg.classList].find(name => name.startsWith('lucide-'))?.slice(7);
     let label = control.getAttribute('aria-label') || control.textContent?.trim() || control.getAttribute('title');
     if (control.matches('[data-view="archive"]')) label = 'Show archive';
@@ -76,6 +79,10 @@ const scratch = await mkdtemp(join(tmpdir(), 'tether-icons-'));
 const config = resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') });
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
 const screenshots = process.env.TETHER_ICON_SCREENSHOTS;
+const customTheme: CustomTheme = {
+  ...builtInDesign('tether')!, id: 'custom-icon-review', name: 'Icon review plum',
+  colors: { ...builtInDesign('tether')!.colors, primary: '#713a82', annotation: '#a84667', selected: '#dec6eb', background: '#f7f1fa' },
+};
 try {
   await daemon.ready;
   if (screenshots) await mkdir(screenshots, { recursive: true });
@@ -117,13 +124,20 @@ try {
         const change = reader.locator(earlier ? '.tether-review-before' : '.tether-review-inserted').first();
         await change.click({ button: 'right' });
       };
-      for (const theme of ['tether', 'tether-dark']) {
-        await reader.evaluate(async theme => {
-          const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme }) });
+      for (const theme of ['tether', 'tether-dark', 'paseo-claude', customTheme.id] as const) {
+        const design = theme === customTheme.id ? customTheme : builtInDesign(theme)!;
+        await reader.evaluate(async mutation => {
+          const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mutation) });
           if (!response.ok) throw Error('Could not change theme');
-        }, theme);
-        await reader.waitForFunction(theme => document.documentElement.dataset.wmTheme === theme, theme);
+        }, { theme, ...(theme === customTheme.id ? { saveTheme: customTheme } : {}) });
+        await reader.waitForFunction(base => document.documentElement.dataset.wmTheme === base, design.base);
+        await reader.waitForFunction(colors => {
+          const style = document.documentElement.style;
+          return style.getPropertyValue('--wm-color-primary') === colors.primary
+            && style.getPropertyValue('--wm-color-background') === colors.background;
+        }, design.colors);
         await folio.reload(); await folio.locator('#freshness').waitFor({ state: 'hidden' });
+        assert.equal(await folio.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), design.colors.background);
         await openChangeMenu();
         await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
         await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');
@@ -149,6 +163,17 @@ try {
         await collect(folio, assignments);
         await folio.locator('#finish-selection').click();
       }
+      // The code-language picker remains functional without a search magnifier.
+      const codePath = join(scratch, `${name}-code.md`);
+      await writeFile(codePath, '# Code languages\n\n```typescript\nconst answer = 42;\n```\n');
+      await reader.goto(daemon.mintTicket(await daemon.service.open(codePath)).url);
+      await reader.locator('.language-button').click();
+      const languagePicker = reader.locator('.language-picker');
+      await languagePicker.locator('.search-input').fill('python');
+      assert.equal(await languagePicker.locator('.search-icon svg').count(), 0, 'Language filter retains a magnifier');
+      await languagePicker.locator('.language-list-item', { hasText: /^Python$/ }).click();
+      await reader.waitForFunction(() => document.querySelector('.language-button')?.textContent?.trim().toLowerCase() === 'python');
+      await collect(reader, assignments);
       // Regression probe in the rendered app, using the same scanner as real controls.
       await folio.locator('[data-app-action="restart"]').evaluate(button => {
         button.querySelector('svg')!.setAttribute('class', 'lucide lucide-undo-2');

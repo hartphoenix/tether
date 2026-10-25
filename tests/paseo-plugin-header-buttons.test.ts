@@ -2,7 +2,8 @@ import { expect, mock, test } from "bun:test";
 import { acceptBatch } from "../integrations/paseo/client/state";
 import { Hub } from "../integrations/paseo/server/hub";
 
-mock.module("../integrations/paseo/client/theme-mark", () => ({ ThemeMark: () => null }));
+const folioIcon = () => null, documentIcon = () => null;
+mock.module("../integrations/paseo/client/theme-mark", () => ({ ThemeMark: folioIcon, DocumentNoticeIcon: documentIcon }));
 mock.module("../integrations/paseo/client/web", () => ({ isDesktop: () => true }));
 // The plugin has its own typecheck; keep its native UI types out of the root check.
 const headerModule = "../integrations/paseo/client/header-buttons";
@@ -21,7 +22,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
   });
   await hub.pullOnce();
   acceptBatch(await hub.pump(-1, false));
-  let button!: { label?: string; title: string; behavior: { onPress(): void } };
+  let button!: { label?: string; title: string; icon: unknown; behavior: { onPress(): void } };
   const panels: unknown[] = [], requests: unknown[] = [];
   const stop = startHeaderButtons({
     paseo: { workspaces: { list: async () => ({ subscription: {
@@ -38,6 +39,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
   try {
     await Promise.resolve();
     expect(button.label).toBe("existing");
+    expect(button.icon).toBe(documentIcon);
     button.behavior.onPress();
     expect(requests).toHaveLength(1);
     expect(panels).toEqual([]);
@@ -48,6 +50,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
     acceptBatch(await hub.pump(-1, false));
     expect(button.label).toBeUndefined();
     expect(button.title).toBe("Tether Folio");
+    expect(button.icon).toBe(folioIcon);
     button.behavior.onPress();
     expect(panels).toEqual([["folio", { workspaceId: "ws", location: "explorer" }]]);
     expect(requests).toHaveLength(1);
