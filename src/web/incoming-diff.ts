@@ -49,8 +49,8 @@ type Action =
 
 export const reviewKey = new PluginKey<ReviewState | null>('TETHER_CHANGE_REVIEW');
 const reviewCursors = Object.fromEntries(Object.entries(reviewActionSvg).map(([action, source]) => {
-  const svg = source.replace('<svg ', '<svg width="32" height="32" ')
-    .replaceAll('currentColor', '#222').replace(/(<svg[^>]*>)/, '$1<circle cx="128" cy="128" r="104" fill="white"/>');
+  const svg = source.replace(/ (?:width|height)="[^"]*"/g, '').replace('<svg ', '<svg width="32" height="32" ')
+    .replaceAll('currentColor', '#222').replace(/(<svg[^>]*>)/, '$1<circle cx="12" cy="12" r="12" fill="white"/>');
   return [action, `url("data:image/svg+xml,${encodeURIComponent(svg)}") 16 16, pointer`];
 }));
 const MAX_GAP_WORDS = 4;

@@ -66,9 +66,9 @@ export function createChangeReviewMenu(options: {
       return [
         ...headings,
         { label: "Comment", icon: iconSvg("message-square"), run: () => options.onComment(view, hunk) },
-        { label: before ? "Show current wording" : "Show earlier wording", icon: iconSvg("arrow-down-up"), run: () => toggleHunks(view, [hunk]) },
-        { label: "Mark seen", icon: iconSvg("square-check"), run: () => markHunkSeen(view, hunk) },
-        { label: "Revert this change", icon: iconSvg("rotate-cw"), run: () => revertHunk(view, hunk) },
+        { label: before ? "Show current wording" : "Show earlier wording", icon: iconSvg(before ? "circle-chevrons-right" : "circle-chevrons-left"), run: () => toggleHunks(view, [hunk]) },
+        { label: "Mark seen", icon: iconSvg("check-check"), run: () => markHunkSeen(view, hunk) },
+        { label: "Revert this change", icon: iconSvg("undo-2"), run: () => revertHunk(view, hunk) },
       ];
     },
     destroy() {

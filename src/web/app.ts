@@ -116,7 +116,14 @@ const reloadButton = document.querySelector<HTMLButtonElement>("#reload")!;
 const saveReviewButton = document.querySelector<HTMLButtonElement>("#save-review")!;
 const revertReviewButton = document.querySelector<HTMLButtonElement>("#revert-review")!;
 for (const [id, action] of [['save-review', 'seen'], ['revert-review', 'revert'], ['previous-change', 'previous'], ['next-change', 'next']] as const) {
-  document.getElementById(id)!.insertAdjacentHTML('afterbegin', reviewToolbarSvg[action].replace('<svg ', '<svg aria-hidden="true" class="wm-review-icon" '));
+  const button = document.getElementById(id)!;
+  button.insertAdjacentHTML('afterbegin', reviewToolbarSvg[action]);
+  const svg = button.querySelector('svg')!;
+  svg.classList.add('wm-review-icon');
+  svg.setAttribute('aria-hidden', 'true');
+  // The legacy review toolbar defaults to filled glyphs; these icons are outlines.
+  svg.style.fill = 'none';
+  svg.style.stroke = 'currentColor';
 }
 const reviewNavigation = createIncomingNavigator(getEditorView);
 const nextChangeButton = document.querySelector<HTMLButtonElement>("#next-change")!;

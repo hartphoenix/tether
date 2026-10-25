@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { chromium, webkit, type Page, type Locator } from 'playwright';
+import { createDaemon } from '../src/server/server';
+import { resolveConfig } from '../src/server/config';
+import { controlRecentsLaunch } from '../src/server/lifecycle';
+import { createWebBundleResponder } from '../src/web/bundle';
+
+// Labels are normalized by operation, never by the icon they happen to carry.
+// Singular/bulk actions and a control's on/off labels are the same operation.
+function operation(label: string): string {
+  label = label.replace(/ · \d+%$/, '');
+  if (label.startsWith('Theme · ')) return 'Theme';
+  if (/^(Mark seen|Mark all as seen)$/.test(label)) return 'Mark seen';
+  if (/^Revert (this change|all)$/.test(label)) return 'Revert';
+  if (/^(Select documents|Finish selecting documents)$/.test(label)) return 'Select documents';
+  if (/^(Show|Hide) filters$/.test(label)) return 'Filter';
+  if (/^(Zoom|Thread zoom|Zoom in)$/.test(label)) return 'Zoom';
+  if (/^(Clear filter|Delete filter .+|Finish selecting|Close)$/.test(label)) return 'Dismiss';
+  if (/^Export (selected )?with annotations$/.test(label)) return 'Export with annotations';
+  if (/^Restore (to active|selected documents)$/.test(label)) return 'Restore to active';
+  if (/^Archive selected documents$/.test(label)) return 'Archive';
+  if (/^Pin( selected documents)?$/.test(label)) return 'Pin';
+  if (/^Unpin( selected documents)?$/.test(label)) return 'Unpin';
+  if (/^Edit (?!Markdown source).+/.test(label)) return 'Edit';
+  return label;
+}
+
+// Existing collisions outside 1b's replacement table: retain exact pairs for the
+// later drawer/viewer phases. A new label or icon collision still fails.
+const deferred = new Map([
+  ['square-check', new Set(['Select documents', 'Show resolved'])],
+  ['archive', new Set(['Archive', 'Show archive'])],
+  ['message-square', new Set(['Comment', 'Redraw selection'])],
+]);
+function assertUnique(assignments: Map<string, Set<string>>) {
+  for (const [icon, labels] of assignments) {
+    if (labels.size < 2) continue;
+    const allowed = deferred.get(icon);
+    assert(allowed && [...labels].every(label => allowed.has(label)),
+      `${icon} carries different operations: ${[...labels].join(', ')}`);
+  }
+}
+// Prove the guard rejects the original collisions, even across separate pages.
+for (const [icon, labels] of [
+  ['arrow-down-up', ['View options', 'Show earlier wording']],
+  ['square-check', ['Select documents', 'Mark seen']],
+  ['rotate-cw', ['Restart service', 'Revert']],
+  ['circle-chevrons-left', ['Show earlier wording', 'Show current wording']],
+] as const) assert.throws(() => assertUnique(new Map([[icon, new Set(labels)]])));
+
+async function collect(page: Page, assignments: Map<string, Set<string>>) {
+  // Include hidden menus: their icons still carry an operation when opened.
+  const controls = await page.locator('svg.lucide').evaluateAll(icons => icons.flatMap(svg => {
+    const control = svg.closest('button, summary, [role="menuitem"]');
+    if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack')) return [];
+    const icon = [...svg.classList].find(name => name.startsWith('lucide-'))?.slice(7);
+    let label = control.getAttribute('aria-label') || control.textContent?.trim() || control.getAttribute('title');
+    if (control.matches('[data-view="archive"]')) label = 'Show archive';
+    if (control.id === 'select' && label === 'Finish selecting') label = 'Finish selecting documents';
+    return icon && label ? [{ icon, label }] : [];
+  }));
+  for (const { icon, label } of controls) {
+    const labels = assignments.get(icon) ?? new Set<string>();
+    labels.add(operation(label)); assignments.set(icon, labels);
+  }
+  assertUnique(assignments);
+}
+async function expectIcon(control: Locator, icon: string) {
+  assert.equal(await control.locator(`svg.lucide-${icon}`).count(), 1, `${await control.textContent()}: expected ${icon}`);
+}
+
+const scratch = await mkdtemp(join(tmpdir(), 'tether-icons-'));
+const config = resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') });
+const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
+const screenshots = process.env.TETHER_ICON_SCREENSHOTS;
+try {
+  await daemon.ready;
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  for (const [name, engine] of Object.entries({ chromium, webkit })) {
+    if (process.env.TETHER_CHECK_ENGINE && process.env.TETHER_CHECK_ENGINE !== name) continue;
+    const browser = await engine.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+      const reader = await context.newPage(), folio = await context.newPage();
+      reader.setDefaultTimeout(15000); folio.setDefaultTimeout(15000);
+      const assignments = new Map<string, Set<string>>();
+      const path = join(scratch, `${name}.md`);
+      await writeFile(path, '# Icon assignments\n\nFirst original paragraph.\n\nUnchanged separator.\n\nSecond original paragraph.\n');
+      await reader.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      await reader.locator('.ProseMirror').waitFor();
+      await folio.goto((await controlRecentsLaunch(config)).url);
+      await folio.locator('#freshness').waitFor({ state: 'hidden' });
+      await expectIcon(reader.locator('#theme'), 'palette');
+      await expectIcon(folio.getByLabel('View options', { exact: true }), 'arrow-down-wide-narrow');
+      await expectIcon(folio.locator('#select'), 'square-check');
+      await expectIcon(folio.locator('[data-app-action="restart"]'), 'rotate-cw');
+      await reader.locator('#comment').click();
+      await collect(reader, assignments);
+      await reader.locator('#comment').click();
+      await collect(folio, assignments);
+      await writeFile(path, '# Icon assignments\n\nFirst incoming paragraph.\n\nUnchanged separator.\n\nSecond incoming paragraph.\n');
+      await reader.evaluate(() => dispatchEvent(new Event('online')));
+      await reader.locator('#save-review').waitFor({ state: 'visible' });
+      await expectIcon(reader.locator('#save-review'), 'check-check');
+      await expectIcon(reader.locator('#revert-review'), 'undo-2');
+      for (const id of ['save-review', 'revert-review']) {
+        const paint = await reader.locator(`#${id} svg`).evaluate(svg => ({ fill: getComputedStyle(svg).fill, stroke: getComputedStyle(svg).stroke }));
+        assert.equal(paint.fill, 'none', `${id} must render as an outline`);
+        assert.notEqual(paint.stroke, 'none', `${id} stroke is hidden`);
+      }
+      const openChangeMenu = async (earlier = false) => {
+        // Space secondary clicks apart so the double-secondary-tap gesture does not toggle the hunk.
+        await reader.waitForTimeout(550);
+        const change = reader.locator(earlier ? '.tether-review-before' : '.tether-review-inserted').first();
+        await change.click({ button: 'right' });
+      };
+      for (const theme of ['tether', 'tether-dark']) {
+        await reader.evaluate(async theme => {
+          const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme }) });
+          if (!response.ok) throw Error('Could not change theme');
+        }, theme);
+        await reader.waitForFunction(theme => document.documentElement.dataset.wmTheme === theme, theme);
+        await folio.reload(); await folio.locator('#freshness').waitFor({ state: 'hidden' });
+        await openChangeMenu();
+        await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
+        await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');
+        await expectIcon(reader.getByRole('menuitem', { name: 'Revert this change', exact: true }), 'undo-2');
+        await collect(reader, assignments);
+        if (screenshots && name === 'chromium') await reader.screenshot({ path: join(screenshots, `${theme}-change-menu.png`) });
+        const cursor = await reader.locator('.tether-review-line').first().evaluate(el => decodeURIComponent((el as HTMLElement).style.cursor));
+        assert(cursor.includes('lucide-check-check'), 'Mark-seen cursor uses different artwork');
+        await reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }).click();
+        await openChangeMenu(true);
+        await expectIcon(reader.getByRole('menuitem', { name: 'Show current wording', exact: true }), 'circle-chevrons-right');
+        await collect(reader, assignments);
+        const revertCursor = await reader.locator('.tether-review-line').first().evaluate(el => decodeURIComponent((el as HTMLElement).style.cursor));
+        assert(revertCursor.includes('lucide-undo-2'), 'Revert cursor uses different artwork');
+        await reader.getByRole('menuitem', { name: 'Show current wording', exact: true }).click();
+        await folio.getByLabel('View options', { exact: true }).click();
+        await collect(folio, assignments);
+        if (screenshots && name === 'chromium') await folio.screenshot({ path: join(screenshots, `${theme}-folio-sort.png`) });
+        await folio.getByLabel('View options', { exact: true }).click();
+        await folio.locator('#more').click();
+        if (screenshots && name === 'chromium') await folio.screenshot({ path: join(screenshots, `${theme}-folio-select.png`) });
+        await folio.locator('#select').click();
+        await collect(folio, assignments);
+        await folio.locator('#finish-selection').click();
+      }
+      // Regression probe in the rendered app, using the same scanner as real controls.
+      await folio.locator('[data-app-action="restart"]').evaluate(button => {
+        button.querySelector('svg')!.setAttribute('class', 'lucide lucide-undo-2');
+      });
+      await assert.rejects(() => collect(folio, assignments), /undo-2 carries different operations/);
+      console.log(`PASS ${name}: icon assignments, earlier/current states, bulk actions, cursors, Folio and collision guard`);
+      await context.close();
+    } finally { await browser.close(); }
+  }
+} finally {
+  await daemon.stop();
+  await rm(scratch, { recursive: true, force: true });
+}
