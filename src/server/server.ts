@@ -527,6 +527,19 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     } });
   }
 
+  function agentPrompt(query: URLSearchParams, documentId: string, path: string): Response {
+    const roleId = query.get("agentId");
+    const additional = query.get("add") === "1";
+    if (additional && roleId) throw invalidRequest("Choose either takeover or adding another agent.");
+    const subscription = roleId ? hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === roleId) : undefined;
+    if (roleId && !subscription) throw invalidRequest("Role takeover requires a durable host registration. Upgrade this role's registration first.");
+    if (!roleId && !additional && allTurnAgents(path, documentId).length) throw invalidRequest("This document already has an assigned agent.");
+    const handoff = turnHandoffs.create({ documentId, kind: subscription ? "takeover" : "assign", ...(additional ? { additional: true } : {}),
+      ...(subscription ? { roleId: subscription.agentId, expectedRecipient: subscription.recipientId ?? subscription.agentId } : {}) });
+    return json({ prompt: turnAssignmentPrompt({ handoff: handoff.id, kind: handoff.kind, additional, profile: config.profile,
+      executable: join(runtimeRoot(), "tether"), shared: query.get("shared") === "1" }) }, { headers: { "cache-control": "no-store" } });
+  }
+
   async function folioRecord(reference: DocumentReference): Promise<PrivateDocumentRow> {
     if (typeof reference !== "string") {
       const record = privateStore.documentById(reference.documentId);
@@ -1332,16 +1345,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (apiPath === "/turns" && request.method === "GET") return json({ agents: allTurnAgents(session.grant.path, session.grant.documentId!), identityRevision: privateStore.identities.revision() });
       if (apiPath === "/turn-prompt" && request.method === "GET") {
-        const roleId = new URL(request.url).searchParams.get("agentId");
-        const additional = new URL(request.url).searchParams.get("add") === "1";
-        if (additional && roleId) throw invalidRequest("Choose either takeover or adding another agent.");
-        const subscription = roleId ? hostTurns.subscriptions().find(s => s.documentId === session.grant.documentId && s.agentId === roleId) : undefined;
-        if (roleId && !subscription) throw invalidRequest("Role takeover requires a durable host registration. Upgrade this role's registration first.");
-        if (!roleId && !additional && allTurnAgents(session.grant.path, session.grant.documentId!).length) throw invalidRequest("This document already has an assigned agent.");
-        const handoff = turnHandoffs.create({ documentId: session.grant.documentId!, kind: subscription ? "takeover" : "assign", ...(additional ? { additional: true } : {}),
-          ...(subscription ? { roleId: subscription.agentId, expectedRecipient: subscription.recipientId ?? subscription.agentId } : {}) });
-        return json({ prompt: turnAssignmentPrompt({ handoff: handoff.id, kind: handoff.kind, additional, profile: config.profile,
-          executable: join(runtimeRoot(), "tether"), shared: new URL(request.url).searchParams.get("shared") === "1" }) }, { headers: { "cache-control": "no-store" } });
+        const query = new URL(request.url).searchParams;
+        if (query.has('documentId') && query.get('documentId') !== session.grant.documentId) return error('document_unauthorized', 'Use the document’s scoped reader or Folio session.', 403);
+        return agentPrompt(query, session.grant.documentId!, session.grant.path);
       }
       if (apiPath === "/turn-events" && request.method === "GET") return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => {
         const a = hostTurns.subscribe(fn), b = turns.subscribe(fn); return () => { a(); b(); };
@@ -1583,6 +1589,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           if (suffix === '/api/preferences-preview') { previewScale(body); return json({ previewed: true }); }
           return json(await saveAppearance(body));
+        } catch (cause) { return controlError(cause); }
+      }
+      if (request.method === "GET" && suffix === "/api/turn-prompt") {
+        try {
+          const documentId = url.searchParams.get('documentId');
+          if (!documentId) throw invalidRequest('A Folio prompt needs a document ID.');
+          const record = await folioRecord({ documentId });
+          return agentPrompt(url.searchParams, record.id, record.path);
         } catch (cause) { return controlError(cause); }
       }
       if (request.method === "GET" && suffix === "/api/files") return json(await recents.files());

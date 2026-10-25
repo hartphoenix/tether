@@ -33,8 +33,8 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose, replaceAll, callCommand } from "@milkdown/kit/utils";
 import { createCodeBlockCommand } from "@milkdown/kit/preset/commonmark";
 import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-button";
-import { createIdentityCache, identityColor, identityName } from "./identities";
-import { openAgentRename } from "./agent-rename";
+import { createIdentityCache, identityColor } from "./identities";
+import { createAgentMenu } from "./agent-menu";
 import type { Identity } from "../shared/agent-identity";
 import { createAnnotationUi, captureAnchor, captureRange, registerDocumentRevision, type AnnotationThread, type AnnotationUiController } from "./annotations-ui";
 import { apiErrorMessage } from "./api-error";
@@ -198,6 +198,7 @@ const reviewMenu = createChangeReviewMenu({
   identity: identities.get,
   getView: () => getEditorView(),
   closeMenus: () => selectionUi?.close(),
+  onAgentMenu: (id, x, y) => agentMenu.open(id, x, y),
   onComment: (view, hunk) => {
     const state = reviewState(view);
     const range = hunkCommentRange(view, hunk);
@@ -209,26 +210,29 @@ const reviewMenu = createChangeReviewMenu({
     annotationUi?.openCommentComposer(before && state?.baseRevision ? { ...anchor, before: { exact: before, bodyRevision: state.baseRevision } } : anchor);
   },
 });
-/** Hart renames an agent wherever its name appears; the reader then relabels every message. */
-function renameAgent(id: string, x: number, y: number): void {
-  openAgentRename({ x, y, name: identityName(identities.get, id), save: async name => {
+let turnAgents: readonly TurnAgent[] = [];
+const agentMenu = createAgentMenu({
+  identity: identities.get,
+  hasGo: id => turnAgents.some(agent => agent.agentId === id),
+  saveName: async (id, name) => {
     const result = await api<{ identity: Identity; identityRevision: number }>('api/identities/rename', { method: 'POST', body: JSON.stringify({ id, name }) });
     identities.set(result.identity, result.identityRevision);
-  } });
-}
+  },
+  prompt: async ({ agentId, additional, documentId }) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set('agentId', agentId);
+    if (additional) query.set('add', '1');
+    if (documentId) query.set('documentId', documentId);
+    return (await api<{ prompt: string }>(`api/turn-prompt?${query}`)).prompt;
+  },
+  notice: message => chrome.setNotice(message),
+});
 const turnControls = createTurnControls({
   request: agentId => api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) }),
   notice: message => chrome.setNotice(message),
   identity: identities.get,
-  rename: renameAgent,
-  copyAssignment: async (agent, additional) => {
-    const text = api<{ prompt: string }>(`api/turn-prompt${additional ? '?add=1' : agent ? `?agentId=${encodeURIComponent(agent.agentId)}` : ''}`).then(result => result.prompt);
-    // Start clipboard access within the click gesture, including Safari's async-content path.
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })) })]);
-    } else await navigator.clipboard.writeText(await text);
-    chrome.setNotice(additional ? 'New agent assignment prompt copied.' : agent ? 'Role takeover prompt copied.' : 'Agent assignment prompt copied.');
-  },
+  agentMenu: agentMenu.open,
+  copyAssignment: (agent, additional) => agentMenu.copyAssignment({ agentId: agent?.agentId, additional }),
 });
 let stopTurns: (() => void) | undefined;
 const fileActions = createFileActions({
@@ -744,7 +748,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       },
       localActor,
       identity: identities.get,
-      onRenameAgent: renameAgent,
+      onAgentMenu: agentMenu.open,
       onPendingCountChange: (count) => {
         pendingCount.textContent = String(count);
         pendingCount.hidden = count === 0;
@@ -985,6 +989,7 @@ async function start(): Promise<void> {
   stopTurns = subscribeTurns('api/turn-events', (value: { agents: TurnAgent[]; identityRevision?: number }) => {
     identities.want(value.agents.map(agent => agent.agentId));
     identities.observe(value.identityRevision);
+    turnAgents = value.agents;
     turnControls.update(value.agents);
   });
   stopFind?.();

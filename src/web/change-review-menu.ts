@@ -13,6 +13,7 @@ import { createDoubleSecondaryTap, hunkAtPoint, markHunkSeen, reviewState, rever
  */
 export function createChangeReviewMenu(options: {
   identity?: IdentityLookup;
+  onAgentMenu?: (id: string, x: number, y: number) => void;
   getView: () => EditorView | null;
   closeMenus: () => void;
   onComment: (view: EditorView, hunk: Hunk) => void;
@@ -34,6 +35,7 @@ export function createChangeReviewMenu(options: {
   };
 
   const onContextMenu = (event: MouseEvent) => {
+    if ((event.target as Element)?.closest("[data-agent-menu-trigger], .wm-agent-menu, .wm-agent-rename")) return;
     if (toggleAt(event.clientX, event.clientY, event.target, event.timeStamp)) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
   const onTouchStart = (event: TouchEvent) => {
@@ -61,7 +63,11 @@ export function createChangeReviewMenu(options: {
         const badge = identityIcon(identity);
         const color = identityColor(identity);
         if (badge && color) badge.style.setProperty("--wm-agent-color", color);
-        return { kind: "attribution", label: id ? identityName(options.identity, id) : "Author unknown", badge };
+        return { kind: "attribution", label: id ? identityName(options.identity, id) : "Author unknown", badge,
+          openAgent: id && identity?.kind === 'agent' && options.onAgentMenu ? (x, y) => {
+            options.closeMenus();
+            options.onAgentMenu!(id, x, y);
+          } : undefined };
       });
       return [
         ...headings,
