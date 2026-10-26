@@ -27,7 +27,7 @@ try {
     const browser = await engine.launch();
     try {
       const path = join(scratch, `${engineName}.md`);
-      await writeFile(path, '# Threads\n\nAlpha passage.\n\nBeta passage.\n\nGamma passage.\n');
+      await writeFile(path, '# Threads\n\nAlpha passage.\n\n' + 'Spacing paragraph.\n\n'.repeat(24) + 'Beta passage.\n\nGamma passage.\n\n' + 'More context.\n\n'.repeat(24));
       const grant = await daemon.service.open(path);
       const snapshot = await daemon.service.read(grant);
       for (const [exact, actor, body] of [['Alpha passage.', 'assistant', 'A question about zebras.'], ['Beta passage.', 'human', 'My own note.'], ['Gamma passage.', 'assistant', 'Completed work.']]) {
@@ -51,7 +51,10 @@ try {
       const batch = rail.getByRole('button', { name: 'Select threads', exact: true });
       const search = rail.getByRole('textbox', { name: 'Filter threads or authors' });
       const chip = (name: string) => rail.locator('.wm-thread-filter-states').getByRole('button', { name, exact: true });
-      const count = async (expected: number) => { await page.waitForFunction(n => document.querySelectorAll('.wm-annotation-rail .wm-thread-card').length === n, expected); };
+      const count = async (expected: number) => {
+        try { await page.waitForFunction(n => document.querySelectorAll('.wm-annotation-rail .wm-thread-card').length === n, expected); }
+        catch (error) { throw new Error(`Expected ${expected} cards, got ${await cards.count()}`, { cause: error }); }
+      };
       // A wall-clock delay can sample a hidden checkbox's negative offset while the
       // gutter is entering/exiting. Settle both ends before changing width or scale.
       const setBatchMode = async (enabled: boolean) => {
@@ -72,16 +75,52 @@ try {
       const resolvedHighlights = page.locator('.wm-annotation-resolved');
       await count(2);
       assert.equal(await resolvedHighlights.count(), 0);
-      await filter.click(); await count(3);
+      await filter.click(); await count(2);
+      assert.deepEqual(await rail.locator('.wm-thread-filter-states button').allTextContents(), ['Open', 'Resolved', 'All']);
+      assert.equal(await chip('Open').getAttribute('aria-pressed'), 'true');
+      assert.equal(await search.evaluate(node => getComputedStyle(node).outlineStyle), 'none', 'Search uses the shared field without a browser focus outline');
+      await chip('All').click(); await count(3);
       assert(await resolvedHighlights.count() > 0, 'All must show resolved canvas highlights');
       await search.fill('ZEBRA'); await count(1);
       assert(await resolvedHighlights.count() > 0, 'List search must not erase resolved canvas context');
       await rail.getByRole('button', { name: 'Clear filter', exact: true }).click(); await count(3);
-      await chip('New').click(); await count(1);
-      assert.equal(await resolvedHighlights.count(), 0);
       await chip('Open').click(); await count(2);
       await chip('Resolved').click(); await count(1);
       assert(await resolvedHighlights.count() > 0);
+      // Both resolved-visible modes use the same selection skin and card navigation.
+      const resolvedHighlight = page.locator(`.wm-annotation-highlight[data-wm-annotation-id="${resolvedId}"]`);
+      const resolvedCard = rail.locator(`[data-thread-id="${resolvedId}"]`);
+      for (const mode of ['Resolved', 'All']) {
+        await chip(mode).click();
+        const idleColor = await resolvedHighlight.evaluate(node => getComputedStyle(node).backgroundColor);
+        await resolvedHighlight.click();
+        assert(await resolvedHighlight.evaluate(node => node.classList.contains('is-selected')));
+        assert.notEqual(await resolvedHighlight.evaluate(node => getComputedStyle(node).backgroundColor), idleColor);
+        assert.equal(await resolvedHighlight.evaluate(node => getComputedStyle(node).opacity), '1');
+        await resolvedCard.locator('.wm-thread-summary').click(); // Collapse before navigating back.
+        const scroller = page.locator('.wm-document-scroll');
+        await scroller.evaluate(node => { node.scrollTop = 0; });
+        const left = await scroller.evaluate(node => node.scrollLeft);
+        await resolvedCard.locator('.wm-thread-summary').click();
+        await page.waitForFunction(id => {
+          const target = document.querySelector(`.wm-annotation-highlight[data-wm-annotation-id="${id}"]`)!.getBoundingClientRect();
+          const viewport = document.querySelector('.wm-document-scroll')!.getBoundingClientRect();
+          return Math.abs((target.top + target.bottom) / 2 - (viewport.top + viewport.bottom) / 2) < 2;
+        }, resolvedId).catch(async error => {
+          console.error(mode, await resolvedHighlight.boundingBox(), await scroller.boundingBox(), await scroller.evaluate(node => ({ top: node.scrollTop, height: node.scrollHeight })), await resolvedCard.getAttribute('class'));
+          throw error;
+        });
+        assert.equal(await scroller.evaluate(node => node.scrollLeft), left, 'Card navigation must preserve horizontal position');
+        await resolvedCard.locator('.wm-thread-summary').click();
+      }
+      const openId = initial.find(thread => thread.anchor.exact === 'Beta passage.')!.id;
+      await rail.locator(`[data-thread-id="${openId}"] .wm-thread-summary`).click();
+      await page.waitForFunction(id => {
+        const target = document.querySelector(`.wm-annotation-highlight[data-wm-annotation-id="${id}"]`)!.getBoundingClientRect();
+        const viewport = document.querySelector('.wm-document-scroll')!.getBoundingClientRect();
+        return Math.abs((target.top + target.bottom) / 2 - (viewport.top + viewport.bottom) / 2) < 2;
+      }, openId);
+      await chip('Resolved').click();
       await page.locator(`.wm-annotation-highlight[data-wm-annotation-id="${initial.find(thread => thread.anchor.exact === 'Alpha passage.')!.id}"]`).click();
       await count(2);
       assert.equal(await chip('Open').getAttribute('aria-pressed'), 'true', 'A highlight must reveal a thread hidden by the list filter');
@@ -91,9 +130,10 @@ try {
       assert.equal(await rail.locator('.wm-empty-comments').textContent(), 'No threads match.');
       await filter.click(); await count(2);
       assert.equal(await resolvedHighlights.count(), 0);
-      await filter.click(); await count(3);
+      await filter.click(); await count(2);
       assert.equal(await search.inputValue(), '');
-      assert.equal(await chip('All').getAttribute('aria-pressed'), 'true');
+      assert.equal(await chip('Open').getAttribute('aria-pressed'), 'true');
+      await chip('All').click(); await count(3);
 
       await setBatchMode(true);
       const bar = rail.locator('.wm-thread-batch-bar');
@@ -177,12 +217,12 @@ try {
       });
 
       // Closing either the filter or drawer resets all ephemeral filtering.
-      await search.fill('zebra'); await chip('New').click();
+      await search.fill('zebra'); await chip('All').click();
       await rail.getByRole('button', { name: 'Hide threads', exact: true }).click();
       await page.locator('#comment').click();
       assert.equal(await filter.getAttribute('aria-expanded'), 'false');
       await filter.click(); assert.equal(await search.inputValue(), '');
-      assert.equal(await chip('All').getAttribute('aria-pressed'), 'true');
+      assert.equal(await chip('Open').getAttribute('aria-pressed'), 'true');
       // Persist a resolved image region directly so this visibility check does not depend on drawing/capture.
       const pixels = encodePng({ width: 120, height: 80, data: new Uint8Array(120 * 80 * 4).fill(255) });
       const hash = 'sha256:' + createHash('sha256').update(pixels).digest('hex');
@@ -205,9 +245,9 @@ try {
       await page.locator('#comment').click();
       const regions = page.locator('.milkdown-image-block .wm-visual-region');
       assert.equal(await regions.count(), 0);
-      await filter.click(); await regions.waitFor();
+      await filter.click(); await regions.waitFor({ state: 'detached' });
       await chip('Resolved').click(); await regions.waitFor();
-      await chip('New').click(); await regions.waitFor({ state: 'detached' });
+      await chip('Open').click(); await regions.waitFor({ state: 'detached' });
       await chip('All').click(); await regions.waitFor();
       await filter.click(); await regions.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);

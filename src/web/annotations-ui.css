@@ -77,7 +77,7 @@
 .wm-orphan-group h3 { color: var(--wm-annotation-muted); }
 
 .wm-annotation-highlight { border-radius: 2px; cursor: pointer; }
-.wm-annotation-highlight.wm-annotation-resolved { opacity: .6; }
+.wm-annotation-highlight.wm-annotation-resolved:not(.is-selected) { opacity: .6; }
 
 .wm-annotation-count {
   position: relative;

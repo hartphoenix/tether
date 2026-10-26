@@ -203,7 +203,7 @@ try {
         await badge.click(); await selectedInDrawer();
         await page.keyboard.press('Escape'); await deselected('drawer Escape');
         await page.locator('#comment').click();
-        // Selecting another thread restores the previous highlight; resolved skin stays unchanged.
+        // Selecting another thread restores the previous highlight; resolved highlights use the same selected skin.
         const secondSnapshot = await daemon.service.read(grant);
         const exact = 'Comments keep their place', start = markdownProjection(secondSnapshot.body).indexOf(exact);
         await daemon.service.appendComment({ session: grant, actor: 'agent:canvas', body: 'Another thread.', expectedBodyRevision: secondSnapshot.bodyRevision,
@@ -219,12 +219,16 @@ try {
         assert.equal(await highlight.evaluate(node => getComputedStyle(node).boxShadow), 'none');
         await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
         await page.getByRole('button', { name: 'Filter threads', exact: true }).click();
+        await page.locator('.wm-thread-filter-states').getByRole('button', { name: 'All', exact: true }).click();
         await page.locator('.wm-annotation-resolved').waitFor();
         const resolved = await highlight.evaluate(appearance);
         await otherHighlight.click(); await highlight.click();
         assert.deepEqual(await otherHighlight.evaluate(appearance), unselectedOther);
-        assert.deepEqual(await highlight.evaluate(appearance), resolved, 'Resolved selection must preserve its color and glow');
-        assert.equal(await highlight.evaluate(node => node.classList.contains('is-selected')), false);
+        const selectedResolved = await highlight.evaluate(appearance);
+        assert.notEqual(selectedResolved.color, resolved.color);
+        assert.notEqual(selectedResolved.glow, 'none');
+        assert.equal(selectedResolved.opacity, '1');
+        assert.equal(await highlight.evaluate(node => node.classList.contains('is-selected')), true);
         await page.locator('#comment').click();
         // Exercise footnotes on their own document, without another workflow's body writes.
         const footnotePath = join(root, `${engineName}-${theme}-footnote.md`);
