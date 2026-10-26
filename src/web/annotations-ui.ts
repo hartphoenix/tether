@@ -282,6 +282,14 @@ function createAnnotationPlugin(controller: AnnotationUiControllerLike): Plugin<
         return previous;
       },
     },
+    view: () => ({
+      update(view, previous) {
+        // CodeMirror forwards selections while its nested contenteditable owns focus.
+        if (view.dom.contains(view.dom.ownerDocument.activeElement) && !view.state.selection.eq(previous.selection)) {
+          controller.editorSelectionChanged(view);
+        }
+      },
+    }),
     props: {
       decorations: (state) => annotationUiPluginKey.getState(state)?.decorations ?? DecorationSet.empty,
       handleDOMEvents: {
@@ -314,6 +322,8 @@ interface AnnotationPluginMeta {
 }
 
 interface AnnotationUiControllerLike {
+  clearThreadSelection(threadId?: string): void;
+  editorSelectionChanged(view: EditorView): void;
   openThread(threadId: string, trigger?: HTMLElement): void;
 }
 
@@ -539,9 +549,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (removedActive) {
         nextThreadId = previousOrder.slice(previousIndex + 1).find(id => visible.has(id))
           ?? previousOrder.slice(0, previousIndex).reverse().find(id => visible.has(id));
-        activeThreadId = null;
-        threadPopover?.remove();
-        threadPopover = null;
+        selectThread(null);
       }
       const composingThread = state.threads.find(thread => thread.id === composerThreadId && !thread.deleted);
       const field = composer?.querySelector("textarea");
@@ -558,9 +566,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (active && threadPopover && !railOpen) showThreadPopover(active);
       // Receipt retires unreceived actions, but never submits or discards an edit.
       if (receivedDraft) {
+        controller.setRailOpen(true);
         controller.openThread(receivedDraft.thread.id);
-        const surface = railOpen ? rail : threadPopover;
-        const message = [...surface!.querySelectorAll<HTMLElement>('[data-message-id]')]
+        const message = [...rail.querySelectorAll<HTMLElement>('[data-message-id]')]
           .find(node => node.dataset.messageId === receivedDraft.thread.id);
         message?.querySelector<HTMLButtonElement>('.wm-inline-edit')?.click();
         const editor = message?.querySelector('textarea');
@@ -608,6 +616,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       drawer.destroy = () => { visualDrawers.delete(drawer); destroy(); };
       return drawer;
     },
+    editorSelectionChanged(view) {
+      const thread = state.threads.find(thread => thread.id === activeThreadId);
+      if (!thread) return;
+      const { from, to } = view.state.selection;
+      // A highlight click can also place the caret inside that passage.
+      if (!resolveAnchor(view.state.doc, thread.anchor)?.ranges.some(range => from >= range.from && to <= range.to)) {
+        controller.clearThreadSelection();
+      }
+    },
+    clearThreadSelection(threadId) {
+      if (activeThreadId !== null && (threadId === undefined || threadId === activeThreadId)) selectThread(null);
+    },
     openThread(threadId, trigger) {
       if (destroyed) return;
       const thread = state.threads.find((candidate) => candidate.id === threadId);
@@ -617,12 +637,8 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         composer?.querySelector("textarea")?.focus({ preventScroll: true });
         return;
       }
-      if (activeThreadId !== threadId) {
-        threadPopover?.remove();
-        threadPopover = null;
-      }
-      activeThreadId = threadId;
-      updateExpansion(threadId);
+      if (trigger && !canEditUnreceived(thread)) controller.setRailOpen(true);
+      selectThread(threadId);
       if (trigger && !thread.anchor.visual && canEditUnreceived(thread)) {
         showCommentComposer(thread.anchor, thread, trigger);
         onSelectThread(thread);
@@ -635,7 +651,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     },
     setRailOpen(open) {
       if (railOpen === open) return;
-      if (!open) setBatchResolving(false);
+      if (!open) {
+        setBatchResolving(false);
+        controller.clearThreadSelection();
+      }
       rail.ownerDocument.dispatchEvent(new rail.ownerDocument.defaultView!.Event("wm-before-rail-layout"));
       railOpen = open;
       threadPopover?.remove();
@@ -661,6 +680,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       stopHeaderOverlay();
       runwayResize?.disconnect();
       win.cancelAnimationFrame(runwayFrame);
+      root.ownerDocument.removeEventListener("keydown", handleEscape);
       editorRoot?.removeEventListener("click", handleEditorClick);
       editorRoot?.removeEventListener("keydown", handleFootnoteKeydown);
       editorRoot?.ownerDocument.querySelector(".wm-footnote-popover")?.remove();
@@ -765,9 +785,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     close.addEventListener("click", () => {
       popover.remove();
       threadPopover = null;
-      activeThreadId = null;
-      syncDecorations();
-      renderRail();
+      controller.clearThreadSelection();
     });
     if (previous) {
       const form = previous.querySelector('.wm-annotation-reply-form');
@@ -868,7 +886,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       error.hidden = true;
       for (const button of actions.querySelectorAll('button')) setBusy(button, true);
       const execute = async () => { await operation(); };
-      execute().then(close).catch((reason: unknown) => {
+      execute().then(() => {
+        if (composer === section) controller.clearThreadSelection();
+        close();
+      }).catch((reason: unknown) => {
         busy = false;
         for (const button of actions.querySelectorAll('button')) setBusy(button, false);
         error.textContent = reason instanceof Error ? reason.message : "Comment could not be saved.";
@@ -967,6 +988,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       Promise.resolve(onReply({ body, thread })).then(() => {
         if (textarea.value === body) textarea.value = "";
         setBusy(submit, false);
+        controller.clearThreadSelection(thread.id);
       }).catch((reason: unknown) => {
         setBusy(submit, false);
         error.textContent = reason instanceof Error ? reason.message : "Reply could not be sent.";
@@ -1028,7 +1050,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         if (!next.trim()) { textarea.focus(); return; }
         setBusy(save, true);
         submittingMessages.set(container, next);
-        Promise.resolve(onEdit({ thread, targetId, body: next })).catch((reason: unknown) => {
+        Promise.resolve(onEdit({ thread, targetId, body: next })).then(() => {
+          controller.clearThreadSelection(thread.id);
+        }).catch((reason: unknown) => {
           submittingMessages.delete(container);
           setBusy(save, false);
           onNotice(reason instanceof Error ? reason.message : "Comment could not be edited.");
@@ -1038,10 +1062,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         setBusy(remove, true);
         Promise.resolve(onDelete({ thread, targetId }))
           .then(() => {
-            threadPopover?.remove();
-            threadPopover = null;
-            activeThreadId = null;
-            syncDecorations();
+            controller.clearThreadSelection(thread.id);
             renderRail();
           })
           .catch((reason: unknown) => {
@@ -1200,10 +1221,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     card.append(details);
     summary.addEventListener("click", () => {
       if (activeThreadId === thread.id) {
-        threadPopover?.remove();
-        threadPopover = null;
-        activeThreadId = null;
-        updateExpansion();
+        controller.clearThreadSelection();
       } else controller.openThread(thread.id);
     });
     if (cached) {
@@ -1249,8 +1267,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (scroller.style.paddingBottom !== padding) scroller.style.paddingBottom = padding;
   }
 
-  function updateExpansion(alignId?: string): void {
+  // The only writer of thread selection. Decorations and drawer expansion derive from it.
+  function selectThread(threadId: string | null): void {
+    if (activeThreadId !== threadId) {
+      threadPopover?.remove();
+      threadPopover = null;
+    }
+    activeThreadId = threadId;
     syncDecorations();
+    updateExpansion(threadId ?? undefined);
+  }
+
+  function updateExpansion(alignId?: string): void {
     stopThreadScroll();
     const before = new Map([...cards.values()].map(({ card }) => [card, card.getBoundingClientRect().height]));
     for (const animation of threadAnimations.values()) animation.cancel();
@@ -1422,6 +1450,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
 
   function handleEditorClick(event: Event): void {
     if (!(event.target instanceof Element)) return;
+    if (!event.target.closest('[data-wm-annotation-id]')) controller.clearThreadSelection();
     const handle = event.target.closest<HTMLElement>('dl[data-type="footnote_definition"] > dt');
     if (handle && editorRoot) {
       const label = handle.parentElement?.dataset.label?.toUpperCase();
@@ -1448,6 +1477,11 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     handleEditorClick(event);
   }
 
+  function handleEscape(event: KeyboardEvent): void {
+    if (event.key === "Escape") controller.clearThreadSelection();
+  }
+
+  root.ownerDocument.addEventListener("keydown", handleEscape);
   editorRoot?.addEventListener("click", handleEditorClick);
   editorRoot?.addEventListener("keydown", handleFootnoteKeydown);
   renderRail();

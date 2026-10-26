@@ -2,6 +2,7 @@ import { chromium, webkit, type Page } from "playwright";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
+import type { DerivedThread } from "../src/core/annotation-ledger";
 import { resolveConfig } from "../src/server/config";
 import { createWebBundleResponder } from "../src/web/bundle";
 
@@ -26,7 +27,8 @@ try {
     const browser = await engine.launch({ headless: true });
     try {
       const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
-      await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      const grant = await daemon.service.open(path);
+      await page.goto(daemon.mintTicket(grant).url);
       await page.waitForSelector(".milkdown-code-block .cm-content");
       const lineHeight = (await page.locator(".cm-line").first().boundingBox())!.height;
 
@@ -52,7 +54,30 @@ try {
         await page.locator(".wm-comment-popover").getByRole("button", { name: "Cancel" }).click();
         await page.locator(".wm-comment-popover").waitFor({ state: "hidden" });
       }
-      console.log(`${name}: code selection, highlight, badge, and thread opening passed`);
+      const thread = ((await daemon.service.read(grant)).annotations.threads as DerivedThread[])[0]!;
+      await daemon.service.reply({ session: grant, actor: 'human', threadId: thread.id, body: 'Received follow-up' });
+      await page.locator('.wm-thread-count').filter({ hasText: '1 reply' }).waitFor({ state: 'attached' });
+      await page.locator('.cm-line .wm-annotation-highlight').first().click();
+      check(await page.locator('.wm-annotation-rail').getAttribute('data-open') === 'true', `${name}: received code thread did not open the drawer`);
+      check(!(await page.locator('.wm-thread-popover').count()), `${name}: received code thread opened a popover`);
+      check(await page.locator('.cm-content').evaluate(node => node === document.activeElement), `${name}: code editor does not own focus`);
+      const caret = () => page.evaluate(() => {
+        const selection = getSelection()!, node = selection.anchorNode!;
+        const line = node.parentElement!.closest('.cm-line')!;
+        const range = document.createRange(); range.setStart(line, 0); range.setEnd(node, selection.anchorOffset);
+        return { line: [...document.querySelectorAll('.cm-line')].indexOf(line), offset: range.toString().length };
+      });
+      const before = await caret();
+      await page.keyboard.press('ArrowRight');
+      const within = await caret();
+      check(within.line === 0 && within.offset === before.offset + 1, `${name}: caret did not move within the commented passage`);
+      check(await page.locator('.cm-line .wm-annotation-highlight.is-selected').count() === 1, `${name}: moving within the passage deselected its thread`);
+      check(await page.locator('.wm-thread-card.is-active .wm-thread-summary').getAttribute('aria-expanded') === 'true', `${name}: moving within the passage collapsed its thread`);
+      await page.keyboard.press('ArrowDown');
+      check((await caret()).line === 1, `${name}: caret did not leave the commented line`);
+      await page.waitForFunction(() => !document.querySelector('.wm-annotation-highlight.is-selected, .wm-thread-card.is-active'));
+      check(await page.locator('.wm-thread-summary').getAttribute('aria-expanded') === 'false', `${name}: leaving the passage did not collapse its thread`);
+      console.log(`${name}: code selection, highlight, badge, received drawer and nested caret deselection passed`);
     } finally {
       await browser.close();
     }

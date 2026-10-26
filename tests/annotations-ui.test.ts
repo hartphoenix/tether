@@ -215,15 +215,13 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
   expect(root.querySelector(".wm-annotation-rail")).toBeNull();
 });
 
-test("an open drawer expands threads inline while a closed drawer uses a canvas-bounded popover", () => {
+test("received canvas threads open and expand the drawer, and closing it deselects", () => {
   installDom();
   const root = document.createElement("div");
   const editorRoot = document.createElement("main");
   const trigger = document.createElement("button");
   editorRoot.append(trigger);
   document.body.append(editorRoot, root);
-  editorRoot.getBoundingClientRect = () => ({ left: 10, top: 10, right: 900, bottom: 700, width: 890, height: 690, x: 10, y: 10, toJSON: () => ({}) });
-  trigger.getBoundingClientRect = () => ({ left: 850, top: 650, right: 866, bottom: 666, width: 16, height: 16, x: 850, y: 650, toJSON: () => ({}) });
   const railStates: boolean[] = [];
   const ui = createAnnotationUi({ root, editorRoot, onRailOpenChange: (open) => railStates.push(open) });
   ui.setState({ threads: [thread()] });
@@ -241,11 +239,11 @@ test("an open drawer expands threads inline while a closed drawer uses a canvas-
   expect(root.querySelector<HTMLElement>(".wm-annotation-rail")!.hidden).toBe(true);
   expect(railStates).toEqual([true, false]);
   ui.openThread("c-1", trigger);
-  const popover = document.querySelector<HTMLElement>(".wm-thread-popover")!;
-  expect(popover.style.position).toBe('fixed');
-  expect(Number.parseFloat(popover.style.left)).toBeGreaterThanOrEqual(18);
-  expect(Number.parseFloat(popover.style.left)).toBeLessThanOrEqual(892);
-  expect(Number.parseFloat(popover.style.top)).toBeGreaterThanOrEqual(8);
+  expect(ui.isRailOpen()).toBe(true);
+  expect(document.querySelector('.wm-thread-popover')).toBeNull();
+  expect(root.querySelector('.wm-thread-card.is-active')?.getAttribute('data-thread-id')).toBe('c-1');
+  hide.click();
+  expect(root.querySelector('.wm-thread-card.is-active')).toBeNull();
   ui.destroy();
 });
 
@@ -709,7 +707,7 @@ test('unreceived canvas editing preserves drafts on failure and retires on recei
     ui.setState({ threads: [current] }); ui.openThread(current.id, trigger);
     expect(composer()).not.toBeNull();
     ui.setState({ threads: [received] }); expect(composer()).toBeNull();
-    ui.openThread(current.id, trigger); expect(document.querySelector('.wm-thread-popover')).not.toBeNull();
+    ui.openThread(current.id, trigger); expect(document.querySelector('.wm-thread-popover')).toBeNull(); expect(ui.isRailOpen()).toBe(true);
   }
   // Drawer cards continue opening inline, even for an unreceived thread.
   ui.setState({ threads: [current] }); ui.setRailOpen(true); ui.openThread(current.id);
@@ -756,14 +754,16 @@ test('dirty comments survive repeat passage clicks, Escape, click-away, receipt 
       : { ...current, unreceived: false };
     ui.setState({ threads: [received] });
     expect(document.querySelector('.wm-comment-popover')).toBeNull();
-    const surface = drawer ? root : document.querySelector('.wm-thread-popover')!;
+    expect(ui.isRailOpen()).toBe(true);
+    const surface = root;
     const editor = surface.querySelector<HTMLTextAreaElement>('[data-message-id="c-1"] textarea')!;
     expect(editor.value).toBe('Unsaved revised draft');
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([3, 7]);
     expect(edits).toEqual([]); // Receipt must never silently save.
     ui.setState({ threads: [received] });
     ui.openThread(current.id, badge);
-    expect(surface.isConnected || document.querySelector('.wm-thread-popover')?.contains(editor)).toBe(true);
+    expect(surface.contains(editor)).toBe(true);
+    expect(document.querySelector('.wm-thread-popover')).toBeNull();
     expect(editor.isConnected).toBe(true);
     expect(editor.value).toBe('Unsaved revised draft');
     const save = [...editor.parentElement!.querySelectorAll('button')].find(button => button.textContent === 'Save')!;
@@ -782,5 +782,33 @@ test('dirty comments survive repeat passage clicks, Escape, click-away, receipt 
   for (const candidate of [unreceived, received]) for (const trigger of [undefined, root]) ui.openThread(candidate.id, trigger);
   ui.openCommentComposer(received.anchor);
   expect(field.isConnected).toBe(true); expect(field.value).toBe('An unsaved new comment');
+  ui.destroy();
+});
+
+test('selection clears on completion, Escape and document clicks without discarding drafts or clearing a newer thread', async () => {
+  const win = installDom();
+  const root = document.createElement('div'), editorRoot = document.createElement('main');
+  document.body.append(root, editorRoot);
+  let finishReply: () => void = () => {};
+  const ui = createAnnotationUi({ root, editorRoot, onReply: () => new Promise<void>(resolve => { finishReply = resolve; }) });
+  ui.setState({ threads: [thread(), thread({ id: 'c-2' })] });
+  ui.setRailOpen(true);
+  const selected = () => root.querySelector('.wm-thread-card.is-active')?.getAttribute('data-thread-id') ?? null;
+  const reply = () => {
+    const form = root.querySelector<HTMLFormElement>('.wm-thread-card.is-active .wm-annotation-reply-form')!;
+    form.querySelector('textarea')!.value = 'A reply';
+    form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  };
+  ui.openThread('c-1'); reply(); ui.openThread('c-2');
+  finishReply(); await Promise.resolve();
+  expect(selected()).toBe('c-2'); // An older completion cannot clear a newer selection.
+  reply(); finishReply(); await Promise.resolve(); expect(selected()).toBeNull();
+  ui.openThread('c-1');
+  const draft = root.querySelector<HTMLTextAreaElement>('.wm-thread-card.is-active textarea')!;
+  draft.value = 'Keep this unsent reply';
+  draft.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(selected()).toBeNull(); expect(draft.isConnected).toBe(true); expect(draft.value).toBe('Keep this unsent reply');
+  ui.openThread('c-1'); editorRoot.click(); expect(selected()).toBeNull();
+  ui.openThread('c-1'); ui.setRailOpen(false); expect(selected()).toBeNull();
   ui.destroy();
 });
