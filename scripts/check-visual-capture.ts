@@ -234,6 +234,8 @@ try {
             await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'Saved');
             if (await redraw.isVisible()) throw Error('Redraw remains visible after successful reattachment');
             await reopened.locator('.wm-visual-badge').first().click();
+            // The compact reply field reveals its actions on focus.
+            await reopened.locator('.wm-thread-card.is-active').getByRole('textbox', {name: /^Reply to /}).focus();
             await reopened.locator('.wm-thread-card.is-active').getByRole('button', {name:'Resolve',exact:true}).click();
             await page.waitForFunction(() => document.querySelectorAll('.wm-visual-drawer .wm-thread-card').length === 1 && !document.querySelector('.wm-diagram-stage .wm-visual-badge') && document.querySelector('.wm-region-overlay rect')?.getAttribute('visibility')==='hidden');
 
@@ -247,7 +249,12 @@ try {
             await page.locator('.wm-thread-filter').evaluate((button: HTMLButtonElement)=>button.click());
             await page.waitForFunction(id=>document.querySelector(`[data-thread-id="${id}"]`) !== null,resolved.id);
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
-            await page.locator('dialog.wm-diagram-viewer').getByRole('button',{name:'Reopen',exact:true}).waitFor();
+            await reopened.locator('.wm-thread-card.is-active').getByRole('textbox', {name: /^Reply to /}).focus();
+            await reopened.locator('.wm-thread-card.is-active').getByRole('button',{name:'Reopen',exact:true}).click();
+            await reopened.locator('.wm-diagram-stage .wm-visual-badge').waitFor();
+            const reopenedThread = await daemon.service.thread(grant, resolved.id);
+            if (reopenedThread.thread.status !== 'open' || !reopenedThread.thread.anchorHistory.length)
+                throw Error('Reopen did not persist or lost redraw history');
             await page.keyboard.press('Escape');
 
             // Exercise both successful CORS display and normal display after CORS denial.
