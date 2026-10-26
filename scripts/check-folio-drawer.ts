@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import assert from 'node:assert/strict';
 import { checkDrawerSettingsHostOpen } from './fixtures/folio-settings-open';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -47,12 +48,13 @@ try {
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
   const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
-  for (const scale of [1, 1.75]) {
-    await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), scale);
+  for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
+    const factor = interfaceScaleFactor(scale);
+    await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), factor);
     await drawer.locator('.organization > summary').click();
     const bounds = await drawer.boundingBox(), panel = await drawer.locator('.organization-panel').boundingBox();
     const select = await drawer.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
-    assert(bounds && panel && select && panel.width >= 240 * scale && select.width >= 200 * scale, 'View options retain usable control widths');
+    assert(bounds && panel && select && panel.width >= 240 * factor && select.width >= 200 * factor, 'View options retain usable control widths');
     assert(panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width + 1, 'View options fit the drawer');
     await drawer.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('name');
     await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('directory');

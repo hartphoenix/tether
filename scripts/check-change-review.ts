@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import type { DerivedThread } from "../src/core/annotation-ledger";
 import { chromium, webkit } from 'playwright';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -98,21 +99,25 @@ try {
           await reader.locator('#comment').click();
           await reader.waitForTimeout(250);
           check(await reader.locator('#conflict').evaluate(el => Math.abs(el.getBoundingClientRect().right - innerWidth) < 1), 'review bar does not expand after closing drawer');
-          const metrics = await reader.evaluate(() => {
+          const scales = [interfaceScale.min, 1, 1.25, interfaceScale.max, 1 / interfaceScale.base];
+          const metrics = await reader.evaluate(factors => {
             const root = document.documentElement, bar = document.querySelector<HTMLElement>('#conflict')!;
             const button = document.querySelector<HTMLElement>('#save-review')!;
             const oldScale = root.style.getPropertyValue('--wm-ui-scale'), oldPrimary = root.style.getPropertyValue('--wm-color-primary');
-            root.style.setProperty('--wm-ui-scale', '1');
-            const normal = parseFloat(getComputedStyle(bar).fontSize);
-            root.style.setProperty('--wm-ui-scale', '1.25');
             root.style.setProperty('--wm-color-primary', '#8844aa');
-            const result = { normal, scaled: parseFloat(getComputedStyle(bar).fontSize), icon: document.querySelector('#previous-change svg')!.getBoundingClientRect().width, accent: getComputedStyle(button).color, border: getComputedStyle(button).borderTopWidth };
+            const result = factors.map(factor => {
+              root.style.setProperty('--wm-ui-scale', String(factor));
+              return { font: parseFloat(getComputedStyle(bar).fontSize), icon: document.querySelector('#previous-change svg')!.getBoundingClientRect().width, accent: getComputedStyle(button).color, border: getComputedStyle(button).borderTopWidth };
+            });
             if (oldScale) root.style.setProperty('--wm-ui-scale', oldScale); else root.style.removeProperty('--wm-ui-scale');
             if (oldPrimary) root.style.setProperty('--wm-color-primary', oldPrimary); else root.style.removeProperty('--wm-color-primary');
             return result;
-          });
-          check(metrics.normal === 14 && metrics.scaled === 17.5 && metrics.icon === 20, 'review interface scale mismatch: ' + JSON.stringify(metrics));
-          check(metrics.accent === 'rgb(136, 68, 170)' && metrics.border === '0px', 'review controls ignore theme or retain boxes: ' + JSON.stringify(metrics));
+          }, scales.map(interfaceScaleFactor));
+          for (const [index, metric] of metrics.entries()) {
+            const factor = interfaceScaleFactor(scales[index]!);
+            check(Math.abs(metric.font - 14 * factor) < .001 && Math.abs(metric.icon - 16 * factor) < 1 / 64, 'review interface scale mismatch: ' + JSON.stringify({ scale: scales[index], metric }));
+            check(metric.accent === 'rgb(136, 68, 170)' && metric.border === '0px', 'review controls ignore theme or retain boxes: ' + JSON.stringify(metric));
+          }
         }
         if (mode === 'revert-all' || mode === 'seen-then-revert-all') {
           if (mode === 'seen-then-revert-all') {

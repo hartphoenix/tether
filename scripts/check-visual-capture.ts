@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { bodyRevision, createAnchor } from "../src/core/annotation-ledger";
 import { chromium, webkit } from 'playwright';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -159,14 +160,15 @@ try {
                 const style = await badge.evaluate(el => { const s=getComputedStyle(el); return {background:s.backgroundColor, radius:s.borderRadius,width:s.width,height:s.height}; });
                 if(style.background === 'rgba(0, 0, 0, 0)' || style.radius !== '999px' || style.width !== style.height) throw Error('Region badge must have a filled circular background');
             }
-            const sizing = await page.evaluate(() => {
+            const sizing = await page.evaluate(scales => {
+                const root=document.documentElement, originalScale=root.style.getPropertyValue('--wm-ui-scale');
                 const text = document.createElement('button'); text.className='wm-annotation-count tether-badge';text.textContent='1';document.querySelector('.milkdown')!.append(text);
                 const visual=document.querySelector('.wm-visual-badge')!;
                 const dimensions=(el:Element)=>{const s=getComputedStyle(el);return [s.height,s.minWidth,s.fontSize,s.padding,s.borderRadius];};
                 const results=[];
-                for(const scale of [1,1.5]){document.documentElement.style.setProperty('--wm-ui-scale',String(scale));results.push([dimensions(text),dimensions(visual)]);}
-                document.documentElement.style.setProperty('--wm-ui-scale','1');text.remove();return results;
-            });
+                for(const scale of scales){root.style.setProperty('--wm-ui-scale',String(scale));results.push([dimensions(text),dimensions(visual)]);}
+                if(originalScale)root.style.setProperty('--wm-ui-scale',originalScale);else root.style.removeProperty('--wm-ui-scale');text.remove();return results;
+            }, [interfaceScale.min,1,interfaceScale.max,1/interfaceScale.base].map(interfaceScaleFactor));
             for (const [text, visual] of sizing) if(JSON.stringify(text)!==JSON.stringify(visual))throw Error('Visual badge sizing differs from text badges');
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             const reopened = page.locator('dialog.wm-diagram-viewer');
