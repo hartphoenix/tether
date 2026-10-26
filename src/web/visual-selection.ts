@@ -1,3 +1,4 @@
+import { bindSubmitShortcut } from "./submit-shortcut";
 import type { AnnotationThread, AnnotationUiController } from './annotations-ui';
 import { iconSvg } from './icons';
 import { regionLayer, visualMatches, elementRegion, elementTarget, coveredTargets, targetsRegion } from './visual-regions';
@@ -245,6 +246,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         save.type = 'submit';
         save.textContent = redrawing ? 'Save selection' : 'Comment';
         save.className = 'wm-button wm-button-primary';
+        if (!redrawing) bindSubmitShortcut(text, save);
         const discard = document.createElement('button');
         discard.type = 'button';
         discard.className = 'wm-button wm-button-secondary';

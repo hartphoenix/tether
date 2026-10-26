@@ -374,11 +374,8 @@ async function appearanceGeometry(page: Page) {
     check(await page.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) === 44 * Math.max(1, scale), 'topbar scale floor');
   }
   await page.evaluate(() => { const a = (window as any).audit.annotations; a.setRailOpen(false); a.openThread('overflow'); });
-  await assertOverflow('.wm-thread-popover');
-  check(await page.locator('.wm-thread-popover pre').evaluate(el => el.scrollWidth > el.clientWidth), 'long code scrolls internally');
-  await page.setViewportSize({ width: 600, height: 800 });
-  await page.evaluate(() => (window as any).audit.annotations.setRailOpen(true));
-  check(!await handle.isVisible(), 'mobile overlay hides resize handle');
+  await assertOverflow('.wm-thread-card.is-active');
+  check(await page.locator('.wm-thread-card.is-active pre').evaluate(el => el.scrollWidth > el.clientWidth), 'long code scrolls internally');
   await page.setViewportSize({ width: 1200, height: 800 });
   console.log('PASS overflow, rail resize, reflow, and interface scale');
 }

@@ -4,7 +4,7 @@ import { installPageFind, type FindSource } from './page-find';
 
 export function installReaderFind(getView: () => EditorView | null): () => void {
   return installPageFind({
-    roots: () => [...document.querySelectorAll('.wm-thread-details:not([hidden]),.wm-thread-popover')].filter(node => !node.closest('[hidden],[inert]')),
+    roots: () => [...document.querySelectorAll('.wm-thread-details:not([hidden])')].filter(node => !node.closest('[hidden],[inert]')),
     sources: () => {
       const view = getView(); if (!view) return [];
       const sources: FindSource[] = [];

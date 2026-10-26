@@ -10,7 +10,7 @@ function focusReturn(origin: HTMLElement | null): () => void {
   const card = origin?.closest('[data-thread-id]');
   const className = origin?.className, authorId = origin?.dataset.authorId;
   return () => {
-    const target = origin?.isConnected ? origin : [...(card?.querySelectorAll<HTMLElement>('[data-author-id], .wm-actor-dot') ?? [])]
+    const target = origin?.isConnected ? origin : [...(card?.querySelectorAll<HTMLElement>('[data-author-id]') ?? [])]
       .find(element => element.className === className && element.dataset.authorId === authorId);
     if (target?.isConnected) target.focus({ preventScroll: true });
   };

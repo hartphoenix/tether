@@ -77,9 +77,8 @@
   font-family: var(--crepe-font-default);
   letter-spacing: normal;
 }
-:root[data-wm-designed] :is(.wm-thread-excerpt, .wm-thread-quote, .wm-context, .wm-field-label) { color: var(--wm-color-on-surface-variant); }
-:root[data-wm-designed] :is(.wm-thread-reply) { border-color: var(--wm-color-outline); }
-:root[data-wm-designed] :is(.wm-annotation-textarea, .wm-input, .wm-textarea, .wm-button) { color: var(--wm-color-on-background); background: var(--wm-color-surface-low); border-color: var(--wm-color-outline); }
+:root[data-wm-designed] :is(.wm-context, .wm-field-label) { color: var(--wm-color-on-surface-variant); }
+:root[data-wm-designed] :is(.wm-annotation-textarea, .wm-input, .wm-textarea, .wm-button):where(:not(.tether-button, .tether-reply textarea)) { color: var(--wm-color-on-background); background: var(--wm-color-surface-low); border-color: var(--wm-color-outline); }
 :root[data-wm-designed] .wm-dialog-title { color: var(--wm-color-on-background); }
 
 .wm-theme-menu { width: max-content; max-width: 50vw; box-sizing: border-box; max-height: 70vh; overflow-y: auto; }
@@ -142,7 +141,6 @@
   --wm-annotation-surface: var(--wm-color-surface);
   --wm-annotation-muted: var(--wm-color-on-surface-variant);
 }
-:root[data-wm-designed] .wm-thread-card.is-active { border-color: var(--wm-color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wm-color-primary), transparent 80%); }
 
 .wm-theme-maker label { position: relative; }
 .wm-theme-maker .wm-maker-actions { align-items: center; flex-wrap: nowrap; justify-content: space-between; }
@@ -152,7 +150,7 @@
 }
 .wm-theme-maker label .wm-maker-confirm { bottom: auto; top: 100%; }
 
-:root[data-wm-designed] :is(.wm-annotation-rail, .wm-thread-popover, .wm-popover, .wm-footnote-popover) {
+:root[data-wm-designed] :is(.wm-annotation-rail, .wm-popover, .wm-footnote-popover) {
   color: var(--wm-color-on-background); background: var(--wm-color-surface); border-color: var(--wm-color-outline);
 }
-:root[data-wm-designed] :is(.wm-thread-quote, .wm-thread-summary:hover, .wm-thread-summary:focus-visible, .wm-button-secondary) { background: var(--wm-color-hover); }
+:root[data-wm-designed] :is(.wm-button-secondary):where(:not(.tether-button)) { background: var(--wm-color-hover); }

@@ -4,7 +4,8 @@ import { placeOverlay } from './overlay';
 import { iconSvg } from "./icons";
 import { renderCommentBody } from "./comment-body";
 import { keepContentEndVisible, overlayScrollHeader } from "./scroll-geometry";
-import { identityColor, identityIcon, identityName, type IdentityLookup } from "./identities";
+import { bindSubmitShortcut } from "./submit-shortcut";
+import { identityColor, identityName, type IdentityLookup } from "./identities";
 import { bindAgentMenu } from "./agent-menu";
 import { Plugin, PluginKey, Selection } from "@milkdown/kit/prose/state";
 import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
@@ -226,7 +227,7 @@ function threadSort(a: AnnotationThread, b: AnnotationThread): number {
     || a.id.localeCompare(b.id);
 }
 
-function latestMessage(thread: AnnotationThread): { actor: string; body: string } {
+function latestMessage(thread: AnnotationThread): { actor: string; body: string; createdAt: string } {
   return thread.replies?.at(-1) ?? thread;
 }
 
@@ -477,12 +478,13 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     localActor = "human",
   } = options;
   const authorName = (actor: string) => identityName(options.identity, actor);
-  /** Sign an author element with its agent's current name, icon and color; the human stays plain. */
+  /** Sign an author element with its agent's current name, dot and color; the human stays plain. */
   const signAuthor = (element: HTMLElement, actor: string) => {
     element.dataset.authorId = actor;
     const identity = options.identity?.(actor);
-    const icon = identityIcon(identity);
-    element.replaceChildren(...(icon ? [icon] : []), document.createTextNode(authorName(actor)));
+    const dot = createElement("span", "tether-author-dot");
+    dot.setAttribute("aria-hidden", "true");
+    element.replaceChildren(dot, document.createTextNode(authorName(actor)));
     if (actorMatches(actor, localActor)) return;
     const colored = element.closest<HTMLElement>(".wm-editable-annotation") ?? element;
     colored.style.setProperty("--wm-agent-color", identityColor(identity) ?? "var(--wm-annotation-muted)");
@@ -501,7 +503,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   let composer: HTMLElement | null = null;
   let composerAnchor: AnnotationAnchor | undefined;
   let composerThreadId: string | null = null;
-  let threadPopover: HTMLElement | null = null;
   let railOpen = false;
   let showResolved = Boolean(options.visualDrawer);
   let batchResolving = false;
@@ -533,7 +534,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   const runwayResize = win.ResizeObserver ? new win.ResizeObserver(() => {
     if (!runwayFrame) runwayFrame = win.requestAnimationFrame(() => { runwayFrame = 0; updateThreadRunway(); });
   }) : null;
-  for (const element of [scroller, content, railHeader.header]) runwayResize?.observe(element);
+  for (const element of [scroller, content, railHeader.header, ...(options.turnControl ? [options.turnControl] : [])]) runwayResize?.observe(element);
 
   const controller: AnnotationUiController & AnnotationUiControllerLike = {
     plugin: undefined as unknown as ReturnType<typeof createAnnotationPlugin>,
@@ -561,9 +562,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (removedActive || threadAnimations.size) updateExpansion(nextThreadId ?? activeThreadId ?? undefined);
       onPendingCountChange(attentionCount());
       syncDecorations();
-      const active = activeThreadId && state.threads.find((thread) => thread.id === activeThreadId && !thread.deleted);
-      // Refresh an explicitly opened popover; a selected thread is not an open request.
-      if (active && threadPopover && !railOpen) showThreadPopover(active);
       // Receipt retires unreceived actions, but never submits or discards an edit.
       if (receivedDraft) {
         controller.setRailOpen(true);
@@ -604,7 +602,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (destroyed) return;
       renderRail();
       for (const drawer of visualDrawers) drawer.refreshIdentities();
-      for (const element of root.ownerDocument.querySelectorAll<HTMLElement>("[data-author-id]")) if (root.contains(element) || threadPopover?.contains(element)) signAuthor(element, element.dataset.authorId!);
+      for (const element of root.ownerDocument.querySelectorAll<HTMLElement>("[data-author-id]")) if (root.contains(element)) signAuthor(element, element.dataset.authorId!);
     },
     createVisualDrawer(drawerRoot, onOpenChange) {
       const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
@@ -637,17 +635,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         composer?.querySelector("textarea")?.focus({ preventScroll: true });
         return;
       }
-      if (trigger && !canEditUnreceived(thread)) controller.setRailOpen(true);
-      selectThread(threadId);
       if (trigger && !thread.anchor.visual && canEditUnreceived(thread)) {
+        selectThread(threadId);
         showCommentComposer(thread.anchor, thread, trigger);
         onSelectThread(thread);
         return;
       }
       if (!hasComposerDraft()) closeComposer();
-      navigateToThread(thread, trigger);
-      if (!railOpen) showThreadPopover(thread, trigger);
-      onSelectThread(thread);
+      controller.setRailOpen(true);
+      // A passage badge opens its first conversation; cards keep their own target.
+      const selected = trigger ? passageThreads(thread)[0] ?? thread : thread;
+      selectThread(selected.id);
+      onSelectThread(selected);
     },
     setRailOpen(open) {
       if (railOpen === open) return;
@@ -657,8 +656,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       }
       rail.ownerDocument.dispatchEvent(new rail.ownerDocument.defaultView!.Event("wm-before-rail-layout"));
       railOpen = open;
-      threadPopover?.remove();
-      threadPopover = null;
       renderRailVisibility(true);
       onRailOpenChange(open);
     },
@@ -688,8 +685,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       composer = null;
       composerAnchor = undefined;
       syncDecorations();
-      threadPopover?.remove();
-      threadPopover = null;
       rail.remove();
       editorView = null;
     },
@@ -698,14 +693,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
 
   function currentView(): EditorView | null {
     return getEditorView?.() ?? editorView;
-  }
-
-  function navigateToThread(thread: AnnotationThread, trigger?: HTMLElement): void {
-    const view = currentView();
-    if (!view) return;
-    const highlight = trigger ?? [...view.dom.querySelectorAll<HTMLElement>("[data-wm-annotation-id]")]
-      .find((element) => element.dataset.wmAnnotationId === thread.id);
-    highlight?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }
 
   const placements = new WeakMap<HTMLElement, () => void>();
@@ -742,62 +729,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       const end = () => { node.removeEventListener("pointermove", move); node.removeEventListener("pointerup", end); node.removeEventListener("pointercancel", end); };
       node.addEventListener("pointermove", move); node.addEventListener("pointerup", end); node.addEventListener("pointercancel", end);
     });
-  }
-
-  function showThreadPopover(thread: AnnotationThread, trigger?: HTMLElement): void {
-    if (thread.anchor.visual) { threadPopover?.remove(); threadPopover = null; return; }
-    const previous = threadPopover;
-    const focused = previous?.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
-    const view = currentView();
-    const orphaned = Boolean(thread.orphaned || (view && !resolveAnchor(view.state.doc, thread.anchor)));
-    // Use the same endpoint grouping as the inline count badge. Keep the
-    // underlying threads intact so replies and edits retain their targets.
-    const position = view && !orphaned ? resolveAnchor(view.state.doc, thread.anchor)?.ranges.at(-1)?.to : undefined;
-    const grouped = position == null ? [thread] : state.threads.filter(candidate =>
-      !candidate.deleted && !candidate.orphaned && !candidate.anchor.visual &&
-      resolveAnchor(view!.state.doc, candidate.anchor)?.ranges.at(-1)?.to === position);
-    const details = createElement("div", "wm-thread-conversation");
-    const messages: { createdAt: string; node: HTMLElement }[] = [];
-    for (const member of grouped) {
-      const section = renderThreadDetails(member, orphaned, grouped.length === 1);
-      section.dataset.conversationThreadId = member.id;
-      if (grouped.length > 1) {
-        const label = createElement("p", "wm-thread-wording");
-        label.textContent = member.before ?? member.anchor.before ? "Earlier wording" : "Current wording";
-        section.prepend(label);
-      }
-      if (grouped.length > 1) {
-        const replies = section.querySelector('.wm-thread-replies')!;
-        [...replies.children].forEach((node, index) => messages.push({ createdAt: member.replies![index]!.createdAt, node: node as HTMLElement }));
-        replies.remove();
-      }
-      messages.push({ createdAt: member.createdAt, node: section });
-    }
-    for (const message of messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) details.append(message.node);
-    if (grouped.length > 1) details.append(conversationReplyForm(grouped));
-    const popover = createElement("section", "wm-thread-popover");
-    popover.setAttribute("role", "dialog");
-    popover.setAttribute("aria-label", grouped.length > 1 ? "Conversation on this passage" : `Comment by ${authorName(thread.actor)}`);
-    const close = createElement("button", "wm-footnote-close");
-    close.type = "button";
-    close.textContent = "×";
-    close.setAttribute("aria-label", "Close comment");
-    close.addEventListener("click", () => {
-      popover.remove();
-      threadPopover = null;
-      controller.clearThreadSelection();
-    });
-    if (previous) {
-      const form = previous.querySelector('.wm-annotation-reply-form');
-      if (form) details.querySelector('.wm-annotation-reply-form')?.replaceWith(form);
-      preserveMessageEditors(previous, details);
-      previous.remove();
-    }
-    popover.append(close, details);
-    document.body.append(popover);
-    if (focused?.isConnected) focused.focus({ preventScroll: true });
-    threadPopover = popover;
-    positionPopover(popover, thread.anchor, trigger);
   }
 
   function preserveMessageEditors(previous: HTMLElement, next: HTMLElement): void {
@@ -907,12 +838,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       }));
       actions.prepend(remove);
     }
-    textarea.addEventListener("keydown", event => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.isComposing) {
-        event.preventDefault();
-        if (!busy) form.requestSubmit();
-      }
-    });
+    bindSubmitShortcut(textarea, submit, !thread);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (busy) return;
@@ -962,21 +888,34 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   }
 
   function replyForm(thread: AnnotationThread): HTMLElement {
-    const form = createElement("form", "wm-annotation-reply-form");
+    const form = createElement("form", "wm-annotation-reply-form tether-reply");
     const textarea = createElement("textarea", "wm-annotation-textarea");
-    textarea.rows = 2;
+    textarea.rows = 1;
     textarea.placeholder = "Reply…";
     textarea.setAttribute("aria-label", `Reply to ${authorName(thread.actor)}`);
     const error = createElement("p", "wm-annotation-error");
     error.hidden = true;
     const actions = createElement("div", "wm-annotation-actions");
-    const submit = createElement("button", "wm-button wm-button-primary");
+    const submit = createElement("button", "wm-button wm-button-primary tether-button primary");
     submit.type = "submit";
     submit.textContent = "Reply";
-    actions.append(submit);
+    actions.classList.add("tether-reply-actions");
+    const cancel = createElement("button", "wm-button wm-reply-cancel tether-button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => {
+      textarea.value = "";
+      form.classList.remove("is-active");
+      error.hidden = true;
+      form.closest(".wm-thread-card")?.querySelector<HTMLButtonElement>(".wm-thread-summary")?.focus({ preventScroll: true });
+    });
+    textarea.addEventListener("focus", () => form.classList.add("is-active"));
+    actions.append(cancel, submit);
+    bindSubmitShortcut(textarea, submit);
     form.append(textarea, error, actions);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (submit.disabled) return;
       const body = textarea.value;
       if (!body.trim()) {
         error.textContent = "A reply cannot be empty.";
@@ -986,7 +925,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       error.hidden = true;
       setBusy(submit, true);
       Promise.resolve(onReply({ body, thread })).then(() => {
-        if (textarea.value === body) textarea.value = "";
+        if (textarea.value === body) { textarea.value = ""; form.classList.remove("is-active"); }
         setBusy(submit, false);
         controller.clearThreadSelection(thread.id);
       }).catch((reason: unknown) => {
@@ -998,29 +937,20 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     return form;
   }
 
-  function editableAnnotation(thread: AnnotationThread, targetId: string, value: string, className: string, actor: string, createdAt: string, includeDate: boolean): HTMLElement {
-    const container = createElement("div", "wm-editable-annotation");
+  function editableAnnotation(thread: AnnotationThread, targetId: string, value: string, className: string, actor: string, createdAt: string): HTMLElement {
+    const container = createElement("div", "wm-editable-annotation tether-message");
     container.dataset.messageId = targetId;
     messageBodies.set(container, value);
-    // Agents sign their work with their own icon and color; the human's messages stay uncolored.
+    // Agents sign their work with their own color; the human uses the selection color.
     if (!actorMatches(actor, localActor)) container.classList.add("is-agent");
     const header = createElement("header", "wm-message-header");
-    const author = createElement("span", "wm-message-author");
+    const author = createElement("span", "wm-message-author tether-message-author");
     container.append(author);
     signAuthor(author, actor);
-    const meta = createElement("time", "wm-thread-time");
-    meta.dateTime = createdAt;
-    meta.title = formatTimestamp(createdAt);
-    meta.setAttribute("aria-label", meta.title);
-    const date = new Date(createdAt);
-    meta.textContent = Number.isFinite(date.getTime())
-      ? new Intl.DateTimeFormat(undefined, includeDate
-        ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
-        : { hour: "numeric", minute: "2-digit" }).format(date)
-      : createdAt;
-    header.append(author, meta);
+    author.title = formatTimestamp(createdAt);
+    header.append(author);
     const body = renderCommentBody(value);
-    body.className = className;
+    body.className = `${className} tether-message-body`;
     const edit = createElement("button", "wm-inline-edit");
     edit.type = "button";
     edit.textContent = "Edit";
@@ -1032,18 +962,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       textarea.setAttribute("aria-label", targetId === thread.id ? "Edit comment text" : "Edit reply text");
       textarea.rows = 3;
       const actions = createElement("div", "wm-annotation-actions");
-      const remove = createElement("button", "wm-button wm-button-danger");
+      const remove = createElement("button", "wm-button wm-button-danger tether-button danger");
       remove.type = "button";
       remove.textContent = "Delete";
-      const cancel = createElement("button", "wm-button wm-button-secondary");
+      const cancel = createElement("button", "wm-button wm-button-secondary tether-button");
       cancel.type = "button";
       cancel.textContent = "Cancel";
-      const save = createElement("button", "wm-button wm-button-primary");
+      const save = createElement("button", "wm-button wm-button-primary tether-button primary");
       save.type = "button";
       save.textContent = "Save";
       actions.append(remove, cancel, save);
       container.replaceChildren(textarea, actions);
-      textarea.focus();
+      textarea.focus({ preventScroll: true });
       cancel.addEventListener("click", () => container.replaceChildren(header, body));
       save.addEventListener("click", () => {
         const next = textarea.value;
@@ -1075,7 +1005,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     return container;
   }
 
-  function renderThreadDetails(thread: AnnotationThread, orphaned: boolean, includeReply = true): HTMLElement {
+  function renderThreadDetails(thread: AnnotationThread, orphaned: boolean): HTMLElement {
     const details = createElement("div", "wm-thread-details");
     if (thread.anchor.visual) {
       // Region controls belong to the visual viewer, not the conversation.
@@ -1091,52 +1021,62 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     }
     const earlier = thread.before ?? thread.anchor.before;
     const quotedText = earlier?.exact ?? thread.anchor.exact;
-    const quote = createElement("blockquote", "wm-thread-quote" + (earlier ? " wm-thread-before" : ""));
+    const quote = createElement(orphaned ? "blockquote" : "p", (orphaned ? "wm-thread-quote" : "wm-thread-wording") + (earlier ? " wm-thread-before" : ""));
     quote.textContent = thread.anchor.visual ? `${thread.anchor.visual.kind} region` : quotedText || "(No quoted passage)";
     if (earlier) quote.title = "Earlier wording this comment was made on";
-    if (!thread.anchor.visual && quotedText.length > 180) {
+    if (!thread.anchor.visual && (orphaned || earlier || quotedText.length > 180)) {
       const context = createElement("details", "wm-thread-context");
       const summary = createElement("summary");
-      summary.textContent = `${quotedText.slice(0, 160)}…`;
+      summary.textContent = !orphaned ? (earlier ? "Earlier wording" : "Quoted passage") : "Expand quoted passage";
       summary.title = "Expand quoted passage";
       context.append(summary, quote);
-      details.append(context);
-    } else if (!thread.anchor.visual) details.append(quote);
-    details.append(editableAnnotation(thread, thread.id, thread.body, "wm-thread-body", thread.actor, thread.createdAt, true));
+      details.append(orphaned && quotedText.length <= 180 ? quote : context);
+    }
+    details.append(editableAnnotation(thread, thread.id, thread.body, "wm-thread-body", thread.actor, thread.createdAt));
     const replies = createElement("div", "wm-thread-replies");
-    let previousDate = new Date(thread.createdAt).toDateString();
     for (const reply of thread.replies ?? []) {
       const item = createElement("article", "wm-thread-reply");
-      const date = new Date(reply.createdAt).toDateString();
-      item.append(editableAnnotation(thread, reply.id, reply.body, "wm-thread-body", reply.actor, reply.createdAt, date !== previousDate));
-      previousDate = date;
+      item.append(editableAnnotation(thread, reply.id, reply.body, "wm-thread-body", reply.actor, reply.createdAt));
       replies.append(item);
     }
     details.append(replies);
-    if (includeReply) details.append(conversationReplyForm([thread]));
+    details.append(threadReplyForm(thread));
     return details;
   }
 
-  function conversationReplyForm(threads: readonly AnnotationThread[]): HTMLElement {
-    // A shared composer always replies to the first thread, independent of
-    // which member opened the conversation. Existing messages keep their IDs.
-    const form = replyForm(threads[0]!);
-    const allResolved = threads.every(thread => thread.resolved);
-    const stateButton = createElement("button", "wm-button wm-button-secondary");
+  function threadReplyForm(thread: AnnotationThread): HTMLElement {
+    const form = replyForm(thread);
+    const stateButton = createElement("button", "wm-button wm-button-secondary tether-button");
     stateButton.type = "button";
-    stateButton.textContent = allResolved ? "Reopen" : "Resolve";
+    stateButton.textContent = thread.resolved ? "Reopen" : "Resolve";
     stateButton.addEventListener("click", async () => {
       try {
-        for (const thread of threads) {
-          if (allResolved) await onReopen(thread);
-          else if (!thread.resolved) await onResolve(thread);
-        }
+        await (thread.resolved ? onReopen(thread) : onResolve(thread));
       } catch (reason) {
         onNotice(reason instanceof Error ? reason.message : "Comment state could not be changed.");
       }
     });
     form.querySelector(".wm-annotation-actions")!.prepend(stateButton);
     return form;
+  }
+
+  // Match the count badge's endpoint grouping without merging conversation IDs.
+  function passageKey(thread: AnnotationThread): string {
+    const own = `thread:${thread.id}`;
+    if (thread.orphaned || thread.anchor.visual) return own;
+    const view = currentView();
+    if (!view) return JSON.stringify([thread.anchor.exact, thread.anchor.projectionEnd]);
+    const end = resolveAnchor(view.state.doc, thread.anchor)?.ranges.at(-1)?.to;
+    return end == null ? own : `passage:${end}`;
+  }
+
+  function passageOrder(a: AnnotationThread, b: AnnotationThread): number {
+    return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  }
+
+  function passageThreads(thread: AnnotationThread): AnnotationThread[] {
+    const key = passageKey(thread);
+    return visibleThreads().filter(candidate => passageKey(candidate) === key).sort(passageOrder);
   }
 
   function needsUserAttention(thread: AnnotationThread): boolean {
@@ -1161,12 +1101,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   function renderThread(thread: AnnotationThread, orphaned: boolean): HTMLElement {
     const signature = JSON.stringify([thread, orphaned, authorSignature(thread)]);
     const cached = cards.get(thread.id);
-    if (cached?.signature === signature) return cached.card;
+    const active = state.threads.find(candidate => candidate.id === activeThreadId);
+    const selected = Boolean(active && passageKey(active) === passageKey(thread));
+    if (cached?.signature === signature) {
+      cached.card.classList.toggle("is-selected", selected);
+      return cached.card;
+    }
     const latest = latestMessage(thread);
-    const card = createElement("article", "wm-thread-card");
+    const card = createElement("article", "wm-thread-card tether-thread-card");
     card.dataset.threadId = thread.id;
-    card.dataset.lastAssistant = String(!actorMatches(latest.actor, localActor));
-    if (thread.id === activeThreadId) card.classList.add("is-active");
+    if (thread.id === activeThreadId) card.classList.add("is-active", "is-expanded");
+    if (needsUserAttention(thread)) card.classList.add("is-attention");
+    if (selected) card.classList.add("is-selected");
     if (orphaned) card.classList.add("is-orphaned");
     if (thread.resolved) card.classList.add("is-resolved");
     const summary = createElement("button", "wm-thread-summary");
@@ -1174,17 +1120,11 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     summary.setAttribute("aria-expanded", String(thread.id === activeThreadId));
     summary.setAttribute("aria-label", `Open thread started by ${authorName(thread.actor)}`);
     const identity = createElement("span", "wm-thread-identity");
-    const dot = createElement("span", "wm-actor-dot");
-    dot.setAttribute("aria-hidden", "true");
-    const actor = createElement("span", "wm-thread-actor");
+    const actor = createElement("span", "wm-thread-actor tether-message-author");
     if (!actorMatches(latest.actor, localActor)) actor.classList.add("is-agent");
     signAuthor(actor, latest.actor);
-    if (options.identity?.(latest.actor)?.kind === 'agent' && options.onAgentMenu) {
-      dot.removeAttribute('aria-hidden');
-      dot.setAttribute('aria-label', authorName(latest.actor));
-      bindAgentMenu(dot, (x, y) => options.onAgentMenu!(latest.actor, x, y));
-    }
-    identity.append(dot, actor);
+    actor.title = formatTimestamp(latest.createdAt);
+    identity.append(actor);
     const labels = createElement("span", "wm-thread-labels");
     const status = createElement("span", "wm-thread-status");
     status.textContent = thread.resolved ? "Resolved" : "Open";
@@ -1198,11 +1138,16 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     excerpt.textContent = latest.body;
     const count = createElement("span", "wm-thread-count tether-badge tether-badge--messages");
     const replyCount = thread.replies?.length ?? 0;
-    count.textContent = replyCount ? `${replyCount} ${replyCount === 1 ? "reply" : "replies"}` : "Comment";
-    const expandedTitle = createElement("span", "wm-thread-expanded-title");
-    expandedTitle.textContent = "Conversation";
-    labels.append(count);
-    summary.append(identity, expandedTitle, labels, excerpt);
+    count.textContent = String(replyCount + 1);
+    count.setAttribute("aria-label", `${replyCount + 1} ${replyCount ? "messages" : "message"}`);
+    summary.append(identity, labels, excerpt);
+    if (orphaned && !thread.anchor.visual) {
+      const quote = createElement("span", "wm-thread-quote");
+      const text = thread.before?.exact ?? thread.anchor.before?.exact ?? thread.anchor.exact;
+      quote.textContent = `${text.slice(0, 160)}${text.length > 160 ? "…" : ""}`;
+      summary.prepend(quote);
+    }
+    card.append(count);
     if (!thread.resolved) {
       const select = createElement("input", "wm-thread-select");
       select.type = "checkbox";
@@ -1219,10 +1164,21 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const details = renderThreadDetails(thread, orphaned);
     details.hidden = thread.id !== activeThreadId;
     card.append(details);
-    summary.addEventListener("click", () => {
+    const activate = () => {
+      if (batchResolving) {
+        if (batchSelection.has(thread.id)) batchSelection.delete(thread.id); else batchSelection.add(thread.id);
+        renderRail();
+        return;
+      }
       if (activeThreadId === thread.id) {
         controller.clearThreadSelection();
       } else controller.openThread(thread.id);
+    };
+    summary.addEventListener("click", activate);
+    card.addEventListener("click", event => {
+      if (!(event.target instanceof Element) || event.target.closest('button, input, textarea, a, summary, [aria-haspopup]')) return;
+      if (!card.ownerDocument.getSelection()?.isCollapsed) return;
+      activate();
     });
     if (cached) {
       // Preserve the live reply form and active edit controls across remote updates.
@@ -1235,7 +1191,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       }
       preserveMessageEditors(cached.card, card);
       cached.card.className = card.className;
-      cached.card.dataset.lastAssistant = card.dataset.lastAssistant;
       cached.card.replaceChildren(...card.childNodes);
       cards.set(thread.id, { card: cached.card, signature });
       return cached.card;
@@ -1259,6 +1214,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   }
 
   function updateThreadRunway(): void {
+    if (options.turnControl) {
+      const clearance = `${options.turnControl.offsetHeight + 14}px`;
+      if (rail.style.getPropertyValue("--wm-go-clearance") !== clearance) rail.style.setProperty("--wm-go-clearance", clearance);
+    }
     if (!scroller.clientHeight) return;
     // Leave the last thread below the glass header even at maximum scroll.
     // Go-button clearance already contributes trailing space inside content.
@@ -1269,10 +1228,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
 
   // The only writer of thread selection. Decorations and drawer expansion derive from it.
   function selectThread(threadId: string | null): void {
-    if (activeThreadId !== threadId) {
-      threadPopover?.remove();
-      threadPopover = null;
-    }
     activeThreadId = threadId;
     syncDecorations();
     updateExpansion(threadId ?? undefined);
@@ -1283,9 +1238,14 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const before = new Map([...cards.values()].map(({ card }) => [card, card.getBoundingClientRect().height]));
     for (const animation of threadAnimations.values()) animation.cancel();
     threadAnimations.clear();
+    const active = state.threads.find(thread => thread.id === activeThreadId);
+    const selectedIds = new Set(active ? passageThreads(active).map(thread => thread.id) : []);
     for (const [id, { card }] of cards) {
       const expanded = id === activeThreadId;
+      card.classList.remove('is-collapsing');
       card.classList.toggle('is-active', expanded);
+      card.classList.toggle('is-expanded', expanded);
+      card.classList.toggle('is-selected', selectedIds.has(id));
       card.querySelector('.wm-thread-summary')?.setAttribute('aria-expanded', String(expanded));
       const details = card.querySelector<HTMLElement>('.wm-thread-details')!;
       if (!expanded && details.contains(document.activeElement)) card.querySelector<HTMLButtonElement>('.wm-thread-summary')?.focus({ preventScroll: true });
@@ -1305,10 +1265,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         const details = card.querySelector<HTMLElement>('.wm-thread-details')!;
         const collapsed = card.dataset.threadId !== activeThreadId;
         // Keep exiting content painted while the measured card clips it away.
-        if (collapsed) details.hidden = false;
+        if (collapsed) { details.hidden = false; card.classList.add("is-collapsing"); }
         const animation = card.animate([{ height: `${from}px` }, { height: `${to}px` }], componentMotion(card, 'card'));
         threadAnimations.set(card, animation);
-        animation.onfinish = () => { if (threadAnimations.get(card) !== animation) return; threadAnimations.delete(card); details.hidden = collapsed; };
+        animation.onfinish = () => { if (threadAnimations.get(card) !== animation) return; threadAnimations.delete(card); details.hidden = collapsed; card.classList.remove("is-collapsing"); };
       }
     }
     if (destination !== undefined && railOpen && scroller.getClientRects().length) stopThreadScroll = smoothScroll(scroller, destination);
@@ -1429,7 +1389,14 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       // once the host attaches it.
       resolved.set(thread.id, Boolean(thread.orphaned || (view && !resolveAnchor(view.state.doc, thread.anchor))));
     }
-    const validThreads = threads.filter((thread) => !resolved.get(thread.id));
+    const groups = new Map<string, AnnotationThread[]>();
+    for (const thread of threads.filter(thread => !resolved.get(thread.id))) {
+      const key = passageKey(thread);
+      const group = groups.get(key) ?? [];
+      group.push(thread);
+      groups.set(key, group);
+    }
+    const validThreads = [...groups.values()].flatMap(group => group.sort(passageOrder));
     const orphanedThreads = threads.filter((thread) => resolved.get(thread.id));
     for (const id of batchSelection) if (!threads.some(thread => thread.id === id && !thread.resolved)) batchSelection.delete(id);
     if (threads.length === 0) {

@@ -1,3 +1,4 @@
+import type { DerivedThread } from "../src/core/annotation-ledger";
 import { chromium, webkit } from 'playwright';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -5,6 +6,17 @@ import { tmpdir } from 'node:os';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
+
+// Isolate browser engines and daemon sessions, as in the canvas checks.
+if (!process.env.TETHER_CHECK_ENGINE) {
+  for (const engine of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { ...process.env, TETHER_CHECK_ENGINE: engine }, stdout: 'inherit', stderr: 'inherit',
+    });
+    if (await child.exited !== 0) throw new Error(`${engine} change-review checks failed`);
+  }
+  process.exit(0);
+}
 
 async function deadline<T>(work: Promise<T>, ms: number, description: () => string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -43,6 +55,7 @@ try {
         await reader.mouse.click(box.x + 4, box.y + box.height / 2, { button: 'right' });
       };
       for (const mode of ['revert-each', 'seen-each', 'margin-revert', 'revert-all', 'seen-then-revert-all', 'mixed-done', 'toggle-comment', 'changed-again']) {
+        if (process.env.TETHER_CHECK_MODE && process.env.TETHER_CHECK_MODE !== mode) continue;
         phase = `review ${mode}`;
         console.log(`${name}: ${phase}`);
         await writeFile(path, original); await reader.reload(); await reader.locator('.ProseMirror').waitFor();
@@ -141,15 +154,15 @@ try {
           await reader.locator('#save-review').click();
         } else if (mode === 'toggle-comment') {
           await rightClick('.tether-review-inserted', 'incoming');
-          check(await reader.locator('.wm-menu-attribution').textContent() === 'Author unknown', 'neutral attribution heading missing');
+          check(await reader.locator('.tether-menu-attribution').textContent() === 'Author unknown', 'neutral attribution heading missing');
           check(await reader.locator('.wm-context-menu [role="menuitem"]').count() === 4, 'heading entered action list');
           check(await reader.locator('.wm-context-menu').getAttribute('aria-description') === 'Edited by Author unknown', 'menu attribution description missing');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Comment', 'header stole initial focus');
           await reader.keyboard.press('ArrowUp');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Revert this change', 'keyboard navigation did not skip heading');
           await reader.getByRole('menuitem', { name: 'Comment', exact: true }).click();
-          await reader.locator('.wm-annotation-textarea').last().fill('Keep the incoming wording.');
-          await reader.locator('form:has(.wm-annotation-textarea) button[type="submit"]').last().click();
+          await reader.locator('.wm-comment-popover textarea').fill('Keep the incoming wording.');
+          await reader.locator('.wm-comment-popover button[type="submit"]').click();
           await reader.locator('.wm-annotation-count').first().waitFor();
           // Let the preceding context-menu tap expire before starting a new pair.
           await reader.waitForTimeout(500);
@@ -164,9 +177,9 @@ try {
           await reader.screenshot({ path: join(tmpdir(), `tether-${name}-review-before.png`) });
           await rightClick('.tether-review-before', 'original');
           await reader.getByRole('menuitem', { name: 'Comment' }).click();
-          const composer = reader.locator('.wm-annotation-textarea').last();
+          const composer = reader.locator('.wm-comment-popover textarea');
           await composer.fill('Why drop the original?');
-          await reader.locator('form:has(.wm-annotation-textarea) button[type="submit"]').last().click();
+          await reader.locator('.wm-comment-popover button[type="submit"]').click();
           await reader.locator('#comment').click();
           await reader.waitForFunction(() => {
             const w = window as any;
@@ -174,29 +187,42 @@ try {
             return w.__reviewThreadDone === true;
           });
           await reader.locator('.wm-thread-summary').last().click();
+          await reader.locator('.wm-thread-card.is-active .wm-thread-context summary').click();
           await reader.locator('.wm-thread-before', { hasText: 'original' }).first().waitFor();
-          await reader.locator('#comment').click();
+          await reader.locator('.wm-hide-threads').click();
+          const grant = await daemon.service.open(path);
+          const snapshot = await daemon.service.read(grant);
+          const seq = Math.max(...(snapshot.annotations.threads as DerivedThread[]).map(thread => thread.latestEvent.seq));
+          const observed = daemon.service.store.observe({ documentId: grant.documentId! }, 'review-check', seq, snapshot.bodyRevision);
+          daemon.service.store.acknowledge({ documentId: grant.documentId! }, 'review-check', 'agent:review', observed.cursor);
           const badge = reader.locator('.wm-annotation-count').first();
-          await reader.waitForFunction(() => document.querySelector('.wm-annotation-count')?.textContent === '2');
+          await reader.waitForFunction(async () => {
+            const state = await fetch('api/annotations?actor=human').then(r => r.json());
+            return state.annotations.threads.every((thread: any) => !thread.unreceived);
+          });
+          await reader.evaluate(() => dispatchEvent(new Event('online')));
+          await reader.waitForTimeout(300);
           await badge.click();
-          const conversation = reader.locator('.wm-thread-popover');
-          await conversation.getByText('Keep the incoming wording.', { exact: true }).waitFor();
-          await conversation.getByText('Why drop the original?', { exact: true }).waitFor();
-          check(await conversation.locator('.wm-thread-wording').allTextContents().then(labels => labels.join(',') === 'Current wording,Earlier wording'), 'wording labels missing');
-          const forms = conversation.locator('.wm-annotation-reply-form');
-          check(await forms.count() === 1, 'conversation must have one reply form');
-          check(await forms.evaluate(el => el === el.parentElement?.lastElementChild), 'reply form must be at the bottom');
-          check(await conversation.locator('.wm-thread-before').textContent() === 'original', 'earlier comment quotes current wording');
-          await forms.locator('textarea').fill('Reply to the whole conversation');
+          const drawer = reader.locator('.wm-annotation-rail');
+          const selected = drawer.locator('.wm-thread-card.is-selected');
+          check(await selected.count() === 2, 'same-passage previews must share selection');
+          check(await drawer.locator('.wm-thread-card.is-active').count() === 1, 'only one conversation expands');
+          check(await selected.first().locator('.wm-thread-body').first().textContent() === 'Keep the incoming wording.', 'first conversation missing');
+          check(await selected.last().locator('.wm-thread-before').textContent() === 'original', 'earlier wording lost');
+          const first = selected.first();
+          const forms = first.locator('.wm-annotation-reply-form');
+          await forms.locator('textarea').fill('Reply to the first conversation');
           await forms.locator('button[type="submit"]').click();
-          await conversation.getByText('Reply to the whole conversation', { exact: true }).waitFor();
-          check(await badge.textContent() === '3', 'badge did not include grouped reply');
-          check(await forms.evaluate(el => el.previousElementSibling?.textContent?.includes('Reply to the whole conversation')), 'new reply must follow both original comments');
-          await forms.locator('textarea').fill('Keep this draft');
+          await reader.waitForFunction(() => document.querySelector('.wm-annotation-count')?.textContent === '3');
+          const firstCard = drawer.locator('.wm-thread-card').first();
+          await firstCard.locator('.wm-thread-summary').click();
+          check(await firstCard.locator('.wm-thread-replies').textContent().then(text => text!.includes('Reply to the first conversation')), 'reply lost its thread target');
+          const form = firstCard.locator('.wm-annotation-reply-form');
+          await form.locator('textarea').fill('Keep this draft');
           await reader.evaluate(() => dispatchEvent(new Event('online')));
           await reader.waitForTimeout(700);
-          check(await forms.locator('textarea').inputValue() === 'Keep this draft', 'conversation draft lost');
-          await conversation.getByRole('button', { name: 'Close comment', exact: true }).click();
+          check(await form.locator('textarea').inputValue() === 'Keep this draft', 'conversation draft lost');
+          await reader.locator('.wm-hide-threads').click();
           check(await readFile(path, 'utf8') === incoming, 'commenting during review wrote the file');
           await reader.locator('#save-review').click();
         } else {
@@ -216,6 +242,13 @@ try {
         if (mode === 'mixed-done' || mode === 'margin-revert') check(saved.includes('First original') && saved.includes('Second incoming') && saved.includes('Third incoming'), 'Done lost a revert');
         if (mode === 'toggle-comment') check(saved === incoming, 'Done wrote the file');
         if (mode === 'changed-again') check(saved === '# Changed again\n', 'a later disk change was overwritten');
+      }
+      if (process.env.TETHER_CHECK_MODE) {
+        check(errors.length === 0, errors.join('\n'));
+        console.log(`PASS ${name}: ${process.env.TETHER_CHECK_MODE}`);
+        await context.tracing.stop();
+        await context.close();
+        return;
       }
       const table = '| Name | Value |\n| --- | --- |\n| Alpha | one |\n| Beta | two |\n| Gamma | three |\n';
       for (const [label, updated, rows] of [
