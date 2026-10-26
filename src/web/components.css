@@ -216,8 +216,8 @@
 .tether-badge--floating { box-shadow: 0 0 0 2px var(--tether-bg); }
 .tether-badge--pending.is-selected { background: var(--tether-selected); color: var(--tether-primary); }
 button.tether-badge { cursor: pointer; }
-/* Milkdown resets button backgrounds; only document annotation buttons need this override. */
-.milkdown button.wm-annotation-count { background: var(--tether-annotation); }
+/* Milkdown resets button backgrounds on document annotation and region badges. */
+.milkdown button:is(.wm-annotation-count, .wm-visual-badge) { background: var(--tether-annotation); }
 
 .wm-annotation-highlight { background: var(--tether-highlight); }
 ::highlight(tether-chat-pending) { background: var(--tether-highlight); }
