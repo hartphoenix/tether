@@ -1,3 +1,4 @@
+import { interfaceScale } from '../shared/interface-scale';
 import { iconSvg } from "./icons";
 import type { FolioPageOptions } from "./folio-options";
 
@@ -16,7 +17,7 @@ export function folioMarkup(options: FolioPageOptions): string {
     <h2 id="settings-title">Settings</h2>
     <div id="general-settings">
       <section class="settings-section tether-section" aria-labelledby="appearance-title"><h3 id="appearance-title">Appearance</h3>
-        <label for="ui-scale">Interface scale</label><p class="settings-hint" id="scale-help">Preview the size of menus and controls before saving.</p><div class="scale-row"><input id="ui-scale" aria-describedby="scale-help" type="range" min="70" max="150" step="5" list="scale-ticks"><datalist id="scale-ticks"><option value="100"></option></datalist><output id="ui-scale-value" for="ui-scale"></output></div>
+        <label for="ui-scale">Interface scale</label><p class="settings-hint" id="scale-help">Preview the size of menus and controls before saving.</p><div class="scale-row"><input id="ui-scale" aria-describedby="scale-help" type="range" min="${interfaceScale.min * 100}" max="${interfaceScale.max * 100}" step="${interfaceScale.step * 100}" list="scale-ticks"><datalist id="scale-ticks"><option value="100"></option></datalist><output id="ui-scale-value" for="ui-scale"></output></div>
         <label for="default-document-zoom">Default document zoom</label><div class="scale-row"><input id="default-document-zoom" type="range" min="75" max="175" step="5" list="document-zoom-ticks"><datalist id="document-zoom-ticks"><option value="100"></option></datalist><output id="default-document-zoom-value" for="default-document-zoom"></output></div>
         <label for="comment-text-size">Comment text size</label><div class="scale-row"><input id="comment-text-size" type="range" min="12" max="24" step="1"><output id="comment-text-size-value" for="comment-text-size"></output></div>
       </section>

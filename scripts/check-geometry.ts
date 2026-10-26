@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { chromium, webkit, type Browser, type Page } from 'playwright';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -305,10 +306,11 @@ async function selectionMenuScale(page: Page) {
     }, zoom);
     const toolbar = page.locator('.milkdown-toolbar');
     await toolbar.waitFor({ state: 'visible' });
-    for (const scale of [.7, 1, 1.5]) {
-      await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
+    for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
+      const factor = interfaceScaleFactor(scale);
+      await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), factor);
       const size = await toolbar.locator('.toolbar-item').first().boundingBox();
-      check(size && Math.abs(size.width - 26 * scale) < 1 && Math.abs(size.height - 26 * scale) < 1,
+      check(size && Math.abs(size.width - 26 * factor) < 1 && Math.abs(size.height - 26 * factor) < 1,
         `selection menu ignores interface scale or inherits document zoom: ${zoom}/${scale}: ${JSON.stringify(size)}`);
       const bounds = await toolbar.boundingBox();
       check(bounds && bounds.x >= -1 && bounds.x + bounds.width <= 1201, 'selection menu escapes viewport');
@@ -334,8 +336,9 @@ async function threadDrawerBottom(page: Page) {
     turns.className = 'wm-turn-stack'; turns.dataset.count = '3';
     rail.append(turns);
   });
-  for (const scale of [1, 1.5, .7]) {
-    await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
+  for (const scale of [1, interfaceScale.max, interfaceScale.min]) {
+    const factor = interfaceScaleFactor(scale);
+    await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), factor);
     await page.waitForTimeout(300);
     for (let attempt = 0; attempt < 3; attempt++) {
       const bottom = await page.locator('.wm-annotation-rail-scroll').evaluate(el => {
@@ -368,10 +371,11 @@ async function appearanceGeometry(page: Page) {
   check(await page.evaluate(() => (window as any).savedRailWidth) === 400, 'reflow must not save clamped width');
   await page.setViewportSize({ width: 1200, height: 800 }); await page.waitForTimeout(60);
   check(await handle.getAttribute('aria-valuenow') === '400', 'widen restores saved width');
-  for (const scale of [.7, 1, 1.5]) {
-    await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
+  for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
+    const factor = interfaceScaleFactor(scale);
+    await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), factor);
     await assertOverflow('.wm-annotation-rail-scroll');
-    check(await page.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) === 44 * Math.max(1, scale), 'topbar scale floor');
+    check(Math.abs(await page.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) - 44 * Math.max(1, factor)) < .05, 'topbar scale floor');
   }
   await page.evaluate(() => { const a = (window as any).audit.annotations; a.setRailOpen(false); a.openThread('overflow'); });
   await assertOverflow('.wm-thread-card.is-active');
@@ -383,19 +387,20 @@ async function fontAndMediaSizing(page: Page) {
   await page.goto(server.url.toString());
   await page.waitForFunction(() => (window as any).ready);
   await page.evaluate(() => (window as any).audit.openMaker());
-  for (const scale of [.7, 1, 1.5]) {
-    await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
+  for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
+    const factor = interfaceScaleFactor(scale);
+    await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), factor);
     const maker = await page.locator('.wm-theme-maker').evaluate(el => ({
       width: el.getBoundingClientRect().width,
       font: parseFloat(getComputedStyle(el).fontSize),
       padding: parseFloat(getComputedStyle(el).paddingLeft),
       overflow: el.scrollWidth > el.clientWidth,
     }));
-    check(Math.abs(maker.width - 360 * scale) < 1 && Math.abs(maker.font - 15 * 9 / 11 * scale) < .01 && Math.abs(maker.padding - 20 * scale) < .01,
+    check(Math.abs(maker.width - 360 * factor) < 1 && Math.abs(maker.font - 15 * 9 / 11 * factor) < .01 && Math.abs(maker.padding - 20 * factor) < .01,
       `theme maker does not follow interface scale: ${scale}: ${JSON.stringify(maker)}`);
     check(!maker.overflow, `theme maker has horizontal overflow at ${scale}`);
   }
-  await page.evaluate(() => document.documentElement.style.setProperty('--wm-ui-scale', '1'));
+  await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), interfaceScaleFactor());
   const size = page.locator('[data-metric="bodySize"]');
   await size.evaluate((el: HTMLInputElement) => { el.value = '13.9'; el.dispatchEvent(new Event('input')); });
   await size.focus(); await page.keyboard.press('ArrowRight');

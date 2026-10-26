@@ -27,7 +27,7 @@ test('Tether pairs share fonts and text, link, and inline code contrast exceeds 
   }
 });
 test('preferences migrate without replacing valid existing choices and recover corrupt entries', () => {
-  expect(preferencesFrom(null)).toEqual({ fontSizingVersion: 1, theme: 'tether-dark', customThemes: [] });
+  expect(preferencesFrom(null)).toEqual({ fontSizingVersion: 1, interfaceScaleVersion: 1, theme: 'tether-dark', customThemes: [] });
   expect(preferencesFrom({ theme: 'tether' }).theme).toBe('tether');
   const p = preferencesFrom({ theme: 'custom-one', customThemes: [{ nonsense: true }, custom()] });
   expect(p.theme).toBe('custom-one'); expect(p.customThemes).toHaveLength(1);
@@ -90,7 +90,7 @@ test('appearance preferences survive theme edits and reject invalid mutations', 
   const value = preferencesFrom({ uiScale: 1.25, railWidth: 450 });
   expect(updatePreferences(value, { theme: 'tether' })).toMatchObject({ uiScale: 1.25, railWidth: 450 });
   expect(preferencesFrom({ uiScale: 8, railWidth: '300' })).toEqual(preferencesFrom(null));
-  for (const uiScale of [0.69, 1.51, NaN, '1']) expect(() => updatePreferences(value, { uiScale })).toThrow();
+  for (const uiScale of [0.79, 1.81, NaN, '1']) expect(() => updatePreferences(value, { uiScale })).toThrow();
   for (const railWidth of [227, 641, Infinity]) expect(() => updatePreferences(value, { railWidth })).toThrow();
 });
 
@@ -108,11 +108,30 @@ test('stored legacy font sizes convert once before validation; new selections re
   const legacy = custom();
   legacy.metrics = { ...legacy.metrics, headingSize: 22, bodySize: 14, codeSize: 11 };
   const migrated = storedPreferencesFrom({ theme: legacy.id, customThemes: [legacy], defaultDocumentZoom: 115, uiScale: 1.2 });
-  expect(migrated).toMatchObject({ fontSizingVersion: 1, theme: legacy.id, defaultDocumentZoom: 115, uiScale: 1.2 });
+  expect(migrated).toMatchObject({ fontSizingVersion: 1, interfaceScaleVersion: 1, theme: legacy.id, defaultDocumentZoom: 115, uiScale: 1.2 / .85 });
   expect(migrated.customThemes[0]).toEqual({ ...legacy, metrics: { ...legacy.metrics, headingSize: 17.6, bodySize: 11.2, codeSize: 8.8 } });
   expect(storedPreferencesFrom(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
   const edited = { ...migrated.customThemes[0], metrics: { ...migrated.customThemes[0].metrics, bodySize: 14 * 4 / 3 } };
   const saved = updatePreferences(migrated, { saveTheme: edited });
   expect(storedPreferencesFrom(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
   expect(saved.customThemes[0].metrics.bodySize).toBe(18 + 2 / 3);
+});
+
+test('interface scale rebases persisted values once without quantizing or changing independent sizes', async () => {
+  const { interfaceScale, interfaceScaleFactor } = await import('../src/shared/interface-scale');
+  expect(interfaceScaleFactor()).toBe(.85);
+  expect(storedPreferencesFrom(null).uiScale).toBeUndefined();
+  for (const old of [.7, .85, 1, 1.2, 1.5, undefined]) {
+    const migrated = storedPreferencesFrom({ fontSizingVersion: 1, theme: 'tether', uiScale: old, commentTextSize: 19, defaultDocumentZoom: 125 });
+    expect(migrated.interfaceScaleVersion).toBe(interfaceScale.version);
+    expect(migrated.uiScale).toBe((old ?? 1) / .85);
+    expect(interfaceScaleFactor(migrated.uiScale)).toBeCloseTo(old ?? 1, 14);
+    expect(migrated.commentTextSize).toBe(19);
+    expect(migrated.defaultDocumentZoom).toBe(125);
+    expect(storedPreferencesFrom(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+    expect(updatePreferences(migrated, { theme: 'tether-dark' }).uiScale).toBe(migrated.uiScale);
+  }
+  for (const uiScale of [interfaceScale.min, 1, interfaceScale.max]) {
+    expect(updatePreferences(preferencesFrom(null), { uiScale }).uiScale).toBe(uiScale);
+  }
 });

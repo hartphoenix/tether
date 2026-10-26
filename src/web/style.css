@@ -3,7 +3,7 @@
 @import "./reader-banners.css";
 
 :root {
-  --wm-ui-scale: 1;
+  --wm-ui-scale: .85;
   --wm-topbar-height: calc(44px * max(1, var(--wm-ui-scale)));
   font-family: system-ui, sans-serif;
   background: var(--wm-page-background, #17191c);

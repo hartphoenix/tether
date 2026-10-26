@@ -1,3 +1,4 @@
+import { interfaceScaleFactor } from '../shared/interface-scale';
 import { createMenu, registerMenu } from './menus';
 import { renderReviewBar, FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE, RECOVERED_DRAFT_NOTICE } from "./reader-notices";
 import { pasteTextInput } from "./text-paste";
@@ -265,7 +266,7 @@ const fileActions = createFileActions({
 let appearance: { uiScale?: number; railWidth?: number; commentTextSize?: number } = {};
 function applyAppearance(value: typeof appearance) {
   appearance = value;
-  document.documentElement.style.setProperty('--wm-ui-scale', String(value.uiScale ?? 1));
+  document.documentElement.style.setProperty('--wm-ui-scale', String(interfaceScaleFactor(value.uiScale)));
   document.documentElement.style.setProperty('--wm-comment-text-size', `${value.commentTextSize ?? 16}px`);
   appearanceSizing.update(value);
   railResize?.update(value.railWidth);

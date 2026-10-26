@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { chromium, webkit } from 'playwright';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -40,16 +41,16 @@ try {
       const pinned = await folio.locator('#settings-dialog').evaluate(el => getComputedStyle(el).fontSize);
       await scale(150);
       await folio.screenshot({ path: join(tmpdir(), `tether-${name}-settings.png`) });
-      await reader.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === '1.5');
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1.5)));
       check(await folio.locator('#settings-dialog').evaluate(el => getComputedStyle(el).fontSize) === pinned, 'settings resized during preview');
-      check(await reader.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) === 54, 'reader live preview');
+      check(Math.abs(await reader.locator('.milkdown-top-bar').evaluate(el => el.getBoundingClientRect().height) - 44 * Math.max(1, interfaceScaleFactor(1.5))) < .05, 'reader live preview');
       check(await reader.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize) === bodySize, 'interface scale changed document content');
       await folio.keyboard.press('Escape');
-      await reader.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === '1');
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1)));
       await openSettings(); await scale(145);
-      await reader.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === '1.45');
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1.45)));
       await folio.reload(); await folio.locator('#ui-scale').waitFor();
-      await reader.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === '1');
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1)));
       await reader.locator('#comment').click();
       const resize = reader.getByRole('separator', { name: 'Threads width' });
       await resize.focus(); const resized = reader.waitForResponse(response => response.url().endsWith('api/preferences') && response.request().method() === 'PUT'); await reader.keyboard.press('ArrowLeft');
@@ -63,12 +64,12 @@ try {
       await folio.waitForFunction(() => !(document.querySelector('#settings-save') as HTMLButtonElement).disabled);
       check(JSON.parse(await readFile(config.preferencesPath, 'utf8')).uiScale === 1.25, 'scale persisted');
       await reader.reload(); await reader.locator('.ProseMirror').waitFor();
-      check(await reader.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) === '1.25', 'reader restored scale');
+      check(await reader.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) === String(interfaceScaleFactor(1.25)), 'reader restored scale');
       await openSettings(); await scale(100); await folio.locator('#settings-save').click(); await folio.waitForFunction(() => !(document.querySelector('#settings-save') as HTMLButtonElement).disabled);
       // A crashed preview expires independently of any browser cleanup.
-      await folio.evaluate(async () => { await fetch('api/preferences-preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: 'crashed-test', uiScale: .7 }) }); });
-      await reader.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === '0.7');
-      await reader.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === '1', undefined, { timeout: 20000 });
+      await folio.evaluate(async () => { await fetch('api/preferences-preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: 'crashed-test', uiScale: .8 }) }); });
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(interfaceScale.min)));
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1)), { timeout: 20000 });
       console.log(`${name}: appearance and preview checks passed`);
       await reader.evaluate(async () => { await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ railWidth: 300 }) }); });
       check(errors.length === 0, errors.join('\n'));
