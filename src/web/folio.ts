@@ -1,3 +1,4 @@
+import { interfaceScaleFactor } from '../shared/interface-scale';
 import { pasteTextInput } from "./text-paste";
 import { viewIsVisible } from "./view-activity";
 import { mountFlySettings } from "./fly-settings";
@@ -83,7 +84,7 @@ export function mountFolio(
   }
   const themeRoot = options.themeRoot ?? root;
   if (options.uiScale !== undefined || !getComputedStyle(root).getPropertyValue("--wm-ui-scale")) {
-    themeRoot.style.setProperty("--wm-ui-scale", String(options.uiScale ?? 1));
+    themeRoot.style.setProperty("--wm-ui-scale", String(interfaceScaleFactor(options.uiScale)));
   }
   const lifecycle = new AbortController();
   const disposers: Array<() => void> = [];
@@ -157,9 +158,10 @@ export function mountFolio(
     $("#default-document-zoom-value").textContent = zoomInput.value + "%";
   };
   zoomInput.oninput = showDefaultZoom;
+  let settingsScale = committedScale;
   const scaleInput = $<HTMLInputElement>("#ui-scale");
   const setScale = (value: number) =>
-    themeRoot.style.setProperty("--wm-ui-scale", String(value));
+    themeRoot.style.setProperty("--wm-ui-scale", String(interfaceScaleFactor(value)));
   const preview = (value: number | null) => {
     previewQueue = previewQueue
       .catch(() => {})
@@ -172,11 +174,10 @@ export function mountFolio(
     return previewQueue;
   };
   const showScale = () => {
-    let value = Number(scaleInput.value);
-    if (Math.abs(value - 100) <= 3) value = 100;
+    const value = Math.round(settingsScale * 100);
     scaleInput.value = String(value);
     $("#ui-scale-value").textContent = value + "%";
-    return value / 100;
+    return settingsScale;
   };
   const cancelSettings = () => {
     if (!settingsDialog.classList.contains("open")) return;
@@ -188,6 +189,7 @@ export function mountFolio(
     $("#settings-feedback").textContent = "Changes discarded.";
   };
   scaleInput.oninput = () => {
+    settingsScale = Number(scaleInput.value) / 100;
     const value = showScale();
     setScale(value);
     void preview(value).catch((error) => showError(error.message));
@@ -1196,8 +1198,8 @@ export function mountFolio(
     mode.value = retention.mode;
     days.value = String(retention.mode === "days" ? retention.days : 30);
     days.hidden = mode.value !== "days";
-    settingsDialog.style.setProperty("--wm-ui-scale", String(committedScale));
-    scaleInput.value = String(Math.round(committedScale * 100));
+    settingsDialog.style.setProperty("--wm-ui-scale", String(interfaceScaleFactor(committedScale)));
+    settingsScale = committedScale;
     showScale();
     zoomInput.value = String(defaultDocumentZoom);
     showDefaultZoom();

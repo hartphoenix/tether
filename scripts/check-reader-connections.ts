@@ -1,3 +1,4 @@
+import { interfaceScaleFactor } from '../src/shared/interface-scale';
 import { chromium, webkit } from 'playwright';
 import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -52,7 +53,7 @@ try {
       }
       await reader.evaluate(async () => { await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiScale: 1.25 }) }); });
       for (const page of [...readers, ...folios]) {
-        await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale').trim() === '1.25');
+        await page.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale').trim() === expected, String(interfaceScaleFactor(1.25)));
       }
       // Already-open clients from older builds must also relinquish their slots.
       await reader.evaluate(() => { for (let i = 0; i < 6; i++) new EventSource('api/theme-events'); });

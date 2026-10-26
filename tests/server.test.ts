@@ -1062,3 +1062,23 @@ test("reader and Folio open only the bundled Tetherball skill through authentica
     expect((await fetch(decide, { method: "POST", headers: { cookie: view.cookie, origin: "http://other.invalid" } })).status).toBe(403);
   }
 });
+
+test('interface scale migration commits atomically before launch and survives restart without changing size', async () => {
+  for (const old of [.7, .85, 1, 1.5, undefined]) {
+    const file = await fixture();
+    await mkdir(file.config.configDir, { recursive: true });
+    await writeFile(file.config.preferencesPath, JSON.stringify({ fontSizingVersion: 1, theme: 'tether', uiScale: old, commentTextSize: 20, defaultDocumentZoom: 125 }));
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+    daemons.push(daemon); await daemon.ready;
+    const stored = JSON.parse(await readFile(file.config.preferencesPath, 'utf8'));
+    expect(stored).toMatchObject({ interfaceScaleVersion: 1, uiScale: (old ?? 1) / .85, commentTextSize: 20, defaultDocumentZoom: 125 });
+    const session = await exchange(daemon, file.path);
+    const loaded = await (await sessionFetch(daemon, session.location, session.cookie, 'api/preferences')).json();
+    expect(loaded.uiScale).toBe(stored.uiScale);
+    await daemon.stop();
+    const restarted = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+    daemons.push(restarted); await restarted.ready;
+    expect(JSON.parse(await readFile(file.config.preferencesPath, 'utf8'))).toEqual(stored);
+    await restarted.stop();
+  }
+});

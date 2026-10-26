@@ -1,3 +1,4 @@
+import { interfaceScale } from '../shared/interface-scale';
 import { creationPath, createMarkdown } from "../documents/create-markdown";
 import { assertAuthority } from "../cli/relocation";
 import { localFlySettings } from "./fly-settings";
@@ -376,11 +377,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   function saveAppearance(body: Record<string, unknown>) {
     const operation = preferenceWrites.then(async () => {
       const value = validateAppearance(await preferences(), body);
-      const { mkdir, writeFile, rename } = await import('node:fs/promises');
-      await mkdir(dirname(config.preferencesPath), { recursive: true, mode: 0o700 });
-      const temp = `${config.preferencesPath}.${crypto.randomUUID()}.tmp`;
-      await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
-      await rename(temp, config.preferencesPath);
+      await writePreferences(value);
       if (scalePreview?.owner === body.owner) { scalePreview = undefined; clearTimeout(previewTimer); }
       for (const subscriber of themeSubscribers) subscriber(value);
       return value;
@@ -737,6 +734,22 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   async function preferences(): Promise<AppPreferences> {
     try { return storedPreferencesFrom(JSON.parse(await readFile(config.preferencesPath, "utf8"))); } catch { return preferencesFrom(null); }
+  }
+
+  async function writePreferences(value: AppPreferences) {
+    const { mkdir, writeFile, rename } = await import('node:fs/promises');
+    await mkdir(dirname(config.preferencesPath), { recursive: true, mode: 0o700 });
+    const temp = `${config.preferencesPath}.${crypto.randomUUID()}.tmp`;
+    await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
+    await rename(temp, config.preferencesPath);
+  }
+
+  async function migrateInterfaceScale() {
+    let raw: unknown;
+    try { raw = JSON.parse(await readFile(config.preferencesPath, 'utf8')); }
+    catch { return; } // Missing/corrupt preferences retain the normal default fallback.
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as AppPreferences).interfaceScaleVersion === interfaceScale.version) return;
+    await writePreferences({ ...raw, ...storedPreferencesFrom(raw) });
   }
 
   async function withControlDocument<T>(body: Record<string, unknown>, operation: (grant: DocumentSession) => Promise<T>): Promise<T> {
@@ -1479,11 +1492,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const effective = await hostThemes.preferences(clientId, base);
           const selected = updatePreferences(effective, body);
           const value = clientId ? { ...selected, theme: base.theme === body.deleteTheme ? "tether-dark" as const : base.theme } : selected;
-          const { mkdir, writeFile, rename } = await import("node:fs/promises");
-          await mkdir(dirname(config.preferencesPath), { recursive: true, mode: 0o700 });
-          const temp = `${config.preferencesPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-          await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
-          await rename(temp, config.preferencesPath);
+          await writePreferences(value);
           if (clientId && (body.theme !== undefined || body.inheritPaseoTheme !== undefined)) await hostThemes.select(clientId, { theme: body.theme !== undefined ? selected.theme : undefined, inheritPaseoTheme: body.inheritPaseoTheme as boolean | undefined }, effective);
           for (const subscriber of themeSubscribers) subscriber(value);
           return hostThemes.preferences(clientId, value);
@@ -2012,6 +2021,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   initialization = (async () => {
     try {
       await prepareConfig(config);
+      // Requests await ready, so migration cannot race a preference mutation.
+      await migrateInterfaceScale();
       await service.recoverMoves();
       if (stopped) return;
       if (options.persistentViews) {

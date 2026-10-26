@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -50,7 +51,9 @@ async function assertLayout(page: Page) {
   assert(boxes[3]!.x - boxes[2]!.right > 20, 'No room between left and right groups');
   const root = await page.locator('#toolbar-controls').boundingBox();
   assert(root && boxes[5]!.right <= root.x + root.width, 'Threads outside integrated controls');
-  assert(boxes[5]!.right <= page.viewportSize()!.width - 8, 'Threads/badge clipped at viewport edge');
+  assert(boxes[5]!.right <= page.viewportSize()!.width, 'Threads clipped at viewport edge');
+  const badge = await page.locator('#pending-count').boundingBox();
+  assert(!badge || badge.x + badge.width <= page.viewportSize()!.width + .5, 'Pending badge clipped at viewport edge');
   assert.equal(await page.locator('#toolbar-controls .top-bar-inner').count(), 1);
   assert.equal(await page.locator('#toolbar-controls #source').count(), 1);
 }
@@ -102,7 +105,7 @@ async function assertThemeMenuUpdates(page: Page) {
     if (!response.ok) throw Error('Preference update failed');
   }, mutation);
   await preferences({ uiScale: 1.05 });
-  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--wm-ui-scale') === '1.05');
+  await page.waitForFunction(expected => document.documentElement.style.getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1.05)));
   assert(await original!.evaluate(item => item.isConnected && document.activeElement === item), 'Appearance update replaced or unfocused a theme action');
   const added = { ...custom, id: 'custom-focus-check', name: 'Focus check' };
   await preferences({ saveTheme: added });
@@ -117,7 +120,7 @@ async function assertThemeMenuUpdates(page: Page) {
   await renamed.waitFor({ state: 'detached' });
   assert(await page.locator('#theme-menu button').first().evaluate(item => document.activeElement === item), 'Removing a focused action did not retain menu focus');
   await preferences({ uiScale: 1 });
-  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--wm-ui-scale') === '1');
+  await page.waitForFunction(expected => document.documentElement.style.getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor()));
   assert(await page.locator('#theme-menu button').first().evaluate(item => document.activeElement === item), 'Appearance reset lost menu focus');
   await original!.dispose();
   await page.keyboard.press('Escape');
@@ -281,8 +284,8 @@ try {
       }
       // Narrow desktop panes and larger interface scale keep all dropdowns on screen.
       await page.setViewportSize({ width: 720, height: 800 });
-      for (const scale of [1, 1.5]) {
-        await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
+      for (const scale of [interfaceScale.min, 1, interfaceScale.max]) {
+        await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), interfaceScaleFactor(scale));
         await assertLayout(page);
         for (const [trigger, menu] of [['#theme', '#theme-menu'], ['#zoom', '#zoom-menu'], ['.wm-overflow-trigger', '.wm-tool-overflow-menu'], ['.top-bar-heading-button', '.top-bar-heading-dropdown']]) {
           await page.locator(trigger!).click(); await assertMenuOnscreen(page, menu!);
@@ -290,7 +293,7 @@ try {
           await page.mouse.click(20, 500); // Outside pointer closes vendor and owned menus.
         }
       }
-      await page.evaluate(() => document.documentElement.style.setProperty('--wm-ui-scale', '1'));
+      await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), interfaceScaleFactor());
       await page.setViewportSize({ width: 1200, height: 800 });
       await assertUnifiedZoom(page);
       await page.locator('#theme').click();

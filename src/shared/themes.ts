@@ -1,3 +1,4 @@
+import { interfaceScale } from './interface-scale';
 import { themePresets } from './theme-presets';
 
 export const builtInThemes = [
@@ -55,7 +56,7 @@ export type ThemeDesign = {
   metrics: Record<Metric, number>;
 };
 export type CustomTheme = ThemeDesign & { id: `custom-${string}`; name: string };
-export type ThemePreferences = { fontSizingVersion?: 1; theme: ThemeId; customThemes: CustomTheme[]; inheritPaseoTheme?: boolean; uiScale?: number; railWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number };
+export type ThemePreferences = { fontSizingVersion?: 1; interfaceScaleVersion?: 1; theme: ThemeId; customThemes: CustomTheme[]; inheritPaseoTheme?: boolean; uiScale?: number; railWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number };
 export type ThemeMutation = { inheritPaseoTheme?: boolean; theme?: ThemeId; saveTheme?: CustomTheme; deleteTheme?: string };
 
 // Migrate retired presets without losing custom designs based on them.
@@ -113,7 +114,7 @@ export function validateCustomTheme(value: unknown): CustomTheme {
 }
 function appearancePreferences(raw: Record<string, unknown> | ThemePreferences, strict: boolean): { uiScale?: number; railWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number } {
   const result: { uiScale?: number; railWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number } = {};
-  for (const [key, min, max] of [['uiScale', 0.7, 1.5], ['railWidth', 228, 640], ['commentTextSize', 12, 24], ['defaultDocumentZoom', 75, 175]] as const) {
+  for (const [key, min, max] of [['uiScale', interfaceScale.min, interfaceScale.max], ['railWidth', 228, 640], ['commentTextSize', 12, 24], ['defaultDocumentZoom', 75, 175]] as const) {
     const value = raw[key];
     if (value === undefined) continue;
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
@@ -128,17 +129,24 @@ function appearancePreferences(raw: Record<string, unknown> | ThemePreferences, 
 // Only persisted preferences cross this boundary; browser state is already normalized.
 export function storedPreferencesFrom(value: unknown): ThemePreferences {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-  if (raw.fontSizingVersion === 1 || !Array.isArray(raw.customThemes)) return preferencesFrom(raw);
-  const customThemes = raw.customThemes.map(item => {
-    try {
-      const theme = object(item), values = { ...object(theme.metrics) };
-      for (const key of ['headingSize', 'bodySize', 'codeSize']) {
-        if (typeof values[key] === 'number') values[key] = Number((values[key] * .8).toFixed(10));
-      }
-      return { ...theme, metrics: values };
-    } catch { return item; }
-  });
-  return preferencesFrom({ ...raw, customThemes });
+  const migrated = { ...raw };
+  if (value && typeof value === 'object' && !Array.isArray(value) && raw.interfaceScaleVersion !== interfaceScale.version) {
+    const oldScale = typeof raw.uiScale === 'number' && Number.isFinite(raw.uiScale) && raw.uiScale >= .7 && raw.uiScale <= 1.5 ? raw.uiScale : 1;
+    // Do not round: a legacy 100% must still render at exactly its original size.
+    migrated.uiScale = oldScale / interfaceScale.base;
+  }
+  if (raw.fontSizingVersion !== 1 && Array.isArray(raw.customThemes)) {
+    migrated.customThemes = raw.customThemes.map(item => {
+      try {
+        const theme = object(item), values = { ...object(theme.metrics) };
+        for (const key of ['headingSize', 'bodySize', 'codeSize']) {
+          if (typeof values[key] === 'number') values[key] = Number((values[key] * .8).toFixed(10));
+        }
+        return { ...theme, metrics: values };
+      } catch { return item; }
+    });
+  }
+  return preferencesFrom(migrated);
 }
 
 export function preferencesFrom(value: unknown): ThemePreferences {
@@ -149,7 +157,7 @@ export function preferencesFrom(value: unknown): ThemePreferences {
   }
   const selected = migrateTheme(raw.theme);
   const theme = isBuiltInTheme(selected) || customThemes.some(t => t.id === selected) ? selected as ThemeId : 'tether-dark';
-  return { fontSizingVersion: 1, theme, customThemes, ...appearancePreferences(raw, false) };
+  return { fontSizingVersion: 1, interfaceScaleVersion: interfaceScale.version, theme, customThemes, ...appearancePreferences(raw, false) };
 }
 export function updatePreferences(current: ThemePreferences, value: unknown): ThemePreferences {
   const raw = object(value);
@@ -166,7 +174,7 @@ export function updatePreferences(current: ThemePreferences, value: unknown): Th
   }
   const theme = raw.theme ?? (current.theme === raw.deleteTheme ? 'tether-dark' : current.theme);
   if (!isBuiltInTheme(theme) && !customThemes.some(t => t.id === theme)) throw new Error('Theme not found.');
-  return { fontSizingVersion: 1, theme: theme as ThemeId, customThemes, ...appearancePreferences(current, false), ...appearancePreferences(raw, true) };
+  return { fontSizingVersion: 1, interfaceScaleVersion: interfaceScale.version, theme: theme as ThemeId, customThemes, ...appearancePreferences(current, false), ...appearancePreferences(raw, true) };
 }
 export function builtInDesign(id: ThemeId): ThemeDesign | undefined {
   if (!Object.hasOwn(themePresets, id)) return undefined;
