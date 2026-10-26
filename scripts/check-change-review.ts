@@ -47,8 +47,12 @@ try {
       await context.tracing.start({ screenshots: true, snapshots: true });
       const path = join(scratch, `${name}.md`);
       await writeFile(path, original);
+      // The first fixture reload must not cancel initialization's seen report.
+      // WebKit surfaces that navigation cancellation as an access-control page error.
+      const initialSeen = reader.waitForResponse(response => response.url().endsWith('/api/seen') && response.ok());
       await reader.goto(daemon.mintTicket(await daemon.service.open(path)).url);
       await reader.locator('.ProseMirror').waitFor();
+      await (await initialSeen).finished();
       const hunkLine = (index: number) => reader.locator('.tether-review-line').nth(index);
       const rightClick = async (selector: string, text: string) => {
         const box = (await reader.locator(selector, { hasText: text }).first().boundingBox())!;
