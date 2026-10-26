@@ -350,7 +350,7 @@ export function createAnnotationDecorations(
     const color = actorColor(thread.actor);
     const className = [
       "wm-annotation-highlight tether-highlight",
-      thread.id === activeThreadId && !thread.resolved ? "is-selected" : "",
+      thread.id === activeThreadId ? "is-selected" : "",
       `wm-annotation-${color}`,
       thread.resolved ? "wm-annotation-resolved" : "",
     ].filter(Boolean).join(" ");
@@ -503,7 +503,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   let composerThreadId: string | null = null;
   let railOpen = false;
   let filterOpen = false;
-  let threadFilter: "all" | "new" | "open" | "resolved" = "all";
+  let threadFilter: "open" | "resolved" | "all" = "open";
   let filterQuery = "";
   let batchSubmitting = false;
   let batchResolving = false;
@@ -1105,7 +1105,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (!filterOpen) return threads;
     const query = filterQuery.trim().toLocaleLowerCase();
     return threads.filter(thread => {
-      if (threadFilter === "new" && !needsUserAttention(thread)) return false;
       if (threadFilter === "open" && thread.resolved) return false;
       if (threadFilter === "resolved" && !thread.resolved) return false;
       return !query || [thread.anchor.exact, ...[thread, ...(thread.replies ?? [])]
@@ -1130,7 +1129,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
 
   function setFilterOpen(open: boolean): void {
     filterOpen = open;
-    if (!open) { filterQuery = ""; threadFilter = "all"; }
+    if (!open) { filterQuery = ""; threadFilter = "open"; }
     applyThreadFilter();
     if (open) railHeader.search.focus({ preventScroll: true });
   }
@@ -1216,7 +1215,19 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       }
       if (activeThreadId === thread.id) {
         controller.clearThreadSelection();
-      } else controller.openThread(thread.id);
+      } else {
+        controller.openThread(thread.id);
+        if (activeThreadId === thread.id && !thread.anchor.visual) {
+          const target = [...(editorRoot?.querySelectorAll<HTMLElement>('[data-wm-annotation-id]') ?? [])]
+            .find(node => node.dataset.wmAnnotationId === thread.id);
+          const documentScroller = target?.closest<HTMLElement>('.wm-document-scroll');
+          if (target && documentScroller) {
+            const viewport = documentScroller.getBoundingClientRect();
+            const highlight = target.getBoundingClientRect();
+            smoothScroll(documentScroller, documentScroller.scrollTop + highlight.top - viewport.top - (viewport.height - highlight.height) / 2);
+          }
+        }
+      }
     };
     summary.addEventListener("click", activate);
     card.addEventListener("click", event => {
@@ -1400,7 +1411,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const chips = createElement("div", "wm-thread-filter-states");
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", "Thread state");
-    for (const [value, label] of [["all", "All"], ["new", "New"], ["open", "Open"], ["resolved", "Resolved"]] as const) {
+    for (const [value, label] of [["open", "Open"], ["resolved", "Resolved"], ["all", "All"]] as const) {
       const chip = createElement("button", "tether-chip");
       chip.type = "button";
       chip.textContent = label;

@@ -185,6 +185,7 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
   expect(filter.getAttribute("aria-label")).toBe("Filter threads");
   expect(filter.getAttribute("aria-pressed")).toBe("false");
   filter.click();
+  root.querySelector<HTMLButtonElement>('[data-filter="all"]')!.click();
   expect(root.querySelector(".wm-thread-filter")!.getAttribute("aria-pressed")).toBe("true");
   expect(root.querySelector('[data-thread-id="c-resolved"]')).not.toBeNull();
   expect(root.querySelector('[data-thread-id="c-resolved"] .wm-thread-status')?.textContent).toBe("Resolved");
@@ -272,6 +273,7 @@ test("batch selection resolves and reopens only selected threads in the applicab
   expect(bar.hidden).toBe(true);
 
   click('.wm-thread-filter');
+  click('[data-filter="all"]');
   click('.wm-thread-batch');
   click('.wm-select-all');
   expect(bar.textContent).toContain('3 selected');
@@ -301,6 +303,10 @@ test("thread filters search replies, authors and anchors, reset on close, and co
   const ids = () => [...root.querySelectorAll<HTMLElement>('.wm-thread-card')].map(card => card.dataset.threadId).sort();
   expect(ids()).toEqual(['new', 'own']);
   click('.wm-thread-filter');
+  expect(ids()).toEqual(['new', 'own']);
+  expect([...root.querySelectorAll('.wm-thread-filter-states button')].map(button => button.textContent)).toEqual(['Open', 'Resolved', 'All']);
+  expect(root.querySelector('[data-filter="open"]')!.getAttribute('aria-pressed')).toBe('true');
+  click('[data-filter="all"]');
   expect(ids()).toEqual(['new', 'own', 'resolved']);
   const search = root.querySelector<HTMLInputElement>('.wm-thread-filters input')!;
   const query = (value: string) => { search.value = value; search.dispatchEvent(new Event('input')); };
@@ -308,8 +314,6 @@ test("thread filters search replies, authors and anchors, reset on close, and co
   expect(canvas.map(thread => thread.id)).toEqual(['own', 'new', 'resolved']);
   query('assistant'); expect(ids()).toEqual(['new']);
   click('[aria-label="Clear filter"]'); expect(search.value).toBe('');
-  click('[data-filter="new"]'); expect(ids()).toEqual(['new']);
-  expect(canvas.some(thread => thread.resolved)).toBe(false);
   click('[data-filter="open"]'); expect(ids()).toEqual(['new', 'own']);
   click('[data-filter="resolved"]'); expect(ids()).toEqual(['resolved']);
   expect(canvas.some(thread => thread.resolved)).toBe(true);
@@ -317,7 +321,8 @@ test("thread filters search replies, authors and anchors, reset on close, and co
   expect(root.querySelector('.wm-empty-comments')!.textContent).toBe('No threads match.');
   click('.wm-thread-filter'); expect(ids()).toEqual(['new', 'own']);
   expect(canvas.some(thread => thread.resolved)).toBe(false);
-  click('.wm-thread-filter'); expect(search.value).toBe(''); expect(ids()).toHaveLength(3);
+  click('.wm-thread-filter'); expect(search.value).toBe(''); expect(ids()).toEqual(['new', 'own']);
+  expect(root.querySelector('[data-filter="open"]')!.getAttribute('aria-pressed')).toBe('true');
   ui.openThread('new');
   const reply = root.querySelector<HTMLTextAreaElement>('[data-thread-id="new"] .wm-annotation-reply-form textarea')!;
   reply.value = 'Keep this unfinished reply';
