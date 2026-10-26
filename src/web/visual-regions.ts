@@ -79,14 +79,18 @@ export async function visualMatches(source: SVGSVGElement | HTMLImageElement, an
 }
 
 /** A source-sized layer: its boxes use source fractions, not viewport pixels. */
-export function regionLayer(source: SVGSVGElement | HTMLImageElement, parent: HTMLElement, entries: { anchor: AnnotationAnchor; label: string; open: () => void }[]) {
+export function regionLayer(source: SVGSVGElement | HTMLImageElement, parent: HTMLElement, entries: { threadId: string; selected?: boolean; resolved?: boolean; anchor: AnnotationAnchor; label: string; open: () => void }[]) {
     const layer = document.createElement('div');
     layer.className = 'wm-visual-regions';
     layer.contentEditable = 'false';
     for (const entry of entries) {
         const region = currentRegion(source, entry.anchor);
         const box = document.createElement('div');
-        box.className = 'wm-visual-region';
+        box.className = 'wm-visual-region tether-highlight';
+        box.dataset.threadId = entry.threadId;
+        box.classList.toggle('is-selected', Boolean(entry.selected));
+        box.classList.toggle('is-resolved', Boolean(entry.resolved));
+        box.onclick = event => { event.preventDefault(); event.stopPropagation(); entry.open(); };
         Object.assign(box.style, { left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.width * 100}%`, height: `${region.height * 100}%` });
         const badge = document.createElement('button');
         badge.type = 'button'; badge.className = 'wm-visual-badge tether-badge'; badge.textContent = entry.label;
@@ -123,5 +127,7 @@ export function regionLayer(source: SVGSVGElement | HTMLImageElement, parent: HT
     if (layer.offsetParent && layer.offsetParent !== parent) observer.observe(layer.offsetParent);
     layer.querySelectorAll('.wm-visual-badge').forEach(badge => observer.observe(badge));
     align();
-    return { align, remove: () => { observer.disconnect(); layer.remove(); } };
+    return { align, select: (id: string | null) => {
+        for (const box of layer.querySelectorAll<HTMLElement>('.wm-visual-region')) box.classList.toggle('is-selected', box.dataset.threadId === id);
+    }, remove: () => { observer.disconnect(); layer.remove(); } };
 }

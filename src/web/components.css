@@ -20,6 +20,7 @@
   --tether-highlight-mix: 42%;
   --tether-highlight: color-mix(in srgb, var(--tether-annotation) var(--tether-highlight-mix), transparent);
   --glow-attn: 0 0 0 1px color-mix(in srgb, var(--tether-annotation) 85%, var(--tether-text)), 0 0 16px color-mix(in srgb, var(--tether-annotation) 45%, transparent);
+  --tether-highlight-active: color-mix(in srgb, var(--tether-selected) 85%, var(--tether-primary));
   --glow-sel: 0 0 0 1px color-mix(in srgb, var(--tether-primary) 45%, transparent), 0 0 14px color-mix(in srgb, var(--tether-primary) 20%, transparent);
   --tether-agent-l: .52; --tether-agent-c: .11;
   --tether-agent-1: oklch(from var(--tether-annotation) var(--tether-agent-l) var(--tether-agent-c) calc(h + 147.5));
@@ -222,7 +223,7 @@ button.tether-badge { cursor: pointer; }
 .wm-annotation-highlight { background: var(--tether-highlight); }
 ::highlight(tether-chat-pending) { background: var(--tether-highlight); }
 .tether-highlight { background: var(--tether-highlight); border-radius: 2px; }
-.tether-highlight.is-selected { background: color-mix(in srgb, var(--tether-selected) 85%, var(--tether-primary)); box-shadow: var(--glow-sel); }
+.tether-highlight.is-selected { background: var(--tether-highlight-active); box-shadow: var(--glow-sel); }
 
 /* Toasts and persistent notices share colors and controls, with placement local. */
 .tether-notice:where(:not(.is-review)) {
@@ -586,3 +587,14 @@ button.tether-badge { cursor: pointer; }
 }
 
 .wm-turn-agent[data-state="ready"] .tether-go { border-color: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, var(--wm-agent-color) 55%, transparent), 0 0 14px color-mix(in srgb, var(--wm-agent-color) 30%, transparent); }
+
+/* Visual review shares highlight colors, toolbar buttons and comment/card skins. */
+.wm-diagram-viewer { --wm-thread-ui-scale: var(--wm-ui-scale, 1); background: var(--tether-bg); color: var(--tether-text); font-family: var(--tether-ui-font); }
+.wm-diagram-controls { gap: calc(6px * var(--wm-ui-scale, 1)); padding: calc(10px * var(--wm-ui-scale, 1)) calc(16px * var(--wm-ui-scale, 1)); border-bottom: 1px solid var(--tether-card-line); background: var(--tether-glass); font: calc(13px * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font); }
+.wm-visual-status { max-width: 32em; color: var(--tether-muted); font: calc(12px * var(--wm-ui-scale, 1))/1.4 var(--tether-ui-font); }
+.wm-visual-region { border: 2px solid var(--tether-annotation); border-radius: var(--wm-region-radius); }
+.wm-visual-region.is-selected { border-color: var(--tether-primary); background: color-mix(in srgb, var(--tether-highlight-active) 35%, transparent); }
+.wm-visual-region.is-resolved:not(.is-selected) { opacity: .6; }
+.wm-region-overlay rect, .wm-historical-visual rect { fill: var(--tether-highlight); stroke: var(--tether-annotation); stroke-width: 2px; }
+.is-selecting-region .wm-region-overlay rect { fill: color-mix(in srgb, var(--tether-selected) 25%, transparent); stroke: var(--tether-selected); }
+.is-selecting-region .wm-region-overlay rect.is-candidate { stroke-dasharray: 4 3; fill: color-mix(in srgb, var(--tether-selected) 14%, transparent); }
