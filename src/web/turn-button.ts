@@ -33,7 +33,7 @@ export function createTurnControls(options: {
     caption.className = 'wm-turn-caption tether-pill tether-pill--agent';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'wm-turn-button';
+    button.className = 'wm-turn-button tether-go';
     // An agent's button stays blank until its identity resolves; the empty placeholder shows the first icon.
     if (!key) button.innerHTML = turnIcons[0]!;
     item.append(caption, button);

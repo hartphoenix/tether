@@ -179,7 +179,7 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
   expect(root.querySelector('[data-thread-id="c-orphan"] .wm-thread-location')?.textContent).toBe("Orphaned");
   expect(root.querySelector('[data-thread-id="c-orphan"] .wm-thread-status')?.textContent).toBe("Open");
   root.querySelector<HTMLButtonElement>('[data-thread-id="c-orphan"] .wm-thread-summary')!.click();
-  expect(document.querySelector(".wm-thread-popover .wm-annotation-reply-form")).not.toBeNull();
+  expect(document.querySelector(".wm-thread-card.is-active .wm-annotation-reply-form")).not.toBeNull();
   expect(root.querySelector('[data-thread-id="c-resolved"]')).toBeNull();
   const filter = root.querySelector<HTMLButtonElement>(".wm-thread-filter")!;
   expect(filter.getAttribute("aria-label")).toBe("Filter threads");
@@ -190,7 +190,7 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
   expect(root.querySelector('[data-thread-id="c-resolved"] .wm-thread-status')?.textContent).toBe("Resolved");
   const summary = root.querySelector<HTMLButtonElement>('[data-thread-id="c-late"] .wm-thread-summary')!;
   summary.click();
-  const details = document.querySelector<HTMLElement>(".wm-thread-popover .wm-thread-details")!;
+  const details = document.querySelector<HTMLElement>(".wm-thread-card.is-active .wm-thread-details")!;
   expect(details.hidden).toBe(false);
   details.querySelector<HTMLButtonElement>(".wm-button-secondary")!.click();
   expect(resolved).toBe("c-late");
@@ -345,7 +345,7 @@ test("annotation refresh does not reopen a thread after hiding the drawer", () =
   expect(document.querySelector('.wm-thread-popover')).toBeNull();
   ui.openThread('c-1');
   ui.setState({ threads: [thread({ body: 'Updated again.' })] });
-  expect(document.querySelector('.wm-thread-popover')?.textContent).toContain('Updated again.');
+  expect(root.querySelector('.wm-thread-card.is-active')?.textContent).toContain('Updated again.');
   ui.destroy();
 });
 
@@ -367,7 +367,7 @@ test("removing an active thread leaves its next visible neighbor collapsed", () 
   ui.destroy();
 });
 
-test("opening a thread scrolls to its highlight without selecting document text", () => {
+test("opening a thread expands the drawer without scrolling or selecting document text", () => {
   installDom();
   const root = document.createElement("div");
   const editorRoot = document.createElement("main");
@@ -388,7 +388,8 @@ test("opening a thread scrolls to its highlight without selecting document text"
   const ui = createAnnotationUi({ root, editorRoot, getEditorView: () => view });
   ui.setState({ threads: [thread()] });
   ui.openThread("c-1", highlight);
-  expect(scrolled).toBe(1);
+  expect(scrolled).toBe(0);
+  expect(ui.isRailOpen()).toBe(true);
   expect(editorState.selection.eq(initialSelection)).toBe(true);
   ui.destroy();
 });
@@ -539,18 +540,20 @@ test('footnote handles return to their first matching reference by click or Ente
   expect(calls).toHaveLength(2);
 });
 
-test('conversation headers identify the original author and replies without repeating full dates', () => {
+test('conversation authors carry timestamp titles and dots', () => {
   installDom();
   const root = document.createElement('div'); document.body.append(root);
   const ui = createAnnotationUi({root});
   ui.setState({threads:[thread({actor:'hart', replies:[{id:'r-1',actor:'assistant',createdAt:'2026-08-28T12:05:00.000Z',body:'First line\nSecond line'}]})]});
   root.querySelector<HTMLButtonElement>('.wm-thread-summary')!.click();
-  const details = document.querySelector('.wm-thread-popover .wm-thread-details')!;
+  const details = document.querySelector('.wm-thread-card.is-active .wm-thread-details')!;
   expect([...details.querySelectorAll('.wm-message-author')].map(n=>n.textContent)).toEqual(['hart','assistant']);
-  expect(details.querySelectorAll('time[datetime]')).toHaveLength(2);
+  expect(details.querySelectorAll('time')).toHaveLength(0);
+  expect(details.querySelectorAll('.wm-message-author[title]')).toHaveLength(2);
+  expect(details.querySelectorAll('.tether-author-dot')).toHaveLength(2);
   expect(details.querySelector('.wm-thread-reply .wm-thread-body')!.textContent).toBe('First line\nSecond line');
   const actions = details.querySelector('.wm-annotation-reply-form .wm-annotation-actions')!;
-  expect([...actions.querySelectorAll('button')].map(n=>n.textContent)).toEqual(['Resolve','Reply']);
+  expect([...actions.querySelectorAll('button')].map(n=>n.textContent)).toEqual(['Resolve','Cancel','Reply']);
   ui.destroy();
 });
 
@@ -560,7 +563,7 @@ test('reply and edit submission preserve leading, trailing, and internal whitesp
   let replied = '', edited = '';
   const ui = createAnnotationUi({root,onReply:({body})=>{replied=body;},onEdit:({body})=>{edited=body;}});
   ui.setState({threads:[thread()]}); root.querySelector<HTMLButtonElement>('.wm-thread-summary')!.click();
-  const details = document.querySelector('.wm-thread-popover .wm-thread-details')!;
+  const details = document.querySelector('.wm-thread-card.is-active .wm-thread-details')!;
   const value = '  first\n\n\tsecond\n';
   const form = details.querySelector<HTMLFormElement>('.wm-annotation-reply-form')!;
   form.querySelector('textarea')!.value=value; form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
@@ -665,8 +668,8 @@ test('collapsed earlier-wording comments preview the earlier quote', () => {
   const ui = createAnnotationUi({ root });
   ui.setState({ threads: [thread({ anchor: anchor(current, { before: { exact: earlier, bodyRevision } }) })] });
   ui.openThread('c-1');
-  const popover = document.querySelector('.wm-thread-popover')!;
-  expect(popover.querySelector('.wm-thread-context summary')?.textContent).toBe(earlier.slice(0, 160) + '…');
+  const popover = document.querySelector('.wm-thread-card.is-active')!;
+  expect(popover.querySelector('.wm-thread-context summary')?.textContent).toBe('Earlier wording');
   expect(popover.querySelector('.wm-thread-before')?.textContent).toBe(earlier);
   expect(popover.textContent).not.toContain('The current plan');
   expect(popover.querySelectorAll('.wm-annotation-reply-form')).toHaveLength(1);
@@ -698,9 +701,9 @@ test('agent names and dots open one menu in document, historical and viewer mess
       for (const name of names) {
         expect(name.tabIndex).toBe(0);
         name.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
-        name.querySelector('.wm-agent-icon')!.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true }));
+        name.querySelector('.tether-author-dot')!.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true }));
       }
-      const dot = mount.querySelector('.wm-actor-dot')!;
+      const dot = mount.querySelector('.tether-author-dot')!;
       dot.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
       expect(mount.querySelector('[data-author-id="human"]')?.hasAttribute('aria-haspopup')).toBe(false);
       expect(opened.splice(0)).toEqual(Array(names.length * 2 + 1).fill('agent'));
@@ -855,5 +858,30 @@ test('selection clears on completion, Escape and document clicks without discard
   expect(selected()).toBeNull(); expect(draft.isConnected).toBe(true); expect(draft.value).toBe('Keep this unsent reply');
   ui.openThread('c-1'); editorRoot.click(); expect(selected()).toBeNull();
   ui.openThread('c-1'); ui.setRailOpen(false); expect(selected()).toBeNull();
+  ui.destroy();
+});
+
+test('same-passage cards stay adjacent and keep independent reply targets after activity', async () => {
+  installDom();
+  const root = document.createElement('div'); document.body.append(root);
+  let repliedTo = '';
+  const ui = createAnnotationUi({ root, onReply: ({ thread }) => { repliedTo = thread.id; } });
+  const first = thread({ id: 'first', seq: 1 });
+  const second = thread({ id: 'second', createdAt: '2026-08-28T12:01:00.000Z', seq: 2 });
+  const other = thread({ id: 'other', anchor: anchor('different', { projectionStart: 20, projectionEnd: 29 }) });
+  ui.setState({ threads: [first, other, second] });
+  ui.openThread('second', document.createElement('span'));
+  expect(root.querySelector('.wm-thread-card.is-active')?.getAttribute('data-thread-id')).toBe('first');
+  expect(root.querySelectorAll('.wm-thread-card.is-selected')).toHaveLength(2);
+  expect(root.querySelector('[data-thread-id="first"]')?.nextElementSibling?.getAttribute('data-thread-id')).toBe('second');
+  ui.setState({ threads: [{ ...first, seq: 99 }, other, second] });
+  expect(root.querySelector('[data-thread-id="first"]')?.nextElementSibling?.getAttribute('data-thread-id')).toBe('second');
+  root.querySelector<HTMLButtonElement>('[data-thread-id="second"] .wm-thread-summary')!.click();
+  const form = root.querySelector<HTMLFormElement>('[data-thread-id="second"] .wm-annotation-reply-form')!;
+  form.querySelector('textarea')!.value = 'A reply to this thread only.';
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await Promise.resolve();
+  expect(repliedTo).toBe('second');
+  expect(root.querySelectorAll('.wm-thread-card.is-selected')).toHaveLength(0);
   ui.destroy();
 });

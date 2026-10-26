@@ -56,7 +56,7 @@ try {
       }
       const thread = ((await daemon.service.read(grant)).annotations.threads as DerivedThread[])[0]!;
       await daemon.service.reply({ session: grant, actor: 'human', threadId: thread.id, body: 'Received follow-up' });
-      await page.locator('.wm-thread-count').filter({ hasText: '1 reply' }).waitFor({ state: 'attached' });
+      await page.locator('.wm-thread-count').filter({ hasText: /^2$/ }).waitFor({ state: 'attached' });
       await page.locator('.cm-line .wm-annotation-highlight').first().click();
       check(await page.locator('.wm-annotation-rail').getAttribute('data-open') === 'true', `${name}: received code thread did not open the drawer`);
       check(!(await page.locator('.wm-thread-popover').count()), `${name}: received code thread opened a popover`);

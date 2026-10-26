@@ -50,11 +50,11 @@ try {
         assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
         assert.equal(await page.locator('.wm-context-menu').count(), 0);
       };
-      for (const target of [signature, signature.locator('.wm-agent-icon'), page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button'), page.locator('.wm-turn-caption').filter({ hasText: `Builder ${engineName}` })]) {
+      for (const target of [signature, signature.locator('.tether-author-dot'), page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button'), page.locator('.wm-turn-caption').filter({ hasText: `Builder ${engineName}` })]) {
         await target.click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
       }
       await page.locator('.wm-thread-summary').click();
-      await page.locator('.wm-actor-dot').click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
+      await page.locator('.wm-thread-actor .tether-author-dot').click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
       await page.locator('.wm-thread-summary').click();
       await signature.focus(); await page.keyboard.press('Shift+F10'); await assertMenu();
       await page.keyboard.press('End'); assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
@@ -137,7 +137,7 @@ try {
       await badge.filter({ hasText: '2' }).waitFor(); await badge.click();
       const viewerSignature = dialog.locator('.wm-message-author[data-author-id]').filter({ hasText: `Renamed ${engineName} keyboard` });
       await viewerSignature.waitFor();
-      for (const target of [viewerSignature, viewerSignature.locator('.wm-agent-icon')]) {
+      for (const target of [viewerSignature, viewerSignature.locator('.tether-author-dot')]) {
         await target.click({ button: 'right' }); await assertMenu();
         assert(await menu.evaluate(el => el.parentElement?.matches('dialog[open]')));
         assert(await menu.getByRole('menuitem').first().evaluate(el => document.activeElement === el));
@@ -155,15 +155,16 @@ try {
       await dialog.locator('.wm-agent-rename').waitFor({ state: 'detached' });
       await page.waitForFunction(name => [...document.querySelectorAll('dialog .wm-message-author')].some(el => el.textContent === name && document.activeElement === el), `Renamed ${engineName}`);
       await dialog.locator('.wm-thread-summary').click();
-      const dot = dialog.locator('.wm-actor-dot');
+      const dot = dialog.locator('.wm-thread-actor .tether-author-dot');
+      const previewAuthor = dialog.locator('.wm-thread-actor[data-author-id]');
       await dot.click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
-      assert(await dot.evaluate(el => document.activeElement === el)); assert(await dialog.isVisible());
-      await dot.press('ContextMenu'); await assertMenu();
+      assert(await previewAuthor.evaluate(el => document.activeElement === el)); assert(await dialog.isVisible());
+      await previewAuthor.press('ContextMenu'); await assertMenu();
       await menu.getByRole('menuitem', { name: 'Rename agent…' }).click();
       await dialog.getByRole('textbox', { name: 'Agent name', exact: true }).fill(`Dot renamed ${engineName}`);
       await dialog.getByRole('textbox', { name: 'Agent name', exact: true }).press('Enter');
-      await page.waitForFunction(name => document.activeElement?.matches('dialog .wm-actor-dot') && document.activeElement.getAttribute('aria-label') === name, `Dot renamed ${engineName}`);
-      await dot.press('ContextMenu'); await assertMenu();
+      await page.waitForFunction(name => document.activeElement?.matches('dialog .wm-thread-actor[data-author-id]') && document.activeElement.textContent === name, `Dot renamed ${engineName}`);
+      await previewAuthor.press('ContextMenu'); await assertMenu();
       // Programmatic close must dispose overlays and their document listeners.
       await dialog.evaluate(el => (el as HTMLDialogElement).close());
       await dialog.waitFor({ state: 'detached' }); assert.equal(await menu.count(), 0);
