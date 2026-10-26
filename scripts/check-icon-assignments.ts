@@ -76,6 +76,45 @@ async function expectIcon(control: Locator, icon: string) {
   assert.equal(await control.locator(`svg.lucide-${icon}`).count(), 1, `${await control.textContent()}: expected ${icon}`);
 }
 
+// Screenshots omit the OS pointer. Decode the hovered element's actual cursor and
+// rasterize it in the same browser to check its intrinsic canvas and painted edges.
+async function expectCursorFits(line: Locator) {
+  await line.hover();
+  const cursor = await line.evaluate(async element => {
+    const value = getComputedStyle(element).cursor;
+    const match = value.match(/url\("(data:image\/svg\+xml,[^"]+)"\)\s+(\d+)\s+(\d+)/);
+    if (!match) throw Error(`Missing SVG cursor: ${value}`);
+    const [, url, hotspotX, hotspotY] = match;
+    const svg = new DOMParser().parseFromString(decodeURIComponent(url!.split(',')[1]!), 'image/svg+xml').documentElement;
+    const circle = svg.querySelector('circle')!;
+    const [x, y, width, height] = svg.getAttribute('viewBox')!.split(/\s+/).map(Number);
+    const cx = Number(circle.getAttribute('cx')), cy = Number(circle.getAttribute('cy'));
+    const radius = Number(circle.getAttribute('r')) + Number(circle.getAttribute('stroke-width') ?? svg.getAttribute('stroke-width')) / 2;
+    const image = new Image(); image.src = url!; await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let left = canvas.width, top = canvas.height, right = -1, bottom = -1;
+    for (let py = 0; py < canvas.height; py++) for (let px = 0; px < canvas.width; px++) {
+      if (!data[(py * canvas.width + px) * 4 + 3]) continue;
+      left = Math.min(left, px); top = Math.min(top, py);
+      right = Math.max(right, px); bottom = Math.max(bottom, py);
+    }
+    return {
+      size: [canvas.width, canvas.height], hotspot: [Number(hotspotX), Number(hotspotY)],
+      circlePadding: [cx - radius - x!, cy - radius - y!, x! + width! - cx - radius, y! + height! - cy - radius],
+      pixels: { left, top, right, bottom },
+    };
+  });
+  assert.deepEqual(cursor.size, [32, 32], 'Cursor canvas must stay fixed and small enough for both engines');
+  assert.deepEqual(cursor.hotspot, [16, 16], 'Cursor hotspot must stay centered');
+  assert(cursor.circlePadding.every(padding => padding >= 2), `Circle stroke reaches its canvas edge: ${JSON.stringify(cursor)}`);
+  const { left, top, right, bottom } = cursor.pixels;
+  assert(left >= 2 && top >= 2 && right < 30 && bottom < 30, `Cursor pixels reach the canvas edge: ${JSON.stringify(cursor)}`);
+  assert(right - left >= 23 && bottom - top >= 23, 'Cursor circle disappeared or became too small');
+}
+
 async function expectMenuStroke(control: Locator) {
   const icon = await control.locator('svg').evaluate(element => {
     const svg = element as SVGSVGElement, bounds = svg.getBoundingClientRect();
@@ -139,6 +178,29 @@ try {
         const change = reader.locator(earlier ? '.tether-review-before' : '.tether-review-inserted').first();
         await change.click({ button: 'right' });
       };
+      // Both margin actions must fit at UI-scale/zoom extremes and intermediate sizes.
+      for (const action of ['seen', 'revert']) {
+        if (action === 'revert') {
+          await openChangeMenu();
+          await reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }).click();
+        }
+        for (const zoom of [75, 100, 175]) for (const scale of [.75, 1, 1.25, 1.75]) {
+          await reader.evaluate(async ({ zoom, scale }) => {
+            document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
+            const slider = document.querySelector<HTMLInputElement>('#zoom-slider')!;
+            slider.value = String(zoom); slider.dispatchEvent(new Event('input', { bubbles: true }));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          }, { zoom, scale });
+          await expectCursorFits(reader.locator('.tether-review-line').first());
+        }
+      }
+      await reader.evaluate(() => {
+        document.documentElement.style.setProperty('--wm-ui-scale', '1');
+        const slider = document.querySelector<HTMLInputElement>('#zoom-slider')!;
+        slider.value = '100'; slider.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await openChangeMenu(true);
+      await reader.getByRole('menuitem', { name: 'Show current wording', exact: true }).click();
       for (const theme of ['tether', 'tether-dark', 'paseo-claude', customTheme.id] as const) {
         const design = theme === customTheme.id ? customTheme : builtInDesign(theme)!;
         await reader.evaluate(async mutation => {

@@ -49,7 +49,10 @@ type Action =
 
 export const reviewKey = new PluginKey<ReviewState | null>('TETHER_CHANGE_REVIEW');
 const reviewCursors = Object.fromEntries(Object.entries(reviewActionSvg).map(([action, source]) => {
+  // Fixed 32px cursor canvas, independent of UI/document scale. The 24-unit disc
+  // inherits a 2-unit stroke: pad the viewBox so its outer edge has 3px of room.
   const svg = source.replace(/ (?:width|height)="[^"]*"/g, '').replace('<svg ', '<svg width="32" height="32" ')
+    .replace('viewBox="0 0 24 24"', 'viewBox="-4 -4 32 32"')
     .replaceAll('currentColor', '#222').replace(/(<svg[^>]*>)/, '$1<circle cx="12" cy="12" r="12" fill="white"/>');
   return [action, `url("data:image/svg+xml,${encodeURIComponent(svg)}") 16 16, pointer`];
 }));
