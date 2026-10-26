@@ -35,6 +35,7 @@ import { AgentReads } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { AnnotationLedgerError } from "../core/index";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
+import type { FolioPageOptions } from "../web/folio-options";
 import { folioHtml, folioTheme } from "../web/folio-page";
 import { readFile, realpath, stat } from "node:fs/promises";
 import {
@@ -1159,6 +1160,49 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   const imageAssets = new ImageAssets();
 
+  async function agentRequest(request: Request, apiPath: string, document: { id: string; path: string }, target?: HostTarget): Promise<Response | undefined> {
+    if (apiPath === "/agent-chat" && (request.method === "GET" || request.method === "POST")) {
+      const body = request.method === "POST" ? await requestJson(request) : Object.fromEntries(new URL(request.url).searchParams);
+      const roleId = validAgentId(body.roleId);
+      const receiver = agentChatReceiver(document.id, roleId);
+      const available = target?.host === PASEO_HOST && !!target.workspaceId && !!receiver && target.hostId === receiver.hostId && pullQueue.supportsAgentChat(PASEO_HOST, receiver.hostId);
+      if (request.method === "GET") return json({ available });
+      if (!available || !receiver) return error("agent_chat_unavailable", "This role's Paseo chat is unavailable in this view.", 409);
+      const intent = pullQueue.enqueue(PASEO_HOST, { kind: "agent-chat", origin: "user", roleId, documentId: document.id, agentChatHost: receiver.hostId, target });
+      return json({ queued: true, id: intent.id });
+    }
+    if (apiPath === "/turn" && request.method === "POST") {
+      const body = await requestJson(request);
+      const agentId = typeof body.agentId === "string" ? body.agentId : body.actor;
+      if (typeof agentId !== "string" || !agentId.trim()) throw invalidRequest("A turn needs the agent's ID.");
+      if (hostTurns.agents(document.id).some(s => s.agentId === agentId)) {
+        const signal = hostPress(document.id, agentId, body.operationId === undefined ? crypto.randomUUID() : turnIdentifier(body.operationId, "operation ID"));
+        return json({ signalId: signal.signalId, agentId, ...hostTurns.agents(document.id).find(s => s.agentId === agentId) });
+      }
+      const press = turns.request(document.path, agentId);
+      const name = () => privateStore.identities.resolve([agentId], now())[0]!.name;
+      if (press === "unavailable") return error("agent_unavailable", turns.agents(document.path).find(agent => agent.agentId === agentId)?.reason ?? `${name()} is not waiting on this document.`, 409);
+      if (press === "working") return error("agent_working", `${name()} is still taking its turn.`, 409);
+      return json(press);
+    }
+    if (apiPath === "/identities/rename" && request.method === "POST") {
+      const body = await requestJson(request);
+      if (typeof body.id !== "string" || typeof body.name !== "string") throw invalidRequest("A rename needs the agent's ID and its new name.");
+      const identity = privateStore.identities.rename(body.id, body.name, now());
+      await recents.refresh();
+      return json({ identity, identityRevision: privateStore.identities.revision() });
+    }
+    return undefined;
+  }
+
+  function folioOptions(target?: HostTarget): FolioPageOptions {
+    return {
+      stateKey: `tether.folio.view.v2:${JSON.stringify([config.profile, target?.workspaceId ? target.host : null, target?.workspaceId ?? null])}`,
+      pageFind: hostAdapter.capabilities(target).pageFind,
+      pickerAvailable: Boolean(pickFiles), locateFiles: Boolean(pickFiles),
+    };
+  }
+
   async function sessionApi(request: Request, session: Session, path: string): Promise<Response> {
     const apiPath = path.replace(/^\/s\/[^/]+\/api/, "") || "/";
     const stateChanging = request.method !== "GET" && request.method !== "HEAD";
@@ -1188,6 +1232,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }, cancel() { cleanup(); } });
         return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
       }
+      if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(session.target), apiBase: "folio/api", settingsUrl: "folio/settings" });
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(session.grant);
         const basePreferences = await preferences();
@@ -1333,16 +1378,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const read = await service.read(session.grant);
         return json({ path: read.path, bodyRevision: read.bodyRevision, ledgerRevision: read.ledgerRevision, revision: read.bodyRevision });
       }
-      if (apiPath === "/agent-chat" && (request.method === "GET" || request.method === "POST")) {
-        const body = request.method === "POST" ? await requestJson(request) : Object.fromEntries(new URL(request.url).searchParams);
-        const roleId = validAgentId(body.roleId);
-        const receiver = agentChatReceiver(session.grant.documentId, roleId);
-        const available = session.target?.host === PASEO_HOST && !!session.target.workspaceId && !!receiver && session.target.hostId === receiver.hostId && pullQueue.supportsAgentChat(PASEO_HOST, receiver.hostId);
-        if (request.method === "GET") return json({ available });
-        if (!available || !receiver) return error("agent_chat_unavailable", "This role's Paseo chat is unavailable in this view.", 409);
-        const intent = pullQueue.enqueue(PASEO_HOST, { kind: "agent-chat", origin: "user", roleId, documentId: session.grant.documentId, agentChatHost: receiver.hostId, target: session.target });
-        return json({ queued: true, id: intent.id });
-      }
+      const agentResponse = await agentRequest(request, apiPath, { id: session.grant.documentId, path: session.grant.path }, session.target);
+      if (agentResponse) return agentResponse;
       if (apiPath === "/turns" && request.method === "GET") return json({ agents: allTurnAgents(session.grant.path, session.grant.documentId!), identityRevision: privateStore.identities.revision() });
       if (apiPath === "/turn-prompt" && request.method === "GET") {
         const query = new URL(request.url).searchParams;
@@ -1352,33 +1389,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/turn-events" && request.method === "GET") return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => {
         const a = hostTurns.subscribe(fn), b = turns.subscribe(fn); return () => { a(); b(); };
       }, () => ({ agents: allTurnAgents(session.grant.path, session.grant.documentId!), identityRevision: privateStore.identities.revision() }), () => sessions.has(session.id), true);
-      // Wakes one agent; it carries no content beyond "the human started your next turn".
-      if (apiPath === "/turn" && request.method === "POST") {
-        const body = await requestJson(request);
-        const agentId = typeof body.agentId === "string" ? body.agentId : body.actor;
-        if (typeof agentId !== "string" || !agentId.trim()) throw invalidRequest("A turn needs the agent's ID.");
-        if (hostTurns.agents(session.grant.documentId!).some(s => s.agentId === agentId)) {
-          const signal = hostPress(session.grant.documentId!, agentId, body.operationId === undefined ? crypto.randomUUID() : turnIdentifier(body.operationId, "operation ID"));
-          return json({ signalId: signal.signalId, agentId, ...hostTurns.agents(session.grant.documentId!).find(s => s.agentId === agentId) });
-        }
-        const press = turns.request(session.grant.path, agentId);
-        const name = () => privateStore.identities.resolve([agentId], now())[0]!.name;
-        if (press === "unavailable") return error("agent_unavailable", turns.agents(session.grant.path).find(agent => agent.agentId === agentId)?.reason ?? `${name()} is not waiting on this document.`, 409);
-        if (press === "working") return error("agent_working", `${name()} is still taking its turn.`, 409);
-        return json(press);
-      }
       // Names, icons and colors for message authors and Go buttons; unknown IDs are registered on sight.
       if (apiPath === "/identities" && request.method === "GET") {
         const ids = [...new Set((new URL(request.url).searchParams.get("ids") ?? "").split(",").filter(Boolean))];
         if (ids.length > 200 || ids.some(id => Buffer.byteLength(id) > INPUT_LIMITS.identifier)) throw invalidRequest("Request at most 200 identities.");
         return json({ identities: privateStore.identities.resolve(ids, now()), identityRevision: privateStore.identities.revision() }, { headers: { "cache-control": "no-store" } });
-      }
-      if (apiPath === "/identities/rename" && request.method === "POST") {
-        const body = await requestJson(request);
-        if (typeof body.id !== "string" || typeof body.name !== "string") throw invalidRequest("A rename needs the agent's ID and its new name.");
-        const identity = privateStore.identities.rename(body.id, body.name, now());
-        await recents.refresh();
-        return json({ identity, identityRevision: privateStore.identities.revision() });
       }
       if (apiPath === "/release" && request.method === "POST") {
         const body = await requestJson(request);
@@ -1564,11 +1579,20 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       headers.set("location", `${root}?instance=${encodeURIComponent(daemon.instanceId)}${url.searchParams.get("embedded") === "1" ? "&embedded=1" : ""}`); headers.set("cache-control", "no-store"); headers.set("referrer-policy", "no-referrer");
       return new Response(null, { status: 302, headers });
     }
-    if (pathname.startsWith("/r/")) {
-      const match = /^\/r\/([^/]+)\/(.*)$/.exec(pathname);
-      const session = match ? recentsSessions.get(decodeURIComponent(match[1])) : undefined;
-      if (!session) return error("session_expired", "The Recents session has expired.", 401);
-      if (!verifiesCookie(cookieValue(request, "tether_recents"), session.verifier ?? cookieVerifier(session.cookie))) return error("unauthorized", "A scoped Recents cookie is required.", 401);
+    const readerFolio = /^\/s\/([^/]+)\/folio\/(.*)$/.exec(pathname);
+    if (pathname.startsWith("/r/") || readerFolio) {
+      const match = readerFolio ?? /^\/r\/([^/]+)\/(.*)$/.exec(pathname);
+      let session: Session | RecentsSession;
+      if (readerFolio) {
+        const authorized = sessionFrom(request, pathname);
+        if (authorized instanceof Response) return authorized;
+        session = authorized;
+      } else {
+        const recent = match ? recentsSessions.get(decodeURIComponent(match[1])) : undefined;
+        if (!recent) return error("session_expired", "The Recents session has expired.", 401);
+        if (!verifiesCookie(cookieValue(request, "tether_recents"), recent.verifier ?? cookieVerifier(recent.cookie))) return error("unauthorized", "A scoped Recents cookie is required.", 401);
+        session = recent;
+      }
       session.lastSeen = now();
       const suffix = `/${match![2]}`;
       if (request.method === "POST" && suffix.startsWith("/api/fly/")) {
@@ -1577,7 +1601,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (request.method === "GET" && (suffix === "/" || suffix === "/settings")) {
         const prefs = await hostThemes.preferences(themeClient(request, session.target), await preferences());
-        return new Response(folioHtml({ settingsOnly: suffix === "/settings", embedded: url.searchParams.get("embedded") === "1", pageFind: hostAdapter.capabilities(session.target).pageFind, pickerAvailable: Boolean(pickFiles), locateFiles: Boolean(pickFiles), uiScale: prefs.uiScale, defaultDocumentZoom: prefs.defaultDocumentZoom, commentTextSize: prefs.commentTextSize, theme: prefs.theme, design: prefs.customThemes?.find(theme => theme.id === prefs.theme) }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+        return new Response(folioHtml({ ...folioOptions(session.target), settingsOnly: suffix === "/settings", embedded: url.searchParams.get("embedded") === "1", uiScale: prefs.uiScale, defaultDocumentZoom: prefs.defaultDocumentZoom, commentTextSize: prefs.commentTextSize, theme: prefs.theme, design: prefs.customThemes?.find(theme => theme.id === prefs.theme) }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
       if (request.method === 'GET' && suffix === '/api/preferences') {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
@@ -1599,12 +1623,22 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return agentPrompt(url.searchParams, record.id, record.path);
         } catch (cause) { return controlError(cause); }
       }
+      if (["/api/agent-chat", "/api/turn", "/api/identities/rename"].includes(suffix)) {
+        if (request.method !== "GET" && !sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
+        try {
+          const body = request.method === "GET" ? Object.fromEntries(url.searchParams) : await requestJson(request.clone());
+          if (typeof body.documentId !== "string") throw invalidRequest("A Folio agent action needs a document ID.");
+          const record = await folioRecord({ documentId: body.documentId });
+          if (suffix === "/api/identities/rename" && !allTurnAgents(record.path, record.id).some(agent => agent.agentId === body.id)) throw invalidRequest("This agent is not registered on the document.");
+          return (await agentRequest(request, suffix.slice(4), record, session.target)) ?? error("not_found", "Agent action not found.", 404);
+        } catch (cause) { return controlError(cause); }
+      }
       if (request.method === "GET" && suffix === "/api/files") return json(await recents.files());
       const updateResponse = await updateRequest(request, suffix, session.target);
       if (updateResponse) return updateResponse;
       if (request.method === "GET" && (suffix === "/api/snapshot" || suffix === "/api/presence")) {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
-        session.leaseUntil = now() + leaseMs;
+        if ("leaseUntil" in session) session.leaseUntil = now() + leaseMs;
         recents.keepFolioActive();
         return json({ ...(suffix === "/api/snapshot" ? await recents.cachedFolioSnapshot() : {}), instanceId, hostUpdates: true,
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
@@ -1620,7 +1654,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json({ ...await recents.changeFilter(body.action as "save" | "set-active" | "delete", body.text, body.active as boolean | undefined), instanceId });
         } catch (cause) { return controlError(cause); }
       }
-      if (request.method === "POST" && suffix === "/api/lease") { session.leaseUntil = now() + leaseMs; return json({ ok: true }); }
+      if (request.method === "POST" && suffix === "/api/lease") { if ("leaseUntil" in session) session.leaseUntil = now() + leaseMs; return json({ ok: true }); }
       if (request.method === "POST" && suffix === "/api/pick") {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         if (!pickFiles) return error("picker_unavailable", "The native Markdown picker is unavailable on this platform.", 501);

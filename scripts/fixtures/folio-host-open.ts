@@ -52,11 +52,12 @@ else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace
     await chmod(cmux, 0o700); await chmod(wsh, 0o700);
     await startCmuxBridge(config, { PATH: `${directory}:/usr/bin:/bin`, CMUX_SOCKET_PATH: join(directory, 'test.sock'), CMUX_SOCKET_CAPABILITY: 'test-only', CMUX_WORKSPACE_ID: workspaceId, CMUX_SURFACE_ID: surfaceId });
     await startWaveBridge(config, { PATH: `${directory}:/usr/bin:/bin`, WAVETERM: '1', WAVETERM_JWT: 'test-only', WAVETERM_WSHBINARY: wsh });
-    for (const target of [cmuxTarget, waveTarget, paseoTarget]) {
+    for (const target of [cmuxTarget, waveTarget, paseoTarget]) for (const surface of ["standalone", "drawer"]) {
       if (target.host === 'paseo') await controlRequest(config, '/control/hosts/paseo/wait', { timeoutMs: 0 });
       const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
       try {
-        await page.goto((await controlRecentsLaunch(config, target)).url);
+        await page.goto(surface === "standalone" ? (await controlRecentsLaunch(config, target)).url : daemon.mintTicket(await daemon.service.open(path), target).url);
+        if (surface === "drawer") { await page.locator(".ProseMirror").waitFor(); await page.locator("#toggle-folio").click(); }
         const row = page.locator('.file').filter({ hasText: 'Host open regression' });
         await row.waitFor();
         for (const gesture of ['click', 'keyboard']) {
@@ -67,20 +68,20 @@ else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace
           assert.equal(opened.status(), 200, `${target.host} ${gesture}: ${JSON.stringify(body)}`);
           assert.deepEqual(opened.request().postDataJSON(), { documentId: grant.documentId });
           assert.equal(body.opened, true); assert.equal(body.documentId, grant.documentId);
-          await page.waitForFunction(() => document.querySelector('#status')?.textContent === 'Opened.');
+          await page.waitForFunction(() => document.querySelector('[data-folio-id="status"]')?.textContent === 'Opened.');
         }
       } finally { await page.close(); }
     }
     const cmuxCommands = (await readFile(cmuxLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line).args as string[]);
     const splits = cmuxCommands.filter(args => args.includes('browser.open_split')).map(args => JSON.parse(args.at(-1)!));
-    assert.equal(splits.length, 2);
+    assert.equal(splits.length, 4);
     for (const split of splits) { assert.equal(split.workspace_id, focusedWorkspace); assert.equal(split.focus, false); assert.equal(split.show_omnibar, false); }
-    assert.equal(cmuxCommands.filter(args => args.includes('focus-panel')).length, 2);
+    assert.equal(cmuxCommands.filter(args => args.includes('focus-panel')).length, 4);
     const waves = (await readFile(waveLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(call => call.args[0] === 'createblock');
-    assert.equal(waves.length, 2);
+    assert.equal(waves.length, 4);
     for (const call of waves) { assert.equal(call.workspace, workspaceId); assert.equal(call.tab, surfaceId); assert(call.args.includes('web:hidenav=true')); }
     const batch = await controlRequest<{ intents: Array<{ kind: string; origin: string; path: string; documentId: string; target: object; url: string }> }>(config, '/control/hosts/paseo/wait', { after: 0, folio: -1, timeoutMs: 0 });
-    assert.equal(batch.intents.length, 2);
+    assert.equal(batch.intents.length, 4);
     for (const intent of batch.intents) {
       assert.equal(intent.kind, 'document'); assert.equal(intent.origin, 'user');
       assert.equal(intent.documentId, grant.documentId); assert.equal(intent.path, grant.realPath); assert.deepEqual(intent.target, paseoTarget);

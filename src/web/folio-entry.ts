@@ -9,6 +9,11 @@ const stylesLoaded = getComputedStyle(document.documentElement)
 if (stylesLoaded) {
   mountFolio(document.getElementById("folio-root")!, {
     idPrefix: "",
+    openBrowser: url => {
+      // Keep a frame in the entry file: WebKit otherwise reports a shared chunk as the caller.
+      console.info("tether:open-browser:" + url);
+      return true;
+    },
     ...options,
     themeRoot: document.documentElement,
   });

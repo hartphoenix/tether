@@ -325,3 +325,28 @@ test("shared visual evidence follows machine identity, image revisions and reatt
     expect(f.files.images).toBeGreaterThan(2);
   } finally { await reader.close(); f.service.close(local); }
 });
+
+test("shared reader Folio uses the shared library capabilities and row-scoped agent actions", async () => {
+  const f = await fixture();
+  await f.daemon.turnOperation("register", { documentId: f.remote.documentId, agentId: "paseo:folio-agent", actor: "Folio reviewer", hostId: "remote-host" }, "plugin-client");
+  const reader = await f.library.reader.open(f.local.documentId);
+  try {
+    const options = await (await request(reader, "api/folio-options")).json();
+    expect(options).toMatchObject({ apiBase: "/folio/api", shared: true, serviceControls: false, importPackages: false, exportPackages: true });
+    const page = await f.library.page(new Request("https://shared.example/folio/"));
+    const html = await page!.text();
+    expect(html).toContain('"stateKey":"tether.folio.view.v2:shared"');
+    const scoped = (action: string, body?: Record<string, unknown>) => f.library.page(new Request(`https://shared.example/folio/api/${action}`, { method: body ? "POST" : "GET", ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }));
+    const prompt = await scoped(`turn-prompt?documentId=${f.remote.documentId}&agentId=paseo:folio-agent`);
+    expect(prompt!.status).toBe(200);
+    expect((await prompt!.json()).prompt).toContain("turn takeover");
+    const renamed = await scoped("identities/rename", { documentId: f.remote.documentId, id: "paseo:folio-agent", name: "Remote Folio reviewer" });
+    expect(renamed!.status).toBe(200);
+    expect(f.service.store.identities.resolve(["paseo:folio-agent"])[0]!.name).toBe("Remote Folio reviewer");
+    const sent = await scoped("turn", { documentId: f.remote.documentId, agentId: "paseo:folio-agent", operationId: "folio-press" });
+    expect(sent!.status).toBe(200);
+    expect(f.daemon.hostTurns.snapshot("plugin-client", "remote-host").signals[0]!.documentId).toBe(f.remote.documentId);
+    expect(await (await scoped(`agent-chat?documentId=${f.remote.documentId}&roleId=paseo:folio-agent`))!.json()).toEqual({ available: false });
+    await expect(scoped("turn", { documentId: "missing", agentId: "paseo:folio-agent" })).rejects.toThrow("registered Folio document");
+  } finally { await reader.close(); }
+});

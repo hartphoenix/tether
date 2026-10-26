@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { createDaemon } from '../src/server/server';
+import { resolveConfig } from '../src/server/config';
+import { createWebBundleResponder } from '../src/web/bundle';
+import { controlRecentsLaunch } from '../src/server/lifecycle';
+import { runCli } from '../src/cli/main';
+import { builtInDesign, type CustomTheme } from '../src/shared/themes';
+
+const engineName = process.argv.find(arg => arg.startsWith('--engine='))?.slice(9);
+if (!engineName) {
+  for (const name of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path, `--engine=${name}`], { stdout: 'inherit', stderr: 'inherit' });
+    assert.equal(await child.exited, 0, `${name} Folio drawer failed`);
+  }
+  process.exit(0);
+}
+const engine = engineName === 'webkit' ? webkit : chromium;
+const directory = await mkdtemp('/tmp/tether-folio-drawer-');
+const config = resolveConfig({ profile: 'test', configDir: join(directory, 'config'), runtimeDir: join(directory, 'runtime') });
+const daemon = createDaemon({ config, web: await createWebBundleResponder(), startupGraceMs: 600_000, opener: async () => {} });
+const browser = await engine.launch();
+const screenshots = process.env.TETHER_FOLIO_SCREENSHOTS;
+try {
+  await daemon.ready;
+  const paths = ['one', 'two'].map(name => join(directory, `${name}.md`));
+  for (const [index, path] of paths.entries()) {
+    await writeFile(path, `# Document ${index + 1}\n\nA paragraph for review.\n`);
+    const result = await runCli(['turn', 'register', path, '--actor', `Agent ${index + 1}`], { config, env: { PASEO_AGENT_ID: `agent-${index + 1}`, TETHER_PASEO_HOST_ID: 'host' } });
+    assert.equal(result.exitCode, 0);
+  }
+  daemon.hostTurns.lease("local", "host", "fixture");
+  const grants = await Promise.all(paths.map(path => daemon.service.open(path)));
+  const target = { host: 'paseo', workspaceId: 'workspace-one', hostId: 'host' };
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  context.setDefaultTimeout(12000);
+  const page = await context.newPage();
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto(daemon.mintTicket(grants[0]!, target).url);
+  await page.locator('.ProseMirror').waitFor();
+  const editorBefore = await page.locator('.ProseMirror').boundingBox();
+  await page.locator('#toggle-folio').click();
+  const drawer = page.locator('#folio-drawer');
+  await drawer.locator('.file').first().waitFor();
+  assert.equal(await drawer.locator('.file').count(), 2);
+  assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
+  assert.equal(await drawer.locator('.wm-turn-button').count(), 4, 'Two agents and one hidden empty slot per row');
+  const row = drawer.locator(`[data-document-id="${grants[1]!.documentId}"]`);
+  const go = row.locator('.wm-turn-agent:not([hidden]) .wm-turn-button');
+  await go.hover();
+  await page.locator('.tether-pill--cursor:visible').filter({ hasText: 'Agent 2' }).waitFor();
+  await go.click({ button: 'right' });
+  const menu = page.locator('.wm-agent-menu');
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
+  await menu.getByRole('menuitem', { name: 'Rename agent…' }).click();
+  await page.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Second agent');
+  await page.getByRole('textbox', { name: 'Agent name', exact: true }).press('Enter');
+  await page.locator('.wm-agent-rename').waitFor({ state: 'detached' });
+  await go.filter({ has: page.locator('svg') }).waitFor();
+  assert.equal(daemon.service.store.identities.resolve(['paseo:agent-2'])[0]!.name, 'Second agent');
+  await go.press('Shift+F10'); await menu.waitFor(); await page.keyboard.press('Escape');
+  const send = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
+  await go.click();
+  const sent = await send; assert.equal(sent.status(), 200); assert.equal(sent.request().postDataJSON().documentId, grants[1]!.documentId);
+  console.log(`PASS ${engineName}: row agent actions`);
+  // Shared workspace state survives moving to another document and differs in another workspace.
+  await drawer.locator('[data-folio-id="filter"]').fill('Document 2');
+  const second = await context.newPage();
+  await second.goto(daemon.mintTicket(grants[1]!, target).url); await second.locator('.ProseMirror').waitFor(); await second.locator('#toggle-folio').click();
+  await second.locator('#folio-drawer .file').waitFor();
+  assert.equal(await second.locator('[data-folio-id="filter"]').inputValue(), 'Document 2');
+  await second.locator('[data-folio-id="filter"]').fill('Document');
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-folio-id="filter"]')?.value === 'Document');
+  await second.close();
+  const other = await context.newPage(); await other.goto(daemon.mintTicket(grants[1]!, { ...target, workspaceId: 'other' }).url); await other.locator('.ProseMirror').waitFor(); await other.locator('#toggle-folio').click();
+  await other.locator('#folio-drawer .file').first().waitFor(); assert.equal(await other.locator('[data-folio-id="filter"]').inputValue(), ''); await other.close();
+  await page.bringToFront();
+  await drawer.locator('[data-folio-id="filter-clear"]').click();
+  await drawer.locator('[data-folio-id="more"]').click(); await drawer.locator('[data-folio-id="select"]').click();
+  await row.locator('.file-check').check();
+  await page.reload(); await page.locator('.ProseMirror').waitFor(); await page.locator('#toggle-folio').click(); await row.locator('.file-check').waitFor(); assert(await row.locator('.file-check').isChecked());
+  await drawer.locator('[data-folio-id="finish-selection"]').click();
+  // Drawer and standalone share archive state and the archive glyph never becomes restore.
+  await drawer.getByRole('button', { name: 'Archive', exact: true }).click();
+  assert.equal(await drawer.locator('[data-view="archive"] .lucide-archive').count(), 1);
+  const standalone = await context.newPage(); await standalone.goto((await controlRecentsLaunch(config, target)).url);
+  await standalone.locator('[data-view="archive"][aria-pressed="true"]').waitFor();
+  await standalone.getByRole('button', { name: 'Active', exact: true }).click();
+  await drawer.locator('[data-view="active"][aria-pressed="true"]').waitFor();
+  await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');
+  const changed = await daemon.service.read(grants[1]!);
+  await daemon.service.appendComment({ session: grants[1]!, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
+  await runCli(["recents", "add", paths[1]!], { config });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await row.locator('.attention').waitFor();
+  const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-folio', name: 'Folio plum', colors: { ...builtInDesign('tether')!.colors, background: '#f7f1fa', primary: '#713a82', annotation: '#a84667', selected: '#dec6eb' } };
+  if (screenshots && engineName === 'chromium') {
+    await mkdir(screenshots, { recursive: true });
+    for (const theme of ['tether', 'tether-dark', 'paseo-claude', custom.id] as const) {
+      await page.evaluate(async value => { const result = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }); if (!result.ok) throw Error('Theme save failed'); }, { theme, ...(theme === custom.id ? { saveTheme: custom } : {}) });
+      const colors = theme === custom.id ? custom.colors : builtInDesign(theme)!.colors;
+      await page.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
+      await page.screenshot({ path: join(screenshots, `${theme}-drawer.png`) });
+      await standalone.evaluate(() => dispatchEvent(new Event("online")));
+      await standalone.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
+      await standalone.screenshot({ path: join(screenshots, `${theme}-standalone.png`) });
+    }
+  }
+  await standalone.close();
+  const reopened = await context.newPage();
+  const seen = reopened.waitForResponse(response => response.url().endsWith('/api/seen') && response.ok());
+  await reopened.goto(daemon.mintTicket(await daemon.service.open(paths[1]!), target).url);
+  await reopened.locator('.ProseMirror').waitFor();
+  await reopened.locator('.ProseMirror').click();
+  await seen;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await row.evaluate(node => node.classList.contains('is-unread')).then(async unread => {
+    if (unread) await page.waitForFunction(id => !document.querySelector(`[data-document-id="${id}"]`)?.classList.contains('is-unread'), grants[1]!.documentId);
+  });
+  await reopened.close();
+  await drawer.getByRole('button', { name: 'Hide Folio' }).click();
+  assert.equal(await page.locator('#toggle-folio').getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(errors, []);
+  console.log(`PASS ${engineName}: drawer overlay, row agents/Go/rename/keyboard, workspace state, selection restoration, standalone parity and themes`);
+} finally { await browser.close(); await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

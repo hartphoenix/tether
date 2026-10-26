@@ -51,5 +51,12 @@ test('Folio prompts target either listed document without granting reader access
     const otherId = ids.find(id => id !== grant.documentId)!;
     const cross = await fetch(new URL(`api/turn-prompt?documentId=${otherId}&add=1`, readerBase), { headers: { cookie: readerCookie } });
     expect(cross.status).toBe(403);
+    const scoped = new URL(`folio/api/turn-prompt?documentId=${otherId}&add=1`, readerBase);
+    expect((await fetch(scoped)).status).toBe(401);
+    expect((await fetch(scoped, { headers: { cookie: readerCookie } })).status).toBe(200);
+    const rename = new URL('folio/api/identities/rename', readerBase);
+    expect((await fetch(rename, { method: 'POST', headers: { cookie: readerCookie, origin: 'https://untrusted.example', 'content-type': 'application/json' }, body: JSON.stringify({ documentId: otherId, id: 'paseo:builder', name: 'No' }) })).status).toBe(403);
+    expect((await fetch(rename, { method: 'POST', headers: { cookie: readerCookie, origin: daemon.origin, 'content-type': 'application/json' }, body: JSON.stringify({ documentId: otherId, id: 'unregistered', name: 'No' }) })).status).toBe(400);
+
   } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
 });

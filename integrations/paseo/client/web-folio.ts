@@ -145,7 +145,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       const state = getState();
       // The plugin's authenticated shared connection carries only an invalidation
       // token here. Each page still fetches through its own scoped session.
-      const folioRevision = visible && kind === "folio" && state.status.connected && !sharedOrigin && state.folioRevision !== undefined
+      const folioRevision = visible && state.status.connected && !sharedOrigin && state.folioRevision !== undefined
         ? JSON.stringify([state.connection?.generation, state.status.tether, state.folioRevision]) : undefined;
       const payload = JSON.stringify({ visible, folioRevision });
       if (payload === lastHostState) return;

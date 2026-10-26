@@ -1,3 +1,4 @@
+import { bindCursorPill } from "./cursor-pill";
 import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu } from './agent-menu';
@@ -13,6 +14,7 @@ type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement
  * only that agent and carries no content.
  */
 export function createTurnControls(options: {
+  compact?: boolean;
   request: (agentId: string) => Promise<TurnPress>;
   notice: (message: string) => void;
   identity?: IdentityLookup;
@@ -36,6 +38,13 @@ export function createTurnControls(options: {
     button.className = 'wm-turn-button tether-go';
     // An agent's button stays blank until its identity resolves; the empty placeholder shows the first icon.
     if (!key) button.innerHTML = turnIcons[0]!;
+    if (options.compact) {
+      const hint = document.createElement('span');
+      hint.className = 'tether-pill--agent';
+      bindCursorPill(button, hint);
+      caption.hidden = true;
+      button.addEventListener('pointermove', () => { hint.textContent = caption.textContent; });
+    }
     item.append(caption, button);
     existing = { item, button, caption, pending: false };
     const current = existing;

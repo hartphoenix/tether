@@ -179,7 +179,7 @@ test("groups before sorting, keeps paths in hover text, and supports keyboard co
   expect(doc.querySelector(".dir")).toBeNull();
   expect(doc.querySelector(".attention")?.textContent).toBe("3");
   const card = doc.querySelector<HTMLButtonElement>(".file")!;
-  expect(card.hasAttribute("title")).toBe(false);
+  expect(card.title).toStartWith("/a/a.md\n");
   expect(card.querySelector(".file-path")?.textContent).toBe("/a/a.md");
   card.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
   expect(doc.querySelector("#row-menu")?.classList.contains("open")).toBe(true);
@@ -279,7 +279,7 @@ test("filter bank saves, combines, sorts, toggles and deletes while preserving i
   dom.window.close();
 });
 
-test("restores filter bank from daemon snapshots and retains text when saving fails", async () => {
+test("keeps workspace filter activation across daemon snapshots and retains text when saving fails", async () => {
   const snapshot = { instanceId: "new", sequence: 1, filters: [{ text: "red", active: true }, { text: "notes", active: false }], files: [
     { path: "/red.md", name: "Red", view: "active" }, { path: "/blue.md", name: "Blue", view: "active" },
   ] };
@@ -288,7 +288,7 @@ test("restores filter bank from daemon snapshots and retains text when saving fa
   const doc = dom.window.document;
   expect(doc.querySelectorAll(".file")).toHaveLength(1);
   await refresh({ ...snapshot, sequence: 2, filters: [{ text: "red", active: false }] });
-  expect(doc.querySelectorAll(".file")).toHaveLength(2);
+  expect(doc.querySelectorAll(".file")).toHaveLength(1);
   Object.defineProperty(dom.window, "fetch", { value: async () => Response.json({ error: { message: "Disk full" } }, { status: 500 }) });
   const input = doc.querySelector<HTMLInputElement>("#filter")!;
   input.value = "blue";

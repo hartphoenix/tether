@@ -1,3 +1,4 @@
+import { mountFolioDrawer } from "./folio-drawer";
 import { createMenu, registerMenu } from './menus';
 import { renderReviewBar, FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE, RECOVERED_DRAFT_NOTICE } from "./reader-notices";
 import { pasteTextInput } from "./text-paste";
@@ -965,9 +966,12 @@ async function lease(generation = documentGeneration, path = currentPath, signal
     throw error;
   }
 }
+let stopFolioDrawer: (() => void) | undefined;
 async function start(): Promise<void> {
   const bootstrap = await api<SessionBootstrap>("api/bootstrap");
   sharedReader = bootstrap.sharedReader === true;
+  const folioButton = document.getElementById("toggle-folio") as HTMLButtonElement | null;
+  if (folioButton && !stopFolioDrawer) stopFolioDrawer = mountFolioDrawer(folioButton);
   currentLocationVersion = sharedReader ? bootstrap.document.locationVersion : undefined;
   document.getElementById("historical-reviews")?.remove();
   editorRoot.hidden = false; annotationsRoot.hidden = false;
