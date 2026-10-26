@@ -9,6 +9,7 @@ import { controlRecentsLaunch } from '../src/server/lifecycle';
 import { createWebBundleResponder } from '../src/web/bundle';
 import { runCli } from '../src/cli/main';
 import { builtInDesign, type CustomTheme } from '../src/shared/themes';
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 
 // Labels are normalized by operation, never by the icon they happen to carry.
 // Singular/bulk actions and a control's on/off labels are the same operation.
@@ -113,7 +114,7 @@ async function expectCursorFits(line: Locator) {
   assert(right - left >= 23 && bottom - top >= 23, 'Cursor circle disappeared or became too small');
 }
 
-async function expectMenuStroke(control: Locator) {
+async function expectMenuStroke(control: Locator, scale = 1) {
   const icon = await control.locator('svg').evaluate(element => {
     const svg = element as SVGSVGElement, bounds = svg.getBoundingClientRect();
     const strokes = [...svg.querySelectorAll('path, line, polyline, circle')]
@@ -121,9 +122,12 @@ async function expectMenuStroke(control: Locator) {
       .map(shape => parseFloat(getComputedStyle(shape).strokeWidth) * bounds.width / svg.viewBox.baseVal.width);
     return { width: bounds.width, height: bounds.height, strokes };
   });
-  assert.equal(icon.width, 16); assert.equal(icon.height, 16);
+  const size = 16 * interfaceScaleFactor(scale);
+  // CSS layout rounds fractional dimensions to a subpixel grid.
+  assert(Math.abs(icon.width - size) < 1 / 64, `Menu icon width: ${icon.width}px; expected ${size}px`);
+  assert(Math.abs(icon.height - size) < 1 / 64, `Menu icon height: ${icon.height}px; expected ${size}px`);
   assert(icon.strokes.length > 0);
-  for (const stroke of icon.strokes) assert(Math.abs(stroke - 16 * 2 / 24) < .001, `Menu stroke weight: ${stroke}px`);
+  for (const stroke of icon.strokes) assert(Math.abs(stroke - icon.width * 2 / 24) < .001, `Menu stroke weight: ${stroke}px`);
 }
 
 const scratch = await mkdtemp(join(tmpdir(), 'tether-icons-'));
@@ -182,21 +186,21 @@ try {
           await openChangeMenu();
           await reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }).click();
         }
-        for (const zoom of [75, 100, 175]) for (const scale of [.75, 1, 1.25, 1.75]) {
+        for (const zoom of [75, 100, 175]) for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
           await reader.evaluate(async ({ zoom, scale }) => {
             document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
             const slider = document.querySelector<HTMLInputElement>('#zoom-slider')!;
             slider.value = String(zoom); slider.dispatchEvent(new Event('input', { bubbles: true }));
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          }, { zoom, scale });
+          }, { zoom, scale: interfaceScaleFactor(scale) });
           await expectCursorFits(reader.locator('.tether-review-line').first());
         }
       }
-      await reader.evaluate(() => {
-        document.documentElement.style.setProperty('--wm-ui-scale', '1');
+      await reader.evaluate(scale => {
+        document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
         const slider = document.querySelector<HTMLInputElement>('#zoom-slider')!;
         slider.value = '100'; slider.dispatchEvent(new Event('input', { bubbles: true }));
-      });
+      }, interfaceScaleFactor());
       await openChangeMenu(true);
       await reader.getByRole('menuitem', { name: 'Show current wording', exact: true }).click();
       for (const theme of ['tether', 'tether-dark', 'paseo-claude', customTheme.id] as const) {
