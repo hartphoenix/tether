@@ -20,7 +20,7 @@ function operation(label: string): string {
   if (/^(Select (documents|threads)|Finish selecting documents)$/.test(label)) return 'Select items';
   if (/^((Show|Hide) filters|Filter threads)$/.test(label)) return 'Filter';
   if (/^(Zoom|Thread zoom|Zoom in)$/.test(label)) return 'Zoom';
-  if (/^(Clear filter|Delete filter .+|Finish selecting|Close)$/.test(label)) return 'Dismiss';
+  if (/^(Clear filter|Delete filter .+|Finish selecting|Close|Hide Folio)$/.test(label)) return 'Dismiss';
   if (/^Export (selected )?with annotations$/.test(label)) return 'Export with annotations';
   if (/^Restore (to active|selected documents)$/.test(label)) return 'Restore to active';
   if (/^Archive selected documents$/.test(label)) return 'Archive';
@@ -31,7 +31,7 @@ function operation(label: string): string {
 }
 
 // The spec deliberately retains archive for both navigation and moving.
-// The host Folio mark (outside this Lucide scanner) is deferred to Phase 5.
+// The host Folio button and reader drawer share the Phosphor sidebar-simple glyph.
 // Mocked empty/registered Go-slot glyphs express states of the same Go control.
 const deferred = new Map([
   ['archive', new Set(['Archive', 'Show archive'])],

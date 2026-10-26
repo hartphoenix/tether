@@ -132,6 +132,7 @@ export function createSharedLibrary(options: Options) {
           const version = request.headers.get("x-tether-location-version") ?? new URL(request.url).searchParams.get("locationVersion");
           if (version !== null && Number(version) !== grant.locationVersion) throw fail("stale_location", "The document location changed. Reopen this reader.", 409);
           if ((pathname === "api/file" && request.method === "PUT" || pathname === "api/verify-save" && request.method === "POST") && version === null) throw invalidRequest("A reader location version is required.");
+          if (pathname === "api/folio-options" && request.method === "GET") return json({ apiBase: "/folio/api", stateKey: "tether.folio.view.v2:shared", shared: true, importPackages: false, exportPackages: true, serviceControls: false });
           if (pathname === "api/folio" && request.method === "GET") return json(await reader.list!());
           if (pathname === "api/history" && request.method === "GET") {
             const query: Record<string, unknown> = Object.fromEntries(new URL(request.url).searchParams);
@@ -188,13 +189,24 @@ export function createSharedLibrary(options: Options) {
     if (url.pathname === "/" || url.pathname === "/folio") return new Response(null, { status: 303, headers: { location: "/folio/" } });
     if (["/folio/", "/settings/"].includes(url.pathname) && request.method === "GET") {
       const prefs = await options.preferences(sharedThemeClient(request));
-      return new Response(folioHtml({ settingsOnly: url.pathname === "/settings/", embedded: url.searchParams.get("embedded") === "1", apiBase: "/folio/api", shared: true, pickerAvailable: true, locateFiles: true, importPackages: false, exportPackages: true, serviceControls: false, ...prefs }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return new Response(folioHtml({ settingsOnly: url.pathname === "/settings/", embedded: url.searchParams.get("embedded") === "1", apiBase: "/folio/api", stateKey: "tether.folio.view.v2:shared", shared: true, pickerAvailable: true, locateFiles: true, importPackages: false, exportPackages: true, serviceControls: false, ...prefs }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (!url.pathname.startsWith("/folio/api/")) return null;
     const action = url.pathname.slice("/folio/api/".length);
     const prefs = async () => { const value = await options.preferences(sharedThemeClient(request)); return { ...value, ...folioTheme({ theme: value.theme, design: value.customThemes?.find(t => t.id === value.theme) }) }; };
     if (request.method === "GET" && action === "snapshot") return json({ ...await recents.folioSnapshot({ view: "all" }), instanceId: options.instanceId, preferences: await prefs() });
     if (request.method === "GET" && action === "preferences") return json(await prefs());
+    if (["turn-prompt", "turn", "identities/rename", "agent-chat"].includes(action)) {
+      if (action === "agent-chat") {
+        if (request.method === "GET") return json({ available: false });
+        throw fail("unsupported_operation", "Agent chat requires a local host.", 404);
+      }
+      const body = request.method === "GET" ? Object.fromEntries(url.searchParams) : await boundedBody(request.clone());
+      if (typeof body.documentId !== "string" || !service.store.documentById(body.documentId)) throw invalidRequest("A registered Folio document is required.");
+      const scope = await reader.open(body.documentId, { resume: true });
+      try { return await scope.request(`api/${action}${url.search}`, request); }
+      finally { await scope.close(); }
+    }
     if (request.method !== "POST") throw fail("unsupported_operation", "Unknown Folio operation.", 404);
     const body = await boundedBody(request);
     if (action === "preferences") return json(await options.saveAppearance(body, sharedThemeClient(request)));

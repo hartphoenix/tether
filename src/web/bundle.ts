@@ -6,7 +6,7 @@ import { buildWeb } from './build';
 export type WebResponder = ((request: Request) => Response) & { assets?: WebResponder };
 export const ASSET_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const isApplicationAsset = (path: string) => /^\/assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|png|woff2?|ttf)$/.test(path);
-export const isFolioAsset = (path: string) => /^\/assets\/folio\.(?:js|css)$/.test(path);
+export const isFolioAsset = (path: string) => /^\/assets\/(?:folio\.(?:js|css)|folio-browser\.js)$/.test(path);
 const contentTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.png': 'image/png',

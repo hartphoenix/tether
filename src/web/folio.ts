@@ -1,4 +1,6 @@
 import { interfaceScaleFactor } from '../shared/interface-scale';
+import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-button";
+import { createAgentMenu } from "./agent-menu";
 import { pasteTextInput } from "./text-paste";
 import { viewIsVisible } from "./view-activity";
 import { mountFlySettings } from "./fly-settings";
@@ -38,10 +40,12 @@ type ActionError = Error & { code?: string; status?: number };
 const failure = (cause: unknown): ActionError =>
   cause instanceof Error ? cause : new Error(String(cause));
 
-/** Mount-local state and a scoped API let the reader supply a workspace scope later. */
+/** Each surface supplies its authenticated API and workspace state scope. */
 export type FolioOptions = FolioPageOptions & {
-  /** The caller can supply a host/workspace storage key; default keeps standalone preferences. */
-  stateKey?: string;
+  /** The reader owns appearance and opens destinations in another tab. */
+  drawer?: boolean;
+  onClose?: () => void;
+  openBrowser?: (url: string) => void;
   /** Standalone uses an empty prefix; embedded mounts default to unique IDs. */
   idPrefix?: string;
   /** Standalone uses the document element; a drawer can keep appearance on its container. */
@@ -68,6 +72,13 @@ export function mountFolio(
 ): () => void {
   root.classList.add("tether-folio");
   root.innerHTML = folioMarkup(options);
+  if (options.onClose) {
+    const close = document.createElement("button");
+    close.className = "icon"; close.innerHTML = iconSvg("x");
+    close.title = "Hide Folio"; close.setAttribute("aria-label", close.title);
+    close.onclick = options.onClose;
+    root.querySelector(".header-actions")!.append(close);
+  }
   const idPrefix = options.idPrefix ?? `folio-${crypto.randomUUID()}-`;
   const idMap = new Map<string, string>();
   for (const node of root.querySelectorAll<HTMLElement>("[id]")) {
@@ -140,9 +151,15 @@ export function mountFolio(
     statusTimer: ReturnType<typeof setTimeout> | undefined;
   const selected = new Set<string>(),
     rows = new Map<string, HTMLDivElement>();
+  const agentControls = new Map<string, ReturnType<typeof createTurnControls>>();
+  const identity = (id: string) => {
+    const agent = files.flatMap(file => file.agents ?? []).find(agent => agent.agentId === id);
+    return agent ? { ...agent, id, kind: "agent" as const } : undefined;
+  };
   let savedFilters: SavedFilter[] = [],
     filterBusy = false,
     filtersVisible = true;
+  let activeFilters: string[] | undefined, currentDocument: string | null = null;
   let committedScale = options.uiScale ?? 1,
     previewTimer: ReturnType<typeof setInterval> | undefined,
     previewQueue = Promise.resolve();
@@ -196,7 +213,7 @@ export function mountFolio(
   };
   let appliedTheme = "";
   const applyTheme = (value: Preferences) => {
-    if (lifecycle.signal.aborted) return;
+    if (lifecycle.signal.aborted || options.drawer) return;
     const serialized = JSON.stringify(value);
     if (serialized === appliedTheme) return;
     appliedTheme = serialized;
@@ -241,20 +258,23 @@ export function mountFolio(
     style.colorScheme = colorScheme;
   };
   const viewStateKey = options.stateKey ?? "tether.folio.view.v1";
-  try {
-    const saved = JSON.parse(localStorage.getItem(viewStateKey) || "{}");
-    if (saved && typeof saved === "object") {
-      if ([...sort.options].some((option) => option.value === saved.sort))
-        sort.value = saved.sort;
-      if ([...group.options].some((option) => option.value === saved.group))
-        group.value = saved.group;
+  const restoreView = (raw: string | null) => {
+    try {
+      const saved = JSON.parse(raw || "{}");
+      if (!saved || typeof saved !== "object") return;
+      if ([...sort.options].some(option => option.value === saved.sort)) sort.value = saved.sort;
+      if ([...group.options].some(option => option.value === saved.group)) group.value = saved.group;
       if (typeof saved.filter === "string") filter.value = saved.filter;
-      if (typeof saved.filtersVisible === "boolean")
-        filtersVisible = saved.filtersVisible;
-    }
-  } catch {
-    /* Storage may be disabled or contain an obsolete value. */
-  }
+      if (typeof saved.filtersVisible === "boolean") filtersVisible = saved.filtersVisible;
+      if (["active", "archive"].includes(saved.view)) view = saved.view;
+      if (typeof saved.selectionMode === "boolean") selectionMode = saved.selectionMode;
+      if (Array.isArray(saved.selected)) { selected.clear(); for (const id of saved.selected) if (typeof id === "string") selected.add(id); }
+      if (Array.isArray(saved.activeFilters)) activeFilters = saved.activeFilters.filter((text: unknown) => typeof text === "string");
+      if (typeof saved.currentDocument === "string") currentDocument = saved.currentDocument;
+      $("#attention").setAttribute("aria-pressed", String(saved.attention === true));
+    } catch { /* Storage is optional. */ }
+  };
+  try { restoreView(localStorage.getItem(viewStateKey) ?? localStorage.getItem("tether.folio.view.v1")); } catch {}
   const updateFilterStyle = () => {
     if (lifecycle.signal.aborted) return;
     filter.classList.toggle("has-filter", filter.value.length > 0);
@@ -274,9 +294,11 @@ export function mountFolio(
           sort: sort.value,
           group: group.value,
           filter: filter.value,
-          filtersVisible,
+          filtersVisible, view, selectionMode, selected: [...selected], currentDocument,
+          activeFilters, attention: $("#attention").getAttribute("aria-pressed") === "true",
         }),
       );
+      window.dispatchEvent(new CustomEvent("tether-folio-state", { detail: { key: viewStateKey, root } }));
     } catch {
       /* Filtering remains usable when browser storage is unavailable. */
     }
@@ -462,6 +484,10 @@ export function mountFolio(
   const renderControls = () => {
     if (lifecycle.signal.aborted) return;
     root.classList.toggle("selecting", selectionMode);
+    root.querySelectorAll<HTMLElement>(".tab").forEach(tab => {
+      tab.classList.toggle("active", tab.dataset.view === view);
+      tab.setAttribute("aria-pressed", String(tab.dataset.view === view));
+    });
     updateFilterStyle();
     const count = selected.size;
     $<HTMLButtonElement>("#add").hidden = !caps.pickFiles || selectionMode;
@@ -553,16 +579,17 @@ export function mountFolio(
         checkbox.checked
           ? selected.add(fileKey(file))
           : selected.delete(fileKey(file));
-        renderControls();
+        persistView(); renderControls();
       };
-      // Agent controls belong here: bind their menu to file.id, this row's
-      // document scope. The snapshot retains file.agents, file.seen and file.unread.
       const button = document.createElement("button");
       button.className =
         "file" + (file.missing || file.fileIssue ? " missing" : "");
+      row.dataset.documentId = file.id;
+      row.classList.toggle("is-unread", file.unread === true);
+      row.classList.toggle("is-current", file.id === currentDocument);
       button.setAttribute("aria-haspopup", "menu");
       button.innerHTML =
-        '<span class="pin" hidden></span><span class="file-label"><span class="name"></span><span class="file-path"><bdi dir="ltr"></bdi></span></span><span class="attention tether-badge" hidden></span><span class="time"></span>';
+        '<span class="pin" hidden></span><span class="file-label"><span class="name"></span><span class="file-path"><bdi dir="ltr"></bdi></span><span class="repository"></span></span><span class="attention tether-badge" hidden></span><span class="time"></span>';
       button.querySelector<HTMLElement>(".name")!.textContent =
         file.name +
         (caps.shared && file.machine?.name ? " · " + file.machine.name : "");
@@ -572,6 +599,8 @@ export function mountFolio(
           : file.missing
             ? "File missing"
             : compactPath(file.path);
+      button.title = compactPath(file.path) + "\n" + time(timestamp(file));
+      button.querySelector<HTMLElement>(".repository")!.textContent = file.repository?.split("/").at(-1) ?? "";
       const pinIcon = button.querySelector<HTMLElement>(".pin")!;
       pinIcon.hidden = !file.pinned;
       pinIcon.setAttribute("aria-label", "Pinned");
@@ -639,7 +668,7 @@ export function mountFolio(
           .querySelector<HTMLButtonElement>("button:not([hidden])")
           ?.focus();
       };
-      button.oncontextmenu = (event) => {
+      row.oncontextmenu = (event) => {
         event.preventDefault();
         showMenu(event.clientX, event.clientY);
       };
@@ -653,7 +682,26 @@ export function mountFolio(
           showMenu(rect.left + 16, rect.bottom);
         }
       };
-      row.append(button);
+      row.insertBefore(button, row.querySelector(".folio-agents"));
+      if (file.agents?.length) {
+        let controls = agentControls.get(file.id);
+        if (!controls) {
+          controls = createTurnControls({
+            compact: true,
+            identity,
+            request: async agentId => {
+              const result: TurnPress = await jsonPost("turn", { documentId: file.id, agentId, operationId: crypto.randomUUID() });
+              return result;
+            },
+            agentMenu: (id, x, y) => agentMenu.open(id, x, y, file.id),
+            notice: setStatus,
+          });
+          controls.root.classList.add("folio-agents");
+          agentControls.set(file.id, controls);
+        }
+        controls.update(file.agents.map(agent => ({ ...agent, state: agent.state as TurnAgent["state"] })));
+        if (!controls.root.isConnected) row.append(controls.root);
+      } else { agentControls.get(file.id)?.root.remove(); agentControls.delete(file.id); }
       next.push(row);
     }
     for (const child of [...list.children])
@@ -662,11 +710,43 @@ export function mountFolio(
       if (list.children[index] !== child)
         list.insertBefore(child, list.children[index] ?? null);
     });
-    for (const [path, row] of rows) if (!row.isConnected) rows.delete(path);
+    for (const [path, row] of rows) if (!row.isConnected) { rows.delete(path); agentControls.delete(path); }
     list.inert = !verified;
     list.setAttribute("aria-busy", String(!verified));
     renderControls();
   };
+  const agentMenu = createAgentMenu({
+    identity,
+    hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
+    saveName: async (id, name) => {
+      const file = files.find(file => file.agents?.some(agent => agent.agentId === id));
+      await jsonPost("identities/rename", { id, name, documentId: file?.id });
+      await revalidate();
+    },
+    prompt: async ({ agentId, documentId, additional }) => {
+      const query = new URLSearchParams({ documentId: documentId! });
+      if (agentId) query.set("agentId", agentId);
+      if (additional) query.set("add", "1");
+      const response = await fetch(`${api}/turn-prompt?${query}`, { signal: lifecycle.signal });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error?.message ?? "Cannot copy agent prompt");
+      return value.prompt;
+    },
+    chat: {
+      available: async (roleId, documentId) => (await (await fetch(`${api}/agent-chat?${new URLSearchParams({ roleId, documentId: documentId! })}`, { signal: lifecycle.signal })).json()).available === true,
+      open: async (roleId, documentId) => { await jsonPost("agent-chat", { roleId, documentId }); },
+    },
+    notice: setStatus,
+  });
+  const syncState = () => {
+    try { restoreView(localStorage.getItem(viewStateKey)); } catch {}
+    savedFilters = savedFilters.map(item => ({ ...item, active: activeFilters?.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) ?? item.active }));
+    updateFilterVisibility(); renderFilterBank(); render();
+  };
+  listen(window, "storage", event => { if (event.key === viewStateKey) syncState(); });
+  const stateChanged = (event: Event) => { const detail = (event as CustomEvent).detail; if (detail.key === viewStateKey && detail.root !== root) syncState(); };
+  window.addEventListener("tether-folio-state", stateChanged);
+  disposers.push(() => window.removeEventListener("tether-folio-state", stateChanged));
   let settingsInitialized = false;
   let supportsHostUpdates = false;
   let lastSnapshotContent = "";
@@ -691,7 +771,7 @@ export function mountFolio(
     const content = JSON.stringify([
       snapshot.files,
       snapshot.filters,
-      snapshot.retention,
+      snapshot.retention, activeFilters,
     ]);
     if (verified && lastSnapshotContent === content) {
       freshness.hidden = true;
@@ -700,7 +780,8 @@ export function mountFolio(
     lastSnapshotContent = content;
     files = snapshot.files;
     if (Array.isArray(snapshot.filters)) {
-      savedFilters = snapshot.filters;
+      activeFilters ??= snapshot.filters.filter(item => item.active).map(item => item.text);
+      savedFilters = snapshot.filters.map(item => ({ ...item, active: activeFilters!.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) }));
       renderFilterBank();
     }
     retention = snapshot.retention || retention;
@@ -784,11 +865,18 @@ export function mountFolio(
     active?: boolean,
   ) => {
     if (filterBusy) return;
+    if (action === "set-active") {
+      activeFilters = active ? [...new Set([...(activeFilters ?? []), text])] : (activeFilters ?? []).filter(value => value.toLocaleLowerCase() !== text.toLocaleLowerCase());
+      savedFilters = savedFilters.map(item => ({ ...item, active: activeFilters!.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) }));
+      persistView(); renderFilterBank(); render(); return;
+    }
     filterBusy = true;
     updateFilterStyle();
     renderFilterBank();
     try {
       const snapshot = await jsonPost("filters", { action, text, active });
+      activeFilters = action === "save" ? [...new Set([...(activeFilters ?? []), text])] : (activeFilters ?? []).filter(value => value.toLocaleLowerCase() !== text.toLocaleLowerCase());
+      persistView();
       applySnapshot(snapshot);
       if (action === "save" && filter.value.trim() === text) {
         filter.value = "";
@@ -944,9 +1032,10 @@ export function mountFolio(
   };
   // Embedded hosts receive an explicit open request; the Folio page never navigates away.
   const openBrowser = (url: string) =>
-    console.info("tether:open-browser:" + new URL(url, location.href).href);
+    options.openBrowser?.(new URL(url, location.href).href);
   const openReader = (url: string) => {
     if (caps.embedded) openBrowser(url);
+    else if (options.drawer) window.open(url, "_blank", "noopener");
     else location.assign(url);
   };
   const action = async (name: string, path: string) => {
@@ -984,13 +1073,19 @@ export function mountFolio(
       return;
     }
     if (name === "open") {
+      // Reserve the shared reader's new tab in the user gesture (WebKit blocks later opens).
+      const destination = options.drawer && caps.shared && !caps.embedded ? window.open("about:blank", "_blank") : null;
+      if (options.drawer && caps.shared && !caps.embedded && !destination) { showError("Allow Tether to open a new tab, then try again."); return; }
+      if (destination) destination.opener = null;
       busy = true;
       setStatus("Opening…");
       try {
         const result = await jsonPost("open", { path });
-        if (caps.shared && result.url) openReader(result.url);
+        if (caps.shared && result.url) { if (destination) destination.location.replace(result.url); else openReader(result.url); }
+        currentDocument = path; persistView(); render();
         setStatus("Opened.");
       } catch (cause) {
+        destination?.close();
         if (lifecycle.signal.aborted) return;
         const error = failure(cause);
         await actionError(error, path);
@@ -1063,6 +1158,7 @@ export function mountFolio(
       }
       selected.clear();
       selectionMode = false;
+      persistView();
       await revalidate();
     } catch (cause) {
       if (lifecycle.signal.aborted) return;
@@ -1084,7 +1180,7 @@ export function mountFolio(
         selected.clear();
         selectionMode = false;
         closeMenus();
-        render();
+        persistView(); render();
       }),
   );
   for (const control of [filter, sort, group])
@@ -1099,26 +1195,26 @@ export function mountFolio(
         "aria-pressed",
         String(button.getAttribute("aria-pressed") !== "true"),
       );
-      render();
+      persistView(); render();
     };
   $<HTMLButtonElement>("#select").onclick = () => {
     closeMenus();
     selectionMode = !selectionMode;
     selected.clear();
-    render();
+    persistView(); render();
   };
   $<HTMLInputElement>("#select-all").onchange = (event) => {
     if ((event.target as HTMLInputElement).checked)
       for (const path of visiblePaths) selected.add(path);
     else selected.clear();
-    render();
+    persistView(); render();
   };
   $<HTMLButtonElement>("#batch-unpin").onclick = () =>
     runAction("unpin", [...selected], false);
   $<HTMLButtonElement>("#finish-selection").onclick = () => {
     selectionMode = false;
     selected.clear();
-    render();
+    persistView(); render();
   };
   $<HTMLButtonElement>("#batch-pin").onclick = () =>
     runAction("pin", [...selected], false);
@@ -1189,7 +1285,10 @@ export function mountFolio(
     const wasOpen = appMenu.classList.contains("open");
     closeMenus();
     $<HTMLDetailsElement>(".organization").open = false;
-    if (!wasOpen) appMenu.classList.add("open");
+    if (!wasOpen) {
+      if (options.drawer) { const rect = $("#more").getBoundingClientRect(); position(appMenu, rect.left, rect.bottom); }
+      else appMenu.classList.add("open");
+    }
   };
   const resetSettings = () => {
     if (lifecycle.signal.aborted) return;
@@ -1221,9 +1320,9 @@ export function mountFolio(
     closeMenus();
     if (name === "settings") {
       if (!caps.settingsOnly) {
-        const url = caps.shared
+        const url = options.settingsUrl ?? (caps.shared
           ? "/settings/"
-          : new URL("settings", location.href).href;
+          : new URL("settings", location.href).href);
         if (caps.embedded) openBrowser(url);
         else window.open(url, "tether-settings");
         return;

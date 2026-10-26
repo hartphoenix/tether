@@ -28,7 +28,9 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) 
   if (path.startsWith('/assets/')) return assets(request);
   if (path === '/folio/' || path === '/r/test/') return new Response(folioHtml({ serviceControls: false, embedded: path === '/r/test/' }), { headers: { 'content-type': 'text/html' } });
   if (path === '/fixture.js') return new Response(fixtureJs, { headers: { 'content-type': 'text/javascript' } });
-  if (path === '/instances') return new Response('<!doctype html><link rel="stylesheet" href="/assets/folio.css"><input id="outside"><div id="left"></div><div id="right"></div><script type="module" src="/fixture.js"></script>', { headers: { 'content-type': 'text/html' } });
+  if (path === '/instances') return new Response('<!doctype html><link rel="stylesheet" href="/assets/folio.css"><style>body{display:grid;grid-template-columns:1fr 1fr;gap:80px}#outside{grid-column:1/-1}#left,#right{height:650px;min-width:0}</style><input id="outside"><div id="left"></div><div id="right"></div><script type="module" src="/fixture.js"></script>', { headers: { 'content-type': 'text/html' } });
+  if (path === '/shared/api/open') { await Bun.sleep(50); return Response.json({ url: '/shared-reader' }); }
+  if (path === '/shared-reader') return new Response('Shared reader opened');
   if (path.endsWith("/filters")) await Bun.sleep(100);
   reads.set(path, (reads.get(path) ?? 0) + 1);
   return Response.json({ sequence: 1, files, filters: [], retention: { mode: 'forever' }, preferences: folioTheme() });
@@ -38,7 +40,7 @@ try {
   assert(!shell.includes('id="list"'), 'The module must render the list');
   assert(shell.includes('src="/assets/folio.js"'));
   assert(!/<script(?![^>]*\b(?:src|application\/json)\b)[^>]*>\s*\S/.test(shell), 'No inline behavior');
-  for (const name of ['folio.js', 'folio.css']) {
+  for (const name of ['folio.js', 'folio.css', 'folio-browser.js']) {
     const response = await fetch(new URL('/assets/' + name, server.url));
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store', 'Stable boot assets must revalidate across builds');
@@ -48,7 +50,7 @@ try {
     try {
       await checkFolioHostOpen(browser, assets);
       // A failed entry, imported chunk, or stylesheet must leave an actionable page.
-      for (const blocked of ['**/assets/folio.js', '**/assets/chunk-*.js', '**/assets/folio.css']) {
+      for (const blocked of ['**/assets/folio.js', '**/assets/chunk-*.js', '**/assets/folio.css', '**/assets/folio-browser.js']) {
         const failed = await browser.newPage();
         let aborted = 0;
         await failed.route(blocked, route => { aborted++; return route.abort(); });
@@ -75,9 +77,9 @@ try {
       await page.locator('[data-app-action="settings"]').click();
       const message = await bridgeMessage;
       assert.equal(message.text(), 'tether:open-browser:' + new URL('/r/test/settings', server.url).href);
-      assert.equal(new URL(message.location().url).pathname, '/assets/folio.js');
+      assert.equal(new URL(message.location().url).pathname, '/assets/folio-browser.js');
       assert(isFolioBridgeSource(new URL(message.location().url), new URL(page.url()), 'folio'));
-      assert(!isFolioBridgeSource(new URL(message.location().url), new URL('/s/test/', server.url), 'reader'));
+      assert(isFolioBridgeSource(new URL(message.location().url), new URL('/s/test/', server.url), 'reader'));
       await page.goto(new URL('/instances', server.url).href);
       await page.waitForFunction(() => 'mountFolio' in window);
       await page.evaluate(() => {
@@ -155,6 +157,26 @@ try {
       await page.evaluate(() => { const win = window as unknown as { disposeLeft: () => void; disposeRight: () => void }; win.disposeLeft(); win.disposeRight(); });
       await page.waitForTimeout(150);
       assert.deepEqual(errors, []);
+      await page.evaluate(() => {
+        const win = window as unknown as { mountFolio: typeof mountFolio; disposeLeft: () => void };
+        win.disposeLeft = win.mountFolio(document.getElementById('left')!, { apiBase: '/shared/api', stateKey: 'shared-workspace', shared: true, drawer: true, importPackages: false, serviceControls: false });
+      });
+      await page.locator('#left .file').first().waitFor();
+      assert(await page.locator('#left [data-app-action="import"]').isHidden());
+      assert(await page.locator('#left [data-app-action="restart"]').isHidden());
+      const popupPromise = page.waitForEvent('popup');
+      await page.locator('#left .file').first().click();
+      const popup = await popupPromise;
+      await popup.waitForURL('**/shared-reader');
+      assert.equal(new URL(page.url()).pathname, '/instances', 'Shared drawer keeps its reader open');
+      await popup.close();
+      await page.locator('#left [data-folio-id="more"]').click();
+      const sharedSettings = page.waitForEvent('popup');
+      await page.locator('#left [data-app-action="settings"]').click();
+      const sharedSettingsPage = await sharedSettings;
+      await sharedSettingsPage.waitForURL('**/settings/');
+      await sharedSettingsPage.close();
+      await page.evaluate(() => (window as unknown as { disposeLeft: () => void }).disposeLeft());
       await page.close();
       console.log(`PASS ${engine.name()}: boot failure/retry, actual bridge provenance, unique ID references, isolated menu keys, scoped state and disposal`);
     } finally { await browser.close(); }

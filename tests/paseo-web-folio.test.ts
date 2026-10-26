@@ -383,6 +383,24 @@ test("browser requests are restricted to the loaded Folio and approved destinati
   expect(opened).toHaveLength(1);
 });
 
+test("reader Settings requests require the browser bridge asset and exact session destination", async () => {
+  const opened: string[] = [];
+  const root = `${origin}/s/reader-a/`;
+  const current = mount({ kind: "reader", cacheKey: "settings-reader", saved: root, onOpenBrowser: url => opened.push(url) });
+  const guest = guests[0]!;
+  const source = `${origin}/assets/folio-browser.js`, target = `${root}folio/settings`;
+  const message = (url = target, sourceId = source) => guest.emit("console-message", { message: "tether:open-browser:" + url, sourceId });
+  message();
+  guest.ready(root);
+  for (const invalid of [`${origin}/assets/folio.js`, `${origin}/assets/chunk-abcdefgh.js`, `${source}?extra=1`, `${source}#extra`, `https://elsewhere.example/assets/app-abcdefgh.js`]) message(target, invalid);
+  for (const invalid of [`${origin}/s/other/folio/settings`, `${root}settings`, `${target}?extra=1`, `${target}#extra`, `${origin}/control/stop`, 'https://elsewhere.example/settings']) message(invalid);
+  expect(opened).toEqual([]);
+  message();
+  expect(opened).toEqual([target]);
+  current.dispose(); message();
+  expect(opened).toHaveLength(1);
+});
+
 test("shared document requests use the same pane opener and leave Folio ready", async () => {
   const opened: string[] = [];
   const root = "https://hub.example/folio/?embedded=1";

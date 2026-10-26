@@ -773,3 +773,26 @@
   border-bottom: 1px solid currentColor;
   transform: translateY(-75%) rotate(45deg);
 }
+
+/* Placement only: both Folio surfaces use the same rows and controls. */
+.tether-folio { background: var(--tether-low); --folio-gutter: calc(14px * var(--wm-ui-scale)); }
+.tether-folio .folio-content { padding-top: calc(10px * var(--wm-ui-scale)); }
+.tether-folio .top { background: color-mix(in srgb, var(--tether-low) 70%, transparent); }
+.wm-folio-drawer {
+  position: fixed; left: 0; top: var(--wm-topbar-height, 44px); bottom: 0; z-index: 40;
+  width: min(calc(360px * var(--wm-ui-scale)), 90vw); height: auto;
+  border: 0; border-right: 1px solid var(--tether-line); box-shadow: var(--tether-shadow);
+  transform: translateX(-105%); opacity: 0; visibility: hidden;
+  transition: transform var(--tether-drawer-duration) var(--tether-ease), opacity var(--tether-drawer-duration) var(--tether-ease), visibility var(--tether-drawer-duration);
+}
+.wm-folio-drawer.is-open { transform: none; opacity: 1; visibility: visible; }
+.wm-folio-scrim { position: fixed; inset: var(--wm-topbar-height, 44px) 0 0; z-index: 39; background: color-mix(in srgb, var(--tether-bg) 35%, transparent); opacity: 0; pointer-events: none; transition: opacity var(--tether-drawer-duration) var(--tether-ease); }
+.wm-folio-scrim.is-open { opacity: 1; pointer-events: auto; }
+.wm-folio-drawer .organization-panel, .wm-folio-drawer [data-folio-id="app-menu"] { top: var(--folio-header-height); right: 0; max-width: 100%; }
+#toggle-folio[aria-expanded="true"] { background: var(--tether-selected); }
+
+.wm-folio-drawer { --bg: var(--wm-color-background); --panel: var(--wm-color-surface); --panel2: var(--wm-color-surface-low); --line: var(--wm-color-outline); --text: var(--wm-color-on-background); --muted: var(--wm-color-on-surface-variant); --accent: var(--wm-color-primary); --danger: var(--wm-color-error); --hover: var(--wm-color-hover); --selected: var(--wm-color-selected); }
+.wm-folio-drawer .organization { position: static; }
+.wm-folio-drawer .organization-panel { position: absolute; top: 100%; }
+
+.wm-folio-drawer [data-folio-id="app-menu"] { right: auto; }

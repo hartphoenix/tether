@@ -1,6 +1,8 @@
 import type { ThemeDesign, ThemeId } from "../shared/themes";
 export type FolioPageOptions = {
   apiBase?: string;
+  stateKey?: string;
+  settingsUrl?: string;
   settingsOnly?: boolean;
   /** Give setup questions stable URLs in the local feedback staging surface. */
   settingsStepUrls?: boolean;

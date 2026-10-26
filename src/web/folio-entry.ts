@@ -1,4 +1,5 @@
 import { mountFolio } from "./folio";
+import { openFolioBrowser } from "./folio-browser.js";
 import type { FolioOptions } from "./folio";
 
 const options: FolioOptions = JSON.parse(
@@ -9,6 +10,7 @@ const stylesLoaded = getComputedStyle(document.documentElement)
 if (stylesLoaded) {
   mountFolio(document.getElementById("folio-root")!, {
     idPrefix: "",
+    openBrowser: openFolioBrowser,
     ...options,
     themeRoot: document.documentElement,
   });
