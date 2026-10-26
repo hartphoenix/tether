@@ -64,7 +64,9 @@ async function requireBridgeSuccess(response: Response, fallback: string): Promi
 }
 
 export async function openThroughWaveBridge(config: TetherConfig, request: OpenViewRequest): Promise<void> {
-  await requireBridgeSuccess(await bridgeRequest(config, "/open", request), "Wave bridge could not open the view. Relaunch Tether from Wave.");
+  // Keep the existing Wave wire contract independent of other adapters' metadata.
+  const { url, kind, focus, allowFocusedFallback, target } = request;
+  await requireBridgeSuccess(await bridgeRequest(config, "/open", { url, kind, focus, allowFocusedFallback, target }), "Wave bridge could not open the view. Relaunch Tether from Wave.");
 }
 
 export async function updateWaveRecentsThroughBridge(config: TetherConfig, entries: RecentEntry[]): Promise<void> {

@@ -115,10 +115,11 @@ test("authenticates bridge calls and preserves the complete open operation", asy
       surfaceId: "33333333-3333-4333-8333-333333333333",
     },
   };
-  expect(await openThroughCmuxBridge(config, request)).toEqual({ launchConsumed: false });
+  const withDocument = { ...request, path: "/review.md", documentId: "document", machineId: "machine" };
+  expect(await openThroughCmuxBridge(config, withDocument)).toEqual({ launchConsumed: false });
   const browserOpens: string[] = [];
   const gateway = new HostGateway(config, createBrowserHost({ open: async (url) => { browserOpens.push(url); } }));
-  expect(await gateway.openView(request)).toEqual({ launchConsumed: false });
+  expect(await gateway.openView(withDocument)).toEqual({ launchConsumed: false });
   expect(browserOpens).toEqual([]);
   expect(received).toEqual([
     { authorization: `Bearer ${token}`, body: request },

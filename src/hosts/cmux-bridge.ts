@@ -227,7 +227,9 @@ export async function cmuxBridgeStatus(config: TetherConfig): Promise<CmuxBridge
 }
 
 export async function openThroughCmuxBridge(config: TetherConfig, request: OpenViewRequest): Promise<OpenViewResult> {
-  const response = await bridgeRequest(config, "/open", request);
+  // Document metadata belongs to adapters such as Paseo, not the cmux wire contract.
+  const { url, kind, focus, allowFocusedFallback, targetPolicy, sourceUrl, target } = request;
+  const response = await bridgeRequest(config, "/open", { url, kind, focus, allowFocusedFallback, targetPolicy, sourceUrl, target });
   if (!response.ok) throw await bridgeIssue(response, RELAUNCH);
   try {
     const payload = await response.json() as { opened?: unknown; launchConsumed?: unknown };
