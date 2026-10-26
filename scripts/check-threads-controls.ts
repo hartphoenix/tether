@@ -52,6 +52,23 @@ try {
       const search = rail.getByRole('textbox', { name: 'Filter threads or authors' });
       const chip = (name: string) => rail.locator('.wm-thread-filter-states').getByRole('button', { name, exact: true });
       const count = async (expected: number) => { await page.waitForFunction(n => document.querySelectorAll('.wm-annotation-rail .wm-thread-card').length === n, expected); };
+      // A wall-clock delay can sample a hidden checkbox's negative offset while the
+      // gutter is entering/exiting. Settle both ends before changing width or scale.
+      const setBatchMode = async (enabled: boolean) => {
+        assert.equal(await batch.getAttribute('aria-pressed'), String(!enabled), 'Unexpected batch state before toggle');
+        await batch.click();
+        await page.waitForFunction(enabled => {
+          const rail = document.querySelector('.wm-annotation-rail')!;
+          const heading = rail.querySelector('.wm-rail-heading')!;
+          const checkbox = rail.querySelector('.wm-select-all')!;
+          const style = getComputedStyle(checkbox);
+          return rail.classList.contains('is-batch') === enabled
+            && rail.querySelector('.wm-thread-batch')!.getAttribute('aria-pressed') === String(enabled)
+            && style.visibility === (enabled ? 'visible' : 'hidden')
+            && Number(style.opacity) === (enabled ? 1 : 0)
+            && [heading, checkbox].every(node => node.getAnimations().every(animation => animation.playState === 'finished'));
+        }, enabled);
+      };
       const resolvedHighlights = page.locator('.wm-annotation-resolved');
       await count(2);
       assert.equal(await resolvedHighlights.count(), 0);
@@ -78,7 +95,7 @@ try {
       assert.equal(await search.inputValue(), '');
       assert.equal(await chip('All').getAttribute('aria-pressed'), 'true');
 
-      await batch.click();
+      await setBatchMode(true);
       const bar = rail.locator('.wm-thread-batch-bar');
       assert(await bar.getByRole('button', { name: 'Resolve', exact: true }).isDisabled());
       await cards.first().getByRole('checkbox').check();
@@ -89,7 +106,7 @@ try {
       await bar.waitFor({ state: 'hidden' });
       assert((await threads()).every(thread => thread.status === 'resolved'), 'Batch Resolve must persist');
       await chip('Resolved').click(); await count(3);
-      await batch.click();
+      await setBatchMode(true);
       await rail.getByRole('checkbox', { name: 'Select all threads', exact: true }).check();
       assert(await bar.getByRole('button', { name: 'Resolve', exact: true }).isDisabled());
       await bar.getByRole('button', { name: 'Reopen', exact: true }).click();
@@ -124,10 +141,10 @@ try {
           if (!response.ok) throw Error('Theme save failed');
         }, { theme, ...(theme === custom.id ? { saveTheme: custom } : {}) });
         await page.waitForFunction(colors => document.documentElement.style.getPropertyValue('--wm-color-background') === colors.background, design.colors);
-        await batch.click(); await cards.first().getByRole('checkbox').check();
+        await setBatchMode(true); await cards.first().getByRole('checkbox').check();
         await page.waitForTimeout(220);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-filters-batch.png`) });
-        await batch.click();
+        await setBatchMode(false);
         await rail.getByRole('button', { name: 'File actions', exact: true }).click();
         await page.locator('.wm-file-menu').waitFor({ state: 'visible' });
         await page.waitForTimeout(220);
@@ -140,12 +157,11 @@ try {
           document.querySelector<HTMLElement>('#workspace')!.style.setProperty('--wm-saved-rail-width', `${width}px`);
           document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
         }, { width, scale });
-        await batch.click();
-        await page.waitForTimeout(220);
+        await setBatchMode(true);
         const layout = await rail.locator('.wm-rail-header-row').evaluate(row => {
           const bounds = row.getBoundingClientRect();
           const title = document.createRange(); title.selectNodeContents(row.querySelector('h2')!);
-          return { left: bounds.left, right: bounds.right, boxes: [title.getBoundingClientRect(), ...[...row.querySelectorAll('button,input')].map(node => node.getBoundingClientRect())]
+          return { batch: row.closest('aside')!.classList.contains('is-batch'), margin: getComputedStyle(row.querySelector('.wm-rail-heading')!).marginLeft, visibility: getComputedStyle(row.querySelector('input')!).visibility, left: bounds.left, right: bounds.right, boxes: [title.getBoundingClientRect(), ...[...row.querySelectorAll('button,input')].map(node => node.getBoundingClientRect())]
             .map(box => ({ left: box.left, right: box.right, top: box.top, bottom: box.bottom })) };
         });
         for (const box of layout.boxes) assert(box.left >= layout.left - 1 && box.right <= layout.right + 1, `Header clipped at width=${width}, scale=${scale}: ${JSON.stringify(layout)}`);
@@ -153,7 +169,7 @@ try {
           const box = layout.boxes[i]!;
           assert(box.right <= other.left + 1 || other.right <= box.left + 1 || box.bottom <= other.top + 1 || other.bottom <= box.top + 1, `Header controls overlap at width=${width}, scale=${scale}`);
         }
-        await batch.click();
+        await setBatchMode(false);
       }
       await page.evaluate(() => {
         document.querySelector<HTMLElement>('#workspace')!.style.setProperty('--wm-saved-rail-width', '300px');
