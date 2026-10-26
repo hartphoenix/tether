@@ -284,7 +284,10 @@ function createAnnotationPlugin(controller: AnnotationUiControllerLike): Plugin<
     },
     view: () => ({
       update(view, previous) {
-        if (view.hasFocus() && !view.state.selection.eq(previous.selection)) controller.editorSelectionChanged(view);
+        // CodeMirror forwards selections while its nested contenteditable owns focus.
+        if (view.dom.contains(view.dom.ownerDocument.activeElement) && !view.state.selection.eq(previous.selection)) {
+          controller.editorSelectionChanged(view);
+        }
       },
     }),
     props: {
