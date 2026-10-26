@@ -56,5 +56,6 @@ export function createFileActions(options: {
     menu.style.top = `${box.bottom + 4}px`;
   };
   window.addEventListener('resize', close);
-  return { root, update(revealAvailable: boolean, readOnly: boolean, pickerAvailable = nativeMove) { reveal.hidden = !revealAvailable; move.disabled = readOnly; nativeMove = pickerAvailable; }, destroy() { dropdown.destroy(); window.removeEventListener('resize', close); root.remove(); menu.remove(); dialog?.remove(); } };
+  document.addEventListener('wm-before-rail-layout', close);
+  return { root, update(revealAvailable: boolean, readOnly: boolean, pickerAvailable = nativeMove) { reveal.hidden = !revealAvailable; move.disabled = readOnly; nativeMove = pickerAvailable; }, destroy() { dropdown.destroy(); window.removeEventListener('resize', close); document.removeEventListener('wm-before-rail-layout', close); root.remove(); menu.remove(); dialog?.remove(); } };
 }

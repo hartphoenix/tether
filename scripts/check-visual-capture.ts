@@ -244,7 +244,7 @@ try {
                 throw Error('Redraw lost history');
             const resolved = after.find(t=>t.anchorHistory.length)!;
             if (resolved.status !== 'resolved') throw Error('Resolve was not persisted');
-            await page.locator('.wm-unresolved-filter').evaluate((button: HTMLButtonElement)=>button.click());
+            await page.locator('.wm-thread-filter').evaluate((button: HTMLButtonElement)=>button.click());
             await page.waitForFunction(id=>document.querySelector(`[data-thread-id="${id}"]`) !== null,resolved.id);
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             await page.locator('dialog.wm-diagram-viewer').getByRole('button',{name:'Reopen',exact:true}).waitFor();

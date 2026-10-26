@@ -27,8 +27,6 @@
   gap: 8px;
 }
 
-.wm-annotation-rail-header,
-.wm-annotation-rail-controls,
 .wm-annotation-actions,
 .wm-thread-identity,
 .wm-thread-reply-meta {
@@ -36,48 +34,8 @@
   align-items: center;
 }
 
-.wm-annotation-rail-header {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  padding: 0 2px 3px;
-}
-
-.wm-rail-button {
-  display: grid;
-  place-items: center;
-  width: calc(26px * var(--wm-thread-ui-scale, 1));
-  height: calc(26px * var(--wm-thread-ui-scale, 1));
-  padding: calc(3px * var(--wm-thread-ui-scale, 1));
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--wm-annotation-muted);
-  cursor: pointer;
-}
-.wm-rail-button:hover,
-.wm-rail-button[aria-pressed="true"] {
-  color: inherit;
-  background: var(--wm-color-hover, color-mix(in srgb, currentColor 12%, transparent));
-}
-.wm-rail-button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
-.wm-annotation-rail-controls { gap: 5px; }
-.wm-hide-threads {
-  display: grid;
-  width: calc(22px * var(--wm-thread-ui-scale, 1));
-  height: calc(22px * var(--wm-thread-ui-scale, 1));
-  padding: calc(2px * var(--wm-thread-ui-scale, 1));
-  place-items: center;
-  border: 0;
-  color: var(--wm-annotation-muted);
-  background: transparent;
-  cursor: pointer;
-}
-.wm-hide-threads:hover { color: inherit; }
-.wm-hide-threads:focus-visible { border-radius: 3px; outline: 2px solid currentColor; outline-offset: 1px; }
-.wm-hide-threads svg { width: calc(16px * var(--wm-thread-ui-scale, 1)); height: calc(16px * var(--wm-thread-ui-scale, 1)); fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .wm-empty-comments { margin: 8px 2px; color: var(--wm-annotation-muted); font-size: calc(12px * var(--wm-thread-ui-scale, 1)); }
 
-.wm-annotation-rail-header h2,
 .wm-orphan-group h3 {
   margin: 0;
   color: inherit;
@@ -284,39 +242,3 @@
 .wm-comment-popover.wm-draggable { cursor: move; }
 .wm-comment-popover.wm-draggable textarea { cursor: auto; }
 body:has(> .wm-annotation-composer) .milkdown .milkdown-toolbar { display: none; }
-
-/* The pill always takes its own row beneath the title. */
-.wm-annotation-rail-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-
-.wm-pending-badge { grid-column: 1 / -1; justify-self: start; }
-
-/* Batch resolve: the attention pill toggles a checkbox gutter beside unresolved cards. */
-.wm-annotation-rail { --wm-batch-gutter: calc(26px * var(--wm-thread-ui-scale, 1)); }
-.wm-rail-heading { position: relative; min-width: 0; transition: margin-left .2s ease-out; }
-.wm-annotation-rail.is-batch .wm-rail-heading { margin-left: var(--wm-batch-gutter); }
-.wm-thread-select.wm-select-all { top: 50%; translate: 0 -50%; }
-/* Cards restore clipping only after their checkboxes finish fading out. */
-.wm-thread-card {
-  position: relative;
-  transition: margin-left .2s ease-out, overflow 0s .2s allow-discrete, clip-path 0s .2s allow-discrete;
-}
-.wm-annotation-rail.is-batch .wm-thread-card {
-  transition-delay: 0s;
-  margin-left: var(--wm-batch-gutter);
-  overflow: visible;
-  clip-path: inset(0 0 0 calc(-1 * var(--wm-batch-gutter)));
-}
-.wm-thread-select {
-  position: absolute;
-  top: calc(10px * var(--wm-thread-ui-scale, 1));
-  left: calc(-1 * var(--wm-batch-gutter) + 2px);
-  width: calc(15px * var(--wm-thread-ui-scale, 1));
-  height: calc(15px * var(--wm-thread-ui-scale, 1));
-  margin: 0;
-  accent-color: var(--wm-color-primary, #735b45);
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity .2s ease-out, visibility .2s;
-}
-.wm-annotation-rail.is-batch .wm-thread-select { visibility: visible; opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .wm-thread-card, .wm-thread-select, .wm-rail-heading { transition: none; } }
