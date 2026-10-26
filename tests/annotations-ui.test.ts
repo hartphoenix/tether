@@ -920,3 +920,31 @@ test('only own unreceived root messages offer Edit, and receipt retires cached a
   expect(deleted).toEqual(['c-1']);
   ui.destroy();
 });
+
+
+test('visual drawers share filters and selection visibility independently of the document', () => {
+  installDom();
+  const root = document.createElement('div'), viewerRoot = document.createElement('div');
+  document.body.append(root, viewerRoot);
+  const primaryChanges: string[] = [];
+  let visible: readonly AnnotationThread[] = [];
+  const selection: { id: string | null } = { id: null };
+  const ui = createAnnotationUi({ root, onVisibleThreadsChange: threads => primaryChanges.push(threads.map(t => t.id).join(',')) });
+  const viewer = ui.createVisualDrawer(viewerRoot, () => {}, (threads, active) => { visible = threads; selection.id = active; });
+  const state = { threads: [thread(), thread({ id: 'resolved', resolved: true })] };
+  ui.setState(state); viewer.setState(state); viewer.setRailOpen(true);
+  const initialPrimaryCalls = primaryChanges.length;
+  expect(viewerRoot.querySelector('h2')?.textContent).toBe('Threads');
+  expect(visible.map(t => t.id)).toEqual(['c-1']);
+  viewerRoot.querySelector<HTMLButtonElement>('.wm-thread-filter')!.click();
+  viewerRoot.querySelector<HTMLButtonElement>('[data-filter="resolved"]')!.click();
+  expect(viewerRoot.querySelectorAll('.wm-thread-card')).toHaveLength(1);
+  expect(visible.map(t => t.id)).toEqual(['c-1', 'resolved']);
+  viewer.openThread('resolved');
+  expect(selection.id).toBe('resolved');
+  viewerRoot.querySelector<HTMLButtonElement>('.wm-thread-filter')!.click();
+  expect(selection.id).toBeNull();
+  expect(visible.map(t => t.id)).toEqual(['c-1']);
+  expect(primaryChanges).toHaveLength(initialPrimaryCalls);
+  ui.destroy();
+});

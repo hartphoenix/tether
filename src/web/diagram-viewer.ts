@@ -4,12 +4,13 @@ import { installVisualSelection, type VisualSelectionOptions } from "./visual-se
 import { captureRange, type AnnotationThread, type AnnotationUiController } from "./annotations-ui";
 import { type AnnotationAnchor } from "../core/annotation-ledger";
 import type { EditorView } from "@milkdown/kit/prose/view";
-let annotationBridge: { createDrawer: (root: HTMLElement, onOpenChange: (open: boolean) => void) => AnnotationUiController; selectThread: (thread: AnnotationThread) => void; prepare: (anchor: AnnotationAnchor, doc: unknown) => Promise<AnnotationAnchor>; save: (anchor: AnnotationAnchor, png: string, body: string, operationId: string, thread?: AnnotationThread) => Promise<void> } | undefined;
+let annotationBridge: { createDrawer: AnnotationUiController["createVisualDrawer"]; threads: () => readonly AnnotationThread[]; selectThread: (thread: AnnotationThread) => void; prepare: (anchor: AnnotationAnchor, doc: unknown) => Promise<AnnotationAnchor>; save: (anchor: AnnotationAnchor, png: string, body: string, operationId: string, thread?: AnnotationThread) => Promise<void> } | undefined;
 let viewerView: EditorView | undefined;
 let activeViewer: (() => void) | undefined;
 let visualThreads: readonly AnnotationThread[] = [];
+let selectedVisualThread: string | null = null;
 export function configureVisualAnnotations(bridge: typeof annotationBridge) { annotationBridge = bridge; }
-export function setVisualThreads(threads: readonly AnnotationThread[]) { visualThreads=threads; document.dispatchEvent(new Event('wm-visual-threads')); }
+export function setVisualThreads(threads: readonly AnnotationThread[], selectedId: string | null = null) { visualThreads=threads; selectedVisualThread=selectedId; document.dispatchEvent(new Event('wm-visual-threads')); }
 function visualSource(view: EditorView, anchor: AnnotationAnchor): SVGSVGElement | HTMLImageElement | null {
  const block=locateEditorVisual(view.state.doc,anchor);if(!block)return null;
  const dom=view.nodeDOM(block.position);if(!(dom instanceof HTMLElement))return null;
@@ -29,7 +30,18 @@ function selectionOptions(source: SVGSVGElement | HTMLImageElement, view:EditorV
  });
  if(!anchor)return;
  const selected=anchor as AnnotationAnchor,doc=view.state.doc,owner=source.parentElement!,imageUrl=source instanceof HTMLImageElement?source.currentSrc:null;
- return {createDrawer:bridge.createDrawer,threads:()=>visualThreads.filter(t=>t.anchor.visual && locateEditorVisual(view.state.doc,t.anchor)?.position===locateEditorVisual(view.state.doc,selected)?.position),isThreadVisible:()=>!thread || visualThreads.some(t=>t.id===thread.id),currentSource:selected.visual!.source, regions:()=>visualThreads.filter(t=>visualSource(view,t.anchor)===source || (t.anchor.visual && locateEditorVisual(view.state.doc,t.anchor)?.position===locateEditorVisual(view.state.doc,selected)?.position)).map(t=>({threadId:t.id,anchor:t.anchor,label:String(1 + (t.replies?.length ?? 0)),open:()=>bridge.selectThread(t)})),isCurrent:()=>owner.isConnected&&view.state.doc===doc&&(source instanceof HTMLImageElement?source.currentSrc===imageUrl:!owner.querySelector("svg")||owner.querySelector("svg")===source),prepare:()=>bridge.prepare(selected,doc),save:(a,p,b,id,redraw)=>bridge.save(a,p,b,id,redraw?thread:undefined),thread,redraw};
+ return {
+  createDrawer: bridge.createDrawer,
+  // The viewer filters its visual independently of the document drawer.
+  threads: () => bridge.threads().filter(t => !t.deleted && t.anchor.visual &&
+    locateEditorVisual(view.state.doc, t.anchor)?.position === locateEditorVisual(view.state.doc, selected)?.position),
+  currentSource: selected.visual!.source,
+  isCurrent: () => owner.isConnected && view.state.doc === doc &&
+    (source instanceof HTMLImageElement ? source.currentSrc === imageUrl : !owner.querySelector("svg") || owner.querySelector("svg") === source),
+  prepare: () => bridge.prepare(selected, doc),
+  save: bridge.save,
+  thread, redraw,
+ };
 }
 export function revealVisualThread(thread:AnnotationThread,redraw=false):boolean {
  if(!viewerView||!thread.anchor.visual)return false;
@@ -61,6 +73,8 @@ export function openDiagramViewer(source: SVGSVGElement | HTMLImageElement, trig
   dialog.setAttribute("aria-label", image ? "Image viewer" : "Diagram viewer");
   const controls = document.createElement("div");
   controls.className = "wm-diagram-controls";
+  controls.setAttribute("role", "toolbar");
+  controls.setAttribute("aria-label", "Viewer controls");
   const viewport = document.createElement("div");
   viewport.className = "wm-diagram-viewport";
   viewport.tabIndex = 0;
@@ -95,7 +109,7 @@ export function openDiagramViewer(source: SVGSVGElement | HTMLImageElement, trig
   function button(label: string, icon: Parameters<typeof iconSvg>[0], action: () => void) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "wm-comment-button";
+    button.className = "tether-tool-button";
     button.innerHTML = iconSvg(icon);
     button.title = label;
     button.setAttribute("aria-label", label);
@@ -231,7 +245,7 @@ export const diagramViewer = $prose(() => new Plugin({
       for (const [block, record] of badgeRecords) if (!groups.has(block)) { record.dispose(); badgeRecords.delete(block); }
       for (const [block, {source, threads}] of groups) {
         const currentSource = selectionOptions(source,view)?.currentSource;
-        const signature = JSON.stringify([currentSource, threads.map(t => [t.id,t.anchor,t.replies?.length ?? 0])]);
+        const signature = JSON.stringify([currentSource, selectedVisualThread, threads.map(t => [t.id,t.anchor,t.resolved,t.replies?.length ?? 0])]);
         if (badgeRecords.get(block)?.source === source && badgeRecords.get(block)?.signature === signature) continue;
         badgeRecords.get(block)?.dispose();
         let disposed = false;
@@ -239,7 +253,7 @@ export const diagramViewer = $prose(() => new Plugin({
         badgeRecords.set(block, {source, signature, dispose:()=>{disposed=true;cleanups.forEach(fn=>fn());}});
         void Promise.all(threads.map(t=>visualMatches(source,t.anchor,currentSource).catch(()=>false))).then(matches=>{
           if(disposed)return;
-          const entries=threads.flatMap((t,i)=>matches[i]?[{anchor:t.anchor,label:String(1 + (t.replies?.length ?? 0)),open:()=>annotationBridge?.selectThread(t)}]:[]);
+          const entries=threads.flatMap((t,i)=>matches[i]?[{threadId:t.id,selected:t.id===selectedVisualThread,resolved:t.resolved,anchor:t.anchor,label:String(1 + (t.replies?.length ?? 0)),open:()=>annotationBridge?.selectThread(t)}]:[]);
           if(entries.length)cleanups.push(regionLayer(source,block as HTMLElement,entries).remove);
           const stale=threads.filter((_,i)=>!matches[i]);
           if(stale.length){

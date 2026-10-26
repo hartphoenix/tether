@@ -736,7 +736,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       },
     });
     configureVisualAnnotations({
-      createDrawer: (root, onOpenChange) => nextAnnotationUi.createVisualDrawer(root, onOpenChange),
+      createDrawer: (...args) => nextAnnotationUi.createVisualDrawer(...args),
+      threads: () => normalizeThreads(annotationState),
       selectThread: thread => annotationUi?.openThread(thread.id),
       prepare: async (anchor, doc) => {
         if (ledgerReadOnly || (!readOnly && !(await save()))) throw new Error("Save the document before selecting a region.");

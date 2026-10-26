@@ -81,7 +81,7 @@ export interface AnnotationUiOptions {
   onReopen?: (thread: AnnotationThread) => void | Promise<void>;
   onEdit?: (draft: { thread: AnnotationThread; targetId: string; body: string }) => void | Promise<void>;
   onDelete?: (draft: { thread: AnnotationThread; targetId: string }) => void | Promise<void>;
-  onVisibleThreadsChange?: (threads: readonly AnnotationThread[]) => void;
+  onVisibleThreadsChange?: (threads: readonly AnnotationThread[], activeThreadId: string | null) => void;
   onPendingCountChange?: (count: number) => void;
   onRailOpenChange?: (open: boolean) => void;
   onReanchor?: (thread: AnnotationThread, anchor: AnnotationAnchor) => Promise<void>;
@@ -107,7 +107,7 @@ export interface AnnotationUiController {
   detachEditorView(view?: EditorView): void;
   openCommentComposer(anchor?: AnnotationAnchor): void;
   openThread(threadId: string, trigger?: HTMLElement): void;
-  createVisualDrawer(root: HTMLElement, onOpenChange: (open: boolean) => void): AnnotationUiController;
+  createVisualDrawer(root: HTMLElement, onOpenChange: (open: boolean) => void, onVisibleThreadsChange?: AnnotationUiOptions["onVisibleThreadsChange"]): AnnotationUiController;
   setRailOpen(open: boolean, anchorPosition?: number): void;
   isRailOpen(): boolean;
   closeFootnotePopover(): void;
@@ -610,10 +610,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       for (const drawer of visualDrawers) drawer.refreshIdentities();
       for (const element of root.ownerDocument.querySelectorAll<HTMLElement>("[data-author-id]")) if (root.contains(element)) signAuthor(element, element.dataset.authorId!);
     },
-    createVisualDrawer(drawerRoot, onOpenChange) {
+    createVisualDrawer(drawerRoot, onOpenChange, onVisibleThreadsChange) {
       const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
         editorRoot: undefined, getEditorView: undefined, fileControl: undefined, turnControl: undefined,
-        onVisibleThreadsChange: undefined, onPendingCountChange: undefined,
+        onVisibleThreadsChange, onPendingCountChange: undefined,
         onSelectThread: undefined, onRailOpenChange: onOpenChange });
       visualDrawers.add(drawer);
       const destroy = drawer.destroy;
@@ -1110,7 +1110,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   }
 
   function canvasThreads(): AnnotationThread[] {
-    const showResolved = options.visualDrawer || (filterOpen && (threadFilter === "all" || threadFilter === "resolved"));
+    const showResolved = filterOpen && (threadFilter === "all" || threadFilter === "resolved");
     return state.threads.filter(thread => !thread.deleted && (showResolved || !thread.resolved));
   }
 
@@ -1149,7 +1149,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   }
 
   function syncDecorations(view = currentView()): void {
-    options.onVisibleThreadsChange?.(canvasThreads());
+    options.onVisibleThreadsChange?.(canvasThreads(), activeThreadId);
     if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(annotationUiPluginKey, {
       threads: canvasThreads(), draftAnchor: composerAnchor ?? null, activeThreadId,
     } satisfies AnnotationPluginMeta));
@@ -1447,7 +1447,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     reopen.textContent = "Reopen";
     reopen.addEventListener("click", () => void changeSelectedThreads(false));
     batchBar.append(selectedCount, resolve, reopen);
-    if (options.visualDrawer) header.replaceChildren(hide);
     return { header, selectAll, filter, batch, filters, search, clear, chips, batchBar, selectedCount, resolve, reopen };
   }
 

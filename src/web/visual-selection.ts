@@ -6,22 +6,16 @@ import { captureVisual } from './visual-capture';
 import { validateRegion, type Region } from '../core/visual-anchor';
 import type { AnnotationAnchor } from '../core/annotation-ledger';
 export type VisualSelectionOptions = {
-    createDrawer: (root: HTMLElement, onOpenChange: (open: boolean) => void) => AnnotationUiController;
+    createDrawer: AnnotationUiController["createVisualDrawer"];
     threads: () => readonly AnnotationThread[];
     prepare: () => Promise<AnnotationAnchor>;
     isCurrent?: () => boolean;
-    /** `redraw` replaces the opened thread's region; otherwise the selection starts a new thread. */
-    save: (anchor: AnnotationAnchor, png: string, body: string, operationId: string, redraw: boolean) => Promise<void>;
-    thread?: {
-        id: string;
-        body: string;
-        anchor: AnnotationAnchor;
-    };
+    /** A supplied thread replaces that thread's region; otherwise the selection starts a new thread. */
+    save: (anchor: AnnotationAnchor, png: string, body: string, operationId: string, thread?: AnnotationThread) => Promise<void>;
+    thread?: AnnotationThread;
     redraw?: boolean;
     startSelecting?: boolean;
     currentSource?: string;
-    isThreadVisible?: () => boolean;
-    regions?: () => {threadId: string; anchor: AnnotationAnchor; label: string; open: () => void}[];
 };
 /** Mermaid and Pele groups that make sense to comment on as a whole. */
 const SNAP_TARGETS = '.pele-node, .pele-edge-label, .pele-cluster-label, .pele-cluster, g.node, g.edgeLabel, g.cluster, .actor, .messageText, .note, .task, [data-id]';
@@ -31,40 +25,50 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     const threadPanel = document.createElement('div');
     threadPanel.className = 'wm-visual-drawer';
     dialog.append(threadPanel);
-    const drawer = options.createDrawer(threadPanel, open => {
-        dialog.classList.toggle('has-visual-threads', open);
-    });
-    const showThread = (id: string) => {
-        drawer.setRailOpen(true);
-        drawer.openThread(id);
-    };
-    const refreshThread = () => {
-        const threads = options.threads();
-        drawer.setState({threads: [...threads]});
-        if (!threads.length) drawer.setRailOpen(false);
-    };
     let regionDisplay: ReturnType<typeof regionLayer> | undefined;
     let regionGeneration = 0;
-    const refreshRegions = async () => {
+    let visibleThreads: readonly AnnotationThread[] = [];
+    let selectedId: string | null = null;
+    let contextSignature = "";
+    const regionMatches = new Map<string, boolean>();
+    const drawer = options.createDrawer(threadPanel, open => {
+        dialog.classList.toggle('has-visual-threads', open);
+    }, (threads, activeId) => {
+        const changed = threads.length !== visibleThreads.length || threads.some((thread, index) => thread !== visibleThreads[index]);
+        visibleThreads = threads;
+        selectedId = activeId;
+        regionDisplay?.select(activeId);
+        if (changed) void refreshRegions();
+        queueMicrotask(() => { if (!disposed) { refreshSelectionContext(); paint(); } });
+    });
+    function showThread(id: string) {
+        drawer.openThread(id);
+    }
+    async function refreshRegions() {
         const generation = ++regionGeneration;
-        const entries = options.regions?.() ?? [];
+        const entries = visibleThreads;
         const matches = await Promise.all(entries.map(e => visualMatches(source, e.anchor, options.currentSource).catch(() => false)));
         if (generation !== regionGeneration) return;
+        regionMatches.clear();
+        entries.forEach((thread, index) => regionMatches.set(thread.id, matches[index]!));
+        refreshSelectionContext();
         regionDisplay?.remove();
-        regionDisplay = regionLayer(source, stage, entries.filter((_, i) => matches[i]).map(entry => ({...entry, open: () => showThread(entry.threadId)})));
-    };
-    void refreshRegions();
-    document.addEventListener('wm-visual-threads', refreshRegions);
+        regionDisplay = regionLayer(source, stage, entries.filter((_, i) => matches[i]).map(thread => ({
+            threadId: thread.id, anchor: thread.anchor, selected: thread.id === selectedId, resolved: thread.resolved,
+            label: String(1 + (thread.replies?.length ?? 0)), open: () => showThread(thread.id),
+        })));
+    }
+    const refreshThread = () => drawer.setState({ threads: [...options.threads()] });
     refreshThread();
+    if (options.threads().length) drawer.setRailOpen(true);
     if (options.thread) showThread(options.thread.id);
     dialog.addEventListener('wm-show-thread', () => { refreshThread(); if (options.thread) showThread(options.thread.id); });
     document.addEventListener('wm-visual-threads', refreshThread);
-    const repaintThread = () => requestAnimationFrame(paint);
-    document.addEventListener('wm-visual-threads', repaintThread);
     const select = document.createElement('button');
     select.type = 'button';
-    select.className = 'wm-button wm-button-secondary wm-region-select';
-    select.innerHTML = iconSvg('message-square') + 'Comment';
+    select.className = 'tether-tool-button wm-region-select';
+    select.innerHTML = iconSvg('message-square');
+    select.title = 'Comment';
     select.setAttribute('aria-label', 'Comment');
     select.disabled = true;
     const status = document.createElement('span');
@@ -93,11 +97,27 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     const setRedrawing = (value: boolean) => {
         redrawing = value;
         select.hidden = false;
-        select.innerHTML = iconSvg(value ? 'scan' : 'message-square') + (value ? 'Redraw selection' : 'Comment');
+        select.innerHTML = iconSvg(value ? 'scan' : 'message-square');
+        select.title = value ? 'Redraw selection' : 'Comment';
         select.setAttribute('aria-label', value ? 'Redraw selection' : 'Comment');
     };
     let snapped: string | undefined;
     let capture: Awaited<ReturnType<typeof captureVisual>> | undefined, anchor: AnnotationAnchor | undefined;
+    function refreshSelectionContext() {
+        if (active || composer || saving || !capture) return;
+        const thread = visibleThreads.find(thread => thread.id === selectedId);
+        if (thread && !regionMatches.has(thread.id)) return;
+        const current = thread ? regionMatches.get(thread.id)! : false;
+        const signature = JSON.stringify([thread?.id, thread?.anchor, current]);
+        if (signature === contextSignature) return;
+        contextSignature = signature;
+        options.thread = thread;
+        if (thread) dialog.dataset.threadId = thread.id;
+        else delete dialog.dataset.threadId;
+        savedCurrent = current;
+        setRedrawing(Boolean(thread && !current));
+        status.textContent = thread ? current ? 'Selected region' : 'Region from an earlier version' : '';
+    }
     function align() {
         const b = source.getBoundingClientRect(), s = stage.getBoundingClientRect();
         Object.assign(overlay.style, { left: `${b.left - s.left}px`, top: `${b.top - s.top}px`, width: `${b.width}px`, height: `${b.height}px` });
@@ -109,9 +129,12 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         const radius = active ? 0 : 4 * (Number(getComputedStyle(dialog).getPropertyValue('--wm-ui-scale')) || 1);
         rect.setAttribute('rx', String(bounds.width ? radius / bounds.width : 0));
         rect.setAttribute('ry', String(bounds.height ? radius / bounds.height : 0));
-        const visible = options.isThreadVisible?.() !== false;
+        const visible = !options.thread || visibleThreads.some(thread => thread.id === options.thread!.id);
         rect.setAttribute('visibility', region && visible ? 'visible' : 'hidden');
-        if (!visible && redrawing) { status.textContent = ''; select.hidden = true; }
+        if (redrawing) {
+            select.hidden = !visible;
+            if (!visible) status.textContent = '';
+        }
         if (region)
             for (const [k, v] of Object.entries(region))
                 rect.setAttribute(k, String(v));
@@ -223,7 +246,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         const targets = snapped ? [snapped] : source instanceof SVGSVGElement ? coveredTargets(source, region) : undefined;
         const drawnBox = !snapped && targets && source instanceof SVGSVGElement ? targetsRegion(source, targets) ?? undefined : undefined;
         const nextAnchor = { ...anchor, visual: { ...visual, width: capture.width, height: capture.height, evidence: capture.evidence, layoutRevision: capture.layoutRevision, ...(capture.viewBox ? { viewBox: capture.viewBox } : {}), region: validateRegion(region), ...(targets ? { targets } : {}), ...(drawnBox ? { targetBox: drawnBox } : {}) } };
-        await options.save(nextAnchor, capture.png, body, operationId, redrawing);
+        await options.save(nextAnchor, capture.png, body, operationId, redrawing ? options.thread : undefined);
         if (redrawing && options.thread) {
             options.thread = { ...options.thread, anchor: nextAnchor };
             savedCurrent = true;
@@ -232,28 +255,28 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     }
     function compose() {
         const form = document.createElement('form');
-        form.className = 'wm-comment-popover wm-annotation-form wm-region-composer';
+        form.className = 'wm-comment-popover wm-annotation-form wm-region-composer tether-comment-surface';
         composer = form;
         const text = document.createElement('textarea');
-        text.className = 'wm-annotation-textarea';
         text.rows = 3;
         text.setAttribute('aria-label', redrawing ? 'Replacement region' : 'Comment');
         text.placeholder = 'Comment on this region';
         text.required = !redrawing;
         const error = document.createElement('div');
+        error.className = 'tether-comment-error';
         error.setAttribute('role', 'status');
         const save = document.createElement('button');
         save.type = 'submit';
         save.textContent = redrawing ? 'Save selection' : 'Comment';
-        save.className = 'wm-button wm-button-primary';
+        save.className = 'tether-button primary';
         if (!redrawing) bindSubmitShortcut(text, save);
         const discard = document.createElement('button');
         discard.type = 'button';
-        discard.className = 'wm-button wm-button-secondary';
+        discard.className = 'tether-button';
         discard.textContent = 'Cancel';
         discard.onclick = cancel;
         const actions = document.createElement('div');
-        actions.className = 'wm-annotation-actions';
+        actions.className = 'tether-comment-actions';
         actions.append(discard, save);
         if (!redrawing)
             form.append(text);
@@ -353,7 +376,9 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         paint();
     });
     resize.observe(source);
-    void captureVisual(source).then(async c => {
+    // A cloned image may not have decoded yet, even when the document image has.
+    const ready = source instanceof HTMLImageElement ? source.decode() : Promise.resolve();
+    void ready.then(() => captureVisual(source)).then(async c => {
         if (disposed)
             return;
         capture = c;
@@ -370,6 +395,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
             }
             setRedrawing(!current);
         }
+        refreshSelectionContext();
         if (options.startSelecting || (options.redraw && !savedCurrent))
             void begin();
     }).catch(e => {
@@ -381,9 +407,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         threadPanel.remove();
         regionGeneration++;
         regionDisplay?.remove();
-        document.removeEventListener('wm-visual-threads', refreshRegions);
         document.removeEventListener('wm-visual-threads', refreshThread);
-        document.removeEventListener('wm-visual-threads', repaintThread);
         resize.disconnect();
         cancelAnimationFrame(frame);
     };

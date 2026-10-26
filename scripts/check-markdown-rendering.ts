@@ -67,7 +67,7 @@ try {
    await page.getByRole('button',{name:'Expand diagram',exact:true}).first().click();
    const viewer=page.getByRole('dialog',{name:'Diagram viewer'});
    await viewer.waitFor({state:'visible'});
-   const controls=await viewer.locator('.wm-diagram-controls button.wm-comment-button').evaluateAll(buttons=>buttons.map(button=>({text:button.textContent, label:button.getAttribute('aria-label'), title:button.getAttribute('title'), icon:!!button.querySelector('svg.tether-icon')})));
+   const controls=await viewer.locator('.wm-diagram-controls > button.tether-tool-button').evaluateAll(buttons=>buttons.map(button=>({text:button.textContent, label:button.getAttribute('aria-label'), title:button.getAttribute('title'), icon:!!button.querySelector('svg.tether-icon')})));
    if(controls.length!==4 || controls.some(button=>button.text || !button.icon || !button.label || button.title!==button.label))throw Error('Viewer icon labels missing');
    const themed=await viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay)').evaluate(svg=>{
      const style=getComputedStyle(document.querySelector('.milkdown')!);
