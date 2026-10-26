@@ -11,7 +11,7 @@ import { mountMobileFolio } from "./mobile-folio";
 import { createSourceEditor } from './source-editor';
 import { diagramViewer, configureVisualAnnotations, setVisualThreads, revealVisualThread } from "./diagram-viewer";
 import { configureMarkdownSerialization } from "./markdown-serialization";
-import { createThreadSizing } from './thread-sizing';
+import { createAppearanceSizing } from './thread-sizing';
 import { createFileActions } from './file-actions';
 import { scrollToDocumentAnchor } from './anchor-navigation';
 import { linkFragment } from '../shared/link-fragment';
@@ -183,7 +183,7 @@ let appearanceRevision = "";
 let updateMounted = false;
 let stopFind: (() => void) | undefined;
 let railResize: ReturnType<typeof createRailResize> | null = null;
-const threadSizing = createThreadSizing(async value => {
+const appearanceSizing = createAppearanceSizing(zoomMenu, async value => {
   applyAppearance(await api('api/preferences', { method: 'PUT', body: JSON.stringify(value) }));
 }, message => chrome.setNotice(message));
 const identities = createIdentityCache({
@@ -265,7 +265,7 @@ function applyAppearance(value: typeof appearance) {
   appearance = value;
   document.documentElement.style.setProperty('--wm-ui-scale', String(value.uiScale ?? 1));
   document.documentElement.style.setProperty('--wm-comment-text-size', `${value.commentTextSize ?? 16}px`);
-  threadSizing.update(value);
+  appearanceSizing.update(value);
   railResize?.update(value.railWidth);
 }
 
@@ -750,7 +750,6 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     });
     nextAnnotationUi = createAnnotationUi({
       root: annotationsRoot,
-      sizingControl: threadSizing.root,
       fileControl: fileActions.root,
       turnControl: turnControls.root,
       editorRoot,
@@ -1220,7 +1219,7 @@ addEventListener("pagehide", event => {
   themePicker?.destroy();
   readerLayout?.destroy();
   chrome.destroy();
-  threadSizing.destroy();
+  appearanceSizing.destroy();
   fileActions.destroy();
 });
 if (viewIsVisible()) connection.wake();
