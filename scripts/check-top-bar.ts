@@ -58,7 +58,7 @@ async function assertMenuOnscreen(page: Page, selector: string) {
   const bounds = await page.locator(selector).boundingBox();
   assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize()!.width + 1, `${selector} clipped horizontally`);
 }
-async function assertExclusiveMenus(page: Page) {
+async function assertExclusiveMenus(page: Page, phase: string) {
   const menus = [
     ['#theme', '#theme-menu'], ['#zoom', '#zoom-menu'],
     ['.wm-overflow-trigger', '.wm-tool-overflow-menu'],
@@ -83,10 +83,51 @@ async function assertExclusiveMenus(page: Page) {
         assert.equal(await page.locator(visibleMenus).count(), 1, `${firstTrigger} → ${nextTrigger}: multiple menus open`);
         assert.equal(await page.locator(firstTrigger).getAttribute('aria-expanded'), 'false');
         assert.equal(await page.locator(nextTrigger).getAttribute('aria-expanded'), 'true');
-        assert(await page.locator(nextMenu).evaluate(menu => menu.contains(document.activeElement)), `${nextTrigger}: focus left the new menu`);
+        const focus = await page.locator(nextMenu).evaluate(menu => ({
+          inside: menu.contains(document.activeElement), active: document.activeElement?.outerHTML.slice(0, 500),
+        }));
+        assert(focus.inside, `${phase} ${keyboard ? 'keyboard' : 'pointer'} ${firstTrigger} → ${nextTrigger}: focus left the new menu: ${JSON.stringify(focus)}`);
       }
     }
   }
+  await page.keyboard.press('Escape');
+}
+async function assertThemeMenuUpdates(page: Page) {
+  await page.locator('#theme').click();
+  const choice = page.locator('#theme-menu [data-theme="tether-dark"]');
+  await choice.focus();
+  const original = await choice.elementHandle();
+  const preferences = (mutation: object) => page.evaluate(async mutation => {
+    const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mutation) });
+    if (!response.ok) throw Error('Preference update failed');
+  }, mutation);
+  await preferences({ uiScale: 1.05 });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--wm-ui-scale') === '1.05');
+  assert(await original!.evaluate(item => item.isConnected && document.activeElement === item), 'Appearance update replaced or unfocused a theme action');
+  const added = { ...custom, id: 'custom-focus-check', name: 'Focus check' };
+  await preferences({ saveTheme: added });
+  await page.locator(`#theme-menu [data-theme="${added.id}"]`).waitFor();
+  assert(await choice.evaluate(item => document.activeElement === item), 'Adding a theme lost the focused action');
+  await page.locator(`#theme-menu [data-edit-theme="${added.id}"]`).focus();
+  await preferences({ saveTheme: { ...added, name: 'Renamed focus check' } });
+  const renamed = page.locator('#theme-menu').getByRole('menuitem', { name: 'Edit Renamed focus check', exact: true });
+  await renamed.waitFor();
+  assert(await renamed.evaluate(item => document.activeElement === item), 'Renaming a theme lost its focused Edit action');
+  await preferences({ deleteTheme: added.id });
+  await renamed.waitFor({ state: 'detached' });
+  assert(await page.locator('#theme-menu button').first().evaluate(item => document.activeElement === item), 'Removing a focused action did not retain menu focus');
+  await preferences({ uiScale: 1 });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--wm-ui-scale') === '1');
+  assert(await page.locator('#theme-menu button').first().evaluate(item => document.activeElement === item), 'Appearance reset lost menu focus');
+  await original!.dispose();
+  await page.keyboard.press('Escape');
+  await page.locator('#zoom').click();
+  await preferences({ saveTheme: added });
+  await page.locator(`#theme-menu [data-theme="${added.id}"]`).waitFor({ state: 'attached' });
+  assert(await page.locator('#zoom-slider').evaluate(item => document.activeElement === item), 'Closed theme menu stole zoom focus');
+  await preferences({ deleteTheme: added.id });
+  await page.locator(`#theme-menu [data-theme="${added.id}"]`).waitFor({ state: 'detached' });
+  assert(await page.locator('#zoom-slider').evaluate(item => document.activeElement === item), 'Theme deletion stole zoom focus');
   await page.keyboard.press('Escape');
 }
 async function assertUnifiedZoom(page: Page) {
@@ -178,7 +219,8 @@ try {
       await page.goto(daemon.mintTicket(grant, { host: 'paseo', surface: 'panel' }).url);
       await page.locator('.ProseMirror').waitFor();
       await assertLayout(page);
-      await assertExclusiveMenus(page);
+      await assertExclusiveMenus(page, 'initial');
+      await assertThemeMenuUpdates(page);
       const unbadged = await markGeometry(page);
       const body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: 'assistant', body: 'A pending review question.',
@@ -272,7 +314,7 @@ try {
       await page.locator('.ProseMirror').waitFor({ state: 'visible' });
       await assertLayout(page);
       assert((await readFile(path, 'utf8')).includes('Source roundtrip.'));
-      await assertExclusiveMenus(page);
+      await assertExclusiveMenus(page, 'source remount');
       await page.locator('.ProseMirror p').filter({ hasText: 'Formatting sample.' }).click();
       await page.locator('.top-bar-heading-button').click();
       await page.locator('.top-bar-heading-option').filter({ hasText: /^H2$/ }).click();
@@ -289,7 +331,7 @@ try {
       await page.keyboard.press('Escape');
       assert.equal(errors.length, 0, errors.join('\n'));
       await context.close();
-      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), unified zoom and Settings synchronization/persistence, source saves/remount, heading editing and Paseo page find`);
+      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), preference updates preserve menu focus, unified zoom and Settings synchronization/persistence, source saves/remount, heading editing and Paseo page find`);
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(scratch, { recursive: true, force: true }); }

@@ -47,6 +47,7 @@ export function createThemePicker(
   let busy = false;
   let destroyed = false;
   let diagramTheme = '';
+  let menuSignature = '';
   const fonts = createFontLoader();
   const designFor = (id: ThemeId) => builtInDesign(id) ?? state.customThemes.find(t => t.id === id);
   const dropdown = createMenu(button, menu);
@@ -113,6 +114,12 @@ export function createThemePicker(
     remove: async (id) => persist({ deleteTheme: id }),
   }) : undefined;
   function renderMenu() {
+    // Appearance and selection updates do not change the menu's buttons.
+    const signature = JSON.stringify([state.customThemes, inherited !== undefined]);
+    if (signature === menuSignature) return;
+    menuSignature = signature;
+    const focused = !menu.hidden && menu.contains(document.activeElement) ? document.activeElement as HTMLButtonElement : null;
+    const focusKey = focused && ['theme', 'editTheme', 'readerMode', 'inheritPaseo'].find(key => key in focused.dataset);
     const labelButton = (item: HTMLButtonElement, label: string, icon?: Parameters<typeof iconSvg>[0]) => {
       item.classList.add('wm-theme-choice', 'tether-menu-choice');
       const slot = document.createElement('span'); slot.className = 'wm-theme-icon tether-menu-icon'; slot.setAttribute('aria-hidden', 'true');
@@ -169,6 +176,12 @@ export function createThemePicker(
       options.makerButton.setAttribute('role', 'menuitem');
       labelButton(options.makerButton, 'Theme maker…', 'layers-plus');
       menu.append(separator, options.makerButton);
+    }
+    // Keep the same action after a library change, or the first action if it was removed.
+    if (focused) {
+      const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const replacement = items.find(item => item === focused || (focusKey && item.dataset[focusKey] === focused.dataset[focusKey]));
+      (replacement ?? items[0])?.focus({ preventScroll: true });
     }
   }
   function updateReaderMode() {
