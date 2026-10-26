@@ -1,9 +1,9 @@
-/** Standalone Settings shares Folio's palette and interface scale. */
+/** Standalone Settings sizes itself with the dialog's pinned interface scale. */
 export const settingsStyles = `
 .tether-folio>.top,.tether-folio>.folio-scroll{display:none!important}
 html{height:auto;overflow:auto}body{height:auto;overflow:visible}
-.tether-folio{overscroll-behavior:auto;display:block;height:auto;min-height:100dvh;overflow:visible;padding:28px 24px;max-width:calc(760px * var(--wm-ui-scale));font-size:calc(14px * var(--wm-ui-scale));line-height:1.5}
-:is(#settings-dialog,[data-folio-id="settings-dialog"]){position:static;transform:none;width:100%;max-height:none;display:block;box-shadow:none;border:0;background:transparent;padding:0;font-size:inherit;color:var(--text);overflow:visible}
+.tether-folio{overscroll-behavior:auto;display:block;height:auto;min-height:100dvh;overflow:visible;padding:0;max-width:none;line-height:1.5}
+:is(#settings-dialog,[data-folio-id="settings-dialog"]){position:static;transform:none;width:100%;max-width:calc(760px * var(--wm-ui-scale));margin-inline:auto;max-height:none;display:block;box-shadow:none;border:0;background:transparent;padding:28px 24px;font-size:calc(14px * var(--wm-ui-scale));color:var(--text);overflow:visible}
 :is(#settings-title,[data-folio-id="settings-title"]){font-size:1.8em;letter-spacing:-.03em;margin:0 0 1.25em}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) h3{font-size:1.15em;margin:0 0 1em;font-weight:600}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) h4{font-size:1em;margin:0 0 .6em;font-weight:600}
@@ -61,5 +61,5 @@ html{height:auto;overflow:auto}body{height:auto;overflow:visible}
 :is(#fly-feedback,[data-folio-id="fly-feedback"]):empty{display:none}
 .settings-confirm{max-width:min(32em,calc(100% - 2em))}
 
-@media(max-width:480px){.tether-folio{padding:20px 12px}.settings-section{padding:1em}:is(#settings-dialog,[data-folio-id="settings-dialog"]) .dialog-actions>button{flex:1}:is(#settings-feedback,[data-folio-id="settings-feedback"]){flex-basis:100%}}
+@media(max-width:480px){:is(#settings-dialog,[data-folio-id="settings-dialog"]){padding:20px 12px}.settings-section{padding:1em}:is(#settings-dialog,[data-folio-id="settings-dialog"]) .dialog-actions>button{flex:1}:is(#settings-feedback,[data-folio-id="settings-feedback"]){flex-basis:100%}}
 `;
