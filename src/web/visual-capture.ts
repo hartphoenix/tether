@@ -9,22 +9,35 @@ export async function captureSvg(source: SVGSVGElement): Promise<string> {
         throw new Error("This diagram contains content that cannot be captured directly.");
     if (source.querySelectorAll("*").length > VISUAL_LIMITS.svgElements || source.outerHTML.length > VISUAL_LIMITS.svgBytes)
         throw new Error("Diagram exceeds the SVG capture limit.");
-    // Hover tracing is presentation, not layout; capture the diagram untraced.
-    const traced = source.classList.contains('wm-trace');
-    source.classList.remove('wm-trace');
+    // Freeze the untraced style synchronously. Removing trace classes alone still
+    // leaves interpolated opacity/stroke values while their transitions run.
+    const originals = [source, ...source.querySelectorAll<SVGElement>('*')];
+    const presentation = originals.map(el => ({ el, style: el.getAttribute('style'), classes: el.getAttribute('class') }));
+    let snapshot: ReturnType<typeof captureUntraced>;
     try {
-        return await captureUntraced(source);
+        for (const el of originals) {
+            el.style.setProperty('transition', 'none', 'important');
+            el.classList.remove('wm-trace', 'is-traced', 'is-neighbor', 'is-dimmed');
+        }
+        snapshot = captureUntraced(source, originals);
     }
     finally {
-        if (traced)
-            source.classList.add('wm-trace');
+        // Restore before any font fetch/decode yields to hover events or another capture.
+        for (const { el, style, classes } of presentation) {
+            if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+            if (classes === null) el.removeAttribute('class'); else el.setAttribute('class', classes);
+        }
     }
+    const fontStyle = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    fontStyle.textContent = await embeddedFonts(snapshot.families);
+    snapshot.clone.prepend(fontStyle);
+    const serialized = new XMLSerializer().serializeToString(snapshot.clone);
+    if (new TextEncoder().encode(serialized).length > VISUAL_LIMITS.svgBytes)
+        throw new Error("Styled diagram exceeds 16 MiB.");
+    return serialized;
 }
-async function captureUntraced(source: SVGSVGElement): Promise<string> {
+function captureUntraced(source: SVGSVGElement, originals: SVGElement[]) {
     const clone = source.cloneNode(true) as SVGSVGElement;
-    for (const el of clone.querySelectorAll('.is-traced, .is-neighbor, .is-dimmed'))
-        el.classList.remove('is-traced', 'is-neighbor', 'is-dimmed');
-    const originals = [source, ...source.querySelectorAll('*')];
     const copies = [clone, ...clone.querySelectorAll('*')];
     const ids = new Map<string, string>();
     originals.forEach(el => {
@@ -50,17 +63,12 @@ async function captureUntraced(source: SVGSVGElement): Promise<string> {
     });
     clone.style.backgroundColor = visualBackground(source);
     clone.querySelectorAll('style').forEach(el => el.remove());
-    const fontStyle = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-    fontStyle.textContent = await embeddedFonts(new Set(originals.map(el => getComputedStyle(el).fontFamily)));
-    clone.prepend(fontStyle);
+    const families = new Set(originals.map(el => getComputedStyle(el).fontFamily));
     const b = source.viewBox.baseVal;
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('width', String(b.width));
     clone.setAttribute('height', String(b.height));
-    const serialized = new XMLSerializer().serializeToString(clone);
-    if (new TextEncoder().encode(serialized).length > VISUAL_LIMITS.svgBytes)
-        throw new Error("Styled diagram exceeds 16 MiB.");
-    return serialized;
+    return { clone, families };
 }
 export async function captureVisual(source: SVGSVGElement | HTMLImageElement) {
     const image = source instanceof HTMLImageElement;

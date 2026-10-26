@@ -46,6 +46,39 @@ try {
                 if (second.layoutRevision !== result.layoutRevision)
                     throw Error('Presentation width changed layout identity');
             }
+            // Tracing is transient presentation, including in-flight CSS transitions.
+            await page.evaluate(async () => {
+                const source = document.querySelector<SVGSVGElement>('.wm-mermaid svg')!;
+                const baseline = await (window as any).captureVisual(source);
+                const node = source.querySelector('.pele-node')!;
+                const edge = source.querySelector('.pele-edge')!;
+                const mark = node.firstElementChild as SVGElement;
+                const originalStyle = mark.getAttribute('style');
+                mark.style.setProperty('transition', 'stroke-width 1s linear', 'important');
+                getComputedStyle(mark).strokeWidth; // Establish the untraced starting style.
+                source.classList.add('wm-trace'); node.classList.add('is-traced'); edge.classList.add('is-dimmed');
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                if (!source.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')) throw Error('Trace transition was not exercised');
+                const presentation = source.outerHTML;
+                try {
+                    const pending = (window as any).captureSvg(source);
+                    if (source.outerHTML !== presentation) throw Error('Capture did not restore presentation before yielding');
+                    await pending;
+                    const captures = await Promise.all([(window as any).captureVisual(source), (window as any).captureVisual(source)]);
+                    if (captures.some(capture => capture.layoutRevision !== baseline.layoutRevision)) throw Error('Tracing changed capture identity');
+                    const computedStyle = window.getComputedStyle;
+                    let rejected = false;
+                    try {
+                        window.getComputedStyle = () => { throw Error('Snapshot failure'); };
+                        await (window as any).captureSvg(source);
+                    } catch { rejected = true; }
+                    finally { window.getComputedStyle = computedStyle; }
+                    if (!rejected || source.outerHTML !== presentation) throw Error('Failed capture did not restore presentation');
+                } finally {
+                    source.classList.remove('wm-trace'); node.classList.remove('is-traced'); edge.classList.remove('is-dimmed');
+                    if (originalStyle === null) mark.removeAttribute('style'); else mark.setAttribute('style', originalStyle);
+                }
+            });
             const remountStable = await page.evaluate(async () => {
                 const source=document.querySelector<SVGSVGElement>('.wm-mermaid svg')!;
                 const before=await (window as any).captureVisual(source);
@@ -58,6 +91,7 @@ try {
             });
             if(!remountStable)throw Error('Mounted SVG IDs changed layout identity');
             if (await page.locator('.milkdown-code-block .wm-visual-comment svg').evaluate(el => getComputedStyle(el).fill) !== 'none') throw Error('Diagram comment icon must be outlined');
+            let checkedStaleSave = false;
             for (const label of ['Expand diagram', 'image', 'Expand diagram']) {
                 if (label === 'image')
                     await page.locator('.milkdown-image-block').hover();
@@ -89,6 +123,16 @@ try {
                 });
                 if(!(selected.rx > 0) || selected.stroke !== selected.expected)throw Error('Selected corners or annotation color are incorrect');
                 await dialog.getByRole('textbox', { name: 'Comment', exact: true }).fill('Inspect this region');
+                if (!checkedStaleSave) {
+                    const mark = dialog.locator('.wm-diagram-stage .pele-node rect').first();
+                    const width = await mark.getAttribute('width');
+                    await mark.evaluate(el => el.setAttribute('width', String(Number(el.getAttribute('width')) + 10)));
+                    await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
+                    await dialog.getByText('The visual changed. Cancel and select a new region.', { exact: true }).waitFor();
+                    if ((await daemon.service.read(grant)).annotations.threads?.length) throw Error('Stale visual comment was persisted');
+                    await mark.evaluate((el, value) => { if (value === null) el.removeAttribute('width'); else el.setAttribute('width', value); }, width);
+                    checkedStaleSave = true;
+                }
                 await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
                 await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'Saved');
                 await page.keyboard.press('Escape');
@@ -116,7 +160,7 @@ try {
                 if(style.background === 'rgba(0, 0, 0, 0)' || style.radius !== '999px' || style.width !== style.height) throw Error('Region badge must have a filled circular background');
             }
             const sizing = await page.evaluate(() => {
-                const text = document.createElement('button'); text.className='wm-annotation-count';text.textContent='1';document.querySelector('.milkdown')!.append(text);
+                const text = document.createElement('button'); text.className='wm-annotation-count tether-badge';text.textContent='1';document.querySelector('.milkdown')!.append(text);
                 const visual=document.querySelector('.wm-visual-badge')!;
                 const dimensions=(el:Element)=>{const s=getComputedStyle(el);return [s.height,s.minWidth,s.fontSize,s.padding,s.borderRadius];};
                 const results=[];
