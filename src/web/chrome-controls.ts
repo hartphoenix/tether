@@ -42,8 +42,6 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
 
   zoomButton.classList.add("wm-zoom-button");
   zoomMenu.classList.add("wm-zoom-menu", "tether-menu");
-  zoomSlider.classList.add("wm-zoom-slider");
-  zoomLabel.classList.add("wm-zoom-label");
 
   function renderZoom(): void {
     const zoomText = `${zoom}%`;

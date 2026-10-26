@@ -88,10 +88,8 @@
   z-index: 32;
   top: calc(100% + calc(4px * var(--wm-ui-scale, 1)));
   left: 0;
-  display: flex;
-  width: calc(220px * var(--wm-ui-scale, 1));
-  align-items: center;
-  gap: calc(9px * var(--wm-ui-scale, 1));
+  display: block;
+  width: min(calc(240px * var(--wm-ui-scale, 1)), 80vw);
 }
 .wm-zoom-menu[hidden] { display: none; }
 .wm-file-actions { position: relative; display: inline-flex; }
@@ -121,16 +119,6 @@
 }
 .wm-source-editor .cm-line { padding: 0; }
 @media (max-width: 600px) { .wm-source-editor .cm-content { padding-inline: calc(16px * var(--wm-editor-scale, 1)); } }
-.wm-zoom-slider { width: calc(158px * var(--wm-ui-scale, 1)); accent-color: var(--crepe-color-primary); }
-
-.wm-zoom-label {
-  min-inline-size: 3.2em;
-  color: var(--crepe-color-on-surface);
-  font-size: calc(12px * var(--wm-ui-scale, 1));
-  text-align: right;
-  white-space: nowrap;
-}
-
 @media (max-width: 640px) {
   #toolbar-controls { padding-inline: calc(2px * var(--wm-ui-scale, 1)) calc(6px * var(--wm-ui-scale, 1)); }
 }

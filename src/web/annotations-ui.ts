@@ -68,7 +68,6 @@ export interface ReplyDraft {
 
 export interface AnnotationUiOptions {
   visualDrawer?: boolean;
-  sizingControl?: HTMLElement;
   fileControl?: HTMLElement;
   /** Anchored at the drawer's bottom-right corner; the scroll content reserves room for it. */
   turnControl?: HTMLElement;
@@ -613,7 +612,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     },
     createVisualDrawer(drawerRoot, onOpenChange) {
       const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
-        editorRoot: undefined, getEditorView: undefined, sizingControl: undefined, fileControl: undefined, turnControl: undefined,
+        editorRoot: undefined, getEditorView: undefined, fileControl: undefined, turnControl: undefined,
         onVisibleThreadsChange: undefined, onPendingCountChange: undefined,
         onSelectThread: undefined, onRailOpenChange: onOpenChange });
       visualDrawers.add(drawer);
@@ -1398,7 +1397,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     batch.addEventListener("click", () => setBatchResolving(!batchResolving));
     const controls = createElement("div", "wm-annotation-rail-controls");
     controls.append(filter, batch);
-    if (options.sizingControl) controls.append(options.sizingControl);
     if (options.fileControl) controls.append(options.fileControl);
     const hide = createElement("button", "wm-rail-button wm-hide-threads");
     hide.type = "button";

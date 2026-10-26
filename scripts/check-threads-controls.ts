@@ -154,18 +154,15 @@ try {
       assert((await threads()).every(thread => thread.status === 'open'), 'Batch Reopen must persist');
       await chip('All').click(); await count(3);
 
-      // Keyboard opens bypass outside-pointer dismissal, exercising shared exclusivity.
-      for (const [first, next, firstMenu, nextMenu] of [
-        ['Thread zoom', 'File actions', '.wm-thread-sizing-menu', '.wm-file-menu'],
-        ['File actions', 'Thread zoom', '.wm-file-menu', '.wm-thread-sizing-menu'],
-      ]) {
-        await rail.getByRole('button', { name: first!, exact: true }).focus(); await page.keyboard.press('Enter');
-        await page.locator(firstMenu!).waitFor({ state: 'visible' });
-        await rail.getByRole('button', { name: next!, exact: true }).focus(); await page.keyboard.press('Enter');
-        await page.locator(nextMenu!).waitFor({ state: 'visible' });
-        await page.locator(firstMenu!).waitFor({ state: 'hidden' });
-        await page.keyboard.press('Escape');
-      }
+      // Zoom lives only in the reader toolbar; the drawer retains its file menu.
+      assert.equal(await page.getByRole('button', { name: 'Thread zoom', exact: true }).count(), 0);
+      assert.equal(await page.locator('.wm-thread-sizing-menu').count(), 0);
+      await rail.getByRole('button', { name: 'File actions', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      await page.locator('.wm-file-menu').waitFor({ state: 'visible' });
+      assert(await page.locator('.wm-file-menu').evaluate(menu => menu.contains(document.activeElement)));
+      await page.keyboard.press('Escape');
+      await page.locator('.wm-file-menu').waitFor({ state: 'hidden' });
       await rail.getByRole('button', { name: 'File actions', exact: true }).click();
       for (const name of ['Copy file path', 'Move file…', 'Export with annotations']) assert(await page.locator('.wm-file-menu').getByRole('button', { name, exact: true }).isVisible());
       const previousMoves = moves;

@@ -23,9 +23,11 @@
         <button id="zoom" class="tether-tool-button" type="button" aria-label="Zoom" title="Zoom" aria-expanded="false">
           <span data-icon="zoom-in"></span>
         </button>
-        <span id="zoom-menu" class="wm-zoom-menu tether-menu" hidden>
-          <input id="zoom-slider" type="range" min="75" max="175" step="5" value="100" aria-label="Document zoom">
-          <output id="zoom-label" for="zoom-slider">100%</output>
+        <span id="zoom-menu" class="wm-zoom-menu tether-menu tether-menu--compound tether-menu--sizing" hidden>
+          <label>Document zoom
+            <input id="zoom-slider" type="range" min="75" max="175" step="5" value="100" aria-label="Document zoom">
+            <output id="zoom-label" for="zoom-slider">100%</output>
+          </label>
         </span>
       </span>
       <button id="theme-maker" type="button" aria-expanded="false">Theme maker…</button>

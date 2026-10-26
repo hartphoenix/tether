@@ -5,9 +5,24 @@ import { tmpdir } from 'node:os';
 import { chromium, webkit, type Page } from 'playwright';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
+import { controlRecentsLaunch } from '../src/server/lifecycle';
 import { createWebBundleResponder } from '../src/web/bundle';
 import { PaseoHostAdapter } from '../src/hosts/paseo';
 import { builtInDesign, type CustomTheme } from '../src/shared/themes';
+
+// Like check-settings-surfaces, isolate engines: Bun 1.3.9 can lose WebKit's
+// process during GC after Chromium has closed in the same runtime.
+if (!process.env.TETHER_CHECK_ENGINE) {
+  for (const engine of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { ...process.env, TETHER_CHECK_ENGINE: engine },
+      stdout: 'inherit', stderr: 'inherit', timeout: 180_000, killSignal: 'SIGKILL',
+    });
+    assert.equal(await child.exited, 0, `${engine}: top-bar checks failed (180s deadline; signal ${child.signalCode ?? 'none'})`);
+  }
+  process.exit(0);
+}
+assert(['chromium', 'webkit'].includes(process.env.TETHER_CHECK_ENGINE), 'Unknown top-bar check engine');
 
 // Real reader and disposable service: no native host, profile or live document changes.
 const scratch = await mkdtemp(join(tmpdir(), 'tether-topbar-'));
@@ -43,7 +58,7 @@ async function assertMenuOnscreen(page: Page, selector: string) {
   const bounds = await page.locator(selector).boundingBox();
   assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize()!.width + 1, `${selector} clipped horizontally`);
 }
-async function assertExclusiveMenus(page: Page) {
+async function assertExclusiveMenus(page: Page, phase: string) {
   const menus = [
     ['#theme', '#theme-menu'], ['#zoom', '#zoom-menu'],
     ['.wm-overflow-trigger', '.wm-tool-overflow-menu'],
@@ -68,10 +83,113 @@ async function assertExclusiveMenus(page: Page) {
         assert.equal(await page.locator(visibleMenus).count(), 1, `${firstTrigger} → ${nextTrigger}: multiple menus open`);
         assert.equal(await page.locator(firstTrigger).getAttribute('aria-expanded'), 'false');
         assert.equal(await page.locator(nextTrigger).getAttribute('aria-expanded'), 'true');
-        assert(await page.locator(nextMenu).evaluate(menu => menu.contains(document.activeElement)), `${nextTrigger}: focus left the new menu`);
+        const focus = await page.locator(nextMenu).evaluate(menu => ({
+          inside: menu.contains(document.activeElement), active: document.activeElement?.outerHTML.slice(0, 500),
+        }));
+        assert(focus.inside, `${phase} ${keyboard ? 'keyboard' : 'pointer'} ${firstTrigger} → ${nextTrigger}: focus left the new menu: ${JSON.stringify(focus)}`);
       }
     }
   }
+  await page.keyboard.press('Escape');
+}
+async function assertThemeMenuUpdates(page: Page) {
+  await page.locator('#theme').click();
+  const choice = page.locator('#theme-menu [data-theme="tether-dark"]');
+  await choice.focus();
+  const original = await choice.elementHandle();
+  const preferences = (mutation: object) => page.evaluate(async mutation => {
+    const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mutation) });
+    if (!response.ok) throw Error('Preference update failed');
+  }, mutation);
+  await preferences({ uiScale: 1.05 });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--wm-ui-scale') === '1.05');
+  assert(await original!.evaluate(item => item.isConnected && document.activeElement === item), 'Appearance update replaced or unfocused a theme action');
+  const added = { ...custom, id: 'custom-focus-check', name: 'Focus check' };
+  await preferences({ saveTheme: added });
+  await page.locator(`#theme-menu [data-theme="${added.id}"]`).waitFor();
+  assert(await choice.evaluate(item => document.activeElement === item), 'Adding a theme lost the focused action');
+  await page.locator(`#theme-menu [data-edit-theme="${added.id}"]`).focus();
+  await preferences({ saveTheme: { ...added, name: 'Renamed focus check' } });
+  const renamed = page.locator('#theme-menu').getByRole('menuitem', { name: 'Edit Renamed focus check', exact: true });
+  await renamed.waitFor();
+  assert(await renamed.evaluate(item => document.activeElement === item), 'Renaming a theme lost its focused Edit action');
+  await preferences({ deleteTheme: added.id });
+  await renamed.waitFor({ state: 'detached' });
+  assert(await page.locator('#theme-menu button').first().evaluate(item => document.activeElement === item), 'Removing a focused action did not retain menu focus');
+  await preferences({ uiScale: 1 });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--wm-ui-scale') === '1');
+  assert(await page.locator('#theme-menu button').first().evaluate(item => document.activeElement === item), 'Appearance reset lost menu focus');
+  await original!.dispose();
+  await page.keyboard.press('Escape');
+  await page.locator('#zoom').click();
+  await preferences({ saveTheme: added });
+  await page.locator(`#theme-menu [data-theme="${added.id}"]`).waitFor({ state: 'attached' });
+  assert(await page.locator('#zoom-slider').evaluate(item => document.activeElement === item), 'Closed theme menu stole zoom focus');
+  await preferences({ deleteTheme: added.id });
+  await page.locator(`#theme-menu [data-theme="${added.id}"]`).waitFor({ state: 'detached' });
+  assert(await page.locator('#zoom-slider').evaluate(item => document.activeElement === item), 'Theme deletion stole zoom focus');
+  await page.keyboard.press('Escape');
+}
+async function assertUnifiedZoom(page: Page) {
+  const menu = page.locator('#zoom-menu');
+  await page.locator('#zoom').click();
+  assert.deepEqual(await menu.getByRole('slider').evaluateAll(inputs => inputs.map(input => input.getAttribute('aria-label'))),
+    ['Document zoom', 'Comment text', 'Interface scale']);
+  const documentZoom = menu.getByRole('slider', { name: 'Document zoom', exact: true });
+  const commentText = menu.getByRole('slider', { name: 'Comment text', exact: true });
+  const interfaceScale = menu.getByRole('slider', { name: 'Interface scale', exact: true });
+  const saveSlider = async (label: string, value: string) => {
+    const saved = page.waitForResponse(response => response.url().endsWith('/api/preferences') && response.request().method() === 'PUT');
+    await menu.getByRole('slider', { name: label, exact: true }).fill(value);
+    assert((await saved).ok(), `${label} save failed`);
+  };
+  await documentZoom.fill('125');
+  assert.equal(await page.locator('#zoom-label').textContent(), '125%');
+  const bodySize = await page.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize);
+  const controlWidth = (await page.locator('#source').boundingBox())!.width;
+  await saveSlider('Comment text', '20');
+  assert.equal(await commentText.evaluate(input => input.nextElementSibling!.textContent), '20px');
+  assert.equal((await page.locator('#source').boundingBox())!.width, controlWidth, 'Comment text resized chrome');
+  await saveSlider('Interface scale', '125');
+  near((await page.locator('#source').boundingBox())!.width, controlWidth * 1.25, 'Interface scale resizes controls');
+  assert.equal(await page.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize), bodySize, 'Appearance resized document text');
+  assert.equal(await documentZoom.inputValue(), '125', 'Appearance changed document zoom');
+  assert.equal(await commentText.inputValue(), '20', 'Interface scale changed comment text');
+  await page.keyboard.press('Escape');
+  await page.locator('#comment').click();
+  const rail = page.locator('.wm-annotation-rail');
+  await rail.locator('.wm-thread-card').first().click();
+  assert.equal(await rail.locator('.tether-message-body').first().evaluate(el => getComputedStyle(el).fontSize), '20px');
+  assert.equal(await page.getByRole('button', { name: 'Thread zoom', exact: true }).count(), 0);
+  await page.locator('#comment').click();
+
+  // The real Settings view reads the same preference and previews/saves back to this reader.
+  const settings = await page.context().newPage();
+  try {
+    await settings.goto((await controlRecentsLaunch(config)).url);
+    await settings.goto(new URL('settings', settings.url()).href);
+    await settings.locator('#freshness').waitFor({ state: 'hidden' });
+    assert.equal(await settings.locator('#ui-scale').inputValue(), '125', 'Settings did not read reader scale');
+    await page.locator('#zoom').click();
+    await interfaceScale.focus();
+    await settings.locator('#ui-scale').fill('140');
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#zoom-menu input[aria-label="Interface scale"]')?.value === '140');
+    assert.equal(await interfaceScale.evaluate(input => input.nextElementSibling!.textContent), '140%');
+    await settings.locator('#settings-cancel').click();
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#zoom-menu input[aria-label="Interface scale"]')?.value === '125');
+    await settings.locator('#ui-scale').fill('135');
+    await settings.locator('#settings-save').click();
+    await settings.waitForFunction(() => document.querySelector('#settings-feedback')?.textContent === 'Preferences saved.');
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#zoom-menu input[aria-label="Interface scale"]')?.value === '135');
+  } finally { await settings.close(); }
+  await page.reload();
+  await page.locator('.ProseMirror').waitFor();
+  await page.locator('#zoom').click();
+  assert.equal(await documentZoom.inputValue(), '125', 'Document zoom did not survive reload');
+  assert.equal(await commentText.inputValue(), '20', 'Comment text did not survive reload');
+  assert.equal(await interfaceScale.inputValue(), '135', 'Settings scale did not survive reload');
+  await saveSlider('Interface scale', '100');
+  await saveSlider('Comment text', '16');
   await page.keyboard.press('Escape');
 }
 async function markGeometry(page: Page) {
@@ -90,7 +208,8 @@ try {
     if (process.env.TETHER_CHECK_ENGINE && process.env.TETHER_CHECK_ENGINE !== engineName) continue;
     const browser = await engine.launch();
     try {
-      const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
+      const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
+      const page = await context.newPage();
       page.setDefaultTimeout(15000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -100,7 +219,8 @@ try {
       await page.goto(daemon.mintTicket(grant, { host: 'paseo', surface: 'panel' }).url);
       await page.locator('.ProseMirror').waitFor();
       await assertLayout(page);
-      await assertExclusiveMenus(page);
+      await assertExclusiveMenus(page, 'initial');
+      await assertThemeMenuUpdates(page);
       const unbadged = await markGeometry(page);
       const body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: 'assistant', body: 'A pending review question.',
@@ -147,6 +267,10 @@ try {
         await assertMenuOnscreen(page, '#theme-menu');
         await shot('theme-menu');
         await page.keyboard.press('Escape');
+        await page.locator('#zoom').click();
+        await assertMenuOnscreen(page, '#zoom-menu');
+        await shot('zoom-menu');
+        await page.keyboard.press('Escape');
         await page.locator('.wm-overflow-trigger').click();
         await assertMenuOnscreen(page, '.wm-tool-overflow-menu');
         for (const label of ['Bold', 'Italic', 'Strikethrough', 'Footnote', 'Inline code', 'Insert code block', 'Bulleted list', 'Numbered list', 'Task list', 'Link', 'Image', 'Table', 'Decrease quote level', 'Increase quote level', 'Horizontal rule']) {
@@ -157,7 +281,7 @@ try {
       }
       // Narrow desktop panes and larger interface scale keep all dropdowns on screen.
       await page.setViewportSize({ width: 720, height: 800 });
-      for (const scale of [1, 1.4]) {
+      for (const scale of [1, 1.5]) {
         await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), scale);
         await assertLayout(page);
         for (const [trigger, menu] of [['#theme', '#theme-menu'], ['#zoom', '#zoom-menu'], ['.wm-overflow-trigger', '.wm-tool-overflow-menu'], ['.top-bar-heading-button', '.top-bar-heading-dropdown']]) {
@@ -168,10 +292,7 @@ try {
       }
       await page.evaluate(() => document.documentElement.style.setProperty('--wm-ui-scale', '1'));
       await page.setViewportSize({ width: 1200, height: 800 });
-      await page.locator('#zoom').click();
-      await page.locator('#zoom-slider').fill('125');
-      assert.equal(await page.locator('#zoom-label').textContent(), '125%');
-      await page.keyboard.press('Escape');
+      await assertUnifiedZoom(page);
       await page.locator('#theme').click();
       await page.locator('#theme-menu [data-theme="tether-dark"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.wmTheme === 'tether-dark');
@@ -183,6 +304,9 @@ try {
       await page.locator('#source').click();
       await page.locator('.wm-source-editor').waitFor();
       assert(await page.locator('#theme').isVisible()); assert(await page.locator('#zoom').isVisible());
+      await page.locator('#zoom').click();
+      assert.equal(await page.locator('#zoom-menu').getByRole('slider').count(), 3);
+      await page.keyboard.press('Escape');
       assert(await page.locator('.top-bar-inner').isHidden()); assert(await page.locator('#comment').isDisabled());
       await page.locator('.wm-source-editor .cm-content').press('ControlOrMeta+End');
       await page.keyboard.insertText('\nSource roundtrip.\n');
@@ -190,7 +314,7 @@ try {
       await page.locator('.ProseMirror').waitFor({ state: 'visible' });
       await assertLayout(page);
       assert((await readFile(path, 'utf8')).includes('Source roundtrip.'));
-      await assertExclusiveMenus(page);
+      await assertExclusiveMenus(page, 'source remount');
       await page.locator('.ProseMirror p').filter({ hasText: 'Formatting sample.' }).click();
       await page.locator('.top-bar-heading-button').click();
       await page.locator('.top-bar-heading-option').filter({ hasText: /^H2$/ }).click();
@@ -206,7 +330,8 @@ try {
       await page.waitForFunction(() => document.querySelector('.wm-find output')?.textContent?.includes('1 / 1'));
       await page.keyboard.press('Escape');
       assert.equal(errors.length, 0, errors.join('\n'));
-      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), zoom, source saves/remount, heading editing and Paseo page find`);
+      await context.close();
+      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), preference updates preserve menu focus, unified zoom and Settings synchronization/persistence, source saves/remount, heading editing and Paseo page find`);
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(scratch, { recursive: true, force: true }); }

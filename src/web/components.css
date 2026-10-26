@@ -464,12 +464,6 @@ button.tether-badge { cursor: pointer; }
 }
 .wm-annotation-rail-header h2 { margin: 0; color: inherit; font-size: calc(15px * var(--wm-thread-ui-scale, 1)); font-weight: 600; letter-spacing: 0; }
 .wm-annotation-rail-controls { display: flex; align-items: center; margin-left: auto; gap: calc(2px * var(--wm-ui-scale, 1)); }
-.wm-thread-sizing { position: relative; display: inline-flex; }
-.wm-thread-sizing-menu {
-  position: fixed; z-index: 50;
-  width: min(calc(240px * var(--wm-ui-scale, 1)), 80vw);
-}
-
 .wm-rail-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; }
 .wm-rail-button {
   display: grid; place-items: center; flex-shrink: 0;
