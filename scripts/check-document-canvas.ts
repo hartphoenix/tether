@@ -64,6 +64,20 @@ try {
         const composer = page.locator('.wm-comment-popover');
         const highlight = page.locator('.wm-annotation-highlight[data-wm-annotation-id]').first();
         const badge = page.locator('.wm-annotation-count').first();
+        const rail = page.locator('.wm-annotation-rail');
+        const deselected = async (after: string) => {
+          await page.waitForFunction(() => !document.querySelector('.wm-annotation-highlight.is-selected, .wm-thread-card.is-active'))
+            .catch(cause => { throw new Error(`Selection stayed active after ${after}`, { cause }); });
+          if (await highlight.count()) {
+            assert.equal(await highlight.evaluate(node => getComputedStyle(node).boxShadow), 'none');
+          }
+        };
+        const selectedInDrawer = async () => {
+          assert.equal(await rail.getAttribute('data-open'), 'true');
+          assert.equal(await page.locator('.wm-thread-popover').count(), 0);
+          assert.equal(await highlight.evaluate(node => node.classList.contains('is-selected')), true);
+          assert.equal(await rail.locator('.wm-thread-card.is-active .wm-thread-summary').getAttribute('aria-expanded'), 'true');
+        };
         const screenshot = async (name: string) => { if (out && engineName === 'chromium') { await page.waitForTimeout(250); await page.screenshot({ path: join(out, `${theme}-${name}.png`) }); } };
         await selectPassage(page);
         await composer.locator('textarea').fill('Please clarify this passage.');
@@ -115,12 +129,16 @@ try {
         for (const target of [highlight, badge]) {
           await target.click(); assert.equal(await composer.locator('textarea').inputValue(), 'Updated before receipt.');
         }
-        await composer.locator('textarea').press('Escape'); await page.locator('.ProseMirror h1').click();
+        await composer.locator('textarea').press('Escape'); await deselected('composer Escape');
+        await highlight.click(); await page.locator('.ProseMirror h1').click(); await deselected('composer click-away');
         assert.equal(await composer.locator('textarea').inputValue(), 'Updated before receipt.');
+        await highlight.click(); // Save itself must clear selection, without an earlier click-away.
         await composer.getByRole('button', { name: 'Save', exact: true }).click();
         await composer.waitFor({ state: 'hidden' });
         let thread = (await threads())[0]!;
         assert.equal(thread.comment.body, 'Updated before receipt.');
+        await deselected('floating Save');
+        assert.equal(await highlight.evaluate(node => getComputedStyle(node).backgroundColor), original.color);
         await badge.click(); assert.equal(await composer.locator('textarea').inputValue(), thread.comment.body);
         await composer.getByRole('button', { name: 'Delete', exact: true }).click();
         await composer.waitFor({ state: 'hidden' }); await highlight.waitFor({ state: 'hidden' });
@@ -135,13 +153,13 @@ try {
         const observed = daemon.service.store.observe({ documentId: grant.documentId! }, 'canvas-check', thread.latestEvent.seq, snapshot.bodyRevision);
         daemon.service.store.acknowledge({ documentId: grant.documentId! }, 'canvas-check', 'agent:canvas', observed.cursor);
         await composer.waitFor({ state: 'hidden' });
-        const receivedEditor = page.locator('.wm-thread-popover [data-message-id] textarea');
+        const receivedEditor = rail.locator('[data-message-id] textarea');
         await receivedEditor.waitFor();
         assert.equal(await receivedEditor.inputValue(), 'Unsaved at acknowledgement.');
         assert.equal((await threads())[0]!.comment.body, 'Ready for receipt.');
         await badge.click(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at acknowledgement.');
-        await page.locator('.wm-thread-popover').getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.locator('.wm-thread-popover').getByRole('button', { name: 'Close comment', exact: true }).click();
+        await rail.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await page.locator('#comment').click(); await deselected('acknowledgement drawer close');
         // A reply also ends unreceived editing; existing drawer editing remains available.
         await daemon.service.delete({ session: grant, actor: 'human', threadId: thread.id, targetId: thread.id });
         await highlight.waitFor({ state: 'hidden' });
@@ -164,10 +182,27 @@ try {
         await receivedEditor.waitFor(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
         assert.equal((await threads())[0]!.comment.body, 'Edited in the drawer.');
         await highlight.click(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
-        await page.locator('.wm-thread-popover').getByRole('button', { name: 'Save', exact: true }).click();
+        await rail.getByRole('button', { name: 'Save', exact: true }).click();
         await receivedEditor.waitFor({ state: 'hidden' });
         assert.equal((await threads())[0]!.comment.body, 'Unsaved at reply.');
-        await page.locator('.wm-thread-popover').getByRole('button', { name: 'Close comment', exact: true }).click();
+        await deselected('drawer Save');
+        await page.locator('#comment').click();
+        // Both received canvas targets must open the drawer and expand their thread.
+        await highlight.click(); await selectedInDrawer();
+        await rail.locator('.wm-thread-card.is-active .wm-annotation-reply-form textarea').fill('Reply from the drawer.');
+        await rail.locator('.wm-thread-card.is-active').getByRole('button', { name: 'Reply', exact: true }).click();
+        await deselected('Reply completion');
+        assert.ok((await threads())[0]!.replies.some(reply => reply.body === 'Reply from the drawer.'));
+        await page.locator('.ProseMirror h1').click(); await deselected('post-reply caret placement');
+        await rail.locator('.wm-thread-summary').click(); await selectedInDrawer();
+        await page.locator('#comment').click(); await deselected('drawer selection then close');
+        await badge.click(); await selectedInDrawer();
+        await page.locator('.ProseMirror h1').click(); await deselected('received highlight click-away');
+        await highlight.click(); await selectedInDrawer();
+        await page.keyboard.press('ArrowDown'); await deselected('keyboard caret movement');
+        await badge.click(); await selectedInDrawer();
+        await page.keyboard.press('Escape'); await deselected('drawer Escape');
+        await page.locator('#comment').click();
         // Selecting another thread restores the previous highlight; resolved skin stays unchanged.
         const secondSnapshot = await daemon.service.read(grant);
         const exact = 'Comments keep their place', start = markdownProjection(secondSnapshot.body).indexOf(exact);
