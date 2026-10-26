@@ -195,6 +195,81 @@ async function assertUnifiedZoom(page: Page) {
   await saveSlider('Comment text', '16');
   await page.keyboard.press('Escape');
 }
+async function assertPinnedZoom(page: Page) {
+  const menu = page.locator('#zoom-menu');
+  const slider = menu.getByRole('slider', { name: 'Interface scale', exact: true });
+  const open = async () => {
+    await page.locator('#zoom').click();
+    await menu.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished.catch(() => {}))); });
+  };
+  const save = async (action: () => Promise<unknown>) => {
+    const response = page.waitForResponse(response => response.url().endsWith('/api/preferences') && response.request().method() === 'PUT');
+    await action(); assert((await response).ok(), 'Pinned Zoom appearance save failed');
+  };
+  const snapshot = async () => ({ panel: (await menu.boundingBox())!, track: (await slider.boundingBox())! });
+  const stable = async (before: Awaited<ReturnType<typeof snapshot>>, label: string) => {
+    const after = await snapshot();
+    for (const part of ['panel', 'track'] as const) for (const key of ['x', 'y', 'width', 'height'] as const)
+      assert(Math.abs(after[part][key] - before[part][key]) < .1, `${label}: ${part}.${key} moved: ${JSON.stringify({ before, after })}`);
+  };
+  const preview = async () => {
+    const factor = interfaceScaleFactor(Number(await slider.inputValue()) / 100);
+    const width = (await page.locator('#source').boundingBox())!.width;
+    assert(Math.abs(width - 32 * factor) < .05, `Reader preview did not follow the slider: ${width}, ${factor}`);
+  };
+  const released = async () => {
+    assert(await menu.isHidden());
+    assert.deepEqual(await menu.evaluate(node => ['--wm-ui-scale', 'position', 'left', 'top'].map(key => (node as HTMLElement).style.getPropertyValue(key))), ['', '', '', ''], 'Closed Zoom retained its pin');
+    assert.equal(await menu.evaluate(node => getComputedStyle(node).getPropertyValue('--wm-ui-scale').trim()),
+      await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale').trim()), 'Closed panel did not adopt the previewed scale');
+  };
+  await open();
+  const initial = await snapshot(), anchor = (await page.locator('#zoom').boundingBox())!;
+  await save(() => slider.press('Home'));
+  await stable(initial, 'Keyboard Home'); await preview();
+  // Native range thumbs travel between half-height insets; value quantization
+  // permits at most half a step of error while the track stays under the pointer.
+  const inset = initial.track.height / 2, travel = initial.track.width - 2 * inset;
+  const y = initial.track.y + inset;
+  await page.mouse.move(initial.track.x + inset, y); await page.mouse.down();
+  for (let step = 1; step <= 10; step++) {
+    const x = initial.track.x + inset + travel * step / 10;
+    await page.mouse.move(x, y, { steps: 4 });
+    await stable(initial, `Drag ${step}`); await preview();
+    const value = Number(await slider.inputValue());
+    const thumb = initial.track.x + inset + travel * (value - 80) / 100;
+    assert(Math.abs(thumb - x) < 2, `Thumb left pointer at ${step}: ${JSON.stringify({ thumb, x, value })}`);
+  }
+  // Reach the end stop despite the engines' slightly different native thumb insets.
+  await page.mouse.move(initial.track.x + initial.track.width, y);
+  await stable(initial, 'Drag end stop'); await preview();
+  await save(() => page.mouse.up());
+  assert.equal(await slider.inputValue(), '180');
+  const movedAnchor = (await page.locator('#zoom').boundingBox())!;
+  assert(Math.abs(movedAnchor.x - anchor.x) > 1 || Math.abs(movedAnchor.y - anchor.y) > 1, 'Fixture did not move the Zoom anchor');
+  await stable(initial, 'Saved drag');
+  await page.keyboard.press('Escape'); await released();
+  await open();
+  const enlarged = await snapshot();
+  assert(Math.abs(enlarged.panel.width - 240 * interfaceScaleFactor(1.8)) < .05, 'Reopened panel did not adopt the new size');
+  assert(Math.abs(enlarged.panel.x - initial.panel.x) > 1 || Math.abs(enlarged.panel.y - initial.panel.y) > 1, 'Reopened panel did not follow its new anchor');
+  await save(() => page.mouse.click(enlarged.track.x + enlarged.track.width * .3, enlarged.track.y + enlarged.track.height / 2));
+  await stable(enlarged, 'Track click'); await preview();
+  await save(() => slider.press('ArrowRight'));
+  await stable(enlarged, 'Keyboard ArrowRight'); await preview();
+  await menu.getByRole('slider', { name: 'Document zoom', exact: true }).fill('175');
+  await stable(enlarged, 'Document zoom');
+  await save(() => menu.getByRole('slider', { name: 'Comment text', exact: true }).fill('24'));
+  await stable(enlarged, 'Comment text');
+  await save(() => slider.fill('100'));
+  await save(() => menu.getByRole('slider', { name: 'Comment text', exact: true }).fill('16'));
+  await menu.getByRole('slider', { name: 'Document zoom', exact: true }).fill('100');
+  await page.locator('#theme').click(); await released();
+  assert(await page.locator('#theme-menu').evaluate(node => node.contains(document.activeElement)), 'Releasing Zoom stole the next menu focus');
+  await page.keyboard.press('Escape');
+  await open(); await page.mouse.click(20, 500); await released();
+  await open(); await page.locator('#zoom').click(); await released();
+}
 async function markGeometry(page: Page) {
   return page.locator('#comment').evaluate(button => {
     const b = button.getBoundingClientRect(), mark = button.querySelector('.tether-mark')!.getBoundingClientRect();
@@ -296,6 +371,7 @@ try {
       await page.evaluate(scale => document.documentElement.style.setProperty('--wm-ui-scale', String(scale)), interfaceScaleFactor());
       await page.setViewportSize({ width: 1200, height: 800 });
       await assertUnifiedZoom(page);
+      await assertPinnedZoom(page);
       await page.locator('#theme').click();
       await page.locator('#theme-menu [data-theme="tether-dark"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.wmTheme === 'tether-dark');

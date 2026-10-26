@@ -163,10 +163,10 @@
 .tether-menu-attribution + button { border-top: 1px solid var(--tether-line); border-top-left-radius: 0; border-top-right-radius: 0; margin-top: 3px; padding-top: 10px; }
 .tether-menu--context { min-width: calc(170px * var(--wm-ui-scale, 1)); }
 .tether-menu--folio { min-width: calc(210px * var(--wm-ui-scale, 1)); }
-.tether-menu--sizing label { display: grid; grid-template-columns: 1fr auto; gap: .5em; }
+.tether-menu--sizing label { display: grid; grid-template-columns: minmax(0, 1fr) 4em; gap: .5em; }
 .tether-menu--sizing label + label { margin-top: 1em; }
 .tether-menu--sizing input { grid-column: 1; min-width: 0; width: 100%; accent-color: var(--tether-primary); }
-.tether-menu--sizing output { align-self: center; }
+.tether-menu--sizing output { align-self: center; text-align: end; }
 .tether-menu-error { margin: calc(6px * var(--wm-ui-scale, 1)) 0 0; }
 .tether-menu-row { display: flex; align-items: stretch; }
 .tether-menu--theme .tether-menu-choice { display: grid; grid-template-columns: calc(16px * var(--wm-ui-scale, 1)) minmax(0, 1fr); align-items: center; column-gap: calc(8px * var(--wm-ui-scale, 1)); }
