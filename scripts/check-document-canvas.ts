@@ -218,7 +218,7 @@ try {
         assert.equal(await highlight.evaluate(node => getComputedStyle(node).backgroundColor), original.color);
         assert.equal(await highlight.evaluate(node => getComputedStyle(node).boxShadow), 'none');
         await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
-        await page.getByRole('button', { name: 'Show resolved', exact: true }).click();
+        await page.getByRole('button', { name: 'Filter threads', exact: true }).click();
         await page.locator('.wm-annotation-resolved').waitFor();
         const resolved = await highlight.evaluate(appearance);
         await otherHighlight.click(); await highlight.click();

@@ -23,13 +23,6 @@
   --wm-annotation-surface: var(--wm-color-surface);
   border-color: var(--wm-annotation-border);
 }
-.wm-annotation-rail { padding: 0; flex-direction: column; overflow: hidden; }
-.wm-annotation-rail,
-:root[data-wm-designed] .wm-annotation-rail {
-  background: color-mix(in srgb, var(--wm-annotation-surface) 70%, transparent);
-  -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
-  backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
-}
 .wm-annotation-rail-scroll {
   min-height: 0;
   flex: 1;
@@ -40,40 +33,6 @@
   scroll-padding-top: calc(var(--wm-scroll-header-height, calc(0px * var(--wm-ui-scale, 1))) + calc(12px * var(--wm-ui-scale, 1)));
 }
 .wm-annotation-rail-content { gap: calc(12px * var(--wm-ui-scale, 1)); }
-.wm-annotation-rail-header {
-  position: relative;
-  flex-shrink: 0;
-  z-index: 2;
-  gap: calc(8px * var(--wm-ui-scale, 1));
-  margin: 0;
-  padding: calc(16px * var(--wm-ui-scale, 1)) calc(16px * var(--wm-ui-scale, 1)) calc(8px * var(--wm-ui-scale, 1));
-  --wm-rail-header-background: color-mix(in srgb, var(--wm-annotation-surface) 70%, transparent);
-  background: var(--wm-rail-header-background);
-  -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
-  backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
-}
-.wm-annotation-rail-header::after {
-  content: "";
-  position: absolute;
-  inset: 100% 0 auto;
-  height: calc(12px * var(--wm-ui-scale, 1));
-  background: var(--wm-rail-header-background);
-  -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
-  backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
-  -webkit-mask-image: linear-gradient(to bottom, black, transparent);
-  mask-image: linear-gradient(to bottom, black, transparent);
-  pointer-events: none;
-}
-/* The header is inset 4px more than cards; align select-all with their checkbox column. */
-.wm-thread-select.wm-select-all { margin-left: calc(-4px * var(--wm-ui-scale, 1)); }
-.wm-annotation-rail-header h2 { font-size: calc(15px * var(--wm-thread-ui-scale, 1)); font-weight: 600; letter-spacing: 0; }
-.wm-annotation-rail-controls { gap: calc(10px * var(--wm-ui-scale, 1)); }
-.wm-thread-sizing { position: relative; display: inline-flex; }
-.wm-thread-sizing-menu {
-  position: fixed; z-index: 50;
-  width: min(calc(240px * var(--wm-ui-scale, 1)), 80vw);
-}
-
 .wm-thread-card { border-radius: calc(10px * var(--wm-ui-scale, 1)); box-shadow: none; }
 :root[data-wm-designed] .wm-thread-card.is-active { border-color: var(--wm-color-primary); box-shadow: none; }
 .wm-thread-summary { padding: calc(12px * var(--wm-thread-ui-scale, 1)); gap: calc(5px * var(--wm-ui-scale, 1)) calc(8px * var(--wm-ui-scale, 1)); }
@@ -203,7 +162,7 @@
   position: absolute;
   z-index: 3;
   right: calc(14px * var(--wm-ui-scale, 1));
-  bottom: calc(14px * var(--wm-ui-scale, 1));
+  bottom: calc(var(--wm-batch-bar-height, 0px) + 14px * var(--wm-ui-scale, 1));
   display: flex;
   max-width: calc(100% - 28px * var(--wm-ui-scale, 1));
   flex-direction: column-reverse;

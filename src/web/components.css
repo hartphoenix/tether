@@ -380,3 +380,87 @@ button.tether-badge { cursor: pointer; }
 .wm-agent-menu { min-width: max-content; }
 .wm-agent-rename { box-sizing: border-box; width: min(18rem, calc(100vw - 16px)); margin: 0; }
 .tether-menu-attribution[aria-haspopup="menu"]:focus-visible { background: var(--tether-hover); outline: 0; }
+
+/* Shared drawer ground and controls; host placement remains in the surface stylesheets. */
+.wm-annotation-rail { padding: 0; flex-direction: column; overflow: hidden; }
+.wm-annotation-rail, :root[data-wm-designed] .wm-annotation-rail { background: var(--tether-low); }
+.wm-annotation-rail-header {
+  position: relative;
+  flex-shrink: 0;
+  z-index: 2;
+  display: flex; flex-direction: column; gap: calc(8px * var(--wm-ui-scale, 1));
+  margin: 0;
+  padding: calc(12px * var(--wm-ui-scale, 1)) calc(12px * var(--wm-ui-scale, 1)) calc(8px * var(--wm-ui-scale, 1));
+  --wm-rail-header-background: color-mix(in srgb, var(--tether-low) 85%, transparent);
+  background: var(--wm-rail-header-background);
+  -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
+  backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
+}
+.wm-annotation-rail-header::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: calc(12px * var(--wm-ui-scale, 1));
+  background: var(--wm-rail-header-background);
+  -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
+  backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
+  -webkit-mask-image: linear-gradient(to bottom, black, transparent);
+  mask-image: linear-gradient(to bottom, black, transparent);
+  pointer-events: none;
+}
+.wm-annotation-rail-header h2 { margin: 0; color: inherit; font-size: calc(15px * var(--wm-thread-ui-scale, 1)); font-weight: 600; letter-spacing: 0; }
+.wm-annotation-rail-controls { display: flex; align-items: center; margin-left: auto; gap: calc(2px * var(--wm-ui-scale, 1)); }
+.wm-thread-sizing { position: relative; display: inline-flex; }
+.wm-thread-sizing-menu {
+  position: fixed; z-index: 50;
+  width: min(calc(240px * var(--wm-ui-scale, 1)), 80vw);
+}
+
+.wm-rail-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; }
+.wm-rail-button {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: calc(26px * var(--wm-thread-ui-scale, 1)); height: calc(26px * var(--wm-thread-ui-scale, 1));
+  padding: 3px; border: 0; border-radius: 6px; background: transparent; color: var(--tether-muted); cursor: pointer;
+}
+.wm-rail-button:hover { background: var(--tether-hover); color: var(--tether-text); }
+.wm-rail-button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--tether-selected); color: var(--tether-text); }
+.wm-rail-button:focus-visible { outline: 2px solid var(--tether-primary); outline-offset: 1px; }
+.wm-rail-button:disabled { opacity: .5; cursor: default; }
+.wm-annotation-rail-header > .wm-hide-threads { align-self: flex-end; }
+.wm-hide-threads svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
+.wm-thread-filters { display: grid; gap: 8px; width: 100%; }
+.wm-thread-filter-states { display: flex; flex-wrap: wrap; gap: 6px; }
+.wm-thread-batch-bar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; z-index: 2; padding: 8px 12px; border-top: 1px solid var(--tether-line); background: var(--tether-low); color: var(--tether-muted); font: 12px var(--tether-ui-font); }
+.wm-thread-batch-bar [role="status"] { margin-right: auto; }
+.wm-thread-batch-bar .tether-button { background: var(--tether-bg); padding: 5px 9px; }
+:is(.wm-thread-filters, .wm-thread-batch-bar, .wm-rail-button)[hidden] { display: none; }
+/* Batch selection keeps its sliding checkbox gutter for both thread states. */
+.wm-annotation-rail { --wm-batch-gutter: calc(26px * var(--wm-thread-ui-scale, 1)); }
+.wm-rail-heading { position: relative; flex: 1; min-width: max-content; transition: margin-left .2s ease-out; }
+.wm-annotation-rail.is-batch .wm-rail-heading { margin-left: var(--wm-batch-gutter); }
+.wm-thread-select.wm-select-all { top: 50%; translate: 0 -50%; }
+/* Cards restore clipping only after their checkboxes finish fading out. */
+.wm-thread-card {
+  position: relative;
+  transition: margin-left .2s ease-out, overflow 0s .2s allow-discrete, clip-path 0s .2s allow-discrete;
+}
+.wm-annotation-rail.is-batch .wm-thread-card {
+  transition-delay: 0s;
+  margin-left: var(--wm-batch-gutter);
+  overflow: visible;
+  clip-path: inset(0 0 0 calc(-1 * var(--wm-batch-gutter)));
+}
+.wm-thread-select {
+  position: absolute;
+  top: calc(10px * var(--wm-thread-ui-scale, 1));
+  left: calc(-1 * var(--wm-batch-gutter) + 2px);
+  width: calc(15px * var(--wm-thread-ui-scale, 1));
+  height: calc(15px * var(--wm-thread-ui-scale, 1));
+  margin: 0;
+  accent-color: var(--wm-color-primary, #735b45);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity .2s ease-out, visibility .2s;
+}
+.wm-annotation-rail.is-batch .wm-thread-select { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .wm-thread-card, .wm-thread-select, .wm-rail-heading { transition: none; } }

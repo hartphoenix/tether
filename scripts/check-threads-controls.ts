@@ -1,0 +1,202 @@
+/** Desktop thread filter, batch mutation and header menu checks against a disposable daemon. */
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { chromium, webkit } from 'playwright';
+import { createDaemon } from '../src/server/server';
+import { resolveConfig } from '../src/server/config';
+import { createWebBundleResponder } from '../src/web/bundle';
+import { builtInDesign, tetherDesign } from '../src/shared/themes';
+import { markdownProjection, markdownProjectionDetails } from '../src/server/quote-anchor';
+import { createAnchor, type DerivedThread } from '../src/core/annotation-ledger';
+import { encodePng } from '../src/documents/visual-png';
+
+const scratch = await mkdtemp(join(tmpdir(), 'tether-thread-controls-'));
+let moves = 0;
+const daemon = createDaemon({ pickMoveDirectory: async () => { moves++; return null; }, config: resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') }), web: await createWebBundleResponder() });
+const out = process.env.OUT_DIR;
+const custom = { ...tetherDesign(false), id: 'custom-thread-sage', name: 'Thread sage' };
+custom.colors.primary = '#385c40'; custom.colors.selected = '#d6e8d9'; custom.colors.background = '#f4f7ef'; custom.colors['surface-low'] = '#e9eee4';
+try {
+  await daemon.ready;
+  if (out) await mkdir(out, { recursive: true });
+  for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]] as const) {
+    if (process.env.ENGINE && process.env.ENGINE !== engineName) continue;
+    const browser = await engine.launch();
+    try {
+      const path = join(scratch, `${engineName}.md`);
+      await writeFile(path, '# Threads\n\nAlpha passage.\n\nBeta passage.\n\nGamma passage.\n');
+      const grant = await daemon.service.open(path);
+      const snapshot = await daemon.service.read(grant);
+      for (const [exact, actor, body] of [['Alpha passage.', 'assistant', 'A question about zebras.'], ['Beta passage.', 'human', 'My own note.'], ['Gamma passage.', 'assistant', 'Completed work.']]) {
+        const start = markdownProjection(snapshot.body).indexOf(exact!);
+        await daemon.service.appendComment({ session: grant, actor: actor!, body: body!, expectedBodyRevision: snapshot.bodyRevision,
+          anchor: { exact: exact!, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact!.length, bodyRevision: snapshot.bodyRevision } });
+      }
+      const threads = async () => (await daemon.service.read(grant)).annotations.threads as DerivedThread[];
+      const initial = await threads();
+      const resolvedId = initial.find(thread => thread.anchor.exact === 'Gamma passage.')!.id;
+      await daemon.service.resolve({ session: grant, actor: 'human', threadId: resolvedId });
+      const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+      page.setDefaultTimeout(15000);
+      const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+      await page.goto(daemon.mintTicket(grant).url);
+      await page.locator('.ProseMirror').waitFor();
+      await page.locator('#comment').click();
+      const rail = page.locator('.wm-annotation-rail');
+      const cards = rail.locator('.wm-thread-card');
+      const filter = rail.getByRole('button', { name: 'Filter threads', exact: true });
+      const batch = rail.getByRole('button', { name: 'Select threads', exact: true });
+      const search = rail.getByRole('textbox', { name: 'Filter threads or authors' });
+      const chip = (name: string) => rail.locator('.wm-thread-filter-states').getByRole('button', { name, exact: true });
+      const count = async (expected: number) => { await page.waitForFunction(n => document.querySelectorAll('.wm-annotation-rail .wm-thread-card').length === n, expected); };
+      const resolvedHighlights = page.locator('.wm-annotation-resolved');
+      await count(2);
+      assert.equal(await resolvedHighlights.count(), 0);
+      await filter.click(); await count(3);
+      assert(await resolvedHighlights.count() > 0, 'All must show resolved canvas highlights');
+      await search.fill('ZEBRA'); await count(1);
+      assert(await resolvedHighlights.count() > 0, 'List search must not erase resolved canvas context');
+      await rail.getByRole('button', { name: 'Clear filter', exact: true }).click(); await count(3);
+      await chip('New').click(); await count(1);
+      assert.equal(await resolvedHighlights.count(), 0);
+      await chip('Open').click(); await count(2);
+      await chip('Resolved').click(); await count(1);
+      assert(await resolvedHighlights.count() > 0);
+      await page.locator(`.wm-annotation-highlight[data-wm-annotation-id="${initial.find(thread => thread.anchor.exact === 'Alpha passage.')!.id}"]`).click();
+      await count(2);
+      assert.equal(await chip('Open').getAttribute('aria-pressed'), 'true', 'A highlight must reveal a thread hidden by the list filter');
+      assert.equal(await rail.locator('.wm-thread-card.is-active').count(), 1);
+      await chip('Resolved').click();
+      await search.fill('nothing matches'); await count(0);
+      assert.equal(await rail.locator('.wm-empty-comments').textContent(), 'No threads match.');
+      await filter.click(); await count(2);
+      assert.equal(await resolvedHighlights.count(), 0);
+      await filter.click(); await count(3);
+      assert.equal(await search.inputValue(), '');
+      assert.equal(await chip('All').getAttribute('aria-pressed'), 'true');
+
+      await batch.click();
+      const bar = rail.locator('.wm-thread-batch-bar');
+      assert(await bar.getByRole('button', { name: 'Resolve', exact: true }).isDisabled());
+      await cards.first().getByRole('checkbox').check();
+      assert(await rail.getByRole('checkbox', { name: 'Select all threads', exact: true }).evaluate((el: HTMLInputElement) => el.indeterminate));
+      await rail.getByRole('checkbox', { name: 'Select all threads', exact: true }).check();
+      assert.equal(await bar.getByRole('status').textContent(), '3 selected');
+      await bar.getByRole('button', { name: 'Resolve', exact: true }).click();
+      await bar.waitFor({ state: 'hidden' });
+      assert((await threads()).every(thread => thread.status === 'resolved'), 'Batch Resolve must persist');
+      await chip('Resolved').click(); await count(3);
+      await batch.click();
+      await rail.getByRole('checkbox', { name: 'Select all threads', exact: true }).check();
+      assert(await bar.getByRole('button', { name: 'Resolve', exact: true }).isDisabled());
+      await bar.getByRole('button', { name: 'Reopen', exact: true }).click();
+      await bar.waitFor({ state: 'hidden' }); await count(0);
+      assert((await threads()).every(thread => thread.status === 'open'), 'Batch Reopen must persist');
+      await chip('All').click(); await count(3);
+
+      // Keyboard opens bypass outside-pointer dismissal, exercising shared exclusivity.
+      for (const [first, next, firstMenu, nextMenu] of [
+        ['Thread zoom', 'File actions', '.wm-thread-sizing-menu', '.wm-file-menu'],
+        ['File actions', 'Thread zoom', '.wm-file-menu', '.wm-thread-sizing-menu'],
+      ]) {
+        await rail.getByRole('button', { name: first!, exact: true }).focus(); await page.keyboard.press('Enter');
+        await page.locator(firstMenu!).waitFor({ state: 'visible' });
+        await rail.getByRole('button', { name: next!, exact: true }).focus(); await page.keyboard.press('Enter');
+        await page.locator(nextMenu!).waitFor({ state: 'visible' });
+        await page.locator(firstMenu!).waitFor({ state: 'hidden' });
+        await page.keyboard.press('Escape');
+      }
+      await rail.getByRole('button', { name: 'File actions', exact: true }).click();
+      for (const name of ['Copy file path', 'Move file…', 'Export with annotations']) assert(await page.locator('.wm-file-menu').getByRole('button', { name, exact: true }).isVisible());
+      const previousMoves = moves;
+      const moved = page.waitForResponse(response => response.url().endsWith('/api/file/move'));
+      await page.locator('.wm-file-menu').getByRole('button', { name: 'Move file…', exact: true }).click();
+      await moved;
+      assert.equal(moves, previousMoves + 1, 'Overflow must invoke the existing file move path');
+
+      for (const theme of ['tether', 'tether-dark', 'paseo-midnight', 'custom-thread-sage'] as const) {
+        const design = theme === 'custom-thread-sage' ? custom : builtInDesign(theme)!;
+        await page.evaluate(async mutation => {
+          const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mutation) });
+          if (!response.ok) throw Error('Theme save failed');
+        }, { theme, ...(theme === custom.id ? { saveTheme: custom } : {}) });
+        await page.waitForFunction(colors => document.documentElement.style.getPropertyValue('--wm-color-background') === colors.background, design.colors);
+        await batch.click(); await cards.first().getByRole('checkbox').check();
+        await page.waitForTimeout(220);
+        if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-filters-batch.png`) });
+        await batch.click();
+        await rail.getByRole('button', { name: 'File actions', exact: true }).click();
+        await page.locator('.wm-file-menu').waitFor({ state: 'visible' });
+        await page.waitForTimeout(220);
+        if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-overflow.png`) });
+        await page.keyboard.press('Escape');
+      }
+      // Saved narrow drawers and interface zoom keep every header control reachable.
+      for (const width of [228, 300, 440]) for (const scale of [0.7, 1, 1.5]) {
+        await page.evaluate(({ width, scale }) => {
+          document.querySelector<HTMLElement>('#workspace')!.style.setProperty('--wm-saved-rail-width', `${width}px`);
+          document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
+        }, { width, scale });
+        await batch.click();
+        await page.waitForTimeout(220);
+        const layout = await rail.locator('.wm-rail-header-row').evaluate(row => {
+          const bounds = row.getBoundingClientRect();
+          const title = document.createRange(); title.selectNodeContents(row.querySelector('h2')!);
+          return { left: bounds.left, right: bounds.right, boxes: [title.getBoundingClientRect(), ...[...row.querySelectorAll('button,input')].map(node => node.getBoundingClientRect())]
+            .map(box => ({ left: box.left, right: box.right, top: box.top, bottom: box.bottom })) };
+        });
+        for (const box of layout.boxes) assert(box.left >= layout.left - 1 && box.right <= layout.right + 1, `Header clipped at width=${width}, scale=${scale}: ${JSON.stringify(layout)}`);
+        for (let i = 0; i < layout.boxes.length; i++) for (const other of layout.boxes.slice(i + 1)) {
+          const box = layout.boxes[i]!;
+          assert(box.right <= other.left + 1 || other.right <= box.left + 1 || box.bottom <= other.top + 1 || other.bottom <= box.top + 1, `Header controls overlap at width=${width}, scale=${scale}`);
+        }
+        await batch.click();
+      }
+      await page.evaluate(() => {
+        document.querySelector<HTMLElement>('#workspace')!.style.setProperty('--wm-saved-rail-width', '300px');
+        document.documentElement.style.setProperty('--wm-ui-scale', '1');
+      });
+
+      // Closing either the filter or drawer resets all ephemeral filtering.
+      await search.fill('zebra'); await chip('New').click();
+      await rail.getByRole('button', { name: 'Hide threads', exact: true }).click();
+      await page.locator('#comment').click();
+      assert.equal(await filter.getAttribute('aria-expanded'), 'false');
+      await filter.click(); assert.equal(await search.inputValue(), '');
+      assert.equal(await chip('All').getAttribute('aria-pressed'), 'true');
+      // Persist a resolved image region directly so this visibility check does not depend on drawing/capture.
+      const pixels = encodePng({ width: 120, height: 80, data: new Uint8Array(120 * 80 * 4).fill(255) });
+      const hash = 'sha256:' + createHash('sha256').update(pixels).digest('hex');
+      await writeFile(join(scratch, 'region.png'), pixels);
+      const visualPath = join(scratch, `${engineName}-region.md`);
+      await writeFile(visualPath, '# Regions\n\n![Region](region.png)\n');
+      const visualGrant = await daemon.service.open(visualPath);
+      const visualDocument = await daemon.service.read(visualGrant);
+      const { projection, blocks } = markdownProjectionDetails(visualDocument.body);
+      const block = blocks[0]!;
+      const created = await daemon.service.appendComment({ session: visualGrant, actor: 'assistant', body: 'Resolved region',
+        expectedBodyRevision: visualDocument.bodyRevision, currentVisualRevision: hash, evidenceData: pixels.toString('base64'),
+        anchor: { ...createAnchor(projection, block.start, block.end, visualDocument.bodyRevision),
+          visual: { version: 1, kind: 'image', source: 'region.png', occurrences: 1, sourceRevision: hash, layoutRevision: hash,
+            evidence: hash, width: 120, height: 80, region: { x: .1, y: .1, width: .5, height: .5 } } } });
+      const visualThread = (created.annotations.threads as DerivedThread[])[0]!;
+      await daemon.service.resolve({ session: visualGrant, actor: 'human', threadId: visualThread.id });
+      await page.goto(daemon.mintTicket(visualGrant).url);
+      await page.locator('.milkdown-image-block img').waitFor();
+      await page.locator('#comment').click();
+      const regions = page.locator('.milkdown-image-block .wm-visual-region');
+      assert.equal(await regions.count(), 0);
+      await filter.click(); await regions.waitFor();
+      await chip('Resolved').click(); await regions.waitFor();
+      await chip('New').click(); await regions.waitFor({ state: 'detached' });
+      await chip('All').click(); await regions.waitFor();
+      await filter.click(); await regions.waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`PASS ${engineName}: filters, resolved canvas highlights/regions, batch Resolve/Reopen, exclusive header menus, four themes`);
+    } finally { await browser.close(); }
+  }
+} finally { await daemon.stop(); await rm(scratch, { recursive: true, force: true }); }

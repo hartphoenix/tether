@@ -88,8 +88,6 @@ export interface AnnotationUiOptions {
   onRedraw?: (thread: AnnotationThread) => void;
   onSelectThread?: (thread: AnnotationThread) => void;
   onNotice?: (message: string) => void;
-  onExport?: () => void | Promise<void>;
-  onCopyFilePath?: () => void | Promise<void>;
   /** Actor using this viewer; any other latest author hands the thread to them. */
   localActor?: string;
   /** Current name, icon and color for an author ID. */
@@ -503,7 +501,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   let composerThreadId: string | null = null;
   let threadPopover: HTMLElement | null = null;
   let railOpen = false;
-  let showResolved = Boolean(options.visualDrawer);
+  let filterOpen = false;
+  let threadFilter: "all" | "new" | "open" | "resolved" = "all";
+  let filterQuery = "";
+  let batchSubmitting = false;
   let batchResolving = false;
   const batchSelection = new Set<string>();
   const messageBodies = new WeakMap<HTMLElement, string>();
@@ -527,13 +528,18 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   orphanHeading.textContent = "Orphaned threads";
   const railHeader = createRailHeader();
   rail.prepend(railHeader.header);
+  rail.append(railHeader.batchBar);
   const stopHeaderOverlay = overlayScrollHeader(scroller, railHeader.header);
   const win = root.ownerDocument.defaultView!;
   let runwayFrame = 0;
   const runwayResize = win.ResizeObserver ? new win.ResizeObserver(() => {
-    if (!runwayFrame) runwayFrame = win.requestAnimationFrame(() => { runwayFrame = 0; updateThreadRunway(); });
+    if (!runwayFrame) runwayFrame = win.requestAnimationFrame(() => {
+      runwayFrame = 0;
+      rail.style.setProperty("--wm-batch-bar-height", `${railHeader.batchBar.offsetHeight}px`);
+      updateThreadRunway();
+    });
   }) : null;
-  for (const element of [scroller, content, railHeader.header]) runwayResize?.observe(element);
+  for (const element of [scroller, content, railHeader.header, railHeader.batchBar]) runwayResize?.observe(element);
 
   const controller: AnnotationUiController & AnnotationUiControllerLike = {
     plugin: undefined as unknown as ReturnType<typeof createAnnotationPlugin>,
@@ -637,6 +643,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         composer?.querySelector("textarea")?.focus({ preventScroll: true });
         return;
       }
+      revealThreadInFilter(thread);
       if (trigger && !canEditUnreceived(thread)) controller.setRailOpen(true);
       selectThread(threadId);
       if (trigger && !thread.anchor.visual && canEditUnreceived(thread)) {
@@ -653,6 +660,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (railOpen === open) return;
       if (!open) {
         setBatchResolving(false);
+        setFilterOpen(false);
         controller.clearThreadSelection();
       }
       rail.ownerDocument.dispatchEvent(new rail.ownerDocument.defaultView!.Event("wm-before-rail-layout"));
@@ -1147,14 +1155,50 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     return state.threads.filter(needsUserAttention).length;
   }
 
+  function canvasThreads(): AnnotationThread[] {
+    const showResolved = options.visualDrawer || (filterOpen && (threadFilter === "all" || threadFilter === "resolved"));
+    return state.threads.filter(thread => !thread.deleted && (showResolved || !thread.resolved));
+  }
+
   function visibleThreads(): AnnotationThread[] {
-    return state.threads.filter((thread) => !thread.deleted && (showResolved || !thread.resolved));
+    const threads = canvasThreads();
+    if (!filterOpen) return threads;
+    const query = filterQuery.trim().toLocaleLowerCase();
+    return threads.filter(thread => {
+      if (threadFilter === "new" && !needsUserAttention(thread)) return false;
+      if (threadFilter === "open" && thread.resolved) return false;
+      if (threadFilter === "resolved" && !thread.resolved) return false;
+      return !query || [thread.anchor.exact, ...[thread, ...(thread.replies ?? [])]
+        .flatMap(message => [message.body, authorName(message.actor)])]
+        .some(text => text.toLocaleLowerCase().includes(query));
+    });
+  }
+
+  function revealThreadInFilter(thread: AnnotationThread): void {
+    if (visibleThreads().some(candidate => candidate.id === thread.id)) return;
+    filterQuery = "";
+    threadFilter = thread.resolved ? "all" : "open";
+    if (thread.resolved) filterOpen = true;
+    applyThreadFilter();
+  }
+
+  function applyThreadFilter(): void {
+    if (activeThreadId && !visibleThreads().some(thread => thread.id === activeThreadId)) selectThread(null);
+    renderRail();
+    syncDecorations();
+  }
+
+  function setFilterOpen(open: boolean): void {
+    filterOpen = open;
+    if (!open) { filterQuery = ""; threadFilter = "all"; }
+    applyThreadFilter();
+    if (open) railHeader.search.focus({ preventScroll: true });
   }
 
   function syncDecorations(view = currentView()): void {
-    options.onVisibleThreadsChange?.(visibleThreads());
+    options.onVisibleThreadsChange?.(canvasThreads());
     if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(annotationUiPluginKey, {
-      threads: visibleThreads(), draftAnchor: composerAnchor ?? null, activeThreadId,
+      threads: canvasThreads(), draftAnchor: composerAnchor ?? null, activeThreadId,
     } satisfies AnnotationPluginMeta));
   }
 
@@ -1203,7 +1247,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     expandedTitle.textContent = "Conversation";
     labels.append(count);
     summary.append(identity, expandedTitle, labels, excerpt);
-    if (!thread.resolved) {
+    {
       const select = createElement("input", "wm-thread-select");
       select.type = "checkbox";
       select.checked = batchSelection.has(thread.id);
@@ -1252,10 +1296,20 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     renderRail();
   }
 
-  async function resolveSelectedThreads(): Promise<void> {
-    const selected = state.threads.filter(thread => batchSelection.has(thread.id));
-    setBatchResolving(false);
-    for (const thread of selected) await onResolve(thread);
+  async function changeSelectedThreads(resolved: boolean): Promise<void> {
+    if (batchSubmitting) return;
+    const selected = state.threads.filter(thread => batchSelection.has(thread.id) && !thread.deleted && Boolean(thread.resolved) !== resolved);
+    batchSubmitting = true;
+    renderRail();
+    try {
+      for (const thread of selected) await (resolved ? onResolve(thread) : onReopen(thread));
+      setBatchResolving(false);
+    } catch (reason) {
+      onNotice(reason instanceof Error ? reason.message : "Thread state could not be changed.");
+    } finally {
+      batchSubmitting = false;
+      renderRail();
+    }
   }
 
   function updateThreadRunway(): void {
@@ -1330,6 +1384,8 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
 
   function createRailHeader() {
     const header = createElement("header", "wm-annotation-rail-header");
+    const row = createElement("div", "wm-rail-header-row");
+    row.dataset.tetherToolbar = "";
     const heading = createElement("div", "wm-rail-heading");
     const selectAll = createElement("input", "wm-thread-select wm-select-all");
     selectAll.type = "checkbox";
@@ -1342,79 +1398,100 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const title = createElement("h2");
     title.textContent = "Threads";
     heading.append(selectAll, title);
-    const badge = createElement("button", "wm-pending-badge tether-badge tether-badge--pending");
-    badge.type = "button";
-    badge.addEventListener("click", () => {
-      if (!batchResolving) { setBatchResolving(true); return; }
-      resolveSelectedThreads().catch((reason: unknown) => {
-        onNotice(reason instanceof Error ? reason.message : "Threads could not be resolved.");
-      });
-    });
-    const filter = createElement("button", "wm-rail-button wm-unresolved-filter");
+    const filter = createElement("button", "wm-rail-button wm-thread-filter");
     filter.type = "button";
-    filter.title = "Show resolved";
-    filter.setAttribute("aria-label", "Show resolved");
-    filter.innerHTML = iconSvg("square-check");
-    filter.addEventListener("click", () => { showResolved = !showResolved; renderRail(); syncDecorations(); });
+    filter.title = "Filter threads";
+    filter.setAttribute("aria-label", filter.title);
+    filter.innerHTML = iconSvg("funnel");
+    filter.addEventListener("click", () => setFilterOpen(!filterOpen));
+    const batch = createElement("button", "wm-rail-button wm-thread-batch");
+    batch.type = "button";
+    batch.title = "Select threads";
+    batch.setAttribute("aria-label", batch.title);
+    batch.innerHTML = iconSvg("square-check");
+    batch.addEventListener("click", () => setBatchResolving(!batchResolving));
     const controls = createElement("div", "wm-annotation-rail-controls");
+    controls.append(filter, batch);
     if (options.sizingControl) controls.append(options.sizingControl);
     if (options.fileControl) controls.append(options.fileControl);
-    const hide = createElement("button", "wm-hide-threads");
+    const hide = createElement("button", "wm-rail-button wm-hide-threads");
     hide.type = "button";
     hide.title = "Hide threads";
     hide.setAttribute("aria-label", "Hide threads");
     hide.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h10m-4-4 4 4-4 4m7-10v12"/></svg>';
     hide.addEventListener("click", () => controller.setRailOpen(false));
-    controls.append(filter);
-    if (options.onExport) {
-      const exportButton = createElement("button", "wm-rail-button");
-      exportButton.id = "export-review";
-      exportButton.type = "button";
-      exportButton.title = "Export with annotations";
-      exportButton.setAttribute("aria-label", "Export with annotations");
-      exportButton.innerHTML = iconSvg("file-down");
-      exportButton.addEventListener("click", () => { void options.onExport!(); });
-      controls.append(exportButton);
-    }
-    if (options.onCopyFilePath) {
-      const copyPath = createElement("button", "wm-rail-button");
-      copyPath.type = "button";
-      copyPath.title = "Copy file path";
-      copyPath.setAttribute("aria-label", "Copy file path");
-      copyPath.innerHTML = iconSvg("route");
-      copyPath.addEventListener("click", () => { void options.onCopyFilePath!(); });
-      controls.append(copyPath);
-    }
     controls.append(hide);
-    header.append(heading, controls, badge);
+    row.append(heading, controls);
+
+    const filters = createElement("div", "wm-thread-filters");
+    const field = createElement("label", "tether-field");
+    const search = createElement("input");
+    search.type = "text";
+    search.placeholder = "Filter threads or authors";
+    search.setAttribute("aria-label", search.placeholder);
+    search.addEventListener("input", () => { filterQuery = search.value; applyThreadFilter(); });
+    const clear = createElement("button", "wm-rail-button");
+    clear.type = "button";
+    clear.title = "Clear filter";
+    clear.setAttribute("aria-label", clear.title);
+    clear.innerHTML = iconSvg("x");
+    clear.addEventListener("click", () => { filterQuery = ""; applyThreadFilter(); search.focus({ preventScroll: true }); });
+    field.append(search, clear);
+    const chips = createElement("div", "wm-thread-filter-states");
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", "Thread state");
+    for (const [value, label] of [["all", "All"], ["new", "New"], ["open", "Open"], ["resolved", "Resolved"]] as const) {
+      const chip = createElement("button", "tether-chip");
+      chip.type = "button";
+      chip.textContent = label;
+      chip.dataset.filter = value;
+      chip.addEventListener("click", () => { threadFilter = value; applyThreadFilter(); });
+      chips.append(chip);
+    }
+    filters.append(field, chips);
+    header.append(row, filters);
+
+    const batchBar = createElement("div", "wm-thread-batch-bar");
+    const selectedCount = createElement("span");
+    selectedCount.setAttribute("role", "status");
+    const resolve = createElement("button", "tether-button");
+    resolve.type = "button";
+    resolve.textContent = "Resolve";
+    resolve.addEventListener("click", () => void changeSelectedThreads(true));
+    const reopen = createElement("button", "tether-button");
+    reopen.type = "button";
+    reopen.textContent = "Reopen";
+    reopen.addEventListener("click", () => void changeSelectedThreads(false));
+    batchBar.append(selectedCount, resolve, reopen);
     if (options.visualDrawer) header.replaceChildren(hide);
-    return { header, selectAll, badge, filter };
+    return { header, selectAll, filter, batch, filters, search, clear, chips, batchBar, selectedCount, resolve, reopen };
   }
 
-  /** Updates the persistent header in place so its transitions can run. */
+  /** Updates the persistent controls in place so typing and gutter motion keep their state. */
   function renderRailHeader(selectableIds: readonly string[]): void {
-    const { selectAll, badge, filter } = railHeader;
+    const { selectAll, filter, batch, filters, search, clear, chips, batchBar, selectedCount, resolve, reopen } = railHeader;
     const selected = selectableIds.filter(id => batchSelection.has(id)).length;
     selectAll.dataset.ids = selectableIds.join(" ");
     selectAll.checked = selected > 0 && selected === selectableIds.length;
     selectAll.indeterminate = selected > 0 && selected < selectableIds.length;
-    selectAll.disabled = !selectableIds.length;
+    selectAll.disabled = !selectableIds.length || batchSubmitting;
     for (const select of content.querySelectorAll<HTMLInputElement>(".wm-thread-card > .wm-thread-select")) {
       select.checked = batchSelection.has(select.closest<HTMLElement>(".wm-thread-card")!.dataset.threadId!);
+      select.disabled = batchSubmitting;
     }
-    const pending = attentionCount();
-    if (batchResolving) {
-      badge.textContent = `Resolve ${batchSelection.size} ${batchSelection.size === 1 ? "thread" : "threads"}`;
-      badge.removeAttribute("title");
-      badge.setAttribute("aria-label", badge.textContent);
-    } else {
-      badge.textContent = `${pending} ${pending === 1 ? "needs" : "need"} attention`;
-      badge.title = "Select threads to resolve";
-      badge.setAttribute("aria-label", `${pending} open ${pending === 1 ? "thread needs" : "threads need"} your attention`);
-    }
-    badge.classList.toggle("is-selected", batchResolving);
-    badge.hidden = !batchResolving && pending === 0;
-    filter.setAttribute("aria-pressed", String(showResolved));
+    filter.setAttribute("aria-pressed", String(filterOpen));
+    filter.setAttribute("aria-expanded", String(filterOpen));
+    filters.hidden = !filterOpen;
+    search.value = filterQuery;
+    clear.hidden = !filterQuery;
+    for (const chip of chips.querySelectorAll<HTMLButtonElement>("button")) chip.setAttribute("aria-pressed", String(chip.dataset.filter === threadFilter));
+    batch.setAttribute("aria-pressed", String(batchResolving));
+    batch.disabled = batchSubmitting;
+    batchBar.hidden = !batchResolving;
+    selectedCount.textContent = `${selected} selected`;
+    const selectedThreads = state.threads.filter(thread => batchSelection.has(thread.id));
+    resolve.disabled = batchSubmitting || !selectedThreads.some(thread => !thread.resolved);
+    reopen.disabled = batchSubmitting || !selectedThreads.some(thread => thread.resolved);
   }
 
   function renderRail(): void {
@@ -1431,10 +1508,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     }
     const validThreads = threads.filter((thread) => !resolved.get(thread.id));
     const orphanedThreads = threads.filter((thread) => resolved.get(thread.id));
-    for (const id of batchSelection) if (!threads.some(thread => thread.id === id && !thread.resolved)) batchSelection.delete(id);
+    for (const id of batchSelection) if (!threads.some(thread => thread.id === id)) batchSelection.delete(id);
     if (threads.length === 0) {
       const empty = createElement("p", "wm-empty-comments");
-      empty.textContent = allThreads.length ? "No open threads." : "No threads.";
+      empty.textContent = filterOpen ? "No threads match." : allThreads.length ? "No open threads." : "No threads.";
       nextContent.push(empty);
     }
     for (const thread of validThreads) nextContent.push(renderThread(thread, false));
@@ -1443,8 +1520,8 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       nextContent.push(orphanGroup);
     }
     reconcileChildren(content, nextContent);
-    renderRailHeader(threads.filter(thread => !thread.resolved).map(thread => thread.id));
-    for (const id of cards.keys()) if (!threads.some(thread => thread.id === id)) cards.delete(id);
+    renderRailHeader(threads.map(thread => thread.id));
+    for (const id of cards.keys()) if (!allThreads.some(thread => thread.id === id)) cards.delete(id);
     renderRailVisibility();
   }
 

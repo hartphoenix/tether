@@ -17,8 +17,8 @@ function operation(label: string): string {
   if (label.startsWith('Theme · ')) return 'Theme';
   if (/^(Mark seen|Mark all as seen)$/.test(label)) return 'Mark seen';
   if (/^Revert (this change|all)$/.test(label)) return 'Revert';
-  if (/^(Select documents|Finish selecting documents)$/.test(label)) return 'Select documents';
-  if (/^(Show|Hide) filters$/.test(label)) return 'Filter';
+  if (/^(Select (documents|threads)|Finish selecting documents)$/.test(label)) return 'Select items';
+  if (/^((Show|Hide) filters|Filter threads)$/.test(label)) return 'Filter';
   if (/^(Zoom|Thread zoom|Zoom in)$/.test(label)) return 'Zoom';
   if (/^(Clear filter|Delete filter .+|Finish selecting|Close)$/.test(label)) return 'Dismiss';
   if (/^Export (selected )?with annotations$/.test(label)) return 'Export with annotations';
@@ -30,12 +30,10 @@ function operation(label: string): string {
   return label;
 }
 
-// Phase 6 must revisit this bounded exception list: Phase 3 replaces Show resolved
-// with filters; the spec deliberately retains archive for both navigation and moving.
+// The spec deliberately retains archive for both navigation and moving.
 // The host Folio mark (outside this Lucide scanner) is deferred to Phase 5.
 // Mocked empty/registered Go-slot glyphs express states of the same Go control.
 const deferred = new Map([
-  ['square-check', new Set(['Select documents', 'Show resolved'])],
   ['archive', new Set(['Archive', 'Show archive'])],
 ]);
 function assertUnique(assignments: Map<string, Set<string>>) {

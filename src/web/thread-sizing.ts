@@ -1,5 +1,6 @@
 import { iconSvg } from './icons';
 import { placeOverlay } from './overlay';
+import { registerMenu } from './menus';
 
 type Sizing = { uiScale?: number; commentTextSize?: number };
 export function createThreadSizing(change: (value: Sizing) => Promise<unknown>, notice: (message: string) => void) {
@@ -30,10 +31,11 @@ export function createThreadSizing(change: (value: Sizing) => Promise<unknown>, 
     });
     row.append(input, output); menu.append(row); inputs.set(key, input);
   }
-  const close = () => { stopPlacement(); menu.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  const close = () => { stopPlacement(); menu.hidden = true; registration.closed(); };
+  const registration = registerMenu(button, close);
   button.addEventListener('click', () => {
     if (!menu.hidden) { close(); return; }
-    menu.hidden = false; button.setAttribute('aria-expanded', 'true');
+    menu.hidden = false; registration.opened(menu);
     stopPlacement = placeOverlay(menu, { policy: 'pin', reference: () => button.isConnected ? button.getBoundingClientRect() : null });
   });
   const outside = (event: Event) => { if (event.target instanceof Node && !root.contains(event.target) && !menu.contains(event.target)) close(); };

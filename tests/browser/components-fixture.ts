@@ -24,7 +24,7 @@ Object.assign(window, {
         count.textContent = String(value); count.hidden = value === 0;
       } });
       annotations.setRailOpen(true);
-      const snapshot = () => [count, host.querySelector<HTMLElement>('.wm-pending-badge')!].map(node => {
+      const snapshot = () => [count].map(node => {
         const rect = node.getBoundingClientRect();
         return { hidden: node.hidden, display: getComputedStyle(node).display, boxes: node.getClientRects().length, width: rect.width, height: rect.height };
       });
