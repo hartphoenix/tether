@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { createWebBundleResponder } from "../src/web/bundle";
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -143,7 +144,12 @@ try {
         assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--tether-highlight-mix').trim()), '58%');
         if (path === '/folio') {
           await page.locator('#more').click();
-          assert.equal(await page.locator('#app-menu').evaluate(node => getComputedStyle(node).borderRadius), '9px');
+          for (const scale of [1, interfaceScale.min, interfaceScale.max, 1 / interfaceScale.base]) {
+            // Check the untouched default before injecting the boundary cases.
+            if (scale !== 1) await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), interfaceScaleFactor(scale));
+            const radius = await page.locator('#app-menu').evaluate(node => parseFloat(getComputedStyle(node).borderRadius));
+            assert(Math.abs(radius - 9 * interfaceScaleFactor(scale)) < .001, `Folio menu radius at ${scale}: ${radius}px`);
+          }
         } else {
           assert.equal(await page.locator('#settings-dialog').evaluate(node => getComputedStyle(node).boxShadow), 'none');
         }

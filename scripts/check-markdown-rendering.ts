@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { chromium, webkit } from "playwright";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -134,10 +135,11 @@ try {
    if(!menuBounds || menuBounds.y<0 || menuBounds.y+menuBounds.height>900)throw Error('Insert menu outside viewport');
    if(await insertMenu.locator('.wm-insert-heading').count())throw Error('Insert menu retains a heading');
    const originalScale=await page.evaluate(()=>document.documentElement.style.getPropertyValue('--wm-ui-scale'));
-   for(const scale of [0.75,1,1.5]) {
-    await page.evaluate(scale=>document.documentElement.style.setProperty('--wm-ui-scale',String(scale)),scale);
+   for(const scale of [interfaceScale.min,1,interfaceScale.max,1/interfaceScale.base]) {
+    const factor=interfaceScaleFactor(scale);
+    await page.evaluate(scale=>document.documentElement.style.setProperty('--wm-ui-scale',String(scale)),factor);
     const metrics=await insertMenu.evaluate(menu=>({font:parseFloat(getComputedStyle(menu).fontSize),icon:menu.querySelector('svg')!.getBoundingClientRect().width}));
-    if(Math.abs(metrics.font-13*scale)>.1 || Math.abs(metrics.icon-16*scale)>.1)throw Error('Insert menu does not follow interface scale: '+JSON.stringify(metrics));
+    if(Math.abs(metrics.font-13*factor)>.1 || Math.abs(metrics.icon-16*factor)>.1)throw Error('Insert menu does not follow interface scale: '+JSON.stringify(metrics));
    }
    await page.evaluate(value=>value ? document.documentElement.style.setProperty('--wm-ui-scale',value) : document.documentElement.style.removeProperty('--wm-ui-scale'),originalScale);
    await insertMenu.getByRole('menuitem',{name:'Footnote',exact:true}).click();

@@ -1,3 +1,4 @@
+import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 /** Desktop thread filter, batch mutation and header menu checks against a disposable daemon. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -189,11 +190,11 @@ try {
         await page.keyboard.press('Escape');
       }
       // Saved narrow drawers and interface zoom keep every header control reachable.
-      for (const width of [228, 300, 440]) for (const scale of [0.7, 1, 1.5]) {
+      for (const width of [228, 300, 440]) for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
         await page.evaluate(({ width, scale }) => {
           document.querySelector<HTMLElement>('#workspace')!.style.setProperty('--wm-saved-rail-width', `${width}px`);
           document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
-        }, { width, scale });
+        }, { width, scale: interfaceScaleFactor(scale) });
         await setBatchMode(true);
         const layout = await rail.locator('.wm-rail-header-row').evaluate(row => {
           const bounds = row.getBoundingClientRect();
@@ -208,10 +209,10 @@ try {
         }
         await setBatchMode(false);
       }
-      await page.evaluate(() => {
+      await page.evaluate(scale => {
         document.querySelector<HTMLElement>('#workspace')!.style.setProperty('--wm-saved-rail-width', '300px');
-        document.documentElement.style.setProperty('--wm-ui-scale', '1');
-      });
+        document.documentElement.style.setProperty('--wm-ui-scale', String(scale));
+      }, interfaceScaleFactor());
 
       // Closing either the filter or drawer resets all ephemeral filtering.
       await search.fill('zebra'); await chip('All').click();
