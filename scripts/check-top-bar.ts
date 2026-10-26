@@ -43,6 +43,37 @@ async function assertMenuOnscreen(page: Page, selector: string) {
   const bounds = await page.locator(selector).boundingBox();
   assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize()!.width + 1, `${selector} clipped horizontally`);
 }
+async function assertExclusiveMenus(page: Page) {
+  const menus = [
+    ['#theme', '#theme-menu'], ['#zoom', '#zoom-menu'],
+    ['.wm-overflow-trigger', '.wm-tool-overflow-menu'],
+    ['.top-bar-heading-button', '.top-bar-heading-dropdown'],
+  ] as const;
+  const visibleMenus = menus.map(([, menu]) => `${menu}:visible`).join(',');
+  // Keyboard activation has no outside pointerdown: exclusivity must belong to the menus.
+  for (const keyboard of [false, true]) {
+    const open = async (trigger: string) => {
+      if (keyboard) { await page.locator(trigger).focus(); await page.keyboard.press('Enter'); }
+      else await page.locator(trigger).click();
+    };
+    for (const [firstTrigger, firstMenu] of menus) {
+      for (const [nextTrigger, nextMenu] of menus) {
+        if (firstTrigger === nextTrigger) continue;
+        await page.keyboard.press('Escape');
+        await open(firstTrigger);
+        await page.locator(firstMenu).waitFor({ state: 'visible' });
+        await open(nextTrigger);
+        await page.locator(nextMenu).waitFor({ state: 'visible' });
+        await page.locator(firstMenu).waitFor({ state: 'hidden' });
+        assert.equal(await page.locator(visibleMenus).count(), 1, `${firstTrigger} → ${nextTrigger}: multiple menus open`);
+        assert.equal(await page.locator(firstTrigger).getAttribute('aria-expanded'), 'false');
+        assert.equal(await page.locator(nextTrigger).getAttribute('aria-expanded'), 'true');
+        assert(await page.locator(nextMenu).evaluate(menu => menu.contains(document.activeElement)), `${nextTrigger}: focus left the new menu`);
+      }
+    }
+  }
+  await page.keyboard.press('Escape');
+}
 async function markGeometry(page: Page) {
   return page.locator('#comment').evaluate(button => {
     const b = button.getBoundingClientRect(), mark = button.querySelector('.tether-mark')!.getBoundingClientRect();
@@ -69,6 +100,7 @@ try {
       await page.goto(daemon.mintTicket(grant, { host: 'paseo', surface: 'panel' }).url);
       await page.locator('.ProseMirror').waitFor();
       await assertLayout(page);
+      await assertExclusiveMenus(page);
       const unbadged = await markGeometry(page);
       const body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: 'assistant', body: 'A pending review question.',
@@ -158,6 +190,7 @@ try {
       await page.locator('.ProseMirror').waitFor({ state: 'visible' });
       await assertLayout(page);
       assert((await readFile(path, 'utf8')).includes('Source roundtrip.'));
+      await assertExclusiveMenus(page);
       await page.locator('.ProseMirror p').filter({ hasText: 'Formatting sample.' }).click();
       await page.locator('.top-bar-heading-button').click();
       await page.locator('.top-bar-heading-option').filter({ hasText: /^H2$/ }).click();
@@ -173,7 +206,7 @@ try {
       await page.waitForFunction(() => document.querySelector('.wm-find output')?.textContent?.includes('1 / 1'));
       await page.keyboard.press('Escape');
       assert.equal(errors.length, 0, errors.join('\n'));
-      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, menus, zoom, source saves/remount, heading editing and Paseo page find`);
+      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), zoom, source saves/remount, heading editing and Paseo page find`);
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(scratch, { recursive: true, force: true }); }

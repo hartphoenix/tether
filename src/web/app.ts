@@ -1,3 +1,4 @@
+import { createMenu, registerMenu } from './menus';
 import { renderReviewBar, FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE, RECOVERED_DRAFT_NOTICE } from "./reader-notices";
 import { pasteTextInput } from "./text-paste";
 import { createSeenReporter } from "./document-seen";
@@ -137,7 +138,8 @@ document.addEventListener("wm-before-rail-layout", () => canvas?.setScale(canvas
 let selectionUi: SelectionUiController | null = null;
 let annotationUi: AnnotationUiController | null = null;
 let toolbarLabelObserver: MutationObserver | null = null;
-let overflowCleanup: (() => void) | null = null;
+let overflowMenu: ReturnType<typeof createMenu> | null = null;
+let headingMenuCleanup: (() => void) | null = null;
 let currentPath = "";
 let currentBodyRevision = "";
 let currentLedgerRevision = "";
@@ -276,7 +278,7 @@ function compactTopBar(): void {
   if (!inner) return;
   let overflow = inner.querySelector<HTMLElement>(":scope > .wm-tool-overflow");
   if (!overflow) {
-    overflowCleanup?.();
+    overflowMenu?.destroy();
     overflow = document.createElement("span");
     overflow.className = "wm-tool-overflow";
     const trigger = document.createElement("button");
@@ -291,7 +293,7 @@ function compactTopBar(): void {
     menu.hidden = true;
     overflow.append(trigger, menu);
     inner.append(overflow);
-    const close = (): void => { menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
+    const dropdown = overflowMenu = createMenu(trigger, menu);
     const toggle = (event: Event): void => {
       event.preventDefault();
       event.stopPropagation();
@@ -300,21 +302,9 @@ function compactTopBar(): void {
         const bounds = overflow!.getBoundingClientRect();
         menu.style.maxWidth = `${Math.max(160, bounds.right - 12)}px`;
       }
-      menu.hidden = !open;
-      trigger.setAttribute("aria-expanded", String(open));
+      dropdown.toggle();
     };
-    const outside = (event: Event): void => {
-      if (!(event.target instanceof Node) || !overflow!.contains(event.target)) close();
-    };
-    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape") close(); };
     trigger.addEventListener("click", toggle);
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    overflowCleanup = () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-      overflowCleanup = null;
-    };
   }
   const menu = overflow.querySelector<HTMLElement>(".wm-tool-overflow-menu")!;
   if (!menu.querySelector("[data-insert-code]")) {
@@ -328,8 +318,7 @@ function compactTopBar(): void {
     code.addEventListener("pointerdown", event => event.preventDefault());
     code.addEventListener("click", () => {
       crepe?.editor.action(callCommand(createCodeBlockCommand.key));
-      menu.hidden = true;
-      overflow?.querySelector("button")?.setAttribute("aria-expanded", "false");
+      overflowMenu?.close();
       getEditorView()?.focus();
     });
     menu.append(code);
@@ -353,8 +342,7 @@ function compactTopBar(): void {
     decrease.addEventListener("click", () => {
       const view = getEditorView();
       if (view?.editable) decreaseQuoteLevel(view.state, view.dispatch, view);
-      menu.hidden = true;
-      overflow?.querySelector("button")?.setAttribute("aria-expanded", "false");
+      overflowMenu?.close();
       view?.focus();
     });
     quote.before(decrease);
@@ -371,6 +359,31 @@ function integrateToolbarControls(): void {
   topBar.append(toolbarControls);
   toolbarControls.hidden = false;
   compactTopBar();
+  headingMenuCleanup?.();
+  const trigger = inner?.querySelector<HTMLButtonElement>('.top-bar-heading-button');
+  if (trigger) {
+    // Milkdown owns this menu's Vue state and toggles it on pointerdown.
+    const selector = trigger.parentElement!;
+    const menu = () => selector.querySelector<HTMLElement>('.top-bar-heading-dropdown');
+    const toggle = () => trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    const close = () => { if (menu()) toggle(); registration.closed(); };
+    const registration = registerMenu(trigger, close);
+    const observer = new MutationObserver(() => {
+      const opened = menu();
+      if (opened) registration.opened(opened); else registration.closed();
+    });
+    observer.observe(selector, { childList: true });
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    const keyboardClick = (event: MouseEvent) => { if (event.detail === 0) toggle(); };
+    document.addEventListener('keydown', escape);
+    trigger.addEventListener('click', keyboardClick);
+    headingMenuCleanup = () => {
+      observer.disconnect(); registration.closed();
+      document.removeEventListener('keydown', escape);
+      trigger.removeEventListener('click', keyboardClick);
+      headingMenuCleanup = null;
+    };
+  }
 }
 
 const topBarLabels = ["Bold", "Italic", "Strikethrough", "Footnote", "Inline code", "Bulleted list", "Numbered list", "Task list", "Link", "Image", "Table", "Increase quote level", "Horizontal rule"];
@@ -623,7 +636,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     sourceButton.setAttribute('aria-pressed', 'false');
     commentButton.disabled = false;
     toolbarLabelObserver?.disconnect();
-    overflowCleanup?.();
+    headingMenuCleanup?.();
+    overflowMenu?.destroy();
     const previousCrepe = crepe;
     crepe = null;
     selectionUi?.destroy();
@@ -1201,7 +1215,8 @@ addEventListener("pagehide", event => {
   annotationUi?.destroy();
   railResize?.destroy();
   toolbarLabelObserver?.disconnect();
-  overflowCleanup?.();
+  headingMenuCleanup?.();
+  overflowMenu?.destroy();
   themePicker?.destroy();
   readerLayout?.destroy();
   chrome.destroy();
