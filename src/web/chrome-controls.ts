@@ -65,7 +65,7 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
     onZoomChange(zoom);
   }
 
-  const dropdown = createMenu(zoomButton, zoomMenu);
+  const dropdown = createMenu(zoomButton, zoomMenu, { pinWhileOpen: true });
   const toggleZoom = (event: Event): void => {
     event.stopPropagation();
     dropdown.toggle();

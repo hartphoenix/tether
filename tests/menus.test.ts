@@ -35,3 +35,29 @@ test('menu ownership follows the trigger toolbar, including portaled menus and m
     theme.destroy(); zoom.destroy(); file.destroy(); dom.window.close();
   }
 });
+
+test('pinned menu releases its own styles on replacement and destruction', () => {
+  const dom = new JSDOM('<body><div data-tether-toolbar><button id="zoom"></button><button id="theme"></button></div><div id="panel" hidden style="--wm-ui-scale:.85;left:7px!important;top:9px;position:absolute;opacity:.7"><input></div><div id="other" hidden><button>Theme</button></div></body>');
+  const doc = dom.window.document;
+  const panel = doc.querySelector<HTMLElement>('#panel')!;
+  const zoom = createMenu(doc.querySelector<HTMLButtonElement>('#zoom')!, panel, { pinWhileOpen: true });
+  const theme = createMenu(doc.querySelector<HTMLButtonElement>('#theme')!, doc.querySelector<HTMLElement>('#other')!);
+  const original = panel.style.cssText;
+  try {
+    zoom.open();
+    expect(panel.style.position).toBe('fixed');
+    expect(panel.style.opacity).toBe('0.7');
+    zoom.open(); // Repeated opening must not replace the original style snapshot.
+    theme.open();
+    expect(panel.hidden).toBe(true);
+    expect(panel.style.cssText).toBe(original);
+    expect(doc.activeElement?.textContent).toBe('Theme');
+    panel.style.setProperty('--wm-ui-scale', '1.2');
+    zoom.open();
+    expect(panel.style.getPropertyValue('--wm-ui-scale')).toBe('1.2');
+    zoom.destroy();
+    expect(panel.style.position).toBe('absolute');
+    expect(panel.style.getPropertyValue('--wm-ui-scale')).toBe('1.2');
+    expect(panel.style.getPropertyPriority('left')).toBe('important');
+  } finally { zoom.destroy(); theme.destroy(); dom.window.close(); }
+});
