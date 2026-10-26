@@ -1,3 +1,4 @@
+import { createMenu } from './menus';
 import { contrastRatio, chipRing, builtInThemes, colorKeys, fontSlots, metrics, preferencesFrom, updatePreferences, builtInDesign, type BuiltInTheme, type CustomTheme, type Metric, type ThemeDesign, type ThemeId, type ThemeMutation, type ThemePreferences } from '../shared/themes';
 import { createThemeMaker } from './theme-maker';
 import { iconSvg } from './icons';
@@ -48,7 +49,8 @@ export function createThemePicker(
   let diagramTheme = '';
   const fonts = createFontLoader();
   const designFor = (id: ThemeId) => builtInDesign(id) ?? state.customThemes.find(t => t.id === id);
-  const close = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  const dropdown = createMenu(button, menu);
+  const close = dropdown.close;
   const preview = (design: ThemeDesign) => {
     applyDesign(editorRoot, design.base, design);
     for (const font of Object.values(design.fonts)) void fonts.load(font).catch(error => options.onError?.((error as Error).message));
@@ -180,17 +182,15 @@ export function createThemePicker(
     event.stopPropagation();
     if (maker?.isOpen()) return;
     updateReaderMode();
-    menu.hidden = !menu.hidden; button.setAttribute('aria-expanded', String(!menu.hidden));
+    dropdown.toggle();
   };
-  const outside = (event: Event) => { if (!(event.target instanceof Node) || (!menu.contains(event.target) && !button.contains(event.target))) close(); };
-  const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
-  button.addEventListener('click', toggle); document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape);
+  button.addEventListener('click', toggle);
   const closeForMaker = () => close();
   options.makerButton?.addEventListener('click', closeForMaker);
   renderMenu(); apply(selected);
   return { update: receive, destroy() {
     destroyed = true; maker?.destroy(); fonts.destroy();
-    button.removeEventListener('click', toggle); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape);
+    button.removeEventListener('click', toggle); dropdown.destroy();
     options.makerButton?.removeEventListener('click', closeForMaker);
   } };
 }

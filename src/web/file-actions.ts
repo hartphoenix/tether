@@ -1,3 +1,4 @@
+import { createMenu } from './menus';
 import { iconSvg } from './icons';
 
 export function createFileActions(options: {
@@ -13,7 +14,8 @@ export function createFileActions(options: {
   document.body.append(menu);
   let dialog: HTMLDialogElement | undefined;
   let nativeMove = false;
-  const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
+  const dropdown = createMenu(trigger, menu);
+  const close = dropdown.close;
   const run = async (action: () => Promise<void>) => { close(); try { await action(); } catch (error) { options.notice((error as Error).message); } };
   const add = (label: string, icon: Parameters<typeof iconSvg>[0], action: () => Promise<void>) => {
     const button = document.createElement('button'); button.type = 'button';
@@ -46,15 +48,13 @@ export function createFileActions(options: {
   add('Export with annotations', 'file-down', options.export);
   trigger.onclick = () => {
     if (!menu.hidden) { close(); return; }
-    menu.hidden = false; trigger.setAttribute('aria-expanded', 'true');
+    dropdown.open();
     // Right-aligned under its button, which sits near the panel's right edge. (placeOverlay keeps menus
     // below the document toolbar, but the Threads header shares the toolbar's row.)
     const box = trigger.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(box.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8))}px`;
     menu.style.top = `${box.bottom + 4}px`;
   };
-  const outside = (event: Event) => { if (event.target instanceof Node && !root.contains(event.target) && !menu.contains(event.target)) close(); };
-  const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
-  document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape); window.addEventListener('resize', close);
-  return { root, update(revealAvailable: boolean, readOnly: boolean, pickerAvailable = nativeMove) { reveal.hidden = !revealAvailable; move.disabled = readOnly; nativeMove = pickerAvailable; }, destroy() { close(); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close); root.remove(); menu.remove(); dialog?.remove(); } };
+  window.addEventListener('resize', close);
+  return { root, update(revealAvailable: boolean, readOnly: boolean, pickerAvailable = nativeMove) { reveal.hidden = !revealAvailable; move.disabled = readOnly; nativeMove = pickerAvailable; }, destroy() { dropdown.destroy(); window.removeEventListener('resize', close); root.remove(); menu.remove(); dialog?.remove(); } };
 }

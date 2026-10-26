@@ -1,3 +1,4 @@
+import { createMenu } from './menus';
 import { createReaderNotice } from "./reader-notices";
 
 export interface ChromeControlsOptions {
@@ -66,27 +67,15 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
     onZoomChange(zoom);
   }
 
-  const closeZoom = (): void => {
-    zoomMenu.hidden = true;
-    zoomButton.setAttribute("aria-expanded", "false");
-  };
+  const dropdown = createMenu(zoomButton, zoomMenu);
   const toggleZoom = (event: Event): void => {
     event.stopPropagation();
-    const open = zoomMenu.hidden;
-    zoomMenu.hidden = !open;
-    zoomButton.setAttribute("aria-expanded", String(open));
-    if (open) zoomSlider.focus();
+    dropdown.toggle();
   };
   const changeZoom = (): void => setZoom(Number(zoomSlider.value));
-  const outsideZoom = (event: Event): void => {
-    if (!(event.target instanceof Node) || (!zoomMenu.contains(event.target) && !zoomButton.contains(event.target))) closeZoom();
-  };
-  const escapeZoom = (event: KeyboardEvent): void => { if (event.key === "Escape") closeZoom(); };
 
   zoomButton.addEventListener("click", toggleZoom);
   zoomSlider.addEventListener("input", changeZoom);
-  document.addEventListener("pointerdown", outsideZoom);
-  document.addEventListener("keydown", escapeZoom);
   renderZoom();
 
   return {
@@ -98,8 +87,7 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
       destroyed = true;
       zoomButton.removeEventListener("click", toggleZoom);
       zoomSlider.removeEventListener("input", changeZoom);
-      document.removeEventListener("pointerdown", outsideZoom);
-      document.removeEventListener("keydown", escapeZoom);
+      dropdown.destroy();
       noticePresenter.destroy();
     },
   };
