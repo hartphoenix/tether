@@ -792,6 +792,7 @@
 #toggle-folio[aria-expanded="true"] { background: var(--tether-selected); }
 
 .wm-folio-drawer { --bg: var(--wm-color-background); --panel: var(--wm-color-surface); --panel2: var(--wm-color-surface-low); --line: var(--wm-color-outline); --text: var(--wm-color-on-background); --muted: var(--wm-color-on-surface-variant); --accent: var(--wm-color-primary); --danger: var(--wm-color-error); --hover: var(--wm-color-hover); --selected: var(--wm-color-selected); }
+.wm-folio-drawer .organization { position: static; }
 .wm-folio-drawer .organization-panel { position: absolute; top: 100%; }
 
 .wm-folio-drawer [data-folio-id="app-menu"] { right: auto; }

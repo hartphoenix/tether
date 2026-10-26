@@ -62,10 +62,11 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
           return { url: panelLaunch(url), expiresAt: Date.now() + HANDOFF_MS };
         },
         onState: setState,
+        onOpenBrowser: url => { void openBrowser?.({ url, workspaceId }); },
       });
     }, () => { clearTimeout(timer); if (!disposed) setState("failed"); });
     return () => { disposed = true; clearTimeout(timer); release(); cleanup(); };
-  }, [cacheKey, panelId, workspaceId, attempt, connection.generation]);
+  }, [cacheKey, panelId, workspaceId, attempt, connection.generation, openBrowser]);
 
   const openInBrowser = () => {
     if (!openBrowser) return;

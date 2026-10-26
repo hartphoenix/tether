@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { checkDrawerSettingsHostOpen } from './fixtures/folio-settings-open';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
@@ -45,6 +46,25 @@ try {
   const drawer = page.locator('#folio-drawer');
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
+  const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
+  for (const scale of [1, 1.75]) {
+    await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), scale);
+    await drawer.locator('.organization > summary').click();
+    const bounds = await drawer.boundingBox(), panel = await drawer.locator('.organization-panel').boundingBox();
+    const select = await drawer.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
+    assert(bounds && panel && select && panel.width >= 240 * scale && select.width >= 200 * scale, 'View options retain usable control widths');
+    assert(panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width + 1, 'View options fit the drawer');
+    await drawer.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('name');
+    await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('directory');
+    await drawer.getByRole('button', { name: 'Open threads', exact: true }).click();
+    assert.equal(await drawer.locator('.file').count(), 0);
+    await drawer.getByRole('button', { name: 'Open threads', exact: true }).click();
+    assert.equal(await drawer.locator('.file').count(), 2);
+    await drawer.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('opened');
+    await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('none');
+    await drawer.locator('.organization > summary').click();
+  }
+  await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', value), originalScale);
   assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
   assert.equal(await drawer.locator('.wm-turn-button').count(), 4, 'Two agents and one hidden empty slot per row');
   const row = drawer.locator(`[data-document-id="${grants[1]!.documentId}"]`);
@@ -104,12 +124,29 @@ try {
       const colors = theme === custom.id ? custom.colors : builtInDesign(theme)!.colors;
       await page.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
       await page.screenshot({ path: join(screenshots, `${theme}-drawer.png`) });
+      await drawer.locator('.organization > summary').click();
+      await page.screenshot({ path: join(screenshots, `${theme}-options.png`) });
+      await drawer.locator('.organization > summary').click();
       await standalone.evaluate(() => dispatchEvent(new Event("online")));
       await standalone.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
       await standalone.screenshot({ path: join(screenshots, `${theme}-standalone.png`) });
     }
   }
   await standalone.close();
+  await drawer.locator('[data-folio-id="more"]').click();
+  const browserSettings = page.waitForEvent('popup');
+  await drawer.locator('[data-app-action="settings"]').click();
+  const settingsPage = await browserSettings;
+  await settingsPage.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+  await settingsPage.close();
+  const panelPage = await context.newPage();
+  const panelLaunch = new URL(daemon.mintTicket(grants[0]!, target).url);
+  panelLaunch.searchParams.set('surface', 'panel');
+  await panelPage.goto(panelLaunch.href);
+  await panelPage.locator('.ProseMirror').waitFor();
+  await panelPage.locator('#toggle-folio').click();
+  await checkDrawerSettingsHostOpen(panelPage);
+  await panelPage.close();
   const reopened = await context.newPage();
   const seen = reopened.waitForResponse(response => response.url().endsWith('/api/seen') && response.ok());
   await reopened.goto(daemon.mintTicket(await daemon.service.open(paths[1]!), target).url);

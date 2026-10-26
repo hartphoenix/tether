@@ -3,7 +3,7 @@ import { mountFolio } from './folio';
 import type { FolioOptions } from './folio';
 
 /** The reader supplies only placement; all Folio behavior lives in mountFolio. */
-export function mountFolioDrawer(button: HTMLButtonElement): () => void {
+export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: string) => void): () => void {
   button.innerHTML = iconFolio;
   button.hidden = false;
   const drawer = document.createElement('aside');
@@ -37,7 +37,7 @@ export function mountFolioDrawer(button: HTMLButtonElement): () => void {
         if (!response.ok) throw new Error('Cannot load Folio. Close and reopen to retry.');
         const options: FolioOptions = await response.json();
         if (destroyed || !opened) return;
-        dispose = mountFolio(drawer, { ...options, drawer: true, pageFind: false, onClose: () => { void setOpen(false); } });
+        dispose = mountFolio(drawer, { ...options, openBrowser, drawer: true, pageFind: false, onClose: () => { void setOpen(false); } });
       } catch (error) { drawer.textContent = (error as Error).message; }
       finally { loading = false; }
     }

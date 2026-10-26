@@ -1232,7 +1232,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }, cancel() { cleanup(); } });
         return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
       }
-      if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(session.target), apiBase: "folio/api", settingsUrl: "folio/settings" });
+      if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(session.target), embedded: session.target?.host === PASEO_HOST && session.target.surface === "panel", apiBase: "folio/api", settingsUrl: "folio/settings" });
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(session.grant);
         const basePreferences = await preferences();

@@ -46,11 +46,11 @@ type MountOptions = {
 const launchPaths: Record<ViewKind, string> = { folio: "/recents/launch", reader: "/launch" };
 const sessionPaths: Record<ViewKind, RegExp> = { folio: /^\/r\/[A-Za-z0-9_-]+\/$/, reader: /^\/s\/[A-Za-z0-9_-]+\/$/ };
 
-/** Only the committed page or its exact Folio boot asset may use the bounded opener. */
+/** Only the committed page or its surface's boot asset may use the bounded opener. */
 export function isFolioBridgeSource(source: URL, current: URL, kind: ViewKind): boolean {
   if (source.origin !== current.origin || source.username || source.password) return false;
-  return source.pathname === current.pathname || (kind === "folio" &&
-    source.pathname === "/assets/folio.js" && !source.search && !source.hash);
+  return source.pathname === current.pathname || (!source.search && !source.hash &&
+    (source.pathname === "/assets/folio-browser.js" || (kind === "folio" && source.pathname === "/assets/folio.js")));
 }
 
 const sessions = new Map<string, string>();
@@ -246,7 +246,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
             if (sharedOrigin) {
               if (current.pathname !== "/folio/" || !(target.pathname === "/settings/" || target.pathname.startsWith("/reader/")) || target.searchParams.has("next")) return;
               target.searchParams.delete("embedded");
-            } else if (target.origin !== current.origin || target.pathname !== current.pathname + "settings" || target.search) return;
+            } else if (target.origin !== current.origin || target.pathname !== current.pathname + (kind === "reader" ? "folio/settings" : "settings") || target.search || target.hash) return;
             options.onOpenBrowser(target.href);
           } catch { /* Ignore unrelated or invalid guest messages without replacing Folio. */ }
         });

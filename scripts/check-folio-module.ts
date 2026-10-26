@@ -40,7 +40,7 @@ try {
   assert(!shell.includes('id="list"'), 'The module must render the list');
   assert(shell.includes('src="/assets/folio.js"'));
   assert(!/<script(?![^>]*\b(?:src|application\/json)\b)[^>]*>\s*\S/.test(shell), 'No inline behavior');
-  for (const name of ['folio.js', 'folio.css']) {
+  for (const name of ['folio.js', 'folio.css', 'folio-browser.js']) {
     const response = await fetch(new URL('/assets/' + name, server.url));
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store', 'Stable boot assets must revalidate across builds');
@@ -50,7 +50,7 @@ try {
     try {
       await checkFolioHostOpen(browser, assets);
       // A failed entry, imported chunk, or stylesheet must leave an actionable page.
-      for (const blocked of ['**/assets/folio.js', '**/assets/chunk-*.js', '**/assets/folio.css']) {
+      for (const blocked of ['**/assets/folio.js', '**/assets/chunk-*.js', '**/assets/folio.css', '**/assets/folio-browser.js']) {
         const failed = await browser.newPage();
         let aborted = 0;
         await failed.route(blocked, route => { aborted++; return route.abort(); });
@@ -77,9 +77,9 @@ try {
       await page.locator('[data-app-action="settings"]').click();
       const message = await bridgeMessage;
       assert.equal(message.text(), 'tether:open-browser:' + new URL('/r/test/settings', server.url).href);
-      assert.equal(new URL(message.location().url).pathname, '/assets/folio.js');
+      assert.equal(new URL(message.location().url).pathname, '/assets/folio-browser.js');
       assert(isFolioBridgeSource(new URL(message.location().url), new URL(page.url()), 'folio'));
-      assert(!isFolioBridgeSource(new URL(message.location().url), new URL('/s/test/', server.url), 'reader'));
+      assert(isFolioBridgeSource(new URL(message.location().url), new URL('/s/test/', server.url), 'reader'));
       await page.goto(new URL('/instances', server.url).href);
       await page.waitForFunction(() => 'mountFolio' in window);
       await page.evaluate(() => {
@@ -170,6 +170,12 @@ try {
       await popup.waitForURL('**/shared-reader');
       assert.equal(new URL(page.url()).pathname, '/instances', 'Shared drawer keeps its reader open');
       await popup.close();
+      await page.locator('#left [data-folio-id="more"]').click();
+      const sharedSettings = page.waitForEvent('popup');
+      await page.locator('#left [data-app-action="settings"]').click();
+      const sharedSettingsPage = await sharedSettings;
+      await sharedSettingsPage.waitForURL('**/settings/');
+      await sharedSettingsPage.close();
       await page.evaluate(() => (window as unknown as { disposeLeft: () => void }).disposeLeft());
       await page.close();
       console.log(`PASS ${engine.name()}: boot failure/retry, actual bridge provenance, unique ID references, isolated menu keys, scoped state and disposal`);

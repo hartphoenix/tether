@@ -1,4 +1,5 @@
 import { mountFolio } from "./folio";
+import { openFolioBrowser } from "./folio-browser.js";
 import type { FolioOptions } from "./folio";
 
 const options: FolioOptions = JSON.parse(
@@ -9,11 +10,7 @@ const stylesLoaded = getComputedStyle(document.documentElement)
 if (stylesLoaded) {
   mountFolio(document.getElementById("folio-root")!, {
     idPrefix: "",
-    openBrowser: url => {
-      // Keep a frame in the entry file: WebKit otherwise reports a shared chunk as the caller.
-      console.info("tether:open-browser:" + url);
-      return true;
-    },
+    openBrowser: openFolioBrowser,
     ...options,
     themeRoot: document.documentElement,
   });
