@@ -114,6 +114,18 @@ try {
           assert(palette.same, 'Selected region must share highlight color and glow'); assert.equal(palette.badge, palette.amber);
           assert(await card(first!).getByRole('button', { name: 'Resolve', exact: true }).isVisible());
           assert.equal(await card(first!).locator('.wm-inline-edit').count(), 0);
+          // Holding the press catches controls moving away on focus before click.
+          assert.equal(await card(first!).locator('.tether-reply.is-active').count(), 0);
+          await card(first!).getByRole('button', { name: 'Resolve', exact: true }).click({ delay: 120 });
+          await card(first!).waitFor({ state: 'detached' });
+          assert.equal((await daemon.service.thread(grant, first!)).thread.status, 'resolved');
+          await filter.click(); await chip('Resolved').click();
+          await region(first!).locator('button').click();
+          assert.equal(await card(first!).locator('.tether-reply.is-active').count(), 0);
+          await card(first!).getByRole('button', { name: 'Reopen', exact: true }).click({ delay: 120 });
+          await card(first!).waitFor({ state: 'detached' });
+          assert.equal((await daemon.service.thread(grant, first!)).thread.status, 'open');
+          await filter.click(); await region(first!).locator('button').click();
           await card(first!).locator('.wm-thread-details [data-author-id]').first().click({ button: 'right' });
           await viewer.locator('.wm-agent-menu').getByRole('menuitem', { name: 'Rename agent…', exact: true }).waitFor();
           await page.keyboard.press('Escape');

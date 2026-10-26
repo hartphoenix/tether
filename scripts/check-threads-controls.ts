@@ -75,6 +75,22 @@ try {
       };
       const resolvedHighlights = page.locator('.wm-annotation-resolved');
       await count(2);
+      // State actions must survive a real pointer press without activating Reply.
+      const actionId = initial.find(thread => thread.anchor.exact === 'Alpha passage.')!.id;
+      const actionCard = rail.locator(`.wm-thread-card[data-thread-id="${actionId}"]`);
+      await actionCard.locator('.wm-thread-summary').click();
+      assert.equal(await actionCard.locator('.tether-reply.is-active').count(), 0);
+      await actionCard.getByRole('button', { name: 'Resolve', exact: true }).click({ delay: 120 });
+      await count(1);
+      assert.equal((await threads()).find(thread => thread.id === actionId)!.status, 'resolved', 'Unfocused Resolve must reach the daemon');
+      await filter.click(); await chip('Resolved').click();
+      await actionCard.locator('.wm-thread-summary').click();
+      assert.equal(await actionCard.locator('.tether-reply.is-active').count(), 0);
+      await actionCard.getByRole('button', { name: 'Reopen', exact: true }).click({ delay: 120 });
+      await count(1);
+      await actionCard.waitFor({ state: 'detached' });
+      assert.equal((await threads()).find(thread => thread.id === actionId)!.status, 'open', 'Unfocused Reopen must reach the daemon');
+      await filter.click(); await count(2);
       assert.equal(await resolvedHighlights.count(), 0);
       await filter.click(); await count(2);
       assert.deepEqual(await rail.locator('.wm-thread-filter-states button').allTextContents(), ['Open', 'Resolved', 'All']);

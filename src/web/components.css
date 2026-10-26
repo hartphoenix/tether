@@ -362,9 +362,10 @@ button.tether-badge { cursor: pointer; }
 }
 .tether-reply textarea, .tether-comment-surface textarea, .tether-field { font: 13px/1.45 var(--tether-ui-font); }
 .tether-reply textarea { font-size: var(--wm-comment-text-size, 13px); overflow: hidden; display: block; width: 100%; height: 32px; min-height: 32px; padding: 6px 10px; resize: none; transition: height var(--tether-card-duration) var(--tether-ease); }
-.tether-reply:is(:focus-within, .is-active) textarea { height: 88px; overflow: auto; }
+/* Focusing Resolve/Reopen must not move the button between pointerdown and click. */
+.tether-reply.is-active textarea { height: 88px; overflow: auto; }
 .tether-reply .tether-reply-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-.tether-reply:not(:focus-within, .is-active) .tether-reply-actions > :not(.wm-button-secondary) { display: none; }
+.tether-reply:not(.is-active) .tether-reply-actions > :not(.wm-button-secondary) { display: none; }
 .tether-comment-surface { box-sizing: border-box; font: 13px/1.45 var(--tether-ui-font); width: 360px; max-width: calc(100vw - 24px); padding: 12px; border: 1px solid var(--tether-card-line); border-radius: 10px; background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow); }
 .tether-comment-surface textarea { width: 100%; min-height: 104px; padding: 9px 11px; resize: vertical; font-size: var(--wm-comment-text-size, 15px); outline: none; box-shadow: none; }
 .tether-comment-surface form { margin: 0; }
