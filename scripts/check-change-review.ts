@@ -68,7 +68,8 @@ try {
             const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
             return [style('#conflict').backdropFilter, style('.milkdown-top-bar').backdropFilter];
           });
-          check(glass[0] === 'blur(12px)' && glass[0] === glass[1], 'review glass differs from top bar');
+          // The review overlay keeps its glass; the makeover toolbar uses an opaque page ground.
+          check(glass[0] === 'blur(12px)' && glass[1] === 'none', 'review overlay or toolbar backdrop differs from its contract: ' + JSON.stringify(glass));
           await reader.locator('#comment').click();
           await reader.waitForTimeout(250);
           const drawerLayout = await reader.evaluate(() => {
@@ -106,8 +107,18 @@ try {
           for (const theme of ['tether', 'tether-dark']) {
             await reader.evaluate(async theme => { await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme }) }); }, theme);
             await reader.waitForFunction(theme => document.documentElement.dataset.wmTheme === theme, theme);
-            const colors = await reader.locator('#conflict').evaluate(el => ({ background: getComputedStyle(el).backgroundColor, page: getComputedStyle(document.querySelector('.milkdown-top-bar')!).backgroundColor }));
-            check(colors.background === colors.page, 'review surface differs from top bar: ' + JSON.stringify(colors));
+            const colors = await reader.locator('#conflict').evaluate(el => {
+              const resolveColor = (value: string) => {
+                const probe = document.createElement('span'); probe.style.backgroundColor = value;
+                document.body.append(probe);
+                const color = getComputedStyle(probe).backgroundColor; probe.remove(); return color;
+              };
+              return { review: getComputedStyle(el).backgroundColor,
+                toolbar: getComputedStyle(document.querySelector('.milkdown-top-bar')!).backgroundColor,
+                expectedReview: resolveColor('color-mix(in srgb, var(--tether-surface) 70%, transparent)'),
+                expectedToolbar: resolveColor('var(--tether-bg)') };
+            });
+            check(colors.review === colors.expectedReview && colors.toolbar === colors.expectedToolbar, 'review overlay or toolbar ignores its theme surface: ' + JSON.stringify(colors));
             await reader.screenshot({ path: join(tmpdir(), `tether-${name}-${theme}-review.png`) });
           }
           for (const word of ['First', 'Second', 'Third']) {
@@ -148,8 +159,8 @@ try {
           await reader.keyboard.press('ArrowUp');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Revert this change', 'keyboard navigation did not skip heading');
           await reader.getByRole('menuitem', { name: 'Comment', exact: true }).click();
-          await reader.locator('.wm-annotation-textarea').last().fill('Keep the incoming wording.');
-          await reader.locator('form:has(.wm-annotation-textarea) button[type="submit"]').last().click();
+          await reader.getByRole('dialog', { name: 'Comment', exact: true }).getByRole('textbox', { name: 'Comment', exact: true }).fill('Keep the incoming wording.');
+          await reader.getByRole('dialog', { name: 'Comment', exact: true }).getByRole('button', { name: 'Comment', exact: true }).click();
           await reader.locator('.wm-annotation-count').first().waitFor();
           // Let the preceding context-menu tap expire before starting a new pair.
           await reader.waitForTimeout(500);
@@ -164,9 +175,9 @@ try {
           await reader.screenshot({ path: join(tmpdir(), `tether-${name}-review-before.png`) });
           await rightClick('.tether-review-before', 'original');
           await reader.getByRole('menuitem', { name: 'Comment' }).click();
-          const composer = reader.locator('.wm-annotation-textarea').last();
+          const composer = reader.getByRole('dialog', { name: 'Comment', exact: true }).getByRole('textbox', { name: 'Comment', exact: true });
           await composer.fill('Why drop the original?');
-          await reader.locator('form:has(.wm-annotation-textarea) button[type="submit"]').last().click();
+          await reader.getByRole('dialog', { name: 'Comment', exact: true }).getByRole('button', { name: 'Comment', exact: true }).click();
           await reader.locator('#comment').click();
           await reader.waitForFunction(() => {
             const w = window as any;
