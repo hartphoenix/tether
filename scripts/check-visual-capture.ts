@@ -245,6 +245,11 @@ try {
             const resolved = after.find(t=>t.anchorHistory.length)!;
             if (resolved.status !== 'resolved') throw Error('Resolve was not persisted');
             await page.locator('.wm-thread-filter').evaluate((button: HTMLButtonElement)=>button.click());
+            if (await page.locator('.wm-thread-filter-states [data-filter="open"]').getAttribute('aria-pressed') !== 'true')
+                throw Error('Opening thread filters must default to Open');
+            if (await page.locator(`[data-thread-id="${resolved.id}"]`).count())
+                throw Error('Open filter exposed a resolved thread');
+            await page.locator('.wm-thread-filter-states [data-filter="resolved"]').evaluate((button: HTMLButtonElement)=>button.click());
             await page.waitForFunction(id=>document.querySelector(`[data-thread-id="${id}"]`) !== null,resolved.id);
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             await reopened.locator('.wm-thread-card.is-active').getByRole('button',{name:'Reopen',exact:true}).click();
