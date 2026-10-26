@@ -1,5 +1,6 @@
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { keepContentEndVisible, overlayScrollHeader } from './scroll-geometry';
+import { componentMotion } from './motion';
 
 /** The document alone scales; its shell, toolbar and free overlays stay in viewport pixels. */
 export function createCanvas(view: EditorView, notice?: HTMLElement, updateButton?: HTMLElement) {
@@ -54,15 +55,17 @@ export function createCanvas(view: EditorView, notice?: HTMLElement, updateButto
     scroller,
     scene,
     get scale() { return scale; },
-    setScale(next: number, { preserveScroll = true } = {}) {
+    setScale(next: number, { preserveScroll = true, anchorPosition }: { preserveScroll?: boolean; anchorPosition?: number } = {}) {
       if (destroyed || !Number.isFinite(next)) return;
       next = Math.max(.75, Math.min(1.75, next));
       const toolbar = shell.querySelector('.milkdown-top-bar')?.getBoundingClientRect();
       const top = Math.max(toolbar?.bottom ?? 0, 0) + 24;
       // A DOM range remains measurable even when a floating control covers it.
+      // A highlight opening the drawer takes precedence over the first visible line.
+      const reference = anchorPosition === undefined ? undefined : () => view.coordsAtPos(Math.min(anchorPosition, view.state.doc.content.size));
       let anchor: Range | HTMLElement | undefined;
       let fallback: HTMLElement | undefined;
-      for (const block of preserveScroll ? view.dom.children : []) {
+      for (const block of preserveScroll && !reference ? view.dom.children : []) {
         const box = block.getBoundingClientRect();
         if (box.bottom <= top || box.top >= win.innerHeight) continue;
         fallback ??= block as HTMLElement;
@@ -91,23 +94,23 @@ export function createCanvas(view: EditorView, notice?: HTMLElement, updateButto
         if (anchor) break;
       }
       anchor ??= fallback;
-      const before = anchor?.getBoundingClientRect().top;
+      const before = reference?.().top ?? anchor?.getBoundingClientRect().top;
       scale = next;
       shell.style.setProperty('--wm-editor-scale', String(scale));
       measure();
       cancelFollow();
       if (!preserveScroll) scroller.scrollTop = 0;
-      if (before !== undefined && anchor) {
+      if (before !== undefined && (reference || anchor)) {
         // Node views (notably images and CodeMirror) finish reflow on later frames.
         // Preserve this reading anchor through that bounded settle, unless the user acts.
-        let remaining = 16;
+        const settleUntil = win.performance.now() + Math.max(250, Number(componentMotion(shell, 'drawer').duration ?? 0) + 100);
         const follow = () => {
           if (destroyed) return;
-          const connected = anchor instanceof HTMLElement ? anchor.isConnected : anchor.startContainer.isConnected;
+          const connected = reference ? view.dom.isConnected : anchor instanceof HTMLElement ? anchor.isConnected : anchor!.startContainer.isConnected;
           if (!connected) return;
           measure();
-          scroller.scrollTop += anchor.getBoundingClientRect().top - before;
-          if (--remaining > 0) followFrame = win.requestAnimationFrame(follow);
+          scroller.scrollTop += (reference?.().top ?? anchor!.getBoundingClientRect().top) - before;
+          if (win.performance.now() < settleUntil) followFrame = win.requestAnimationFrame(follow);
           else followFrame = 0;
         };
         follow();

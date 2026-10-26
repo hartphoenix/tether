@@ -53,6 +53,9 @@ try {
         assert.equal(await card('thread-1').locator('.wm-thread-quote').count(), 0);
         assert.equal(await card('orphan').locator('.wm-thread-details .wm-thread-quote').count(), 1);
         assert.equal(await card('thread-1').locator('.wm-message-author[title]').count(), 2);
+        assert.equal(await card('thread-1').locator('.wm-inline-edit').count(), 0, 'Received human and agent messages must not offer Edit');
+        assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
+        assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-grouped.png`) });
         // Expand a different card and observe the exiting content through the height animation.
         const expansion = await page.evaluate(async () => {
@@ -106,6 +109,46 @@ try {
         await page.mouse.move(100, 100);
         assert.equal(await page.locator('.tether-pill--hint').count(), 0);
         await composer.getByRole('button', { name: 'Cancel', exact: true }).click();
+        // Resolve and Reopen stay available without opening the compact reply field.
+        await page.evaluate(() => (window as any).audit.annotations.openThread('thread-0'));
+        await card('thread-0').getByRole('button', { name: 'Resolve', exact: true }).click();
+        await page.getByRole('button', { name: 'Filter threads', exact: true }).click();
+        await page.getByRole('button', { name: 'All', exact: true }).click();
+        await card('thread-0').locator('.wm-thread-summary').click();
+        assert.equal(await card('thread-0').locator('.tether-reply.is-active').count(), 0);
+        await card('thread-0').getByRole('button', { name: 'Reopen', exact: true }).click();
+        assert(!await card('thread-0').evaluate(node => node.classList.contains('is-resolved')));
+        // The first opening can narrow and reflow the document. Follow the clicked
+        // passage vertically instead of requiring an unchanged scrollTop.
+        for (const scale of [1, 1.25]) {
+          await page.setViewportSize({ width: 800, height: 900 });
+          await page.goto(`${server.url}?theme=${theme}&reflow=1`); await page.waitForFunction(() => (window as any).ready);
+          await page.evaluate(scale => (window as any).audit.canvas.setScale(scale, { preserveScroll: false }), scale);
+          await settled(page);
+          await page.evaluate(() => {
+            const highlight = document.querySelector('[data-wm-annotation-id="thread-7"]')!;
+            document.querySelector('.wm-document-scroll')!.scrollTop += highlight.getBoundingClientRect().top - 280;
+          });
+          await settled(page);
+          const reflow = await page.evaluate(async () => {
+            const scroller = document.querySelector('.wm-document-scroll')!;
+            const highlight = () => document.querySelector<HTMLElement>('[data-wm-annotation-id="thread-7"]')!;
+            const before = { top: highlight().getBoundingClientRect().top, scrollTop: scroller.scrollTop, left: scroller.scrollLeft, x: scrollX, y: scrollY };
+            highlight().click();
+            const frames = [];
+            const until = performance.now() + 400;
+            while (performance.now() < until) {
+              await new Promise(requestAnimationFrame);
+              frames.push({ top: highlight().getBoundingClientRect().top, scrollTop: scroller.scrollTop, left: scroller.scrollLeft, x: scrollX, y: scrollY });
+            }
+            return { before, frames };
+          });
+          const after = reflow.frames.at(-1)!;
+          assert(after.scrollTop > reflow.before.scrollTop + 20, `Fixture must reflow at scale ${scale}: ${JSON.stringify(reflow)}`);
+          assert(Math.abs(after.top - reflow.before.top) < 2, `Clicked passage moved at scale ${scale}: ${JSON.stringify(reflow)}`);
+          assert(after.top > 44 && after.top < 900, 'Clicked passage left the viewport');
+          for (const frame of reflow.frames) assert.deepEqual([frame.left, frame.x, frame.y], [reflow.before.left, reflow.before.x, reflow.before.y], 'Opening moved sideways or scrolled the window');
+        }
         // Reduced motion performs the same transition without animations.
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.evaluate(() => (window as any).audit.annotations.openThread('thread-0'));

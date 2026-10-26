@@ -148,8 +148,6 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
   document.body.append(root);
   let resolved = "";
   let replyBody = "";
-  let edited = "";
-  let deleted = "";
   let pending = -1;
   const ui = createAnnotationUi({
     root,
@@ -157,8 +155,6 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
     onPendingCountChange: (count) => { pending = count; },
     onResolve: (value) => { resolved = value.id; },
     onReply: ({ body }) => { replyBody = body; },
-    onEdit: ({ targetId, body }) => { edited = `${targetId}:${body}`; },
-    onDelete: ({ targetId }) => { deleted = targetId; },
   });
   ui.setState({
     threads: [
@@ -199,15 +195,7 @@ test("the rail orders threads, isolates orphans, and exposes resolve/reply contr
   details.querySelector<HTMLFormElement>(".wm-annotation-reply-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await Promise.resolve();
   expect(replyBody).toBe("Done.");
-  const editable = details.querySelector<HTMLElement>(".wm-editable-annotation")!;
-  editable.querySelector<HTMLButtonElement>(".wm-inline-edit")!.click();
-  editable.querySelector<HTMLTextAreaElement>("textarea")!.value = "Revised comment";
-  editable.querySelector<HTMLButtonElement>(".wm-button-primary")!.click();
-  await Promise.resolve();
-  expect(edited).toBe("c-late:Revised comment");
-  editable.querySelector<HTMLButtonElement>(".wm-button-danger")!.click();
-  await Promise.resolve();
-  expect(deleted).toBe("c-late");
+  expect(details.querySelector(".wm-inline-edit")).toBeNull();
   expect(document.querySelector(".wm-thread-popover")).toBeNull();
   ui.destroy();
   expect(root.querySelector(".wm-annotation-rail")).toBeNull();
@@ -562,7 +550,7 @@ test('reply and edit submission preserve leading, trailing, and internal whitesp
   const root = document.createElement('div'); document.body.append(root);
   let replied = '', edited = '';
   const ui = createAnnotationUi({root,onReply:({body})=>{replied=body;},onEdit:({body})=>{edited=body;}});
-  ui.setState({threads:[thread()]}); root.querySelector<HTMLButtonElement>('.wm-thread-summary')!.click();
+  ui.setState({threads:[thread({ actor: 'human', unreceived: true })]}); root.querySelector<HTMLButtonElement>('.wm-thread-summary')!.click();
   const details = document.querySelector('.wm-thread-card.is-active .wm-thread-details')!;
   const value = '  first\n\n\tsecond\n';
   const form = details.querySelector<HTMLFormElement>('.wm-annotation-reply-form')!;
@@ -883,5 +871,47 @@ test('same-passage cards stay adjacent and keep independent reply targets after 
   await Promise.resolve();
   expect(repliedTo).toBe('second');
   expect(root.querySelectorAll('.wm-thread-card.is-selected')).toHaveLength(0);
+  ui.destroy();
+});
+
+
+test('only own unreceived root messages offer Edit, and receipt retires cached actions', async () => {
+  installDom();
+  const root = document.createElement('div'); document.body.append(root);
+  const edits: string[] = [], deleted: string[] = [];
+  const ui = createAnnotationUi({ root, onEdit: ({ targetId, body }) => { edits.push(`${targetId}:${body}`); }, onDelete: ({ targetId }) => { deleted.push(targetId); } });
+  const own = thread({ actor: 'human', unreceived: true });
+  for (const candidate of [
+    { ...own, unreceived: false },
+    { ...own, actor: 'agent' },
+    { ...own, actor: 'another human' },
+    { ...own, replies: [{ id: 'reply', actor: 'agent', body: 'Received', createdAt: own.createdAt }] },
+    { ...own, replies: [{ id: 'reply', actor: 'human', body: 'Follow-up', createdAt: own.createdAt }] },
+  ]) {
+    ui.setState({ threads: [candidate] }); ui.openThread(own.id);
+    expect(root.querySelectorAll('.wm-inline-edit')).toHaveLength(0);
+  }
+  ui.setState({ threads: [own] }); ui.openThread(own.id);
+  expect(root.querySelectorAll('.wm-inline-edit')).toHaveLength(1);
+  ui.setState({ threads: [{ ...own, unreceived: false }] });
+  expect(root.querySelectorAll('.wm-inline-edit')).toHaveLength(0);
+  ui.setState({ threads: [own] });
+  root.querySelector<HTMLButtonElement>('.wm-inline-edit')!.click();
+  const editor = root.querySelector<HTMLTextAreaElement>('[data-message-id] textarea')!;
+  editor.value = 'A pending correction';
+  ui.setState({ threads: [{ ...own, unreceived: false }] });
+  expect(editor.isConnected).toBe(true);
+  expect(editor.value).toBe('A pending correction');
+  root.querySelector<HTMLButtonElement>('[data-message-id] .wm-button-secondary')!.click();
+  expect(root.querySelector('.wm-inline-edit')).toBeNull();
+  ui.setState({ threads: [own] });
+  root.querySelector<HTMLButtonElement>('.wm-inline-edit')!.click();
+  root.querySelector<HTMLTextAreaElement>('[data-message-id] textarea')!.value = 'Edited before receipt';
+  root.querySelector<HTMLButtonElement>('[data-message-id] .wm-button-primary')!.click();
+  await Promise.resolve();
+  expect(edits).toEqual(['c-1:Edited before receipt']);
+  root.querySelector<HTMLButtonElement>('[data-message-id] .wm-button-danger')!.click();
+  await Promise.resolve();
+  expect(deleted).toEqual(['c-1']);
   ui.destroy();
 });

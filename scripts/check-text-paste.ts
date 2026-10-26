@@ -26,6 +26,11 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
         replies: [{ id: 'reply', actor: 'human', createdAt: new Date().toISOString(), body: 'Reply' }] }] });
       ui.openThread('test');
     };
+    window.testOwnUnreceived = () => {
+      ui.setState({ threads: [{ id: 'unsent', actor: 'human', unreceived: true, createdAt: new Date().toISOString(), body: '  Unsent  ',
+        anchor: { exact: 'passage', prefix: '', suffix: '', projectionStart: 0, projectionEnd: 7 }, replies: [] }] });
+      ui.openThread('unsent');
+    };
     window.testRename = () => openAgentRename({ x: 0, y: 0, name: 'Agent', save: async () => {} });
     ui.openCommentComposer({ exact: 'passage', prefix: '', suffix: '', projectionStart: 0,
       projectionEnd: 7, bodyRevision: 'sha256:' + '0'.repeat(64) });
@@ -82,6 +87,7 @@ try {
   await field.evaluate(el => el.ownerDocument.addEventListener('paste', event => event.preventDefault(), { capture: true, once: true }));
   await paste('cancelled');
   check(await field.inputValue() === expected, 'Cancelled paste was inserted');
+  await page.locator('.wm-annotation-composer').getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.evaluate(() => (window as any).testReply());
   const verifyField = async (selector: string) => {
     const input = page.locator(`${selector}:visible`).first();
@@ -98,10 +104,10 @@ try {
     check(await input.inputValue() === original + ' one two', `${selector}: Redo failed`);
   };
   await verifyField('.wm-annotation-reply-form textarea');
+  check(await page.locator('.wm-inline-edit').count() === 0, 'Received comments and replies must not offer Edit');
+  await page.evaluate(() => (window as any).testOwnUnreceived());
   await page.getByRole('button', { name: 'Edit comment', exact: true }).click();
   await verifyField('textarea[aria-label="Edit comment text"]');
-  await page.getByRole('button', { name: 'Edit reply', exact: true }).click();
-  await verifyField('textarea[aria-label="Edit reply text"]');
   await page.evaluate(() => (window as any).testRename());
   await verifyField('.wm-agent-rename input');
   for (const type of ['text', 'search', 'url', 'tel', 'password']) {
