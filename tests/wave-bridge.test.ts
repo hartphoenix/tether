@@ -71,7 +71,7 @@ test("routes Wave session opens through the authenticated bridge without exposin
   await writeWaveBridge(config, { pid: process.pid, origin: `http://127.0.0.1:${server.port}`, instanceId: "bridge-one", startedAt: new Date().toISOString() });
   const fallbackOpened: string[] = [];
   const gateway = new HostGateway(config, createBrowserHost({ open: async (url) => { fallbackOpened.push(url); } }));
-  expect(await gateway.openView({ url: "http://127.0.0.1:8420/launch?ticket=opaque", kind: "document", focus: true, target: { host: "wave", version: "0.14.5", workspaceId: "one", tabId: "two" } })).toEqual({ launchConsumed: true });
+  expect(await gateway.openView({ path: "/review.md", documentId: "document", machineId: "machine", url: "http://127.0.0.1:8420/launch?ticket=opaque", kind: "document", focus: true, target: { host: "wave", version: "0.14.5", workspaceId: "one", tabId: "two" } })).toEqual({ launchConsumed: true });
   expect(received).toEqual([{ auth: `Bearer ${token}`, body: { url: "http://127.0.0.1:8420/launch?ticket=opaque", kind: "document", focus: true, target: { host: "wave", version: "0.14.5", workspaceId: "one", tabId: "two" } } }]);
   expect(fallbackOpened).toEqual([]);
   for (const version of ["0.14.5", "0.14.6", "0.15.0", "1.0.0"]) {

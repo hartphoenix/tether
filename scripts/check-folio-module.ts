@@ -1,9 +1,21 @@
+import { checkFolioHostOpen } from './fixtures/folio-host-open';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { createWebBundleResponder } from '../src/web/bundle';
 import { folioHtml, folioTheme } from '../src/web/folio-page';
 import { isFolioBridgeSource } from '../integrations/paseo/client/web-folio';
 import type { mountFolio } from '../src/web/folio';
+
+// As in the canvas/Settings checks, isolate engines from Bun 1.3.9's mixed-browser GC teardown.
+const engineName = process.argv.find(arg => arg.startsWith('--engine='))?.slice(9);
+if (!engineName) {
+  for (const name of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path, `--engine=${name}`], { stdout: 'inherit', stderr: 'inherit' });
+    assert.equal(await child.exited, 0, `${name}: Folio checks failed`);
+  }
+  process.exit(0);
+}
+assert(['chromium', 'webkit'].includes(engineName), `Unknown Folio engine: ${engineName}`);
 
 const assets = await createWebBundleResponder();
 const fixture = await Bun.build({ entrypoints: ['./scripts/fixtures/folio-module.ts'], target: 'browser' });
@@ -31,9 +43,10 @@ try {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store', 'Stable boot assets must revalidate across builds');
   }
-  for (const engine of [chromium, webkit]) {
+  for (const engine of [chromium, webkit].filter(engine => engine.name() === engineName)) {
     const browser = await engine.launch();
     try {
+      await checkFolioHostOpen(browser, assets);
       // A failed entry, imported chunk, or stylesheet must leave an actionable page.
       for (const blocked of ['**/assets/folio.js', '**/assets/chunk-*.js', '**/assets/folio.css']) {
         const failed = await browser.newPage();
