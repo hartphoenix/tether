@@ -79,7 +79,7 @@
   margin-top: 13px;
 }
 
-.wm-button {
+.wm-button:not(.tether-button) {
   min-height: 32px;
   padding: 6px 11px;
   border: 1px solid #c9c0b5;
@@ -90,26 +90,26 @@
   font: inherit;
 }
 
-.wm-button:hover,
-.wm-button:focus-visible {
+.wm-button:not(.tether-button):hover,
+.wm-button:not(.tether-button):focus-visible {
   border-color: #947b62;
   outline: 2px solid rgb(115 91 69 / 20%);
   outline-offset: 1px;
 }
 
-.wm-button-primary {
+.wm-button-primary:not(.tether-button) {
   border-color: #735b45;
   color: #fff;
   background: #735b45;
 }
 
-.wm-button-danger {
+.wm-button-danger:not(.tether-button) {
   border-color: #a44d3c;
   color: #fff;
   background: #a44d3c;
 }
 
-.wm-button-secondary {
+.wm-button-secondary:not(.tether-button) {
   color: #5e554d;
 }
 
@@ -130,13 +130,13 @@
 }
 
 :root[data-wm-theme$="-dark"] .wm-context,
-:root[data-wm-theme$="-dark"] .wm-button-secondary {
+:root[data-wm-theme$="-dark"] .wm-button-secondary:not(.tether-button) {
     color: #c4b9ae;
 }
 
 :root[data-wm-theme$="-dark"] .wm-input,
 :root[data-wm-theme$="-dark"] .wm-textarea,
-:root[data-wm-theme$="-dark"] .wm-button {
+:root[data-wm-theme$="-dark"] .wm-button:not(.tether-button) {
     color: #eee8df;
     background: #302a24;
     border-color: #64584d;

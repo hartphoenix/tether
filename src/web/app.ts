@@ -134,7 +134,9 @@ previousChangeButton.addEventListener("click", () => reviewNavigation.move(-1));
 
 let crepe: Crepe | null = null;
 let canvas: ReturnType<typeof createCanvas> | null = null;
-document.addEventListener("wm-before-rail-layout", () => canvas?.setScale(canvas.scale));
+document.addEventListener("wm-before-rail-layout", event => {
+  canvas?.setScale(canvas.scale, { anchorPosition: (event as CustomEvent<{ anchorPosition?: number }>).detail?.anchorPosition });
+});
 let selectionUi: SelectionUiController | null = null;
 let annotationUi: AnnotationUiController | null = null;
 let toolbarLabelObserver: MutationObserver | null = null;

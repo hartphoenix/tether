@@ -20,7 +20,8 @@ import '../../src/web/fonts.css';
 import '../../src/web/thread-layout.css';
 
 const root = document.querySelector<HTMLElement>('#editor')!;
-const theme = new URL(location.href).searchParams.get('theme') ?? 'tether';
+const params = new URL(location.href).searchParams;
+const theme = params.get('theme') ?? 'tether';
 const design = builtInDesign(theme as ThemeId) ?? tetherDesign(false);
 if (theme === 'custom') {
   design.colors.primary = '#385c40'; design.colors.selected = '#d6e8d9';
@@ -40,15 +41,18 @@ const annotations = createAnnotationUi({
   root: document.querySelector<HTMLElement>('#annotations')!, editorRoot: root, getEditorView: () => view,
   identity: identities, turnControl: turns.root,
   onAgentMenu: () => { (window as any).menuOpened = true; },
+  onResolve: thread => { threads = threads.map(t => t.id === thread.id ? { ...t, resolved: true } : t); update(); },
+  onReopen: thread => { threads = threads.map(t => t.id === thread.id ? { ...t, resolved: false } : t); update(); },
   onReply: ({ thread, body }) => { threads = threads.map(t => t.id === thread.id ? { ...t, replies: [...t.replies ?? [], { id: `reply-${Date.now()}`, actor: 'human', body, createdAt: '2026-10-26T12:10:00Z' }] } : t); update(); },
   onEdit: ({ thread, targetId, body }) => { threads = threads.map(t => t.id !== thread.id ? t : targetId === t.id ? { ...t, body } : { ...t, replies: t.replies?.map(r => r.id === targetId ? { ...r, body } : r) }); update(); },
   onCreateComment: ({ anchor, body }) => { threads.push({ id: 'new-comment', actor: 'human', createdAt: '2026-10-26T12:10:00Z', body, anchor, unreceived: true }); update(); },
 });
-const crepe = new Crepe({ root, defaultValue: '# Threads drawer\n\n' + Array.from({ length: 30 }, (_, i) => `Passage ${i}: This paragraph holds a conversation and enough surrounding words to keep the document readable.`).join('\n\n'), features: { [Crepe.Feature.BlockEdit]: false } });
+const crepe = new Crepe({ root, defaultValue: '# Threads drawer\n\n' + Array.from({ length: 30 }, (_, i) => `Passage ${i}: ` + 'This paragraph holds a conversation and enough surrounding words to keep the document readable. '.repeat(params.has('reflow') ? 4 : 1)).join('\n\n'), features: { [Crepe.Feature.BlockEdit]: false } });
 crepe.editor.use($prose(() => annotations.plugin));
 await crepe.create();
 view = crepe.editor.action(ctx => ctx.get(editorViewCtx));
 const canvas = createCanvas(view);
+document.addEventListener('wm-before-rail-layout', event => canvas.setScale(canvas.scale, { anchorPosition: (event as CustomEvent).detail?.anchorPosition }));
 annotations.attachEditorView(view);
 function anchor(index: number) {
   const node = view!.dom.querySelectorAll('p')[index]!;

@@ -109,7 +109,7 @@ export interface AnnotationUiController {
   openCommentComposer(anchor?: AnnotationAnchor): void;
   openThread(threadId: string, trigger?: HTMLElement): void;
   createVisualDrawer(root: HTMLElement, onOpenChange: (open: boolean) => void): AnnotationUiController;
-  setRailOpen(open: boolean): void;
+  setRailOpen(open: boolean, anchorPosition?: number): void;
   isRailOpen(): boolean;
   closeFootnotePopover(): void;
   destroy(): void;
@@ -508,6 +508,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   let batchSubmitting = false;
   let batchResolving = false;
   const batchSelection = new Set<string>();
+  const beginMessageEdit = new WeakMap<HTMLElement, () => void>();
   const messageBodies = new WeakMap<HTMLElement, string>();
   const submittingMessages = new WeakMap<HTMLElement, string>();
   const cards = new Map<string, { card: HTMLElement; signature: string }>();
@@ -574,7 +575,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         controller.openThread(receivedDraft.thread.id);
         const message = [...rail.querySelectorAll<HTMLElement>('[data-message-id]')]
           .find(node => node.dataset.messageId === receivedDraft.thread.id);
-        message?.querySelector<HTMLButtonElement>('.wm-inline-edit')?.click();
+        if (message) beginMessageEdit.get(message)?.();
         const editor = message?.querySelector('textarea');
         if (editor) {
           editor.value = receivedDraft.body;
@@ -649,20 +650,26 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         return;
       }
       if (!hasComposerDraft()) closeComposer();
-      controller.setRailOpen(true);
+      const view = currentView();
+      let anchorPosition = trigger && view && !thread.anchor.visual
+        ? resolveAnchor(view.state.doc, thread.anchor)?.ranges.at(-1)?.to : undefined;
+      if (trigger && view?.dom.contains(trigger) && !thread.anchor.visual) {
+        try { anchorPosition = view.posAtDOM(trigger, 0); } catch { /* Nested code views use the resolved endpoint. */ }
+      }
+      controller.setRailOpen(true, anchorPosition);
       // A passage badge opens its first conversation; cards keep their own target.
       const selected = trigger ? passageThreads(thread)[0] ?? thread : thread;
       selectThread(selected.id);
       onSelectThread(selected);
     },
-    setRailOpen(open) {
+    setRailOpen(open, anchorPosition) {
       if (railOpen === open) return;
       if (!open) {
         setBatchResolving(false);
         setFilterOpen(false);
         controller.clearThreadSelection();
       }
-      rail.ownerDocument.dispatchEvent(new rail.ownerDocument.defaultView!.Event("wm-before-rail-layout"));
+      rail.ownerDocument.dispatchEvent(new rail.ownerDocument.defaultView!.CustomEvent("wm-before-rail-layout", { detail: { anchorPosition } }));
       railOpen = open;
       renderRailVisibility(true);
       onRailOpenChange(open);
@@ -745,7 +752,8 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       if (!replacement) continue;
       const nextBody = messageBodies.get(replacement);
       if (submittingMessages.has(editor) && submittingMessages.get(editor) === nextBody) continue;
-      if (editor.querySelector('textarea') || messageBodies.get(editor) === nextBody) replacement.replaceWith(editor);
+      const sameActions = Boolean(editor.querySelector('.wm-inline-edit')) === Boolean(replacement.querySelector('.wm-inline-edit'));
+      if (editor.querySelector('textarea') || (sameActions && messageBodies.get(editor) === nextBody)) replacement.replaceWith(editor);
     }
   }
 
@@ -963,8 +971,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     edit.type = "button";
     edit.textContent = "Edit";
     edit.setAttribute("aria-label", targetId === thread.id ? "Edit comment" : "Edit reply");
-    header.append(edit);
-    edit.addEventListener("click", () => {
+    const canEdit = () => targetId === thread.id && canEditUnreceived(state.threads.find(candidate => candidate.id === thread.id) ?? thread);
+    if (canEdit()) header.append(edit);
+    // Receipt may carry an already-started edit here without offering a new Edit action.
+    const beginEdit = () => {
       const textarea = createElement("textarea", "wm-annotation-textarea");
       textarea.value = value;
       textarea.setAttribute("aria-label", targetId === thread.id ? "Edit comment text" : "Edit reply text");
@@ -982,7 +992,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       actions.append(remove, cancel, save);
       container.replaceChildren(textarea, actions);
       textarea.focus({ preventScroll: true });
-      cancel.addEventListener("click", () => container.replaceChildren(header, body));
+      cancel.addEventListener("click", () => {
+        if (!canEdit()) edit.remove();
+        container.replaceChildren(header, body);
+      });
       save.addEventListener("click", () => {
         const next = textarea.value;
         if (!next.trim()) { textarea.focus(); return; }
@@ -1008,7 +1021,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
             onNotice(reason instanceof Error ? reason.message : "Comment could not be deleted.");
           });
       });
-    });
+    };
+    beginMessageEdit.set(container, beginEdit);
+    edit.addEventListener("click", () => { if (canEdit()) beginEdit(); });
     container.append(header, body);
     return container;
   }
