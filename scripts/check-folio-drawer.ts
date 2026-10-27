@@ -63,6 +63,11 @@ try {
     const factor = interfaceScaleFactor(scale);
     await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), factor);
     await drawer.locator('.organization > summary').click();
+    // Measure usable widths after the opening scale animation, not an intermediate frame.
+    await drawer.locator('.organization-panel').evaluate(async node => {
+      await new Promise(requestAnimationFrame);
+      await Promise.all(node.getAnimations().map(animation => animation.finished));
+    });
     const bounds = await drawer.boundingBox(), panel = await drawer.locator('.organization-panel').boundingBox();
     const select = await drawer.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
     assert(bounds && panel && select && panel.width >= 240 * factor && select.width >= 200 * factor, 'View options retain usable control widths');
