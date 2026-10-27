@@ -107,7 +107,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     let snapped: string | undefined;
     let capture: Awaited<ReturnType<typeof captureVisual>> | undefined, anchor: AnnotationAnchor | undefined;
     function refreshSelectionContext() {
-        if (active || composer || saving || !capture) return;
+        if (active || composer || saving || select.disabled || !capture) return;
         const thread = visibleThreads.find(thread => thread.id === selectedId);
         if (thread && !regionMatches.has(thread.id)) return;
         const current = thread ? regionMatches.get(thread.id)! : false;
@@ -399,7 +399,10 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
             setRedrawing(!current);
         }
         refreshSelectionContext();
-        if (options.startSelecting || (options.redraw && !savedCurrent))
+        // A card's explicit request still replaces this thread's anchor when
+        // remounting restores the saved layout. Keep that intent during prepare.
+        if (options.redraw && options.thread) setRedrawing(true);
+        if (options.startSelecting || (options.redraw && options.thread))
             void begin();
     }).catch(e => {
         status.textContent = (e as Error).message;
