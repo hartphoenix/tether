@@ -47,6 +47,10 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     async function refreshRegions() {
         const generation = ++regionGeneration;
         const entries = visibleThreads;
+        // Let the caller finish mounting and opening the dialog before target
+        // matching measures node bounds; a closed dialog reports zero geometry.
+        await Promise.resolve();
+        if (disposed || generation !== regionGeneration) return;
         const matches = await Promise.all(entries.map(e => visualMatches(source, e.anchor, options.currentSource).catch(() => false)));
         if (generation !== regionGeneration) return;
         regionMatches.clear();
