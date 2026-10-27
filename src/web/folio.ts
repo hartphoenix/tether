@@ -44,6 +44,8 @@ const failure = (cause: unknown): ActionError =>
 export type FolioOptions = FolioPageOptions & {
   /** The reader owns appearance and opens destinations in another tab. */
   drawer?: boolean;
+  /** Document displayed by this reader; never shared through workspace view state. */
+  currentDocumentId?: string;
   onClose?: () => void;
   openBrowser?: (url: string) => void;
   /** Standalone uses an empty prefix; embedded mounts default to unique IDs. */
@@ -159,7 +161,7 @@ export function mountFolio(
   let savedFilters: SavedFilter[] = [],
     filterBusy = false,
     filtersVisible = true;
-  let activeFilters: string[] | undefined, currentDocument: string | null = null;
+  let activeFilters: string[] | undefined;
   let committedScale = options.uiScale ?? 1,
     previewTimer: ReturnType<typeof setInterval> | undefined,
     previewQueue = Promise.resolve();
@@ -270,7 +272,6 @@ export function mountFolio(
       if (typeof saved.selectionMode === "boolean") selectionMode = saved.selectionMode;
       if (Array.isArray(saved.selected)) { selected.clear(); for (const id of saved.selected) if (typeof id === "string") selected.add(id); }
       if (Array.isArray(saved.activeFilters)) activeFilters = saved.activeFilters.filter((text: unknown) => typeof text === "string");
-      if (typeof saved.currentDocument === "string") currentDocument = saved.currentDocument;
       $("#attention").setAttribute("aria-pressed", String(saved.attention === true));
     } catch { /* Storage is optional. */ }
   };
@@ -294,7 +295,7 @@ export function mountFolio(
           sort: sort.value,
           group: group.value,
           filter: filter.value,
-          filtersVisible, view, selectionMode, selected: [...selected], currentDocument,
+          filtersVisible, view, selectionMode, selected: [...selected],
           activeFilters, attention: $("#attention").getAttribute("aria-pressed") === "true",
         }),
       );
@@ -584,7 +585,7 @@ export function mountFolio(
         "file" + (file.missing || file.fileIssue ? " missing" : "");
       row.dataset.documentId = file.id;
       row.classList.toggle("is-unread", file.unread === true);
-      row.classList.toggle("is-current", file.id === currentDocument);
+      row.classList.toggle("is-current", options.drawer === true && file.id === options.currentDocumentId);
       button.setAttribute("aria-haspopup", "menu");
       button.innerHTML =
         '<span class="pin" hidden></span><span class="file-label"><span class="name"></span><span class="file-path"><bdi dir="ltr"></bdi></span></span><span class="attention tether-badge" hidden></span><span class="time"></span>';
@@ -597,7 +598,6 @@ export function mountFolio(
           : file.missing
             ? "File missing"
             : compactPath(file.path);
-      button.title = compactPath(file.path) + "\n" + time(timestamp(file));
       const pinIcon = button.querySelector<HTMLElement>(".pin")!;
       pinIcon.hidden = !file.pinned;
       pinIcon.setAttribute("aria-label", "Pinned");
@@ -1079,7 +1079,6 @@ export function mountFolio(
       try {
         const result = await jsonPost("open", { path });
         if (caps.shared && result.url) { if (destination) destination.location.replace(result.url); else openReader(result.url); }
-        currentDocument = path; persistView(); render();
         setStatus("Opened.");
       } catch (cause) {
         destination?.close();

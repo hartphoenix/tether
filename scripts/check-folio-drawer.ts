@@ -51,27 +51,48 @@ try {
       }
     }
   });
+  await page.evaluate(async staleId => {
+    const options = await (await fetch('api/folio-options')).json();
+    localStorage.setItem(options.stateKey, JSON.stringify({ currentDocument: staleId }));
+  }, grants[1]!.documentId);
   const editorBefore = await page.locator('.ProseMirror').boundingBox();
   await page.locator('#toggle-folio').click();
   const drawer = page.locator('#folio-drawer');
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
+  assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Reader identity wins over stale workspace selection');
   await checkFolioLayout(page, drawer);
   assert.equal(await page.locator('#toggle-folio .lucide-book-open').count(), 1);
   const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
+  const setInterfaceScale = async (uiScale: number) => {
+    // Persist the requested scale so live preference updates cannot restore the old one mid-measurement.
+    await page.evaluate(async uiScale => {
+      const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiScale }) });
+      if (!response.ok) throw Error('Cannot set interface scale');
+      dispatchEvent(new Event('online'));
+    }, uiScale);
+    await page.waitForFunction(factor => Math.abs(Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) - factor) < 0.000001, interfaceScaleFactor(uiScale));
+  };
   for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
     const factor = interfaceScaleFactor(scale);
-    await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), factor);
+    await setInterfaceScale(scale);
     await drawer.locator('.organization > summary').click();
     // Measure usable widths after the opening scale animation, not an intermediate frame.
     await drawer.locator('.organization-panel').evaluate(async node => {
       await new Promise(requestAnimationFrame);
       await Promise.all(node.getAnimations().map(animation => animation.finished));
     });
-    const bounds = await drawer.boundingBox(), panel = await drawer.locator('.organization-panel').boundingBox();
-    const select = await drawer.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
-    assert(bounds && panel && select && panel.width >= 240 * factor && select.width >= 200 * factor, 'View options retain usable control widths');
-    assert(panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width + 1, 'View options fit the drawer');
+    const { bounds, panel, select, computedScale, panelScale, animations } = await drawer.evaluate(root => {
+      const menu = root.querySelector<HTMLElement>('.organization-panel')!;
+      return { bounds: root.getBoundingClientRect().toJSON(), panel: menu.getBoundingClientRect().toJSON(),
+        select: menu.querySelector('select')!.getBoundingClientRect().toJSON(),
+        computedScale: getComputedStyle(root).getPropertyValue('--wm-ui-scale'), panelScale: getComputedStyle(menu).scale,
+        animations: menu.getAnimations().map(animation => ({ state: animation.playState, time: animation.currentTime })) };
+    });
+    const diagnostic = JSON.stringify({ factor, bounds, panel, select, computedScale, panelScale, animations });
+    assert(Math.abs(Number(computedScale) - factor) < 0.000001, `Reader retains the requested scale: ${diagnostic}`);
+    assert(bounds && panel && select && panel.width >= 240 * factor && select.width >= 200 * factor, `View options retain usable control widths: ${diagnostic}`);
+    assert(panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width + 1, `View options fit the drawer: ${diagnostic}`);
     await drawer.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('name');
     await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('directory');
     await drawer.getByRole('button', { name: 'Open threads', exact: true }).click();
@@ -82,7 +103,7 @@ try {
     await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('none');
     await drawer.locator('.organization > summary').click();
   }
-  await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', value), originalScale);
+  await setInterfaceScale(Number(originalScale) / interfaceScale.base);
   assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
   assert.equal(await drawer.locator('.wm-turn-button').count(), 4, 'Two agents and one hidden empty slot per row');
   const row = drawer.locator(`[data-document-id="${grants[1]!.documentId}"]`);
@@ -103,6 +124,13 @@ try {
   const send = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
   await go.click();
   const sent = await send; assert.equal(sent.status(), 200); assert.equal(sent.request().postDataJSON().documentId, grants[1]!.documentId);
+  // Host placement is covered by check-folio-module; a successful handoff must not select its destination here.
+  await page.route('**/folio/api/open', route => route.fulfill({ json: { opened: true } }));
+  const opened = page.waitForResponse(response => response.url().endsWith('/folio/api/open'));
+  await row.locator('.file').click();
+  assert.equal((await opened).status(), 200);
+  await page.unroute('**/folio/api/open');
+  assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Opening another host pane does not change this reader');
   console.log(`PASS ${engineName}: row agent actions`);
   // Shared workspace state survives moving to another document and differs in another workspace.
   await drawer.locator('[data-folio-id="filter"]').fill('Document 2');
@@ -110,6 +138,7 @@ try {
   await second.goto(daemon.mintTicket(grants[1]!, target).url); await second.locator('.ProseMirror').waitFor(); await second.locator('#toggle-folio').click();
   await second.locator('#folio-drawer .file').waitFor();
   assert.equal(await second.locator('[data-folio-id="filter"]').inputValue(), 'Document 2');
+  assert.equal(await second.locator('#folio-drawer .is-current').getAttribute('data-document-id'), grants[1]!.documentId, 'Each reader marks its own document');
   await second.locator('[data-folio-id="filter"]').fill('Document');
   await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-folio-id="filter"]')?.value === 'Document');
   await second.close();
@@ -126,6 +155,7 @@ try {
   assert.equal(await drawer.locator('[data-view="archive"] .lucide-archive').count(), 1);
   const standalone = await context.newPage(); await standalone.goto((await controlRecentsLaunch(config, target)).url);
   await standalone.locator('[data-view="archive"][aria-pressed="true"]').waitFor();
+  assert.equal(await standalone.locator('.is-current').count(), 0);
   await standalone.getByRole('button', { name: 'Active', exact: true }).click();
   await drawer.locator('[data-view="active"][aria-pressed="true"]').waitFor();
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');

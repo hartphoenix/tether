@@ -71,6 +71,9 @@ try {
       await page.goto(new URL('/folio/', server.url).href);
       await page.locator('.file').first().waitFor();
       assert.equal(await page.locator('.file').count(), 2);
+      await page.evaluate(() => localStorage.setItem('tether.folio.view.v1', JSON.stringify({ currentDocument: 'one' })));
+      await page.reload();
+      await page.locator('.file').first().waitFor();
       await checkFolioLayout(page, page.locator('.tether-folio'));
       await page.goto(new URL('/r/test/', server.url).href);
       await page.locator('.file').first().waitFor();
