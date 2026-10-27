@@ -5,6 +5,7 @@ import type { Locator } from 'playwright';
 export async function checkBatchLayout(rail: Locator): Promise<void> {
   const bar = rail.locator('.wm-thread-batch-bar');
   await bar.waitFor({ state: 'visible' });
+  await bar.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)); });
   // Header ResizeObserver publishes the list inset on the next layout frame.
   await rail.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const layout = await rail.evaluate(node => {

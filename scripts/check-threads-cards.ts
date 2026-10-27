@@ -1,6 +1,7 @@
 /** Drawer/focus/expand/Go mockup scenarios against the reader's shared components. */
 import assert from 'node:assert/strict';
 import { checkBatchLayout } from '../tests/browser/batch-layout';
+import { checkBatchMotion } from '../tests/browser/batch-motion';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, webkit, type Page } from 'playwright';
@@ -58,6 +59,8 @@ try {
         assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-grouped.png`) });
+        await settled(page);
+        await checkBatchMotion(page, rail);
         // Escape can collapse an expanded card while the batch gutter stays visible.
         await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
         await page.keyboard.press('Escape');

@@ -513,6 +513,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   const cards = new Map<string, { card: HTMLElement; signature: string }>();
   let stopThreadScroll = () => {};
   let drawerAnimation: Animation | undefined;
+  let batchAnimation: Animation | undefined;
   const threadAnimations = new Map<HTMLElement, Animation>();
   const rail = createElement("aside", "wm-annotation-rail");
   rail.setAttribute("aria-label", "Threads");
@@ -691,6 +692,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       for (const drawer of visualDrawers) drawer.destroy();
       stopThreadScroll();
       drawerAnimation?.cancel();
+      batchAnimation?.cancel();
       for (const animation of threadAnimations.values()) animation.cancel();
       stopEndRecovery();
       stopHeaderOverlay();
@@ -1290,10 +1292,31 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
 
   function setBatchResolving(on: boolean): void {
     if (batchResolving === on) return;
+    const bar = railHeader.batchBar;
+    const from = bar.getBoundingClientRect().height;
+    batchAnimation?.cancel();
+    batchAnimation = undefined;
     batchResolving = on;
     batchSelection.clear();
     rail.classList.toggle("is-batch", on);
+    if (!on && bar.contains(document.activeElement)) railHeader.batch.focus({ preventScroll: true });
+    bar.inert = !on;
+    bar.hidden = false;
     renderRail();
+    const to = on ? bar.scrollHeight : 0;
+    const motion = componentMotion(bar, 'card');
+    if (!bar.animate || !Number(motion.duration) || Math.abs(from - to) < 1) {
+      bar.hidden = !on;
+      return;
+    }
+    // The inner controls retain their natural height while the bar clips them away.
+    const animation = bar.animate([{ height: `${from}px` }, { height: `${to}px` }], motion);
+    batchAnimation = animation;
+    animation.onfinish = () => {
+      if (batchAnimation !== animation) return;
+      batchAnimation = undefined;
+      bar.hidden = !batchResolving;
+    };
   }
 
   async function changeSelectedThreads(resolved: boolean): Promise<void> {
@@ -1456,6 +1479,8 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     header.append(row, filters);
 
     const batchBar = createElement("div", "wm-thread-batch-bar");
+    batchBar.hidden = true;
+    const batchContent = createElement("div", "wm-thread-batch-content");
     const selectedCount = createElement("span");
     selectedCount.setAttribute("role", "status");
     const resolve = createElement("button", "tether-button");
@@ -1466,13 +1491,14 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     reopen.type = "button";
     reopen.textContent = "Reopen";
     reopen.addEventListener("click", () => void changeSelectedThreads(false));
-    batchBar.append(selectedCount, resolve, reopen);
+    batchContent.append(selectedCount, resolve, reopen);
+    batchBar.append(batchContent);
     return { header, selectAll, filter, batch, filters, search, clear, chips, batchBar, selectedCount, resolve, reopen };
   }
 
   /** Updates the persistent controls in place so typing and gutter motion keep their state. */
   function renderRailHeader(selectableIds: readonly string[]): void {
-    const { selectAll, filter, batch, filters, search, clear, chips, batchBar, selectedCount, resolve, reopen } = railHeader;
+    const { selectAll, filter, batch, filters, search, clear, chips, selectedCount, resolve, reopen } = railHeader;
     const selected = selectableIds.filter(id => batchSelection.has(id)).length;
     selectAll.dataset.ids = selectableIds.join(" ");
     selectAll.checked = selected > 0 && selected === selectableIds.length;
@@ -1490,7 +1516,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     for (const chip of chips.querySelectorAll<HTMLButtonElement>("button")) chip.setAttribute("aria-pressed", String(chip.dataset.filter === threadFilter));
     batch.setAttribute("aria-pressed", String(batchResolving));
     batch.disabled = batchSubmitting;
-    batchBar.hidden = !batchResolving;
     selectedCount.textContent = `${selected} selected`;
     const selectedThreads = state.threads.filter(thread => batchSelection.has(thread.id));
     resolve.disabled = batchSubmitting || !selectedThreads.some(thread => !thread.resolved);

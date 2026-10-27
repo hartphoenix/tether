@@ -496,7 +496,8 @@ button.tether-badge { cursor: pointer; }
 .wm-hide-threads svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .wm-thread-filters { display: grid; gap: 8px; width: 100%; }
 .wm-thread-filter-states { display: flex; flex-wrap: wrap; gap: 6px; }
-.wm-thread-batch-bar { margin: 0 calc(-12px * var(--wm-ui-scale, 1)) calc(-8px * var(--wm-ui-scale, 1)); display: flex; align-items: center; gap: 8px; flex-shrink: 0; z-index: 2; padding: 8px 12px; border-top: 1px solid var(--tether-line); background: var(--tether-low); color: var(--tether-muted); font: 12px var(--tether-ui-font); }
+.wm-thread-batch-bar { margin: 0 calc(-12px * var(--wm-ui-scale, 1)) calc(-8px * var(--wm-ui-scale, 1)); flex-shrink: 0; overflow: clip; z-index: 2; background: var(--tether-low); color: var(--tether-muted); font: 12px var(--tether-ui-font); }
+.wm-thread-batch-content { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--tether-line); }
 .wm-thread-batch-bar [role="status"] { margin-right: auto; }
 .wm-thread-batch-bar .tether-button { background: var(--tether-bg); padding: 5px 9px; }
 :is(.wm-thread-filters, .wm-thread-batch-bar, .wm-rail-button)[hidden] { display: none; }
