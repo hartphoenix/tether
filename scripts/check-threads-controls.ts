@@ -1,6 +1,7 @@
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 /** Desktop thread filter, batch mutation and header menu checks against a disposable daemon. */
 import assert from 'node:assert/strict';
+import { checkBatchLayout } from '../tests/browser/batch-layout';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -72,6 +73,7 @@ try {
             && Number(style.opacity) === (enabled ? 1 : 0)
             && [heading, checkbox].every(node => node.getAnimations().every(animation => animation.playState === 'finished'));
         }, enabled);
+        if (enabled) await checkBatchLayout(rail);
       };
       const resolvedHighlights = page.locator('.wm-annotation-resolved');
       await count(2);

@@ -529,18 +529,17 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   orphanHeading.textContent = "Orphaned threads";
   const railHeader = createRailHeader();
   rail.prepend(railHeader.header);
-  rail.append(railHeader.batchBar);
+  railHeader.header.append(railHeader.batchBar);
   const stopHeaderOverlay = overlayScrollHeader(scroller, railHeader.header);
   const win = root.ownerDocument.defaultView!;
   let runwayFrame = 0;
   const runwayResize = win.ResizeObserver ? new win.ResizeObserver(() => {
     if (!runwayFrame) runwayFrame = win.requestAnimationFrame(() => {
       runwayFrame = 0;
-      rail.style.setProperty("--wm-batch-bar-height", `${railHeader.batchBar.offsetHeight}px`);
       updateThreadRunway();
     });
   }) : null;
-  for (const element of [scroller, content, railHeader.header, railHeader.batchBar, ...(options.turnControl ? [options.turnControl] : [])]) runwayResize?.observe(element);
+  for (const element of [scroller, content, railHeader.header, ...(options.turnControl ? [options.turnControl] : [])]) runwayResize?.observe(element);
 
   const controller: AnnotationUiController & AnnotationUiControllerLike = {
     plugin: undefined as unknown as ReturnType<typeof createAnnotationPlugin>,

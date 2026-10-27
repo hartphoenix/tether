@@ -1,5 +1,6 @@
 /** Shared viewer controls, filters and region selection against a disposable real reader. */
 import assert from 'node:assert/strict';
+import { checkBatchLayout } from '../tests/browser/batch-layout';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -157,6 +158,8 @@ try {
           assert.equal(stored.thread.replies.at(-1)?.body, `Reply from ${theme}`);
           await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
           await card(second!).getByRole('checkbox').check();
+          await checkBatchLayout(rail);
+          if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-${kind}-batch.png`) });
           await rail.locator('.wm-thread-batch-bar').getByRole('button', { name: 'Resolve', exact: true }).click();
           await page.waitForFunction(id => document.querySelector(`.wm-visual-drawer [data-thread-id="${id}"]`)?.classList.contains('is-resolved'), second);
           await rail.locator('.wm-thread-batch-bar').waitFor({ state: 'hidden' });

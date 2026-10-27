@@ -1,5 +1,6 @@
 /** Drawer/focus/expand/Go mockup scenarios against the reader's shared components. */
 import assert from 'node:assert/strict';
+import { checkBatchLayout } from '../tests/browser/batch-layout';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, webkit, type Page } from 'playwright';
@@ -96,6 +97,13 @@ try {
         const go = await page.locator('.wm-turn-button:visible').evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
         assert.equal(go.length, 3); assert(go.every(Boolean), 'Go stack escapes short window');
         assert(await rail.locator('.wm-annotation-rail-content').evaluate(node => parseFloat(getComputedStyle(node).paddingBottom) >= document.querySelector('.wm-turn-stack')!.getBoundingClientRect().height));
+        const stack = rail.locator('.wm-turn-stack');
+        const bottomBeforeBatch = await stack.evaluate(node => node.getBoundingClientRect().bottom);
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
+        await checkBatchLayout(rail);
+        assert(Math.abs(await stack.evaluate(node => node.getBoundingClientRect().bottom) - bottomBeforeBatch) < 1, 'Top batch bar must not lift Go from the bottom');
+        assert(await rail.locator('.wm-annotation-rail-content').evaluate(node => parseFloat(getComputedStyle(node).paddingBottom) >= node.closest('aside')!.querySelector('.wm-turn-stack')!.getBoundingClientRect().height), 'List must still clear the Go stack in batch mode');
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
         await page.locator('.wm-turn-button:visible').first().click();
         assert.equal(await page.locator('.wm-turn-agent[data-state="working"]').count(), 1);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-short-go.png`) });
