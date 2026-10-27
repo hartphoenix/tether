@@ -1,5 +1,5 @@
 import { mountComponentStyles } from "../../../src/web/component-styles";
-import { pasteTextInput } from "../../../src/web/text-paste";
+import { createCommentWindow } from "../../../src/web/comment-window";
 import { contrastRatio } from "../../../src/shared/themes";
 import type { CollectionHost } from "./collections";
 import { themePresets } from "../../../src/shared/theme-presets";
@@ -20,7 +20,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   const menu = document.createElement("div"); menu.dataset.tetherChat = "menu"; menu.className = "tether-menu tether-menu--toolbar"; menu.hidden = true; menu.style.display = "none"; menu.setAttribute("role", "toolbar"); menu.setAttribute("aria-label", "Selected passage"); document.body.append(menu);
   let passage: Passage | null = null, stopped = false;
   let preferred: { x: number; y: number } | null = null;
-  let card: { key: string; draft: Draft; sourceRange?: Range; persisted: boolean; node: HTMLElement; field: HTMLTextAreaElement; error: HTMLElement; saving?: Promise<void> } | null = null;
+  let card: { key: string; draft: Draft; sourceRange?: Range; persisted: boolean; node: HTMLElement; field: HTMLTextAreaElement; window: ReturnType<typeof createCommentWindow> } | null = null;
   let geometryObserver: ResizeObserver | undefined;
   const observed = new Set<HTMLElement>();
   const panels = new Map<string, { node: HTMLDivElement; signature: string; status: HTMLElement; list: HTMLOListElement; recovery: HTMLElement }>();
@@ -34,18 +34,11 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   async function flush(key?: string): Promise<void> {
     const current = card;
     if (!current || key && current.key !== key) return;
-    if (current.saving) { await current.saving; if (card === current) return flush(key); return; }
     const chat = chats.get(current.key);
     if (!chat) throw new Error("Original chat is unavailable; annotation remains open.");
-    const snapshot = current.field.value;
-    current.saving = (async () => {
-      await chat.ready;
-      if (chat.controller.state.submission?.draftIds.includes(current.draft.id)) { close(); return; }
-      await chat.controller.save({ ...current.draft, feedback: snapshot });
-      if (card === current && current.field.value === snapshot) close();
-      render(); refreshMarks();
-    })().catch(error => { current.error.textContent = String(error); throw error; }).finally(() => { current.saving = undefined; });
-    await current.saving;
+    await chat.ready;
+    if (chat.controller.state.submission?.draftIds.includes(current.draft.id)) { close(); return; }
+    await current.window.save();
     if (card === current) return flush(key);
   }
   async function open(key: string, draft: Draft, rect?: Passage["rect"], sourceRange?: Range) {
@@ -53,20 +46,27 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     hideMenu();
     const chat = chats.get(key); if (!chat) return;
     await chat.ready; if (stopped) return;
-    const node = document.createElement("section"); node.dataset.tetherChat = "card"; node.setAttribute("role", "dialog"); node.setAttribute("aria-label", "Comment on passage");
-    node.classList.add("tether-comment-surface");
-    const field = document.createElement("textarea"); field.value = draft.feedback; field.placeholder = "Comment..."; field.setAttribute("aria-label", "Comment");
-    field.addEventListener("paste", pasteTextInput);
-    field.readOnly = !!chat.controller.state.submission?.draftIds.includes(draft.id);
-    const error = document.createElement("p"); error.setAttribute("role", "status"); error.className = "tether-comment-error";
-    if (field.readOnly) error.textContent = "Awaiting delivery. Recover the batch before editing.";
-    const footer = document.createElement("footer"); footer.className = "tether-comment-actions";
-    const cancel = button("Cancel", () => { close(); refreshMarks(); });
-    const submit = button("Comment", () => { void flush().catch(() => {}); }); cancel.className = "tether-button"; submit.className = "tether-button primary"; submit.disabled = field.readOnly;
-    footer.append(cancel, submit);
-    node.append(field, error, footer); document.body.append(node);
+    const persisted = chat.controller.state.drafts.some(d => d.id === draft.id);
+    const window = createCommentWindow({
+      body: draft.feedback, editing: persisted, allowEmpty: true, drainChanges: true,
+      onSave: async feedback => {
+        await chat.ready;
+        if (current.persisted && !chat.controller.state.drafts.some(d => d.id === draft.id)) throw new Error("This annotation was delivered or removed.");
+        await chat.controller.save({ ...draft, feedback });
+        current.persisted = true;
+        render(); refreshMarks();
+      },
+      ...(persisted ? { onDelete: () => removeDraft(key, draft.id) } : {}),
+      onClose: () => { if (card === current) close(); window.node.remove(); refreshMarks(); },
+      onSaved: feedback => { if (card === current && window.field.value === feedback) close(); refreshMarks(); },
+    });
+    const { node, field } = window;
+    node.dataset.tetherChat = "card";
+    window.setReadOnly(!!chat.controller.state.submission?.draftIds.includes(draft.id), "Awaiting delivery. Recover the batch before editing.");
+    document.body.append(node);
     syncChatTheme();
-    card = { key, draft, sourceRange, persisted: chat.controller.state.drafts.some(d => d.id === draft.id), node, field, error };
+    const current = { key, draft, sourceRange, persisted, node, field, window };
+    card = current;
     const inputRect = chat.input.getBoundingClientRect();
     const start = preferred ?? { x: rect?.left ?? inputRect.left, y: rect ? rect.bottom + 8 : Math.max(8, inputRect.top - node.offsetHeight - 8) };
     place(node, start.x, start.y);
@@ -114,10 +114,22 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     root.style.setProperty("--tc-annotation", palette?.annotation ?? "var(--colors-accent)");
     root.style.setProperty("--tc-on-annotation", palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)");
   }
+  async function removeDraft(key: string, id: string) {
+    const chat = chats.get(key);
+    if (!chat) throw new Error("Original chat is unavailable.");
+    await chat.ready;
+    await chat.controller.remove(id);
+    if (card?.key === key && card.draft.id === id) close();
+    render(); refreshMarks();
+  }
   function render() {
     if (stopped) return;
     syncChatTheme();
-    if (card?.persisted && !chats.get(card.key)?.controller.state.drafts.some(d => d.id === card!.draft.id) && card.field.value === card.draft.feedback) close();
+    if (card?.persisted) {
+      const state = chats.get(card.key)?.controller.state;
+      if (!state?.drafts.some(d => d.id === card!.draft.id)) close();
+      else card.window.setReadOnly(!!state.submission?.draftIds.includes(card.draft.id), "Awaiting delivery. Recover the batch before editing.");
+    }
     for (const [key, chat] of chats) {
       const root = chat.input.closest('[data-testid="message-input-root"]');
       if (!root?.parentElement || !chat.input.isConnected || !composer(chat.input) || scope(composer(chat.input)!) !== key) { panels.get(key)?.node.remove(); collections.remove(key); panels.delete(key); continue; }
@@ -140,7 +152,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
         const label = document.createElement("span"); label.className = "tether-collection-label"; label.textContent = draft.feedback.trim() || draft.quote.replace(/\s+/g, " ");
         edit.append(number, label);
         if (draft.feedback.trim()) { const quote = document.createElement("span"); quote.className = "tether-collection-quote"; quote.textContent = draft.quote.replace(/\s+/g, " "); edit.append(quote); }
-        const remove = button("", () => { void chat.controller.run({ kind: "remove", id: draft.id }).then(() => { render(); refreshMarks(); }).catch(e => { chat.notice = String(e); render(); }); });
+        const remove = button("", () => { void removeDraft(key, draft.id).catch(e => { chat.notice = String(e); render(); }); });
         remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
         remove.className = "tether-collection-delete"; remove.title = `Delete annotation ${i + 1}`;
         remove.setAttribute("aria-label", `Delete annotation ${i + 1}`); remove.disabled = !!submission?.draftIds.includes(draft.id);
@@ -149,7 +161,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
       const clear = button("Clear all", () => { void (async () => {
         await flush(key); await chat.controller.refresh();
         const pending = chat.controller.state.submission;
-        for (const draft of [...chat.controller.state.drafts]) if (!pending?.draftIds.includes(draft.id)) await chat.controller.run({ kind: "remove", id: draft.id });
+        for (const draft of [...chat.controller.state.drafts]) if (!pending?.draftIds.includes(draft.id)) await removeDraft(key, draft.id);
         render(); refreshMarks();
       })().catch(e => { chat.notice = String(e); render(); }); });
       clear.disabled = !drafts.some(d => !submission?.draftIds.includes(d.id)); clear.setAttribute("aria-label", "Remove all annotations");

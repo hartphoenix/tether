@@ -19,6 +19,11 @@ export class ChatController {
     this.tail = this.tail.catch(() => {});
     return this.run({ kind: "save", draft });
   }
+  async remove(id: string) {
+    // Like save, an explicit delete retry can recover a failed mutation.
+    this.tail = this.tail.catch(() => {});
+    return this.run({ kind: "remove", id });
+  }
   async capture(prose: string, attachments: unknown[]) {
     return this.run({ kind: "capture", id: crypto.randomUUID(), prose, attachments });
   }

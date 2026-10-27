@@ -615,6 +615,7 @@ test('duplicate draft stays on the selected occurrence through edits and submits
   deletedForm.querySelector('textarea')!.value = 'Cannot attach to the other copy';
   submitted = undefined;
   deletedForm.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(resolve => setTimeout(resolve, 0)); // Shared operations report failures asynchronously.
   expect(submitted).toBeUndefined();
   expect(deletedForm.textContent).toContain('Couldn’t locate');
   ui.destroy();

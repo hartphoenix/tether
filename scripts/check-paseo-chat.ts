@@ -2,22 +2,35 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { builtInDesign, contrastRatio } from "../src/shared/themes";
 import { themePresets } from "../src/shared/theme-presets";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import assert from "node:assert/strict";
 import { PrivateStore } from "../src/storage/private-store";
 import { ChatStore } from "../src/chat/store";
 import { captureTurnAnnotations } from "../src/server/turn-annotations";
 import { formatDrafts, parseChatRequest } from "../integrations/paseo/chat/model";
+// Isolate browser runtimes, as in the other daemon-backed geometry checks.
+const engineName = process.argv.find(arg => arg.startsWith('--engine='))?.slice(9);
+if (!engineName) {
+  for (const engine of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path, `--engine=${engine}`], { stdout: 'inherit', stderr: 'inherit' });
+    assert.equal(await child.exited, 0, `${engine}: Paseo chat checks failed`);
+  }
+  process.exit(0);
+}
+assert(['chromium', 'webkit'].includes(engineName));
 const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const build = await Bun.build({ entrypoints: ["integrations/paseo/chat/client.ts"], target: "browser" });
 if (!build.success) throw new Error(build.logs.join("\n"));
 const pillBuild = await Bun.build({ entrypoints: ["integrations/paseo/chat/pill-style.ts"], target: "browser" });
 if (!pillBuild.success) throw Error(pillBuild.logs.join("\n"));
 const pillSource = await pillBuild.outputs[0].text();
+const windowBuild = await Bun.build({ entrypoints: ['src/web/comment-window.ts'], target: 'browser' });
+assert(windowBuild.success);
+const windowSource = await windowBuild.outputs[0].text();
 const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots, { recursive: true });
 const source = await build.outputs[0].text(), owner = new PrivateStore(), store = new ChatStore(owner.db);
-const browser = await chromium.launch({ headless: true });
+const browser = await (engineName === 'webkit' ? webkit : chromium).launch({ headless: true });
 const saved = (agent = a) => store.read(JSON.stringify(["host", agent]));
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -28,17 +41,19 @@ try {
     await page.evaluate(({ colors, dark, ink }) => {
       const root = document.documentElement;
       root.style.colorScheme = dark ? 'dark' : 'light';
-      for (const [key, value] of Object.entries({ surface0: colors.background, surface1: colors.surface, surface2: colors['surface-low'], foreground: colors['on-background'], 'foreground-muted': colors['on-surface-variant'], border: colors.outline, accent: colors.primary, 'accent-foreground': ink })) root.style.setProperty(`--colors-${key}`, value);
+      for (const [key, value] of Object.entries({ surface0: colors.background, surface1: colors.surface, surface2: colors['surface-low'], foreground: colors['on-background'], 'foreground-muted': colors['on-surface-variant'], border: colors.outline, destructive: colors.error, accent: colors.primary, 'accent-foreground': ink })) root.style.setProperty(`--colors-${key}`, value);
     }, { colors, dark: theme === 'tether-dark' || theme === 'paseo-claude', ink });
     await page.waitForTimeout(600); // Adapter's theme refresh interval.
   };
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
   await page.route("http://localhost/chat", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }));
   await page.goto("http://localhost/chat");
-  let failSave = false;
+  let failSave = false, failRemove = false;
+  let failSaveFeedback: string | undefined;
   await page.exposeFunction("chatRpc", async (raw: unknown) => {
     const request = parseChatRequest(raw);
-    if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave) throw Error("fixture disk failure"); }
+    if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave || request.operation.draft.feedback === failSaveFeedback) throw Error("fixture disk failure"); }
+    if (request.operation.kind === "remove" && failRemove) throw Error("fixture delete failure");
     return store.operate(request);
   });
   await page.exposeFunction("receiptRpc", async ({ host, agent }: { host: string; agent: string }) => {
@@ -48,10 +63,11 @@ try {
   });
   await page.setContent(`<style>:root { --colors-foreground:#eee; --colors-foreground-muted:#ccc; --colors-surface0:#171717; --colors-surface1:#242424; --colors-surface2:#333; --colors-border:#666; --colors-border-accent:#aaa; --colors-accent:#e7a641; --colors-accent-foreground:#111; } body {background:var(--colors-surface0);color:var(--colors-foreground);display:flex;gap:30px;padding:30px;font:16px system-ui} .fixture-pill {height:28px;padding:0 10px;background:#444;border:2px solid #666;border-radius:6px;display:inline-flex;cursor:pointer} .fixture-pill span {font-size:14px;color:#999} section.pane {width:450px} .scroll {height:250px;overflow:auto;border:1px solid #777} .content {min-height:650px;padding:20px} p {margin-top:20px} textarea[data-composer-input] {height:70px;width:340px} .tool {width:250px;overflow:auto} pre {width:1400px}</style>
   ${["a", "b"].map(key => `<section class="pane" id="${key}"><div class="scroll" data-testid="agent-chat-scroll"><div class="content"><div data-message-id="row-${key}" data-testid="assistant-message"><p>First passage in chat ${key} with useful text.</p><p>Second passage in chat ${key}.</p><div class="tool"><pre data-pmono>Long tool line with a unique anchor and more content ${"abcdef ".repeat(50)}</pre></div></div></div></div><div data-testid="message-input-root"><textarea data-composer-input></textarea><button aria-label="Send">Send</button></div></section>`).join("")}<section id="new"><div data-testid="message-input-root"><textarea data-composer-input></textarea></div></section>`);
-  await page.evaluate(async ({ source, pillSource, a, b }) => {
+  await page.evaluate(async ({ source, pillSource, windowSource, a, b }) => {
     const pill = await import(URL.createObjectURL(new Blob([pillSource], { type: "text/javascript" })));
     const w = window as any; w.paseoDesktop = {}; w.sent = []; w.queues = new Map(); w.props = {}; w.receipts = new Set(); w.lose = false; w.newSends = 0;
     w.native = { async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } }, async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
+    w.createCommentWindow = (await import(URL.createObjectURL(new Blob([windowSource], { type: 'text/javascript' })))).createCommentWindow;
     w.original = w.native.sendAgentMessage;
     for (const [key, agent] of [["a", a], ["b", b], ["new", "tab_draft"]]) {
       const input = document.querySelector<HTMLTextAreaElement>(`#${key} textarea`)!;
@@ -90,7 +106,7 @@ try {
       };
     })());
     w.stop = w.start();
-  }, { source, pillSource, a, b });
+  }, { source, pillSource, windowSource, a, b });
   const input = page.locator('#a textarea[data-composer-input]');
   await page.waitForFunction(() => document.querySelector('#a summary')?.textContent?.includes("0 annotations"));
   await page.locator('#new textarea').fill("create"); await page.locator('#new textarea').press("Enter");
@@ -104,6 +120,95 @@ try {
     }, { key, index });
     await page.getByRole("button", { name: "Comment", exact: true }).waitFor();
   };
+  const card = page.locator('[data-tether-chat="card"]');
+  for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
+    await applyTheme(theme);
+    await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    assert.equal(await card.getByRole('button', { name: 'Delete', exact: true }).count(), 0);
+    await card.locator('textarea').fill('Staged feedback');
+    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-new-comment.png`) });
+    await card.getByRole('button', { name: 'Comment', exact: true }).click();
+    await card.waitFor({ state: 'detached' });
+    await page.locator('#a [data-tether-chat="badge"]').click();
+    await card.getByRole('button', { name: 'Delete', exact: true }).waitFor();
+    await card.locator('textarea').fill('Edited staged feedback');
+    await card.getByRole('button', { name: 'Save', exact: true }).click();
+    await card.waitFor({ state: 'detached' });
+    assert.equal(saved().drafts[0].feedback, 'Edited staged feedback');
+    await page.locator('#a [data-tether-chat="badge"]').click();
+    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-edit-comment.png`) });
+    if (theme === 'tether') {
+      failRemove = true;
+      await card.getByRole('button', { name: 'Delete', exact: true }).click();
+      await card.getByRole('status').filter({ hasText: 'fixture delete failure' }).waitFor();
+      assert.equal(saved().drafts.length, 1);
+      assert.equal(await card.locator('textarea').inputValue(), 'Edited staged feedback');
+      failRemove = false;
+    }
+    await card.getByRole('button', { name: 'Delete', exact: true }).click();
+    await card.waitFor({ state: 'detached' });
+    assert.equal(saved().drafts.length, 0);
+    assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
+    assert.equal(await page.locator('#a summary').isVisible(), false);
+  }
+  // First-save edits drain before closing. A failed drain retains newer text and
+  // still enters the persisted lifecycle, including remote capture and acceptance.
+  for (const outcome of ['drain', 'recover', 'accept']) {
+    failSaveFeedback = outcome === 'drain' ? undefined : 'typed during save';
+    await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    await card.evaluate(node => {
+      const field = node.querySelector('textarea')!;
+      field.value = 'first save';
+      node.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      field.value = 'typed during save';
+    });
+    if (outcome !== 'drain') {
+      await card.getByRole('status').filter({ hasText: 'fixture disk failure' }).waitFor();
+      assert.equal(saved().drafts[0].feedback, 'first save');
+      assert.equal(await card.locator('textarea').inputValue(), 'typed during save');
+      failSaveFeedback = undefined;
+      const pending = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: `first-save-${outcome}`, prose: '', attachments: [] } }).submission!;
+      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly);
+      assert(await card.getByRole('button', { name: 'Comment', exact: true }).isDisabled());
+      if (outcome === 'accept') {
+        store.operate({ host: 'host', agent: a, operation: { kind: 'dispatch', id: pending.id, messageId: 'first-save-message', text: pending.text, options: { messageId: 'first-save-message' } } });
+        store.operate({ host: 'host', agent: a, operation: { kind: 'accepted', id: pending.id, messageId: 'first-save-message' } });
+      } else {
+        store.operate({ host: 'host', agent: a, operation: { kind: 'cancelPrepared', id: pending.id } });
+        await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly === false);
+        assert.equal(await card.locator('textarea').inputValue(), 'typed during save');
+        await card.getByRole('button', { name: 'Comment', exact: true }).click();
+      }
+    }
+    await card.waitFor({ state: 'detached' });
+    if (outcome !== 'accept') {
+      assert.equal(saved().drafts[0].feedback, 'typed during save');
+      await page.locator('#a [data-tether-chat="badge"]').click();
+      await card.getByRole('button', { name: 'Delete', exact: true }).click();
+      await card.waitFor({ state: 'detached' });
+    }
+    assert.equal(saved().drafts.length, 0);
+    assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
+    assert.equal(await page.locator('#a summary').isVisible(), false);
+  }
+  // Capture in another view locks an already-open editor; accepted drafts cannot linger or be recreated.
+  await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await card.getByRole('button', { name: 'Comment', exact: true }).click(); await card.waitFor({ state: 'detached' });
+  await page.locator('#a [data-tether-chat="badge"]').click();
+  let locked = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: 'lock-test', prose: '', attachments: [] } }).submission!;
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly);
+  assert.equal(await card.getByRole('button', { name: 'Delete', exact: true }).count(), 0);
+  assert(await card.getByRole('button', { name: 'Save', exact: true }).isDisabled());
+  store.operate({ host: 'host', agent: a, operation: { kind: 'cancelPrepared', id: locked.id } });
+  await card.getByRole('button', { name: 'Delete', exact: true }).waitFor();
+  assert.equal(await card.locator('textarea').evaluate(field => (field as HTMLTextAreaElement).readOnly), false);
+  assert.equal(await card.getByRole('status').isVisible(), false);
+  locked = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: 'lock-test-again', prose: '', attachments: [] } }).submission!;
+  store.operate({ host: 'host', agent: a, operation: { kind: 'dispatch', id: locked.id, messageId: 'locked-message', text: locked.text, options: { messageId: 'locked-message' } } });
+  store.operate({ host: 'host', agent: a, operation: { kind: 'accepted', id: locked.id, messageId: 'locked-message' } });
+  await card.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
+  await applyTheme('tether');
   await select("a");
   assert.equal(await page.locator('[data-tether-chat="menu"] button').count(), 2);
   await page.getByRole("button", { name: "Comment", exact: true }).click();
@@ -113,13 +218,11 @@ try {
   await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
   assert.equal(await page.locator('[data-tether-chat="card"] header,[data-tether-chat="card"] blockquote').count(), 0);
   assert.equal(await page.locator('[data-tether-chat="card"] textarea').getAttribute('placeholder'), 'Comment...');
-  // Compare the chat composer against the shared component in isolation. The
-  // reader adopts this same component in the concurrent canvas step.
+  // Compare against the exact component used by the reader.
   await page.evaluate(() => {
     const w = window as any; w.previousThemeStyle = document.documentElement.getAttribute('style');
-    const reference = document.createElement('section'); reference.id = 'shared-comment-reference'; reference.className = 'tether-comment-surface';
-    reference.style.cssText = 'position:fixed;left:-1000px';
-    reference.innerHTML = '<textarea placeholder="Comment..."></textarea><p class="tether-comment-error" role="status"></p><footer class="tether-comment-actions"><button class="tether-button">Cancel</button><button class="tether-button primary">Comment</button></footer>';
+    const reference = w.createCommentWindow({ onSave() {}, onClose() {} }).node;
+    reference.id = 'shared-comment-reference'; reference.style.cssText = 'position:fixed;left:-1000px';
     document.body.append(reference);
   });
   for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
@@ -204,7 +307,7 @@ try {
   await page.evaluate(() => { const s = document.documentElement.style; s.setProperty("--colors-surface1", "#f1e5cf"); s.setProperty("--colors-surface0", "#fffaf0"); s.setProperty("--colors-foreground", "#30271a"); });
   assert.equal(await page.locator('[data-tether-chat="card"]').evaluate(e => getComputedStyle(e).backgroundColor), "rgb(241, 229, 207)");
   await page.screenshot({ path: "/tmp/tether-v1-card.png" });
-  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.evaluate(() => { document.querySelector('#a .scroll')!.scrollTop = 0; (window as any).props.a.isAgentRunning = true; (window as any).props.a.defaultSendBehavior = "queue"; });
   await input.fill("queued prose"); await input.press("Enter"); await page.waitForFunction(a => (window as any).queues.get(a)?.length === 1, a);
   const batch = saved().submission!; assert.equal(batch.state, "prepared"); assert.equal(await page.evaluate(a => (window as any).queues.get(a)[0].id, a), batch.id);
@@ -341,5 +444,5 @@ try {
   assert.equal(await page.locator('[data-tether-chat]').count(), 0);
   assert.equal(await page.evaluate(() => (window as any).native.sendAgentMessage === (window as any).original), true);
   assert.deepEqual(errors, []);
-  console.log("Paseo v1 browser checks passed: selection, cards, save failure/barrier, isolation, ordinary/empty sends, queue identity/reload, receipt cleanup, badge scrolling, deletion and teardown.");
+  console.log(`PASS ${engineName}: shared comment create/edit/delete, first-save drain/failure/recovery/acceptance, delete retry, delivery lock/recovery, four themes, selection, save barrier, isolation, sends, queue reload, receipt cleanup, badge scrolling and teardown.`);
 } finally { await browser.close(); owner.close(); }
