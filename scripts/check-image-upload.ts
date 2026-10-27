@@ -38,7 +38,7 @@ try {
       const errors: string[] = [];
       page.on("pageerror", error => {
         // WebKit reports requests cancelled by navigation as access-control errors.
-        if (!error.message.includes("api/draft due to access control checks")) errors.push(error.message);
+        if (!/api\/(?:draft|changes) due to access control checks/.test(error.message)) errors.push(error.message);
       });
       const grant = await daemon.service.open(path);
       await page.goto(daemon.mintTicket(grant).url);
