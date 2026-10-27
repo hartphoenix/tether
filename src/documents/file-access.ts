@@ -5,6 +5,7 @@ import { directoryIdentity, readSafe, syncDirectory, type DirectoryIdentity } fr
 import { withPathLock } from "./path-lock";
 import { RealPathMutationQueue } from "./mutation-queue";
 import { INPUT_LIMITS } from "../shared/control-input";
+import { writeImageUpload, type ImageUpload } from "./image-upload";
 import { readReferencedImage } from "./image-assets";
 
 export type FileLocation = Readonly<{ documentId: string; machineId: string; path: string; version: number }>;
@@ -16,6 +17,7 @@ export interface FileAccess {
   bind(location: FileLocation): Promise<void>;
   read(location: FileLocation): Promise<FileRead>;
   save(location: FileLocation, input: { body: string; expectedBodyRevision: string }): Promise<FileRead>;
+  uploadImage(location: FileLocation, input: ImageUpload): Promise<string>;
   image(location: FileLocation, source: string): Promise<FileAsset>;
   resolveLink(location: FileLocation, target: string, format: "wikilink" | "markdown"): Promise<FileInspection>;
   barrier(location: FileLocation): Promise<void>;
@@ -106,6 +108,15 @@ export class LocalFileAccess implements FileAccess {
         if (replaced) throw new FileAccessError("outcome_unknown", "Save not yet confirmed; read the current file before retrying.", 503);
         throw error;
       }
+    }));
+  }
+  async uploadImage(location: FileLocation, input: ImageUpload): Promise<string> {
+    return this.queue.run(location.path, () => withPathLock(location.path, async () => {
+      const binding = this.binding(location);
+      return writeImageUpload(location.path, binding.parent, input, async () => {
+        await readSafe(location.path, binding.parent);
+        this.binding(location);
+      });
     }));
   }
   async image(location: FileLocation, source: string): Promise<FileAsset> {

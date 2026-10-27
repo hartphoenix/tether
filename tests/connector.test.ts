@@ -155,3 +155,14 @@ describe("outbound file connector", () => {
     expect((await Promise.all(pending)).every(error => error.code === "connector_disconnected")).toBe(true);
   });
 });
+
+test("image uploads and subsequent image reads use the file machine", async () => {
+  const context = await fixture(), files = context.broker.adapter("machine");
+  const bytes = Buffer.from("89504e470d0a1a0a00000000", "hex");
+  const source = await files.uploadImage(context.location, {name:"upload.png",contentType:"image/png",bytes});
+  expect(source).toBe("upload.png");
+  expect(await readFile(join(context.directory, source))).toEqual(bytes);
+  await files.save(context.location, {body:`![1.00](${source})`,expectedBodyRevision:bodyRevision("original")});
+  expect(Buffer.from((await files.image(context.location, source)).bytes)).toEqual(bytes);
+  await expect(files.uploadImage(context.location, {name:"../escape.png",contentType:"image/png",bytes})).rejects.toMatchObject({status:400});
+});

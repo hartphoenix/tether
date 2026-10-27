@@ -4,6 +4,7 @@ import { assertAuthority } from "../cli/relocation";
 import { localFlySettings } from "./fly-settings";
 import { isApplicationAsset, isFolioAsset, type WebResponder } from "../web/bundle";
 import { createSharedLibrary } from "./shared-library";
+import { readImageUpload } from "../documents/image-upload";
 import { imageResponse, ImageAssets } from "../documents/image-assets";
 import { ChatStateError } from "../../integrations/paseo/chat/model";
 import { ChatStore } from "../chat/store";
@@ -1312,6 +1313,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         await service.barrier(session.grant);
         return json({ revision: imageAssets.loadedRevision(session.grant, new URL(request.url).searchParams.get("src") ?? "") ?? null });
       }
+      if (apiPath === "/image" && request.method === "POST") {
+        if (locationVersion === null) throw invalidRequest("The reader's original location version is required.");
+        const upload = await readImageUpload(request);
+        return json({ source: await service.uploadImage(session.grant, upload) });
+      }
       if (apiPath === "/image" && request.method === "GET") {
         const source = new URL(request.url).searchParams.get("src") ?? "";
         const asset = await service.image(session.grant, source);
@@ -2000,7 +2006,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             if (!sessions.has(id)) return error("session_expired", "Reader closed.", 401);
             const url = new URL(resource, `${daemon.origin}/s/${id}/`);
             if (url.origin !== daemon.origin || !url.pathname.startsWith(`/s/${id}/`)) throw invalidRequest("Invalid reader resource.");
-            const forwarded = new Request(url, { method: request.method, headers: { origin: daemon.origin, "content-type": "application/json", ...(request.headers.has("x-tether-location-version") ? {"x-tether-location-version":request.headers.get("x-tether-location-version")!} : {}), ...(request.headers.has("if-none-match") ? { "if-none-match": request.headers.get("if-none-match")! } : {}) }, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(), signal: request.signal });
+            const forwarded = new Request(url, { method: request.method, headers: { origin: daemon.origin, "content-type": request.headers.get("content-type") ?? "application/json", ...(request.headers.has("x-tether-location-version") ? {"x-tether-location-version":request.headers.get("x-tether-location-version")!} : {}), ...(request.headers.has("if-none-match") ? { "if-none-match": request.headers.get("if-none-match")! } : {}) }, body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body, signal: request.signal });
             if (resource.startsWith("api/")) return sessionApi(forwarded, session, url.pathname);
             return options.web?.(forwarded, session) ?? new Response("Application assets unavailable.", { status: 404 });
           },

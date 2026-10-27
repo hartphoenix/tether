@@ -3,6 +3,7 @@ import { lstat, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { bodyRevision } from "../core/index";
 import { acquireFileLock } from "../documents/path-lock";
+import { validateImageUpload } from "../documents/image-upload";
 import { FileAccessError, type FileAccess, type FileAsset, type FileInspection, type FileLocation, type FileRead } from "../documents/file-access";
 
 export const CONNECTOR_PROTOCOL = 1;
@@ -14,13 +15,13 @@ const unavailable = () => new FileAccessError("connector_disconnected", "The fil
 const stale = () => new FileAccessError("stale_location", "This document location has been superseded.", 409);
 const key = (location: FileLocation) => JSON.stringify([location.documentId, location.machineId, location.path, location.version]);
 
-type Operation = "inspect" | "bind" | "read" | "save" | "image" | "resolveLink" | "barrier" | "fence";
+type Operation = "inspect" | "bind" | "read" | "save" | "uploadImage" | "image" | "resolveLink" | "barrier" | "fence";
 type Command = { id: string; epoch: string; operation: Operation; args: unknown[] };
 type WireError = { code: string; message: string; status: number; details?: unknown };
 type WireResult = { id: string; epoch: string; value?: unknown; error?: WireError };
 type Pending = { command: Command; resolve(value: unknown): void; reject(error: unknown): void; timer: ReturnType<typeof setTimeout>; dispatched: boolean };
 type Connection = {
-  epoch: string; machineId: string; clientId: string; instanceId: string; lastSeen: number;
+  imageUpload: boolean; epoch: string; machineId: string; clientId: string; instanceId: string; lastSeen: number;
   queue: Pending[]; active?: Pending;
   poll?: { resolve(command: Command | null): void; timer: ReturnType<typeof setTimeout> };
 };
@@ -66,7 +67,7 @@ export class ConnectorBroker {
     if (connection.poll) { clearTimeout(connection.poll.timer); connection.poll.resolve(null); connection.poll = undefined; }
     for (const pending of [...connection.queue, ...(connection.active ? [connection.active] : [])]) {
       clearTimeout(pending.timer);
-      pending.reject(pending.dispatched && pending.command.operation === "save"
+      pending.reject(pending.dispatched && ["save", "uploadImage"].includes(pending.command.operation)
         ? new FileAccessError("outcome_unknown", "Save not yet confirmed.", 503, { operationId: pending.command.id, outcome: "unknown" })
         : unavailable());
     }
@@ -94,6 +95,7 @@ export class ConnectorBroker {
   private call(machineId: string, operation: Operation, args: unknown[], epoch?: string): Promise<unknown> {
     const connection = this.connections.get(machineId);
     if (!connection || this.closed || (epoch !== undefined && epoch !== connection.epoch)) return Promise.reject(unavailable());
+    if (operation === "uploadImage" && !connection.imageUpload) return Promise.reject(new FileAccessError("connector_upgrade_required", "Update this file machine’s connector to upload images.", 426));
     if (connection.queue.length + Number(!!connection.active) >= MAX_PENDING) return Promise.reject(new FileAccessError("connector_busy", "The file connector has too many pending operations.", 429));
     return new Promise((resolve, reject) => {
       const command: Command = { id: crypto.randomUUID(), epoch: connection.epoch, operation, args };
@@ -132,6 +134,10 @@ export class ConnectorBroker {
         try { return fileRead(result); }
         catch { throw new FileAccessError("outcome_unknown", "Save not yet confirmed.", 503, { outcome: "unknown" }); }
       },
+      uploadImage: async (location, input) => {
+        validateImageUpload(input);
+        return string(await bound("uploadImage", location, { ...input, bytes: Buffer.from(input.bytes).toString("base64") }), 1024);
+      },
       image: async (location, source) => asset(await bound("image", location, source)),
       resolveLink: async (location, target, format) => inspection(await bound("resolveLink", location, target, format)),
       barrier: async location => { await bound("barrier", location); },
@@ -165,7 +171,7 @@ export class ConnectorBroker {
         const previous = this.connections.get(machineId); if (previous) this.end(previous);
         if (this.connections.size >= MAX_CONNECTIONS) throw new FileAccessError("connector_limit", "Too many file connectors.", 429);
         const epoch = crypto.randomUUID();
-        this.connections.set(machineId, { epoch, machineId, clientId, instanceId, lastSeen: this.now(), queue: [] });
+        this.connections.set(machineId, { imageUpload: body.imageUpload === true, epoch, machineId, clientId, instanceId, lastSeen: this.now(), queue: [] });
         return Response.json({ protocol: CONNECTOR_PROTOCOL, epoch });
       }
       const connection = this.connections.get(machineId);
@@ -235,7 +241,7 @@ export async function runFileConnector(options: FileConnectorOptions): Promise<v
         options.onStatus?.("connecting");
         // The loop is sequential: every accepted operation from the previous
         // epoch has settled before this assertion can be sent, even after abort.
-        const hello = await send("connect", { protocol: CONNECTOR_PROTOCOL, machineId: options.machineId, instanceId, drained: true });
+        const hello = await send("connect", { protocol: CONNECTOR_PROTOCOL, machineId: options.machineId, instanceId, drained: true, imageUpload: true });
         if (hello.protocol !== CONNECTOR_PROTOCOL) throw new FileAccessError("connector_protocol_mismatch", "Update the file connector to match this service.", 426);
         epoch = string(hello.epoch, 200); options.onStatus?.("connected");
         while (!options.signal.aborted) {
@@ -271,6 +277,9 @@ async function perform(files: FileAccess, command: Command): Promise<WireResult>
       else if (command.operation === "read") value = await files.read(location);
       else if (command.operation === "save") {
         const input = object(args[1]); value = await files.save(location, { body: string(input.body, MAX_REQUEST_BYTES), expectedBodyRevision: string(input.expectedBodyRevision, 200) });
+      } else if (command.operation === "uploadImage") {
+        const input = object(args[1]);
+        value = await files.uploadImage(location, { name: string(input.name, 200), contentType: string(input.contentType, 200), bytes: Buffer.from(string(input.bytes, MAX_REQUEST_BYTES), "base64") });
       } else if (command.operation === "image") {
         const image = await files.image(location, string(args[1], 32_768));
         if (image.bytes.byteLength > 32 * 1024 * 1024) throw new FileAccessError("image_too_large", "Image exceeds 32 MiB.", 413);
@@ -283,15 +292,15 @@ async function perform(files: FileAccess, command: Command): Promise<WireResult>
     }
     return { id: command.id, epoch: command.epoch, value };
   } catch (error) {
-    return { id: command.id, epoch: command.epoch, error: error instanceof FileAccessError
-      ? { code: error.code, message: error.message, status: error.status, details: error.details }
+    return { id: command.id, epoch: command.epoch, error: error instanceof Error && "code" in error && "status" in error
+      ? { code: String(error.code), message: error.message, status: Number(error.status), details: "details" in error ? error.details : undefined }
       : { code: "file_access_failed", message: "The file machine could not complete this operation.", status: 500 } };
   }
 }
 
 function parseCommand(value: unknown, epoch: string): Command {
   const command = object(value);
-  if (command.epoch !== epoch || !["inspect", "bind", "read", "save", "image", "resolveLink", "barrier", "fence"].includes(String(command.operation)) || !Array.isArray(command.args) || command.args.length > 4) throw new FileAccessError("invalid_connector_command", "Invalid connector command.", 400);
+  if (command.epoch !== epoch || !["inspect", "bind", "read", "save", "uploadImage", "image", "resolveLink", "barrier", "fence"].includes(String(command.operation)) || !Array.isArray(command.args) || command.args.length > 4) throw new FileAccessError("invalid_connector_command", "Invalid connector command.", 400);
   return { id: string(command.id, 200), epoch, operation: command.operation as Operation, args: command.args };
 }
 function parseLocation(value: unknown): FileLocation {

@@ -29,7 +29,7 @@ export function imageReferences(markdown: string): Set<string> {
   return images;
 }
 
-function imageType(bytes: Buffer, path: string): string | undefined {
+export function imageType(bytes: Buffer, path: string): string | undefined {
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
   if (/^GIF8[79]a/.test(bytes.subarray(0, 6).toString())) return "image/gif";
