@@ -1,3 +1,4 @@
+import { checkFolioLayout } from '../tests/browser/folio-layout';
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import assert from 'node:assert/strict';
 import { checkDrawerSettingsHostOpen } from './fixtures/folio-settings-open';
@@ -42,11 +43,21 @@ try {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto(daemon.mintTicket(grants[0]!, target).url);
   await page.locator('.ProseMirror').waitFor();
+  await page.evaluate(async () => {
+    for (const text of ['design', 'review', 'docs', 'archive', 'workspace', 'long-project-name']) {
+      for (const action of ['save', 'set-active']) {
+        const response = await fetch('folio/api/filters', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, text, active: false }) });
+        if (!response.ok) throw Error('Cannot seed saved filters');
+      }
+    }
+  });
   const editorBefore = await page.locator('.ProseMirror').boundingBox();
   await page.locator('#toggle-folio').click();
   const drawer = page.locator('#folio-drawer');
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
+  await checkFolioLayout(page, drawer);
+  assert.equal(await page.locator('#toggle-folio .lucide-book-open').count(), 1);
   const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
   for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
     const factor = interfaceScaleFactor(scale);
@@ -129,6 +140,16 @@ try {
       await drawer.locator('.organization > summary').click();
       await page.screenshot({ path: join(screenshots, `${theme}-options.png`) });
       await drawer.locator('.organization > summary').click();
+      await drawer.locator('[data-folio-id="more"]').click();
+      await drawer.locator('[data-folio-id="app-menu"]').evaluate(async node => {
+        await new Promise(requestAnimationFrame);
+        await Promise.all(node.getAnimations().map(animation => animation.finished));
+      });
+      await page.screenshot({ path: join(screenshots, `${theme}-menu.png`) });
+      await drawer.locator('[data-folio-id="select"]').click();
+      await drawer.locator('[data-folio-id="batch-bar"]').evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)); });
+      await page.screenshot({ path: join(screenshots, `${theme}-batch.png`) });
+      await drawer.locator('[data-folio-id="finish-selection"]').click();
       await standalone.evaluate(() => dispatchEvent(new Event("online")));
       await standalone.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
       await standalone.screenshot({ path: join(screenshots, `${theme}-standalone.png`) });

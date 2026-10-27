@@ -2,7 +2,7 @@ import { createCommentWindow } from './comment-window';
 import { locateEditorVisual, mapEditorVisualAnchor } from "./visual-blocks";
 import { documentRevision } from "./document-revision";
 export { registerDocumentRevision } from "./document-revision";
-import { componentMotion, smoothScroll } from "./motion";
+import { componentMotion, createHeightDisclosure, smoothScroll } from "./motion";
 import { placeOverlay } from './overlay';
 import { iconSvg } from "./icons";
 import { renderCommentBody } from "./comment-body";
@@ -514,7 +514,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   const cards = new Map<string, { card: HTMLElement; signature: string }>();
   let stopThreadScroll = () => {};
   let drawerAnimation: Animation | undefined;
-  let batchAnimation: Animation | undefined;
   const threadAnimations = new Map<HTMLElement, Animation>();
   const rail = createElement("aside", "wm-annotation-rail");
   rail.setAttribute("aria-label", "Threads");
@@ -530,6 +529,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   const orphanHeading = createElement("h3");
   orphanHeading.textContent = "Orphaned threads";
   const railHeader = createRailHeader();
+  const batchMotion = createHeightDisclosure(railHeader.batchBar);
   rail.prepend(railHeader.header);
   railHeader.header.append(railHeader.batchBar);
   const stopHeaderOverlay = overlayScrollHeader(scroller, railHeader.header);
@@ -693,7 +693,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       for (const drawer of visualDrawers) drawer.destroy();
       stopThreadScroll();
       drawerAnimation?.cancel();
-      batchAnimation?.cancel();
+      batchMotion.dispose();
       for (const animation of threadAnimations.values()) animation.cancel();
       stopEndRecovery();
       stopHeaderOverlay();
@@ -1243,30 +1243,11 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   function setBatchResolving(on: boolean): void {
     if (batchResolving === on) return;
     const bar = railHeader.batchBar;
-    const from = bar.getBoundingClientRect().height;
-    batchAnimation?.cancel();
-    batchAnimation = undefined;
     batchResolving = on;
     batchSelection.clear();
     rail.classList.toggle("is-batch", on);
     if (!on && bar.contains(document.activeElement)) railHeader.batch.focus({ preventScroll: true });
-    bar.inert = !on;
-    bar.hidden = false;
-    renderRail();
-    const to = on ? bar.scrollHeight : 0;
-    const motion = componentMotion(bar, 'card');
-    if (!bar.animate || !Number(motion.duration) || Math.abs(from - to) < 1) {
-      bar.hidden = !on;
-      return;
-    }
-    // The inner controls retain their natural height while the bar clips them away.
-    const animation = bar.animate([{ height: `${from}px` }, { height: `${to}px` }], motion);
-    batchAnimation = animation;
-    animation.onfinish = () => {
-      if (batchAnimation !== animation) return;
-      batchAnimation = undefined;
-      bar.hidden = !batchResolving;
-    };
+    batchMotion.set(on, renderRail);
   }
 
   async function changeSelectedThreads(resolved: boolean): Promise<void> {

@@ -1,3 +1,4 @@
+import { checkFolioLayout } from '../tests/browser/folio-layout';
 import { checkFolioHostOpen } from './fixtures/folio-host-open';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
@@ -33,7 +34,7 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) 
   if (path === '/shared-reader') return new Response('Shared reader opened');
   if (path.endsWith("/filters")) await Bun.sleep(100);
   reads.set(path, (reads.get(path) ?? 0) + 1);
-  return Response.json({ sequence: 1, files, filters: [], retention: { mode: 'forever' }, preferences: folioTheme() });
+  return Response.json({ sequence: 1, files, filters: ['design', 'review', 'docs', 'archive', 'workspace', 'long-project-name'].map(text => ({ text, active: false })), retention: { mode: 'forever' }, preferences: folioTheme() });
 } });
 try {
   const shell = await (await fetch(new URL('/folio/', server.url))).text();
@@ -70,6 +71,7 @@ try {
       await page.goto(new URL('/folio/', server.url).href);
       await page.locator('.file').first().waitFor();
       assert.equal(await page.locator('.file').count(), 2);
+      await checkFolioLayout(page, page.locator('.tether-folio'));
       await page.goto(new URL('/r/test/', server.url).href);
       await page.locator('.file').first().waitFor();
       const bridgeMessage = page.waitForEvent('console', message => message.text().startsWith('tether:open-browser:'));

@@ -32,7 +32,7 @@ function operation(label: string): string {
 }
 
 // The spec deliberately retains archive for both navigation and moving.
-// The host Folio button and reader drawer share the Phosphor sidebar-simple glyph.
+// The host Folio button and reader drawer share the Lucide book-open glyph.
 // Mocked empty/registered Go-slot glyphs express states of the same Go control.
 const deferred = new Map([
   ['archive', new Set(['Archive', 'Show archive'])],

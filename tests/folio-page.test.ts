@@ -475,9 +475,9 @@ test("batch unpin follows pin and unpins the selection", async () => {
   await Bun.sleep(0);
   const doc = dom.window.document, unpin = doc.querySelector<HTMLButtonElement>("#batch-unpin")!;
   expect(unpin.previousElementSibling?.id).toBe("batch-pin");
-  expect(unpin.hidden).toBe(true);
+  expect(unpin.closest("[hidden]")).not.toBeNull();
   doc.querySelector<HTMLButtonElement>("#select")!.click();
-  expect(unpin.hidden).toBe(false);
+  expect(unpin.closest("[hidden]")).toBeNull();
   expect(unpin.disabled).toBe(true);
   doc.querySelector<HTMLInputElement>("#select-all")!.click();
   unpin.click();
