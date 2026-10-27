@@ -3,16 +3,17 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { prepareMarkdown } from "../core/markdown-codec";
+import { remarkEmptyParagraphs } from "../core/markdown-empty-paragraphs";
 import { createAnchor, type AnnotationAnchor } from "../core/annotation-ledger";
 import { bodyRevision } from "../core/index";
 import { createHash } from "node:crypto";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkEmptyParagraphs);
 type Node = { type: string; value?: string; url?: string; identifier?: string; lang?: string; children?: Node[] };
 
 /** Markdown text blocks in the same order as the editor's quote projection. */
 export function markdownProjectionDetails(body: string): { projection: string; blocks: VisualBlock[] } {
-  const tree = parser.parse(prepareMarkdown(body).editorMarkdown) as Node;
+  const tree = parser.runSync(parser.parse(prepareMarkdown(body).editorMarkdown)) as Node;
   let projection = '', blockCount = 0;
   const blocks: VisualBlock[] = [], definitions = new Map<string,string>();
   const definitionsIn = (node:Node) => {if(node.type==='definition'&&node.identifier&&node.url&&!definitions.has(node.identifier))definitions.set(node.identifier,node.url);node.children?.forEach(definitionsIn);};

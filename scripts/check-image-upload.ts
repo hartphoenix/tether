@@ -14,11 +14,13 @@ const check = (value: unknown, message: string) => { if (!value) throw new Error
 try {
   await daemon.ready;
   for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]] as const) {
+    console.log(`${name}: starting image upload checks`);
     const directory = join(root, name); await mkdir(directory);
     const path = join(directory, "document.md"); await writeFile(path, "# Uploads\n\nDrop here.\n\nPaste here.\n");
     const browser = await engine.launch();
     try {
       const page = await browser.newPage();
+      page.setDefaultTimeout(30_000);
       const errors: string[] = [];
       page.on("pageerror", error => {
         // WebKit reports requests cancelled by navigation as access-control errors.
@@ -27,8 +29,9 @@ try {
       const grant = await daemon.service.open(path);
       await page.goto(daemon.mintTicket(grant).url);
       await page.waitForSelector(".ProseMirror[contenteditable=true]");
-      const transfer = async (event: "drop" | "paste", bytes = png, includeRejected = false) => {
-        await page.locator(".ProseMirror p").filter({hasText:"Paste here."}).click();
+      const transfer = async (event: "drop" | "paste", bytes = png, includeRejected = false, atEnd = false) => {
+        const paragraphs = page.locator(".ProseMirror p");
+        await (atEnd ? paragraphs.last() : paragraphs.filter({hasText:"Paste here."})).click();
         await page.evaluate(({ event, bytes, includeRejected }) => {
           const target = document.querySelector(".ProseMirror")!;
           const data = new DataTransfer();
@@ -94,6 +97,7 @@ try {
         check(!markdown.includes("blob:") && !markdown.includes("data:image"), "Markdown contains an ephemeral URL");
         check(markdown.includes(source), "Markdown does not use the relative filename");
         check((await readFile(join(directory,filename))).equals(png), "Uploaded bytes did not reach the document directory");
+        await page.waitForLoadState("networkidle");
         await page.reload();
         await page.waitForFunction(count => {
           const images = [...document.querySelectorAll<HTMLImageElement>(".milkdown-image-block img")];
@@ -105,19 +109,56 @@ try {
       await page.waitForFunction(() => document.querySelector("#notice")?.textContent?.includes("MIME type"));
       await page.waitForFunction(() => !document.querySelector(".ProseMirror")?.textContent?.includes("Upload in progress"));
       check(await page.locator(".milkdown-image-block img").count() === 2, "Failed upload inserted a broken image");
+      // Consecutive uploads leave an interior empty paragraph. Its projection must
+      // agree with the saved <br /> both before and after the editor parses it again.
+      for (const event of ["drop", "paste"] as const) {
+        await transfer(event, png, false, true);
+        await page.waitForFunction(count => {
+          const images = [...document.querySelectorAll<HTMLImageElement>(".milkdown-image-block img")];
+          return images.length === count && images.every(image => image.complete && image.naturalWidth > 0);
+        }, event === "drop" ? 3 : 4);
+      }
+      for (const phase of ["fresh", "reloaded"] as const) {
+        console.log(`${name}: checking ${phase} consecutive image comments`);
+        for (let index = 2; index < 4; index++) {
+          await page.locator(".milkdown-image-block img").nth(index).click({position:{x:3,y:3}});
+          const response = await comment(`${phase} consecutive image ${index + 1}`);
+          check(response.ok(), `Consecutive ${phase} image ${index + 1} failed: ${await response.text()}`);
+          await viewer.getByText("Saved", {exact:true}).waitFor();
+          const threads = (await daemon.service.read(grant)).annotations.threads;
+          check(threads.length === (phase === "fresh" ? 0 : 2) + index + 1, "Consecutive region was not persisted");
+          await viewer.getByRole("button", {name:"Close",exact:true}).click();
+        }
+        check((await readFile(path, "utf8")).includes("<br />"), "Fixture lost its interior empty paragraph");
+        if (phase === "fresh") {
+          const paragraphs = await page.locator(".ProseMirror p").count();
+          await page.waitForLoadState("networkidle");
+          await page.reload();
+          await page.waitForFunction(() => {
+            const images = [...document.querySelectorAll<HTMLImageElement>(".milkdown-image-block img")];
+            return images.length === 4 && images.every(image => image.complete && image.naturalWidth > 0);
+          });
+          check(await page.locator(".ProseMirror p").count() === paragraphs, "Reload discarded an empty paragraph");
+        }
+      }
       let uploads = 0;
       page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/image")) uploads++; });
       const bootstrap = await page.evaluate(async () => (await fetch("api/bootstrap")).json());
       bootstrap.document.bodyEditable = false;
       await page.route("**/api/bootstrap", route => route.fulfill({contentType:"application/json",body:JSON.stringify(bootstrap)}));
+      await page.waitForLoadState("networkidle");
       await page.reload();
       await page.waitForSelector('.ProseMirror[contenteditable="false"]');
       await transfer("drop"); await transfer("paste");
       await page.waitForFunction(() => !document.querySelector(".ProseMirror")?.textContent?.includes("Upload in progress"));
       check(uploads === 0, "Read-only reader sent an upload");
-      check((await readdir(directory)).length === 3, "Unexpected upload files");
+      check((await readdir(directory)).length === 5, "Unexpected upload files");
+
       check(errors.length === 0, errors.join("\n"));
-      console.log(`${name}: mixed image drop/paste, fresh comments, stale preview rejection, colon filenames, collision, autosave, reload, failure and read-only checks passed`);
+      console.log(`${name}: mixed image drop/paste, fresh and consecutive comments, empty-paragraph reload, stale preview rejection, colon filenames, collision, autosave, failure and read-only checks passed`);
+    } catch (error) {
+      console.error(`${name}: ${String(error).replace(/https?:\/\/\S+/g, "<test URL>")}`);
+      throw error;
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(root, {recursive:true,force:true}); }
