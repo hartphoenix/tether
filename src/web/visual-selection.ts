@@ -50,7 +50,10 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         const matches = await Promise.all(entries.map(e => visualMatches(source, e.anchor, options.currentSource).catch(() => false)));
         if (generation !== regionGeneration) return;
         regionMatches.clear();
-        entries.forEach((thread, index) => regionMatches.set(thread.id, matches[index]!));
+        entries.forEach((thread, index) => {
+            regionMatches.set(thread.id, matches[index]!);
+            drawer.setVisualThreadCurrent(thread.id, matches[index]!);
+        });
         refreshSelectionContext();
         regionDisplay?.remove();
         regionDisplay = regionLayer(source, stage, entries.filter((_, i) => matches[i]).map(thread => ({
@@ -97,7 +100,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     const setRedrawing = (value: boolean) => {
         redrawing = value;
         select.hidden = false;
-        select.innerHTML = iconSvg(value ? 'scan' : 'message-square');
+        select.innerHTML = iconSvg(value ? 'square-dashed-mouse-pointer' : 'message-square');
         select.title = value ? 'Redraw selection' : 'Comment';
         select.setAttribute('aria-label', value ? 'Redraw selection' : 'Comment');
     };
@@ -116,7 +119,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         else delete dialog.dataset.threadId;
         savedCurrent = current;
         setRedrawing(Boolean(thread && !current));
-        status.textContent = thread ? current ? 'Selected region' : 'Region from an earlier version' : '';
+        status.textContent = thread && current ? 'Selected region' : '';
     }
     function align() {
         const b = source.getBoundingClientRect(), s = stage.getBoundingClientRect();
@@ -162,7 +165,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         composer = null;
         setActive(false);
         if (saved)
-            status.textContent = savedCurrent ? 'Selected region' : 'Region from an earlier version';
+            status.textContent = savedCurrent ? 'Selected region' : '';
         paint();
     }
     async function begin() {
@@ -389,7 +392,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
             const current = await visualMatches(source, options.thread!.anchor, options.currentSource);
             if (disposed) return;
             savedCurrent = current;
-            status.textContent = current ? 'Selected region' : 'Region from an earlier version';
+            status.textContent = current ? 'Selected region' : '';
             if (current) {
                 paint();
             }

@@ -218,7 +218,7 @@ try {
             await page.waitForSelector('.wm-mermaid svg');
             await page.locator('.wm-visual-fallback').first().click();
             await redraw.waitFor();
-            if (await redraw.locator('svg.lucide-scan').count() !== 1) throw Error('Redraw selection must use scan, not the Comment icon');
+            if (await redraw.locator('svg.lucide-square-dashed-mouse-pointer').count() !== 1) throw Error('Redraw selection must use square-dashed-mouse-pointer');
             await redraw.click();
             await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'tap an element or draw a region, [esc] to cancel');
             await page.keyboard.press('Escape');

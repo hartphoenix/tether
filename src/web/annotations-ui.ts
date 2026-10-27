@@ -107,6 +107,7 @@ export interface AnnotationUiController {
   detachEditorView(view?: EditorView): void;
   openCommentComposer(anchor?: AnnotationAnchor): void;
   openThread(threadId: string, trigger?: HTMLElement): void;
+  setVisualThreadCurrent(threadId: string, current: boolean | undefined): void;
   createVisualDrawer(root: HTMLElement, onOpenChange: (open: boolean) => void, onVisibleThreadsChange?: AnnotationUiOptions["onVisibleThreadsChange"]): AnnotationUiController;
   setRailOpen(open: boolean, anchorPosition?: number): void;
   isRailOpen(): boolean;
@@ -458,6 +459,7 @@ function showFootnotePopover(root: HTMLElement, reference: FootnoteReference, vi
 
 export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiController {
   const visualDrawers = new Set<AnnotationUiController>();
+  const visualThreadCurrent = new Map<string, boolean | undefined>();
   const {
     root,
     editorRoot,
@@ -609,6 +611,12 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       renderRail();
       for (const drawer of visualDrawers) drawer.refreshIdentities();
       for (const element of root.ownerDocument.querySelectorAll<HTMLElement>("[data-author-id]")) if (root.contains(element)) signAuthor(element, element.dataset.authorId!);
+    },
+    setVisualThreadCurrent(threadId, current) {
+      if (destroyed) return;
+      visualThreadCurrent.set(threadId, current);
+      const anchor = cards.get(threadId)?.card.querySelector<HTMLElement>('.wm-thread-anchor');
+      if (anchor) anchor.hidden = current !== false;
     },
     createVisualDrawer(drawerRoot, onOpenChange, onVisibleThreadsChange) {
       const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
@@ -1030,7 +1038,20 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   function renderThreadDetails(thread: AnnotationThread, orphaned: boolean): HTMLElement {
     const details = createElement("div", "wm-thread-details");
     if (thread.anchor.visual) {
-      // Region controls belong to the visual viewer, not the conversation.
+      if (options.onRedraw) {
+        const anchor = createElement('div', 'wm-thread-anchor');
+        anchor.hidden = visualThreadCurrent.get(thread.id) !== false;
+        anchor.setAttribute('role', 'group');
+        anchor.setAttribute('aria-label', 'Region anchor');
+        const explanation = createElement('p', 'wm-thread-anchor-status');
+        explanation.textContent = 'The saved region no longer matches this visual.';
+        const redraw = createElement('button', 'tether-button wm-thread-redraw');
+        redraw.type = 'button';
+        redraw.innerHTML = iconSvg('square-dashed-mouse-pointer') + '<span>Redraw selection</span>';
+        redraw.addEventListener('click', () => options.onRedraw!(thread));
+        anchor.append(explanation, redraw);
+        details.append(anchor);
+      }
     } else if (orphaned && options.onReanchor) {
       const button=createElement('button','wm-button');button.textContent='Reselect text';let abort:AbortController|undefined;
       const cancel=()=>{abort?.abort();abort=undefined;editorRoot?.classList.remove('wm-reselecting');button.textContent='Reselect text';button.classList.remove('is-active');button.setAttribute('aria-pressed','false');};
@@ -1512,6 +1533,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     reconcileChildren(content, nextContent);
     renderRailHeader(threads.map(thread => thread.id));
     for (const id of cards.keys()) if (!allThreads.some(thread => thread.id === id)) cards.delete(id);
+    for (const id of visualThreadCurrent.keys()) if (!allThreads.some(thread => thread.id === id)) visualThreadCurrent.delete(id);
     renderRailVisibility();
   }
 
