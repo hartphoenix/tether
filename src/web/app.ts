@@ -14,6 +14,7 @@ import { formatMachinePath, type FileMachine } from "../shared/machine-path";
 import { mountMobileFolio } from "./mobile-folio";
 import { createSourceEditor } from './source-editor';
 import { diagramViewer, configureVisualAnnotations, setVisualThreads, revealVisualThread } from "./diagram-viewer";
+import { codeToolbar } from './code-toolbar';
 import { configureMarkdownSerialization } from "./markdown-serialization";
 import { createAppearanceSizing } from './thread-sizing';
 import { createFileActions } from './file-actions';
@@ -838,7 +839,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
         });
       }
     } }) }));
-    nextCrepe.editor.use(headingAnchors).use(diagramViewer).use(footnoteOrdering).use(reviewBarPlugin).use(nextSelectionUi.plugin).use(annotationPlugin).use(incomingDiffPlugins);
+    nextCrepe.editor.use(headingAnchors).use(diagramViewer).use(codeToolbar).use(footnoteOrdering).use(reviewBarPlugin).use(nextSelectionUi.plugin).use(annotationPlugin).use(incomingDiffPlugins);
     try { await nextCrepe.create(); }
     catch (error) { nextSelectionUi.destroy(); nextAnnotationUi.destroy(); throw error; }
     crepe = nextCrepe;

@@ -56,6 +56,8 @@
 
 /* Toolbar icon buttons, including Milkdown-owned controls with no class hook. */
 .tether-tool-button,
+.milkdown .milkdown-code-block .tools button.tether-tool-button,
+.milkdown .milkdown-code-block .tools .tools-button-group > .tether-tool-button,
 .milkdown .milkdown-top-bar :is(.top-bar-item, .top-bar-heading-button) {
   position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
   box-sizing: border-box; width: calc(32px * var(--wm-ui-scale, 1)); height: calc(32px * var(--wm-ui-scale, 1));
@@ -63,6 +65,7 @@
   background: transparent; color: var(--tether-muted); cursor: pointer;
 }
 .tether-tool-button:hover,
+.milkdown .milkdown-code-block .tools button.tether-tool-button:hover,
 .milkdown .milkdown-top-bar :is(.top-bar-item, .top-bar-heading-button):hover { background: var(--tether-hover); color: var(--tether-text); }
 .tether-tool-button:is(.is-active, [aria-pressed="true"], [aria-expanded="true"]),
 .milkdown .milkdown-top-bar .top-bar-item.active,
@@ -70,9 +73,12 @@
   color: var(--tether-primary); background: color-mix(in srgb, var(--tether-selected) 60%, transparent);
 }
 .tether-tool-button:focus-visible,
+.milkdown .milkdown-code-block .tools button.tether-tool-button:focus-visible,
 .milkdown .milkdown-top-bar :is(.top-bar-item, .top-bar-heading-button):focus-visible { outline: 2px solid var(--tether-primary); outline-offset: -2px; }
 .tether-tool-button:disabled { opacity: .5; cursor: default; }
 .tether-tool-button svg,
+.milkdown .milkdown-code-block .tools button.tether-tool-button svg,
+.milkdown .milkdown-code-block .tools .language-button .expand-icon svg,
 .milkdown .milkdown-top-bar .top-bar-item svg { width: calc(18px * var(--wm-ui-scale, 1)); height: calc(18px * var(--wm-ui-scale, 1)); }
 .milkdown .milkdown-top-bar .top-bar-heading-button {
   width: auto; padding-inline: calc(6px * var(--wm-ui-scale, 1)); gap: calc(2px * var(--wm-ui-scale, 1));
@@ -86,6 +92,11 @@
 .tether-tool-button.wm-threads-button { width: calc(36px * var(--wm-ui-scale, 1)); height: calc(36px * var(--wm-ui-scale, 1)); }
 .tether-tool-button .tether-mark { display: block; width: calc(28px * var(--wm-ui-scale, 1)); height: calc(28px * var(--wm-ui-scale, 1)); flex: none; }
 .tether-tool-button.wm-threads-button:is(.is-active, [aria-pressed="true"]) { background: var(--tether-selected); box-shadow: none; }
+
+/* Vendor labels remain reactive and accessible, but never consume toolbar width. */
+.milkdown .milkdown-code-block .tools button.tether-tool-button { font-size: 0; line-height: 0; gap: 0; }
+.milkdown .milkdown-code-block .tools:focus-within button.tether-tool-button { opacity: 1; }
+.milkdown .milkdown-code-block .tools .language-button .expand-icon { width: auto; height: auto; }
 
 /* Menus: one skin for lists, icon toolbars and compound dropdowns. */
 .tether-menu,

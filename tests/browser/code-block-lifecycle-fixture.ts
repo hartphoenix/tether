@@ -3,6 +3,7 @@ import { editorViewCtx } from '@milkdown/kit/core';
 import { initialReaderSelection } from '../../src/web/initial-selection';
 import { editorStateOptionsCtx } from '@milkdown/kit/core';
 import { createCanvas } from '../../src/web/canvas';
+import { codeToolbar } from '../../src/web/code-toolbar';
 import { renderMermaidPreview, setDiagramRenderer } from '../../src/web/mermaid-preview';
 // This fixture measures Mermaid's cache and ID isolation.
 setDiagramRenderer('diagrams: mermaid\n');
@@ -30,7 +31,7 @@ const crepe = new Crepe({
     },
   } },
 });
-crepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
+crepe.editor.use(codeToolbar).config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
 await crepe.create();
 const view = crepe.editor.action(ctx => ctx.get(editorViewCtx));
 const canvas = createCanvas(view);
