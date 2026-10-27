@@ -280,7 +280,10 @@ export const diagramViewer = $prose(() => new Plugin({
         const source = visualSource(view, thread.anchor);
         if (!source) {
           const block = locateEditorVisual(view.state.doc, thread.anchor);
-          annotationBridge?.setVisualThreadCurrent(thread.id, block && block.source !== thread.anchor.visual.source ? false : undefined);
+          // Lazy teardown is not new matching evidence. Keep the last result
+          // while this same block is unrendered; clear it if the anchor is lost.
+          if (!block || block.source !== thread.anchor.visual.source)
+            annotationBridge?.setVisualThreadCurrent(thread.id, block ? false : undefined);
           continue;
         }
         const block = source.closest('.milkdown-code-block, .milkdown-image-block') ?? source.parentElement!;
