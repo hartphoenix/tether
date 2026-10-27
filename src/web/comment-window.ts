@@ -6,6 +6,8 @@ export function createCommentWindow(options: {
   body?: string;
   editing?: boolean;
   allowEmpty?: boolean;
+  /** Save edits typed during an in-flight save before considering it complete. */
+  drainChanges?: boolean;
   onSave(body: string): void | Promise<void>;
   onDelete?: () => void | Promise<void>;
   onClose(): void;
@@ -54,10 +56,13 @@ export function createCommentWindow(options: {
     controls(); return pending;
   };
   const save = () => {
-    const body = field.value;
+    let body = field.value;
     return run(async () => {
-      if (!options.allowEmpty && !body.trim()) throw new Error('A comment cannot be empty.');
-      await options.onSave(body);
+      do {
+        body = field.value;
+        if (!options.allowEmpty && !body.trim()) throw new Error('A comment cannot be empty.');
+        await options.onSave(body);
+      } while (options.drainChanges && node.isConnected && !locked && field.value !== body);
     }, () => options.onSaved ? options.onSaved(body) : options.onClose());
   };
   cancel.onclick = options.onClose;

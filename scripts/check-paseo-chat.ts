@@ -49,9 +49,10 @@ try {
   await page.route("http://localhost/chat", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }));
   await page.goto("http://localhost/chat");
   let failSave = false, failRemove = false;
+  let failSaveFeedback: string | undefined;
   await page.exposeFunction("chatRpc", async (raw: unknown) => {
     const request = parseChatRequest(raw);
-    if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave) throw Error("fixture disk failure"); }
+    if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave || request.operation.draft.feedback === failSaveFeedback) throw Error("fixture disk failure"); }
     if (request.operation.kind === "remove" && failRemove) throw Error("fixture delete failure");
     return store.operate(request);
   });
@@ -146,6 +147,46 @@ try {
     }
     await card.getByRole('button', { name: 'Delete', exact: true }).click();
     await card.waitFor({ state: 'detached' });
+    assert.equal(saved().drafts.length, 0);
+    assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
+    assert.equal(await page.locator('#a summary').isVisible(), false);
+  }
+  // First-save edits drain before closing. A failed drain retains newer text and
+  // still enters the persisted lifecycle, including remote capture and acceptance.
+  for (const outcome of ['drain', 'recover', 'accept']) {
+    failSaveFeedback = outcome === 'drain' ? undefined : 'typed during save';
+    await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    await card.evaluate(node => {
+      const field = node.querySelector('textarea')!;
+      field.value = 'first save';
+      node.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      field.value = 'typed during save';
+    });
+    if (outcome !== 'drain') {
+      await card.getByRole('status').filter({ hasText: 'fixture disk failure' }).waitFor();
+      assert.equal(saved().drafts[0].feedback, 'first save');
+      assert.equal(await card.locator('textarea').inputValue(), 'typed during save');
+      failSaveFeedback = undefined;
+      const pending = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: `first-save-${outcome}`, prose: '', attachments: [] } }).submission!;
+      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly);
+      assert(await card.getByRole('button', { name: 'Comment', exact: true }).isDisabled());
+      if (outcome === 'accept') {
+        store.operate({ host: 'host', agent: a, operation: { kind: 'dispatch', id: pending.id, messageId: 'first-save-message', text: pending.text, options: { messageId: 'first-save-message' } } });
+        store.operate({ host: 'host', agent: a, operation: { kind: 'accepted', id: pending.id, messageId: 'first-save-message' } });
+      } else {
+        store.operate({ host: 'host', agent: a, operation: { kind: 'cancelPrepared', id: pending.id } });
+        await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly === false);
+        assert.equal(await card.locator('textarea').inputValue(), 'typed during save');
+        await card.getByRole('button', { name: 'Comment', exact: true }).click();
+      }
+    }
+    await card.waitFor({ state: 'detached' });
+    if (outcome !== 'accept') {
+      assert.equal(saved().drafts[0].feedback, 'typed during save');
+      await page.locator('#a [data-tether-chat="badge"]').click();
+      await card.getByRole('button', { name: 'Delete', exact: true }).click();
+      await card.waitFor({ state: 'detached' });
+    }
     assert.equal(saved().drafts.length, 0);
     assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
     assert.equal(await page.locator('#a summary').isVisible(), false);
@@ -403,5 +444,5 @@ try {
   assert.equal(await page.locator('[data-tether-chat]').count(), 0);
   assert.equal(await page.evaluate(() => (window as any).native.sendAgentMessage === (window as any).original), true);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${engineName}: shared comment create/edit/delete, delete retry, delivery lock/recovery, four themes, selection, save barrier, isolation, sends, queue reload, receipt cleanup, badge scrolling and teardown.`);
+  console.log(`PASS ${engineName}: shared comment create/edit/delete, first-save drain/failure/recovery/acceptance, delete retry, delivery lock/recovery, four themes, selection, save barrier, isolation, sends, queue reload, receipt cleanup, badge scrolling and teardown.`);
 } finally { await browser.close(); owner.close(); }

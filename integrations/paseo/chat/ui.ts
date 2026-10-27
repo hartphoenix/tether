@@ -48,11 +48,12 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     await chat.ready; if (stopped) return;
     const persisted = chat.controller.state.drafts.some(d => d.id === draft.id);
     const window = createCommentWindow({
-      body: draft.feedback, editing: persisted, allowEmpty: true,
+      body: draft.feedback, editing: persisted, allowEmpty: true, drainChanges: true,
       onSave: async feedback => {
         await chat.ready;
-        if (persisted && !chat.controller.state.drafts.some(d => d.id === draft.id)) throw new Error("This annotation was delivered or removed.");
+        if (current.persisted && !chat.controller.state.drafts.some(d => d.id === draft.id)) throw new Error("This annotation was delivered or removed.");
         await chat.controller.save({ ...draft, feedback });
+        current.persisted = true;
         render(); refreshMarks();
       },
       ...(persisted ? { onDelete: () => removeDraft(key, draft.id) } : {}),
