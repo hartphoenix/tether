@@ -173,7 +173,7 @@
 .tether-menu-attribution svg { flex: none; margin: 0; }
 .tether-menu-attribution + button { border-top: 1px solid var(--tether-line); border-top-left-radius: 0; border-top-right-radius: 0; margin-top: 3px; padding-top: 10px; }
 .tether-menu--context { min-width: calc(170px * var(--wm-ui-scale, 1)); }
-.tether-menu--folio { min-width: calc(210px * var(--wm-ui-scale, 1)); }
+.tether-menu--folio { width: max-content; min-width: 0; }
 .tether-menu--sizing label { display: grid; grid-template-columns: minmax(0, 1fr) 4em; gap: .5em; }
 .tether-menu--sizing label + label { margin-top: 1em; }
 .tether-menu--sizing input { grid-column: 1; min-width: 0; width: 100%; accent-color: var(--tether-primary); }
@@ -617,31 +617,26 @@ button.tether-badge { cursor: pointer; }
 .is-selecting-region .wm-region-overlay rect.is-candidate { stroke-dasharray: 4 3; fill: color-mix(in srgb, var(--tether-selected) 14%, transparent); }
 /* Folio rows are shared by the standalone page and the reader drawer. */
 .tether-folio .file-row:not(.select-all) {
-  min-height: calc(36px * var(--wm-ui-scale));
-  gap: calc(6px * var(--wm-ui-scale));
-  margin: calc(5px * var(--wm-ui-scale)) 0;
-  border-radius: calc(7px * var(--wm-ui-scale));
+  gap: calc(10px * var(--wm-ui-scale));
+  margin: calc(8px * var(--wm-ui-scale)) 0;
+  border-radius: calc(10px * var(--wm-ui-scale));
   background: var(--tether-bg);
   align-items: center;
 }
-.tether-folio .file-row:hover { box-shadow: 0 1px 2px #0002, 0 3px 10px #0002, 0 0 0 1px var(--tether-line); }
+.tether-folio .file-row:not(.select-all):hover { box-shadow: 0 1px 2px #0002, 0 3px 10px #0002, 0 0 0 1px var(--tether-line); }
 .tether-folio .file-row.is-current { background: color-mix(in srgb, var(--tether-selected) 40%, var(--tether-bg)); box-shadow: var(--glow-sel); }
 .tether-folio .file-row.is-unread::before {
   content: ""; position: absolute; left: calc(-6px * var(--wm-ui-scale)); top: 3px; bottom: 3px; width: 3px;
   background: var(--tether-annotation); box-shadow: 0 0 8px color-mix(in srgb, var(--tether-annotation) 55%, transparent);
 }
 .tether-folio .file {
-  flex: 1; min-width: 0; min-height: calc(36px * var(--wm-ui-scale)); margin: 0;
-  padding: calc(5px * var(--wm-ui-scale)) calc(8px * var(--wm-ui-scale)); gap: calc(8px * var(--wm-ui-scale));
-  background: transparent; border: 0; border-radius: inherit; text-align: left;
+  flex: 1; min-width: 0; margin: 0;
+  background: transparent; border-color: transparent; border-radius: inherit; text-align: left;
 }
 .tether-folio .file:hover { background: transparent; }
-.tether-folio .file-label { display: flex; align-items: baseline; gap: calc(8px * var(--wm-ui-scale)); padding: 0; }
-.tether-folio .file-label .name { transform: none; font-size: calc(13px * var(--wm-ui-scale)); font-weight: 450; line-height: 1.4; }
-.tether-folio .file-path, .tether-folio .time { display: none; }
-.tether-folio .file.missing .file-label { display: block; }
-.tether-folio .file.missing .file-path { display: block; visibility: visible; }
-.tether-folio .repository { flex: 0 1 auto; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: calc(10.5px * var(--wm-ui-scale)) monospace; color: var(--tether-muted); }
+.tether-folio .time { display: none; }
+.tether-folio .file.missing .file-path { visibility: visible; }
+.tether-folio .file.missing .name { transform: none; }
 .tether-folio .tab.active { color: var(--tether-text); background: var(--tether-selected); box-shadow: none; }
 .tether-folio .toolbar input { background: var(--tether-bg); border-color: var(--tether-line); }
 .tether-folio .toolbar .filter-entry input.has-filter { background: var(--tether-bg); border-color: var(--tether-line); box-shadow: none; }

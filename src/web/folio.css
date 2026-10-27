@@ -509,7 +509,7 @@
   gap: calc(6px * var(--wm-ui-scale));
   overflow-x: auto;
   padding: calc(3px * var(--wm-ui-scale)) calc(2px * var(--wm-ui-scale))
-    calc(8px * var(--wm-ui-scale));
+    max(16px, calc(16px * var(--wm-ui-scale)));
   margin: calc(-10px * var(--wm-ui-scale)) 0 calc(12px * var(--wm-ui-scale));
   min-width: 0;
 }
@@ -566,18 +566,6 @@
   max-height: calc(100dvh - var(--folio-header-height));
   overflow-y: auto;
 }
-.tether-folio.selecting .folio-content {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-  padding-bottom: 0;
-}
-.tether-folio.selecting .folio-content > * {
-  flex-shrink: 0;
-}
-.tether-folio.selecting :is(#list,[data-folio-id="list"]) {
-  flex-grow: 1;
-}
 /* Selection slides rows right and fades in a persistent checkbox, matching the threads drawer. */
 :where(.tether-folio) .file-row {
   position: relative;
@@ -618,16 +606,21 @@
     transition: none;
   }
 }
-.tether-folio.selecting .footer {
-  position: sticky;
-  bottom: 0;
+:where(.tether-folio) .folio-batch-bar,
+:where(.tether-folio) .folio-select-all {
+  display: flow-root;
+  overflow: clip;
+  flex-shrink: 0;
+}
+:where(.tether-folio) .folio-batch-bar {
+  position: relative;
   z-index: 18;
-  min-height: calc(50px * var(--wm-ui-scale));
-  margin: calc(8px * var(--wm-ui-scale)) calc(-1 * var(--folio-gutter)) 0;
-  padding: calc(8px * var(--wm-ui-scale)) calc(12px * var(--wm-ui-scale));
   background: var(--panel);
-  border-top: calc(1px * var(--wm-ui-scale)) solid
-    color-mix(in srgb, var(--line), transparent 80%);
+}
+:where(.tether-folio) .folio-batch-bar .selection-actions {
+  justify-content: flex-end;
+  padding: calc(8px * var(--wm-ui-scale)) calc(12px * var(--wm-ui-scale));
+  border-bottom: 1px solid var(--tether-line);
 }
 /* Header height includes its border; keep scroll and menu offsets in sync. */
 .tether-folio {
@@ -659,6 +652,10 @@
   margin: 0 auto;
   padding: calc(18px * var(--wm-ui-scale)) var(--folio-gutter)
     calc(28px * var(--wm-ui-scale));
+}
+/* Keep row margins inside the list when Select all grows above it. */
+:where(.tether-folio) :is(#list,[data-folio-id="list"]) {
+  display: flow-root;
 }
 .tether-folio:has(> :is(#update-notice,[data-folio-id="update-notice"]):not([hidden]):not([data-update-popover]))
   .folio-scroll {
@@ -785,6 +782,7 @@
   transform: translateX(-105%); opacity: 0; visibility: hidden;
   transition: transform var(--tether-drawer-duration) var(--tether-ease), opacity var(--tether-drawer-duration) var(--tether-ease), visibility var(--tether-drawer-duration);
 }
+.tether-folio.wm-folio-drawer { display: flex; }
 .wm-folio-drawer.is-open { transform: none; opacity: 1; visibility: visible; }
 .wm-folio-scrim { position: fixed; inset: var(--wm-topbar-height, 44px) 0 0; z-index: 39; background: color-mix(in srgb, var(--tether-bg) 35%, transparent); opacity: 0; pointer-events: none; transition: opacity var(--tether-drawer-duration) var(--tether-ease); }
 .wm-folio-scrim.is-open { opacity: 1; pointer-events: auto; }

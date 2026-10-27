@@ -6,7 +6,7 @@ import { viewIsVisible } from "./view-activity";
 import { mountFlySettings } from "./fly-settings";
 import { formatMachinePath } from "../shared/machine-path";
 import { installPageFind } from "./page-find";
-import { installMenuMotion } from "./motion";
+import { createHeightDisclosure, installMenuMotion } from "./motion";
 import { iconSvg } from "./icons";
 import { mountUpdateNotice } from "./update-notice";
 import { createReconnectLoop } from "./reconnect";
@@ -481,6 +481,9 @@ export function mountFolio(
       );
     });
   let visiblePaths: string[] = [];
+  const batchMotion = createHeightDisclosure($("#batch-bar"));
+  const selectAllMotion = createHeightDisclosure($("#select-all-row"));
+  disposers.push(() => { batchMotion.dispose(); selectAllMotion.dispose(); });
   const renderControls = () => {
     if (lifecycle.signal.aborted) return;
     root.classList.toggle("selecting", selectionMode);
@@ -494,17 +497,12 @@ export function mountFolio(
     $("#select .menu-label").textContent = selectionMode
       ? "Finish selecting"
       : "Select documents";
-    for (const id of [
-      "batch-pin",
-      "batch-unpin",
-      "batch-move",
-      "batch-export",
-      "finish-selection",
-    ])
-      $("#" + id).hidden = !selectionMode;
+    const batchBar = $("#batch-bar");
+    if (!selectionMode && batchBar.contains(document.activeElement)) $("#more").focus({ preventScroll: true });
+    batchMotion.set(selectionMode);
     const selectAll = $<HTMLInputElement>("#select-all"),
       chosen = visiblePaths.filter((path) => selected.has(path)).length;
-    $("#select-all-row").hidden = !selectionMode || !visiblePaths.length;
+    selectAllMotion.set(selectionMode && visiblePaths.length > 0);
     selectAll.checked = chosen > 0 && chosen === visiblePaths.length;
     selectAll.indeterminate = chosen > 0 && chosen < visiblePaths.length;
     selectAll.disabled = busy || !verified;
@@ -589,7 +587,7 @@ export function mountFolio(
       row.classList.toggle("is-current", file.id === currentDocument);
       button.setAttribute("aria-haspopup", "menu");
       button.innerHTML =
-        '<span class="pin" hidden></span><span class="file-label"><span class="name"></span><span class="file-path"><bdi dir="ltr"></bdi></span><span class="repository"></span></span><span class="attention tether-badge" hidden></span><span class="time"></span>';
+        '<span class="pin" hidden></span><span class="file-label"><span class="name"></span><span class="file-path"><bdi dir="ltr"></bdi></span></span><span class="attention tether-badge" hidden></span><span class="time"></span>';
       button.querySelector<HTMLElement>(".name")!.textContent =
         file.name +
         (caps.shared && file.machine?.name ? " · " + file.machine.name : "");
@@ -600,7 +598,6 @@ export function mountFolio(
             ? "File missing"
             : compactPath(file.path);
       button.title = compactPath(file.path) + "\n" + time(timestamp(file));
-      button.querySelector<HTMLElement>(".repository")!.textContent = file.repository?.split("/").at(-1) ?? "";
       const pinIcon = button.querySelector<HTMLElement>(".pin")!;
       pinIcon.hidden = !file.pinned;
       pinIcon.setAttribute("aria-label", "Pinned");

@@ -7,6 +7,38 @@ export function componentMotion(node: HTMLElement, kind: 'drawer' | 'card' | 'sc
   return { duration, easing: css.getPropertyValue('--tether-ease').trim() || 'ease-out' };
 }
 
+/** Grow or clip a natural-height inner row; reversals continue from the painted height. */
+export function createHeightDisclosure(node: HTMLElement) {
+  let shown = !node.hidden;
+  let animation: Animation | undefined;
+  return {
+    set(on: boolean, update?: () => void) {
+      if (shown === on) { update?.(); return; }
+      const from = node.getBoundingClientRect().height;
+      animation?.cancel();
+      animation = undefined;
+      shown = on;
+      node.inert = !on;
+      node.hidden = false;
+      update?.();
+      const to = on ? node.scrollHeight : 0;
+      const motion = componentMotion(node, 'card');
+      if (!node.animate || !Number(motion.duration) || Math.abs(from - to) < 1) {
+        node.hidden = !on;
+        return;
+      }
+      const current = node.animate([{ height: `${from}px` }, { height: `${to}px` }], motion);
+      animation = current;
+      current.onfinish = () => {
+        if (animation !== current) return;
+        animation = undefined;
+        node.hidden = !shown;
+      };
+    },
+    dispose() { animation?.cancel(); },
+  };
+}
+
 /** Interruptible scrolling shared by review navigation and thread motion. */
 export function smoothScroll(node: HTMLElement, top: number, left = node.scrollLeft): () => void {
   const win = node.ownerDocument.defaultView!;
