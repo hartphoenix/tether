@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium, webkit, type Locator } from 'playwright';
+import { chromium, webkit, type Locator, type Page } from 'playwright';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
@@ -35,12 +35,54 @@ const layout = (svg: Locator) => svg.evaluate(node => ({
   viewBox: node.getAttribute('viewBox'),
   nodes: [...node.querySelectorAll('.pele-node')].map(n => [n.getAttribute('data-id'), n.getAttribute('transform')]),
 }));
+async function checkSelectionMask(page: Page, screenshot: (name: string) => Promise<void>, kind: string) {
+  const viewer = page.locator('dialog.wm-diagram-viewer');
+  const source = viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay), .wm-diagram-stage > img');
+  const before = await source.evaluate(node => (window as any).captureVisual(node));
+  await viewer.getByRole('button', { name: 'Comment', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.wm-diagram-viewer')?.classList.contains('is-selecting-region'));
+  const assertMask = async () => {
+    await page.waitForFunction(() => {
+      const source = document.querySelector('.wm-diagram-stage > svg:not(.wm-region-overlay), .wm-diagram-stage > img')!;
+      const overlay = document.querySelector('.wm-region-overlay')!;
+      const a = source.getBoundingClientRect(), b = overlay.getBoundingClientRect();
+      return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+    });
+    const colors = await source.evaluate(node => {
+      const probe = document.createElement('div');
+      node.parentElement!.append(probe);
+      const drawer = getComputedStyle(document.querySelector('.wm-visual-drawer .wm-annotation-rail')!).backgroundColor;
+      probe.style.background = 'var(--tether-bg)';
+      const page = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { drawer, page, outside: getComputedStyle(node.parentElement!).backgroundColor, inside: getComputedStyle(node).backgroundColor };
+    });
+    assert.notEqual(colors.page, colors.drawer, 'Fixture must distinguish page and drawer colors');
+    assert.equal(colors.outside, colors.drawer, 'Unselectable viewer space must match the threads drawer');
+    assert.equal(colors.inside, colors.page, 'Selectable source must retain the page background');
+  };
+  await assertMask();
+  assert.equal((await source.evaluate(node => (window as any).captureVisual(node))).layoutRevision, before.layoutRevision, 'Selection mask changed capture identity');
+  await screenshot(`${kind}-selection-mask`);
+  await viewer.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await assertMask();
+  await viewer.getByRole('button', { name: 'Fit', exact: true }).click();
+  await assertMask();
+  // The margin is visibly masked and does not start a selection.
+  await viewer.locator('.wm-diagram-stage').click({ position: { x: 2, y: 2 } });
+  assert.equal(await viewer.locator('.wm-region-composer').count(), 0);
+  await page.keyboard.press('Escape');
+  assert(await viewer.isVisible(), 'Cancelling selection must keep the viewer open');
+  assert.equal(await viewer.evaluate(node => node.classList.contains('is-selecting-region')), false);
+  assert.equal(await viewer.locator('.wm-diagram-stage').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)', 'Mask remained after cancellation');
+}
 try {
   await daemon.ready;
+  await Bun.write(join(scratch, 'local.png'), Bun.file('src/web/favicon.png'));
   if (out) await mkdir(out, { recursive: true });
   for (const theme of ['tether', 'tether-dark', 'paseo-midnight', custom.id] as const) {
     const path = join(scratch, `${theme}.md`);
-    const body = '# Stable diagram layout\n\n```mermaid\nflowchart LR\n A[Repeated first diagram node with long wording] --> B[Repeated second diagram node with long wording]\n B --> C[Repeated third diagram node with long wording]\n```\n';
+    const body = '# Stable diagram layout\n\n```mermaid\nflowchart LR\n A[Repeated first diagram node with long wording] --> B[Repeated second diagram node with long wording]\n B --> C[Repeated third diagram node with long wording]\n```\n\n![Local](local.png)\n';
     await writeFile(path, body);
     const grant = await daemon.service.open(path);
     const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -117,6 +159,7 @@ try {
     assert.deepEqual(await layout(viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay)')), baseline);
     assert.equal(await viewer.locator('.wm-thread-anchor').evaluate(node => (node as HTMLElement).hidden), true);
     assert.equal(await viewer.getByRole('button', { name: 'Redraw selection', exact: true }).isVisible(), false);
+    await checkSelectionMask(page, screenshot, 'diagram');
     await page.keyboard.press('Escape'); await viewer.waitFor({ state: 'detached' });
     await assertCurrent();
     if (await rail.getAttribute('data-open') === 'true') await page.locator('#comment').click();
@@ -146,6 +189,10 @@ try {
     await page.keyboard.press('Escape'); await viewer.waitFor({ state: 'detached' });
     await horizontal(); await assertCurrent();
     assert.deepEqual(await layout(canvasSvg), baseline, 'Restoring wide pane should restore the wide layout');
+    await page.locator('.milkdown-image-block img').click({ position: { x: 2, y: 2 } });
+    await viewer.locator('.wm-region-select:not(:disabled)').waitFor();
+    await checkSelectionMask(page, screenshot, 'image');
+    await page.keyboard.press('Escape'); await viewer.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     assert.equal(await readFile(path, 'utf8'), body);
     await page.close();
