@@ -1,6 +1,7 @@
 import type { Node } from '@milkdown/kit/prose/model';
 import { renderedTextProjection, type AnnotationAnchor } from '../core/annotation-ledger';
 import { locateVisualBlock, type VisualBlock } from '../core/visual-anchor';
+import { documentRevision } from './document-revision';
 export function editorVisualBlocks(doc: Node) {
     const projection = renderedTextProjection(doc);
     const blocks: Array<VisualBlock & {
@@ -36,7 +37,7 @@ export function mapEditorVisualAnchor(anchor: AnnotationAnchor, previous: Node, 
     const result = mapping.mapResult(located.position, 1);
     placements.set(anchor, { doc: next, position: result.deleted ? null : result.pos });
 }
-export function locateEditorVisual(doc: Node, anchor: AnnotationAnchor, revision?: string) {
+export function locateEditorVisual(doc: Node, anchor: AnnotationAnchor, revision = documentRevision(doc)) {
     const { projection, blocks } = editorVisualBlocks(doc);
     const remembered = placements.get(anchor);
     const block = remembered?.doc === doc ? blocks.find(b => b.position === remembered.position && b.kind === anchor.visual?.kind) : locateVisualBlock(anchor, projection.projection, blocks, revision);

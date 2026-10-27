@@ -1,4 +1,6 @@
 import { locateEditorVisual, mapEditorVisualAnchor } from "./visual-blocks";
+import { documentRevision } from "./document-revision";
+export { registerDocumentRevision } from "./document-revision";
 import { componentMotion, smoothScroll } from "./motion";
 import { placeOverlay } from './overlay';
 import { iconSvg } from "./icons";
@@ -161,30 +163,24 @@ function projectionRanges(
   return result;
 }
 
-// ProseMirror documents are immutable: a revision applies only to the snapshot
-// loaded from disk or acknowledged by a completed save, never to later edits.
-const documentRevisions = new WeakMap<ProseMirrorNode, string>();
-export function registerDocumentRevision(doc: ProseMirrorNode, revision: string): void {
-  documentRevisions.set(doc, revision);
-}
 const selectedRanges = new WeakMap<AnnotationAnchor, { doc: ProseMirrorNode; from: number; to: number } | null>();
 
 function currentAnchor(doc: ProseMirrorNode, anchor: AnnotationAnchor): AnnotationAnchor | null {
   if (!selectedRanges.has(anchor)) return anchor;
   const range = selectedRanges.get(anchor);
   if (!range || range.doc !== doc) return null;
-  return captureRange(doc, range.from, range.to, documentRevisions.get(doc) ?? UNKNOWN_BODY_REVISION);
+  return captureRange(doc, range.from, range.to, documentRevision(doc) ?? UNKNOWN_BODY_REVISION);
 }
 
 /** Resolve using the canonical ledger resolver, then split cross-block quotes into inline runs. */
 export function resolveAnchor(doc: ProseMirrorNode, anchor: AnnotationAnchor): ResolvedAnchor | null {
-  if(anchor.visual){const block=locateEditorVisual(doc,anchor,documentRevisions.get(doc));return block?{start:block.start,end:block.end,ranges:[{from:block.from,to:block.to}]}:null;}
+  if(anchor.visual){const block=locateEditorVisual(doc,anchor);return block?{start:block.start,end:block.end,ranges:[{from:block.from,to:block.to}]}:null;}
   const projection = renderedTextProjection(doc);
   const captured = currentAnchor(doc, anchor);
   if (!captured) return null;
   const resolution = selectedRanges.has(anchor)
     ? { status: "resolved" as const, projectionStart: captured.projectionStart, projectionEnd: captured.projectionEnd }
-    : resolveLedgerAnchor(anchor, projection, documentRevisions.get(doc));
+    : resolveLedgerAnchor(anchor, projection, documentRevision(doc));
   if (resolution.status !== "resolved") return null;
   const ranges = projectionRanges(projection, resolution.projectionStart, resolution.projectionEnd);
   return ranges.length > 0

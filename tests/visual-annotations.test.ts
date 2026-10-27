@@ -187,3 +187,28 @@ test('local image replacement without Markdown edits rejects stale capture and r
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test('repeated visuals use the revision of their own editor snapshot and keep transaction mappings', async () => {
+    const { editorVisualBlocks, locateEditorVisual, mapEditorVisualAnchor } = await import('../src/web/visual-blocks');
+    const { registerDocumentRevision } = await import('../src/web/document-revision');
+    const schema = new Schema({ nodes: {
+        doc: { content: 'block+' },
+        code_block: { group: 'block', content: 'text*', attrs: { language: { default: 'mermaid' } } },
+        text: {},
+    } });
+    const source = 'flowchart LR\n A[' + 'Repeated wording '.repeat(15) + '] --> B';
+    const makeDoc = () => schema.node('doc', null, Array.from({ length: 4 }, () => schema.node('code_block', null, schema.text(source))));
+    const doc = makeDoc(), { projection, blocks } = editorVisualBlocks(doc);
+    const selected = blocks[1]!;
+    const saved = { ...createAnchor(projection.projection, selected.start, selected.end, revision), visual: { ...anchor().visual, source, occurrences: 4 } };
+    expect(locateEditorVisual(doc, saved)).toBeNull(); // Two identical middle occurrences.
+    registerDocumentRevision(doc, revision);
+    expect(locateEditorVisual(doc, saved)?.position).toBe(selected.position);
+    const next = makeDoc();
+    expect(locateEditorVisual(next, saved)).toBeNull(); // A completed save must not certify a newer snapshot.
+    mapEditorVisualAnchor(saved, doc, next, { mapResult: pos => ({ pos, deleted: false }) });
+    expect(locateEditorVisual(next, saved)?.position).toBe(selected.position);
+    const deleted = makeDoc();
+    mapEditorVisualAnchor(saved, next, deleted, { mapResult: pos => ({ pos, deleted: true }) });
+    expect(locateEditorVisual(deleted, saved)).toBeNull(); // Never jump to an identical survivor.
+});
