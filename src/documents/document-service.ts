@@ -14,6 +14,7 @@ import { withPathLock } from "./path-lock";
 import { DocumentMoves } from "./document-move";
 import { importPackageItems, type PackageImportResult } from "./package-import";
 import { AgentReads, type AgentPageOptions } from "./agent-reads";
+import type { ImageUpload } from "./image-upload";
 import { LocalFileAccess, FileAccessError, type FileAccess, type FileLocation } from "./file-access";
 import { INPUT_LIMITS, invalidRequest } from "../shared/control-input";
 
@@ -253,6 +254,17 @@ export class DocumentService {
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(source)) return undefined;
     const asset = await this.image(session, source);
     return `sha256:${asset.etag.slice(1, -1)}`;
+  }
+  async uploadImage(session: DocumentSession, input: ImageUpload): Promise<string> {
+    const location = await this.location(session);
+    return this.queue.run(location.documentId, async () => {
+      this.assertAuthorized(session, location.path);
+      const adapter = this.fileAccess(location.machineId);
+      await adapter.bind(location);
+      const source = await adapter.uploadImage(location, input);
+      this.assertAuthorized(session, location.path);
+      return source;
+    });
   }
   async image(session: DocumentSession | string, source: string) {
     const location = await this.location(session), adapter = this.fileAccess(location.machineId);

@@ -5,15 +5,25 @@ export function imageDisplayUrl(source: string, locationVersion?: number): strin
   return `api/image?src=${encodeURIComponent(source)}${locationVersion === undefined ? "" : `&locationVersion=${locationVersion}`}${fragment < 0 ? "" : source.slice(fragment)}`;
 }
 
+const uploadedImages = new Map<string, string>();
+/** Display newly uploaded bytes while autosave publishes their Markdown reference. */
+export function rememberUploadedImage(source: string, file: File): void {
+  const previous = uploadedImages.get(source);
+  if (previous) URL.revokeObjectURL(previous);
+  uploadedImages.set(source, URL.createObjectURL(file));
+}
 // CORS is attempted during the initial display load, never when commenting.
 // Failed CORS loads retain the ordinary image URL and normal browser viewing.
 const remoteImages = new Map<string, Promise<string>>();
 let remoteBytes = 0, generation = 0;
 export function clearImageDisplayCache(): void {
   generation++; for (const pending of remoteImages.values()) void pending.then(url => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); });
+  for (const url of uploadedImages.values()) URL.revokeObjectURL(url);
+  uploadedImages.clear();
   remoteImages.clear(); remoteBytes = 0;
 }
 export function loadImageDisplayUrl(source: string, locationVersion?: number): string | Promise<string> {
+  const uploaded = uploadedImages.get(source); if (uploaded) return uploaded;
   if (!/^(?:https?:|\/\/)/i.test(source)) return imageDisplayUrl(source, locationVersion);
   const existing = remoteImages.get(source); if (existing) return existing;
   if (remoteImages.size >= 32) return source;

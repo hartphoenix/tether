@@ -1,4 +1,4 @@
-export const INPUT_LIMITS = { review: 256 * 1024, markdown: 16 * 1024 * 1024, package: 32 * 1024 * 1024, quote: 64 * 1024, identifier: 8 * 1024 } as const;
+export const INPUT_LIMITS = { imageUpload: 10 * 1024 * 1024, review: 256 * 1024, markdown: 16 * 1024 * 1024, package: 32 * 1024 * 1024, quote: 64 * 1024, identifier: 8 * 1024 } as const;
 export function invalidRequest(message: string): Error {
   return Object.assign(new Error(message), { code: "invalid_request", status: 400 });
 }

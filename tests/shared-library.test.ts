@@ -216,6 +216,7 @@ test("local Folio selects machine-qualified identities and refuses native action
   const remote:FileAccess = {
     inspect:async path => { expect(path).toBe(f.localPath); return {...await disk.inspect(f.remotePath),path:f.localPath}; },
     bind:location => disk.bind(physical(location)), read:location => disk.read(physical(location)),
+    uploadImage:(location,input) => disk.uploadImage(physical(location),input),
     save:(location,input) => disk.save(physical(location),input), image:(location,source) => disk.image(physical(location),source),
     resolveLink:(location,target,format) => disk.resolveLink(physical(location),target,format),
     barrier:location => disk.barrier(physical(location)), fence:location => disk.fence(physical(location)),
@@ -348,5 +349,18 @@ test("shared reader Folio uses the shared library capabilities and row-scoped ag
     expect(f.daemon.hostTurns.snapshot("plugin-client", "remote-host").signals[0]!.documentId).toBe(f.remote.documentId);
     expect(await (await scoped(`agent-chat?documentId=${f.remote.documentId}&roleId=paseo:folio-agent`))!.json()).toEqual({ available: false });
     await expect(scoped("turn", { documentId: "missing", agentId: "paseo:folio-agent" })).rejects.toThrow("registered Folio document");
+  } finally { await reader.close(); }
+});
+
+test("writable remote profile uploads use the document's file machine and retain the image MIME type", async () => {
+  const f = await fixture(), reader = await f.library.reader.open(f.remote.documentId);
+  const bytes = Buffer.from("89504e470d0a1a0a00000000", "hex");
+  try {
+    const response = await reader.request("api/image?name=remote.png", new Request("https://shared.example/api/image?name=remote.png", {
+      method:"POST",headers:{"content-type":"image/png","x-tether-location-version":"1"},body:bytes,
+    }));
+    expect(response.status).toBe(200); expect((await response.json()).source).toBe("remote.png");
+    expect(await readFile(join(f.remoteDirectory,"remote.png"))).toEqual(bytes);
+    expect(await Bun.file(join(f.root,"remote.png")).exists()).toBe(false);
   } finally { await reader.close(); }
 });

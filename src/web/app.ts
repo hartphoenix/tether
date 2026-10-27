@@ -21,7 +21,7 @@ import { linkFragment } from '../shared/link-fragment';
 import { headingAnchors } from './heading-anchors';
 import { configureFootnotes, footnoteIcon, footnoteOrdering } from "./footnotes";
 import { createChangesInspector, updateReaderBody } from "./reader-changes";
-import { loadImageDisplayUrl, clearImageDisplayCache } from "./image-url";
+import { loadImageDisplayUrl, clearImageDisplayCache, rememberUploadedImage } from "./image-url";
 import { renderMermaidPreview, setMermaidPreviews, setDiagramRenderer } from "./mermaid-preview";
 import { installDiagramTrace } from "./diagram-trace";
 import { installReaderFind } from "./reader-find";
@@ -30,6 +30,8 @@ import { createRailResize } from "./rail-resize";
 import { mountUpdateNotice } from "./update-notice";
 import { blockStyleIconSvg, iconSvg, reviewToolbarSvg } from "./icons";
 import { decreaseQuoteLevel } from "./editor-commands";
+import { INPUT_LIMITS } from "../shared/control-input";
+import { uploadConfig, uploadPlugin } from "@milkdown/kit/plugin/upload";
 import { Crepe } from "@milkdown/crepe";
 import { EditorStatus, editorStateOptionsCtx, editorViewCtx } from "@milkdown/kit/core";
 import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
@@ -84,7 +86,7 @@ type AnnotationState = {
 };
 type DocumentResponse = {
   path: string; body: string; content: string; bodyRevision: string; ledgerRevision: string; revision: string; annotations: AnnotationState;
-  readOnly?: boolean; ledgerError?: string; bodyEditable?: boolean;
+  locationVersion?: number; readOnly?: boolean; ledgerError?: string; bodyEditable?: boolean;
   diagramPalette?: import("../shared/diagram-theme").DiagramPalette;
   diagramPreviews?: Record<string, string | null>;
 };
@@ -689,7 +691,21 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       featureConfigs: {
         // Crepe falls back on an empty string; whitespace keeps language filters icon-free.
         [Crepe.Feature.CodeMirror]: { searchIcon: " ", renderPreview: renderMermaidPreview, previewOnlyByDefault: true, previewLoading: "Rendering diagram…" },
-        [Crepe.Feature.ImageBlock]: { proxyDomURL: source => loadImageDisplayUrl(source, currentLocationVersion) },
+        [Crepe.Feature.ImageBlock]: {
+          proxyDomURL: source => loadImageDisplayUrl(source, currentLocationVersion),
+          onUpload: async file => {
+            try {
+              if (readOnly) throw new Error("This document is read-only.");
+              if (file.size > INPUT_LIMITS.imageUpload) throw new Error("Image exceeds 10 MiB.");
+              const { source } = await api<{ source: string }>(`api/image?name=${encodeURIComponent(file.name)}`, {
+                method: "POST", body: file,
+                headers: { "content-type": file.type, "x-tether-location-version": String(documentResponse.locationVersion) },
+              });
+              rememberUploadedImage(source, file);
+              return source;
+            } catch (error) { chrome.setNotice((error as Error).message); throw error; }
+          },
+        },
         [Crepe.Feature.Placeholder]: { text: "..." },
         [Crepe.Feature.TopBar]: {
           headingOptions: [
@@ -804,6 +820,13 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       error => chrome.setNotice(`Could not save threads width: ${String(error)}`));
     railResize.update(appearance.railWidth);
     const annotationPlugin = $prose(() => nextAnnotationUi.plugin);
+    nextCrepe.editor.config(ctx => ctx.update(uploadConfig.key, previous => ({
+      ...previous,
+      enableHtmlFileUploader: true,
+      // Milkdown leaves its placeholder behind when the uploader rejects.
+      // onUpload reports the failure; an empty result clears the placeholder.
+      uploader: async (...args) => { try { return await previous.uploader(...args); } catch { return []; } },
+    })));
     nextCrepe.editor.config(configureFootnotes);
     nextCrepe.editor.config(configureMarkdownSerialization);
     nextCrepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
@@ -832,7 +855,16 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     const view = getEditorView();
     if (view) {
       canvas = createCanvas(view, updateNotice, updateButton);
-      view.setProps({ handleScrollToSelection: scrollSelectionIntoView });
+      view.setProps({
+        handleScrollToSelection: scrollSelectionIntoView,
+        // File payloads take precedence over clipboard HTML (which may contain
+        // a temporary file URL); otherwise Milkdown's clipboard plugin wins.
+        handlePaste: (view, event, slice) => {
+          if (!view.editable || !Array.from(event.clipboardData?.files ?? []).some(file => file.type.startsWith("image/"))) return false;
+          const upload = uploadPlugin.plugin();
+          return upload.props.handlePaste?.call(upload, view, event, slice) ?? false;
+        },
+      });
       // A fresh reader starts at the top; reading-anchor preservation is for later zooms.
       canvas.setScale(chrome.getZoom() / 100, { preserveScroll: false });
       registerDocumentRevision(view.state.doc, currentBodyRevision);

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
@@ -78,4 +78,53 @@ test("display mapping leaves remote and uploaded URLs alone and encodes local qu
   expect(url.pathname).toBe("/s/id/api/image");
   expect(url.searchParams.get("src")).toBe("a%20b.svg#shape");
   expect(url.hash).toBe("#shape");
+});
+
+test("uploads stay beside the document, encode names, never overwrite, and load after a Markdown save", async () => {
+  const f = await fixture("Original\n");
+  const upload = (name: string) => fetch(new URL(`api/image?name=${encodeURIComponent(name)}`, f.base), {
+    method: "POST", headers: { cookie: f.cookie, origin: f.daemon.origin, "content-type": "image/png", "x-tether-location-version": "1" }, body: png,
+  });
+  const first = await upload("a b#%.png"); expect(first.status).toBe(200);
+  const {source} = await first.json(); expect(source).toBe("a%20b%23%25.png");
+  const second = await upload("a b#%.png"); expect((await second.json()).source).toBe("a%20b%23%25-1.png");
+  expect(await readFile(join(f.root, "docs", "a b#%.png"))).toEqual(png);
+  const unnamed = await upload(""); expect((await unnamed.json()).source).toMatch(/^test-\d{8}-\d{6}\.png$/);
+  expect(await readFile(f.path, "utf8")).toBe("Original\n");
+  expect((await f.image(source)).status).toBe(403); // No directory-wide read grant.
+  await writeFile(f.path, `![1.00](${source})\n`);
+  expect((await f.image(source)).status).toBe(200);
+});
+
+test("uploads reject traversal, invalid MIME/content, oversize bodies, stale locations and missing authority", async () => {
+  const f = await fixture("Original\n");
+  const upload = async (name: string, body: BodyInit = png, headers: Record<string,string> = {}) => {
+    const response = await f.daemon.server.fetch(new Request(new URL(`api/image?name=${encodeURIComponent(name)}`, f.base), {
+      method: "POST", headers: { cookie: f.cookie, origin: f.daemon.origin, "content-type": "image/png", "x-tether-location-version": "1", host: new URL(f.daemon.origin).host, ...headers }, body,
+    }));
+    await response.arrayBuffer();
+    return response;
+  };
+  for (const name of ["../outside.png", "/tmp/outside.png", "sub/image.png", "..\\outside.png", "bad\0.png", ".", ".."]) expect((await upload(name)).status).toBe(400);
+  expect((await upload("image.png", png, {"content-type":"text/plain"})).status).toBe(415);
+  expect((await upload("image.png", "not an image")).status).toBe(415);
+  expect((await upload("image.png", png, {"content-type":"image/jpeg"})).status).toBe(415);
+  expect((await upload("image.png", new Uint8Array(10 * 1024 * 1024 + 1))).status).toBe(413);
+  expect((await upload("image.png", png, {"cookie":""})).status).toBe(401);
+  expect((await upload("image.png", png, {"origin":"https://other.example"})).status).toBe(403);
+  expect((await upload("image.png", png, {"x-tether-location-version":"2"})).status).toBe(409);
+  expect((await upload("image.png", png, {"x-tether-location-version":""})).status).toBe(409);
+});
+
+test("uploads do not follow an existing symlink or a replaced document parent", async () => {
+  const f = await fixture("Original\n");
+  const outside = join(f.root, "assets", "target.png"); await writeFile(outside, "untouched");
+  await symlink(outside, join(f.root, "docs", "linked.png"));
+  const upload = () => fetch(new URL("api/image?name=linked.png", f.base), {method:"POST",headers:{cookie:f.cookie,origin:f.daemon.origin,"content-type":"image/png","x-tether-location-version":"1"},body:png});
+  expect((await (await upload()).json()).source).toBe("linked-1.png");
+  expect(await readFile(outside, "utf8")).toBe("untouched");
+  await rename(join(f.root, "docs"), join(f.root, "old-docs"));
+  await symlink(join(f.root, "assets"), join(f.root, "docs"));
+  expect((await upload()).ok).toBe(false);
+  expect(await readFile(outside, "utf8")).toBe("untouched");
 });
