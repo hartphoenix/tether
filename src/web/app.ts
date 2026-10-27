@@ -34,7 +34,7 @@ import { INPUT_LIMITS } from "../shared/control-input";
 import { uploadConfig, uploadPlugin } from "@milkdown/kit/plugin/upload";
 import { Crepe } from "@milkdown/crepe";
 import { EditorStatus, editorStateOptionsCtx, editorViewCtx } from "@milkdown/kit/core";
-import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
+import { Fragment, type Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose, replaceAll, callCommand } from "@milkdown/kit/utils";
@@ -823,9 +823,17 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     nextCrepe.editor.config(ctx => ctx.update(uploadConfig.key, previous => ({
       ...previous,
       enableHtmlFileUploader: true,
-      // Milkdown leaves its placeholder behind when the uploader rejects.
-      // onUpload reports the failure; an empty result clears the placeholder.
-      uploader: async (...args) => { try { return await previous.uploader(...args); } catch { return []; } },
+      // Settle each file separately so a rejected image cannot discard successful
+      // uploads. onUpload reports errors; returning a fragment clears the placeholder.
+      uploader: async (files, ...args) => {
+        const results = await Promise.allSettled(Array.from(files, async file => {
+          const single = new DataTransfer();
+          single.items.add(file);
+          return previous.uploader(single.files, ...args);
+        }));
+        return results.reduce((fragment, result) => result.status === "fulfilled"
+          ? fragment.append(Fragment.from(result.value)) : fragment, Fragment.empty);
+      },
     })));
     nextCrepe.editor.config(configureFootnotes);
     nextCrepe.editor.config(configureMarkdownSerialization);

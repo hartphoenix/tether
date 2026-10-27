@@ -96,6 +96,34 @@ test("uploads stay beside the document, encode names, never overwrite, and load 
   expect((await f.image(source)).status).toBe(200);
 });
 
+test("colon-bearing upload names remain relative through save, collision and image reads", async () => {
+  const f = await fixture("Original\n");
+  const sources: string[] = [];
+  for (let index = 0; index < 2; index++) {
+    const response = await fetch(new URL("api/image?name=diagram%3Aoverview.png", f.base), {
+      method: "POST", headers: { cookie: f.cookie, origin: f.daemon.origin, "content-type": "image/png", "x-tether-location-version": "1" }, body: png,
+    });
+    expect(response.status).toBe(200);
+    const { source } = await response.json();
+    expect(source).toBe(index ? "./diagram%3Aoverview-1.png" : "./diagram%3Aoverview.png");
+    expect(await readFile(join(f.root, "docs", decodeURIComponent(source)))).toEqual(png);
+    sources.push(source);
+  }
+  const snapshot = await (await fetch(new URL("api/file", f.base), { headers: { cookie: f.cookie } })).json();
+  const markdown = sources.map(source => `![1.00](${source})`).join("\n\n") + "\n";
+  const saved = await fetch(new URL("api/file", f.base), {
+    method: "PUT", headers: { cookie: f.cookie, origin: f.daemon.origin, "content-type": "application/json" },
+    body: JSON.stringify({ body: markdown, expectedBodyRevision: snapshot.bodyRevision }),
+  });
+  expect(saved.status).toBe(200);
+  expect(await readFile(f.path, "utf8")).toBe(markdown);
+  for (const source of sources) {
+    const image = await f.image(source);
+    expect(image.status).toBe(200);
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+  }
+});
+
 test("uploads reject traversal, invalid MIME/content, oversize bodies, stale locations and missing authority", async () => {
   const f = await fixture("Original\n");
   const upload = async (name: string, body: BodyInit = png, headers: Record<string,string> = {}) => {

@@ -78,7 +78,10 @@ export async function writeImageUpload(documentPath: string, parent: DirectoryId
         fsyncSync(fd);
         await assertCurrent();
         await directory.sync();
-        return encodeURIComponent(name).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+        const source = encodeURIComponent(name).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+        // A colon in the first path segment needs an explicitly relative URL,
+        // including after the image reader decodes percent-encoded characters.
+        return name.includes(":") ? `./${source}` : source;
       } catch (error) { libc.symbols.unlinkat(directory.fd, encoded, 0); throw error; }
       finally { closeSync(fd); }
     }
