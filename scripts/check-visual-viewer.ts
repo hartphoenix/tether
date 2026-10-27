@@ -1,6 +1,7 @@
 /** Shared viewer controls, filters and region selection against a disposable real reader. */
 import assert from 'node:assert/strict';
 import { checkBatchLayout } from '../tests/browser/batch-layout';
+import { checkBatchMotion } from '../tests/browser/batch-motion';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -103,6 +104,8 @@ try {
           const chip = (name: string) => rail.locator('.wm-thread-filter-states').getByRole('button', { name, exact: true });
           await region(first!).waitFor();
           assert.equal(await rail.locator('.wm-thread-card').count(), 2, 'Viewer must scope threads to this visual and default to Open');
+          await page.waitForTimeout(300);
+          await checkBatchMotion(page, rail);
           const tools = await viewer.locator('.wm-diagram-controls button').evaluateAll(buttons => buttons.map(b => ({ shared: b.classList.contains('tether-tool-button'), label: b.getAttribute('aria-label'), icon: Boolean(b.querySelector('svg')) })));
           assert.equal(tools.length, 5); assert(tools.every(b => b.shared && b.label && b.icon));
           // Rectangles and badges both open the same card; selection follows card clicks.
