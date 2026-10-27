@@ -18,6 +18,8 @@ export async function checkFolioLayout(page: Page, folio: Locator): Promise<void
   assert.equal(original.weight, '550');
   assert.deepEqual(original.path, { display: 'block', visibility: 'hidden', direction: 'rtl', overflow: 'ellipsis' });
   assert.equal(await folio.locator('.repository').count(), 0);
+  assert.equal(await folio.locator('.file[title]').count(), 0, 'Rows use inline paths, not native tooltips');
+  if (!await folio.evaluate(node => node.classList.contains('wm-folio-drawer'))) assert.equal(await folio.locator('.is-current').count(), 0, 'Standalone Folio has no current reader');
   await file.hover();
   assert.equal(await file.locator('.file-path').evaluate(node => getComputedStyle(node).visibility), 'visible');
   assert.equal(await file.locator('.name').evaluate(node => getComputedStyle(node).transform), 'none');
@@ -42,9 +44,12 @@ export async function checkFolioLayout(page: Page, folio: Locator): Promise<void
     const chips = [...node.querySelectorAll<HTMLElement>('.filter-pill')];
     const bottom = node.getBoundingClientRect().bottom;
     node.scrollLeft = node.scrollWidth;
-    return { lane: Math.min(...chips.map(chip => bottom - chip.getBoundingClientRect().bottom)), scrolled: node.scrollLeft > 0 };
+    const chipBottom = Math.max(...chips.map(chip => chip.getBoundingClientRect().bottom));
+    const row = node.closest('.tether-folio')!.querySelector('.file-row:not(.select-all)')!;
+    return { lane: bottom - chipBottom, gap: row.getBoundingClientRect().top - chipBottom, scrolled: node.scrollLeft > 0 };
   });
   assert(bank.lane >= 16, 'The horizontal scrollbar stays below the clickable chips');
+  assert(Math.abs(bank.gap - bank.lane) < 1, 'Only scrollbar clearance separates the tags and first row');
   // A narrow drawer exercises overflow; standalone Folio may fit all its chips.
   if (await folio.evaluate(node => node.classList.contains('wm-folio-drawer'))) assert(bank.scrolled);
 
@@ -80,6 +85,12 @@ export async function checkFolioLayout(page: Page, folio: Locator): Promise<void
         for (const frame of motion.frames) assert(Math.abs((frame.top - motion.before.top) - (frame.bar - motion.before.bar + frame.all - motion.before.all)) < 2, 'Rows follow both growing controls');
       }
       if (opening) {
+        const gutters = await folio.locator('.file-row').evaluateAll(rows => rows.map(row => {
+          const box = row.getBoundingClientRect(), checkbox = row.querySelector('.file-check')!.getBoundingClientRect();
+          const label = row.querySelector('.file-label, .select-all > span')!.getBoundingClientRect();
+          return [checkbox.left - box.left, label.left - checkbox.right, checkbox.top - box.top, box.bottom - checkbox.bottom];
+        }));
+        for (const gaps of gutters) assert(Math.max(...gaps) - Math.min(...gaps) < 2, `Checkbox has an even square inset: ${gaps}`);
         await folio.locator('.select-all').hover();
         assert.equal(await folio.locator('.select-all').evaluate(node => getComputedStyle(node).boxShadow), 'none');
       }

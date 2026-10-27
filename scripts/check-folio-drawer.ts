@@ -51,11 +51,16 @@ try {
       }
     }
   });
+  await page.evaluate(async staleId => {
+    const options = await (await fetch('api/folio-options')).json();
+    localStorage.setItem(options.stateKey, JSON.stringify({ currentDocument: staleId }));
+  }, grants[1]!.documentId);
   const editorBefore = await page.locator('.ProseMirror').boundingBox();
   await page.locator('#toggle-folio').click();
   const drawer = page.locator('#folio-drawer');
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
+  assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Reader identity wins over stale workspace selection');
   await checkFolioLayout(page, drawer);
   assert.equal(await page.locator('#toggle-folio .lucide-book-open').count(), 1);
   const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
@@ -103,6 +108,13 @@ try {
   const send = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
   await go.click();
   const sent = await send; assert.equal(sent.status(), 200); assert.equal(sent.request().postDataJSON().documentId, grants[1]!.documentId);
+  // Host placement is covered by check-folio-module; a successful handoff must not select its destination here.
+  await page.route('**/folio/api/open', route => route.fulfill({ json: { opened: true } }));
+  const opened = page.waitForResponse(response => response.url().endsWith('/folio/api/open'));
+  await row.locator('.file').click();
+  assert.equal((await opened).status(), 200);
+  await page.unroute('**/folio/api/open');
+  assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Opening another host pane does not change this reader');
   console.log(`PASS ${engineName}: row agent actions`);
   // Shared workspace state survives moving to another document and differs in another workspace.
   await drawer.locator('[data-folio-id="filter"]').fill('Document 2');
@@ -110,6 +122,7 @@ try {
   await second.goto(daemon.mintTicket(grants[1]!, target).url); await second.locator('.ProseMirror').waitFor(); await second.locator('#toggle-folio').click();
   await second.locator('#folio-drawer .file').waitFor();
   assert.equal(await second.locator('[data-folio-id="filter"]').inputValue(), 'Document 2');
+  assert.equal(await second.locator('#folio-drawer .is-current').getAttribute('data-document-id'), grants[1]!.documentId, 'Each reader marks its own document');
   await second.locator('[data-folio-id="filter"]').fill('Document');
   await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-folio-id="filter"]')?.value === 'Document');
   await second.close();
@@ -126,6 +139,7 @@ try {
   assert.equal(await drawer.locator('[data-view="archive"] .lucide-archive').count(), 1);
   const standalone = await context.newPage(); await standalone.goto((await controlRecentsLaunch(config, target)).url);
   await standalone.locator('[data-view="archive"][aria-pressed="true"]').waitFor();
+  assert.equal(await standalone.locator('.is-current').count(), 0);
   await standalone.getByRole('button', { name: 'Active', exact: true }).click();
   await drawer.locator('[data-view="active"][aria-pressed="true"]').waitFor();
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');

@@ -1032,7 +1032,7 @@ async function start(): Promise<void> {
   const bootstrap = await api<SessionBootstrap>("api/bootstrap");
   sharedReader = bootstrap.sharedReader === true;
   const folioButton = document.getElementById("toggle-folio") as HTMLButtonElement | null;
-  if (folioButton && !stopFolioDrawer) stopFolioDrawer = mountFolioDrawer(folioButton, openFolioBrowser);
+  if (folioButton && !stopFolioDrawer) stopFolioDrawer = mountFolioDrawer(folioButton, openFolioBrowser, bootstrap.document.documentId);
   currentLocationVersion = sharedReader ? bootstrap.document.locationVersion : undefined;
   document.getElementById("historical-reviews")?.remove();
   editorRoot.hidden = false; annotationsRoot.hidden = false;

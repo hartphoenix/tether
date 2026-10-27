@@ -179,7 +179,7 @@ test("groups before sorting, keeps paths in hover text, and supports keyboard co
   expect(doc.querySelector(".dir")).toBeNull();
   expect(doc.querySelector(".attention")?.textContent).toBe("3");
   const card = doc.querySelector<HTMLButtonElement>(".file")!;
-  expect(card.title).toStartWith("/a/a.md\n");
+  expect(card.hasAttribute("title")).toBe(false);
   expect(card.querySelector(".file-path")?.textContent).toBe("/a/a.md");
   card.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
   expect(doc.querySelector("#row-menu")?.classList.contains("open")).toBe(true);
