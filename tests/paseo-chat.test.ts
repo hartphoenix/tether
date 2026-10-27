@@ -50,6 +50,37 @@ describe("Paseo chat annotations", () => {
       expect(c.state.submission?.draftIds).toEqual(["1", "2"]);
     } finally { owner.close(); }
   });
+  test("delete is serialized with capture, retries failed deletes, and rejects captured annotations", async () => {
+    const { owner, run } = fixture();
+    let fail = true, release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const controller = new ChatController(async op => {
+      if (op.kind === "remove") { await barrier; if (fail) throw Error("delete failed"); }
+      return run(op);
+    }, () => {});
+    try {
+      await controller.save(draft("delete"));
+      const remove = controller.remove("delete"), capture = controller.capture("", []);
+      const rejected = Promise.allSettled([remove, capture]);
+      release();
+      for (const result of await rejected) {
+        expect(result.status).toBe("rejected");
+        if (result.status === "rejected") expect(result.reason.message).toBe("delete failed");
+      }
+      expect(controller.state.drafts.map(d => d.id)).toEqual(["delete"]);
+      fail = false;
+      await controller.remove("delete");
+      await controller.capture("", []);
+      expect(controller.state).toEqual({ drafts: [], submission: null });
+      await controller.save(draft("locked")); await controller.capture("", []);
+      await expect(controller.remove("locked")).rejects.toThrow("awaiting delivery");
+      expect(controller.state.drafts.map(d => d.id)).toEqual(["locked"]);
+      await controller.refresh();
+      await controller.run({ kind: "cancelPrepared", id: controller.state.submission!.id });
+      await controller.remove("locked");
+      expect(controller.state.drafts).toEqual([]);
+    } finally { owner.close(); }
+  });
   test("ordinary sends pass through; only identified annotation sends enter durable dispatch", async () => {
     const { owner, run } = fixture(); const c = new ChatController(async op => run(op), () => {});
     const sends: unknown[] = [], options = { messageId: "native", images: [{ data: "fixture", mimeType: "image/png" }], activeTurnBehavior: "steer" };

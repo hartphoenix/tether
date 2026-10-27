@@ -1,3 +1,4 @@
+import { createCommentWindow } from './comment-window';
 import { locateEditorVisual, mapEditorVisualAnchor } from "./visual-blocks";
 import { documentRevision } from "./document-revision";
 export { registerDocumentRevision } from "./document-revision";
@@ -799,27 +800,6 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   }
 
   function createCommentComposer(anchor?: AnnotationAnchor, thread?: AnnotationThread): HTMLElement {
-    const section = createElement("section", "wm-annotation-composer wm-comment-popover tether-comment-surface");
-    section.setAttribute("role", "dialog");
-    section.setAttribute("aria-label", thread ? "Edit comment" : "Comment");
-    const textarea = createElement("textarea");
-    textarea.rows = 3;
-    textarea.defaultValue = thread?.body ?? "";
-    textarea.placeholder = "Comment...";
-    textarea.setAttribute("aria-label", "Comment");
-    const error = createElement("p", "tether-comment-error");
-    error.hidden = true;
-    const actions = createElement("div", "tether-comment-actions");
-    const cancel = createElement("button", "tether-button");
-    cancel.type = "button";
-    cancel.textContent = "Cancel";
-    const submit = createElement("button", "tether-button primary");
-    submit.type = "submit";
-    submit.textContent = thread ? "Save" : "Comment";
-    actions.append(cancel, submit);
-    const form = createElement("form", "wm-annotation-form");
-    form.append(textarea, error, actions);
-    section.append(form);
     const close = () => {
       // An older in-flight save must not clear a newer composer's highlight.
       if (composer === section) {
@@ -830,66 +810,33 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       }
       section.remove();
     };
-    cancel.addEventListener("click", close);
-    let busy = false;
     const currentThread = () => state.threads.find(candidate => candidate.id === thread?.id && canEditUnreceived(candidate));
-    const run = (operation: () => void | Promise<void>) => {
-      if (busy) return;
-      busy = true;
-      error.hidden = true;
-      for (const button of actions.querySelectorAll('button')) setBusy(button, true);
-      const execute = async () => { await operation(); };
-      execute().then(() => {
+    const window = createCommentWindow({
+      body: thread?.body, editing: !!thread, onClose: close,
+      onSaved: () => {
         if (composer === section) controller.clearThreadSelection();
         close();
-      }).catch((reason: unknown) => {
-        busy = false;
-        for (const button of actions.querySelectorAll('button')) setBusy(button, false);
-        error.textContent = reason instanceof Error ? reason.message : "Comment could not be saved.";
-        error.hidden = false;
-      });
-    };
-    if (thread && options.onDelete) {
-      const remove = createElement("button", "tether-button danger");
-      remove.type = "button";
-      remove.textContent = "Delete";
-      remove.addEventListener("click", () => run(() => {
+      },
+      ...(thread && options.onDelete ? { onDelete: async () => {
         const latest = currentThread();
         if (!latest) throw new Error("This comment has been received. Open its thread to edit it.");
-        return options.onDelete!({ thread: latest, targetId: latest.id });
-      }));
-      actions.prepend(remove);
-    }
-    bindSubmitShortcut(textarea, submit, !thread);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      if (busy) return;
-      const body = textarea.value;
-      if (!body.trim()) {
-        error.textContent = "A comment cannot be empty.";
-        error.hidden = false;
-        return;
-      }
-      if (thread) {
-        run(() => {
+        await options.onDelete!({ thread: latest, targetId: latest.id });
+        if (composer === section) controller.clearThreadSelection();
+      } } : {}),
+      onSave: async body => {
+        if (thread) {
           const latest = currentThread();
           if (!latest || !options.onEdit) throw new Error("This comment has been received. Open its thread to edit it.");
-          return options.onEdit({ thread: latest, targetId: latest.id, body });
-        });
-        return;
-      }
-      const view = currentView();
-      const located = anchor ? (view ? currentAnchor(view.state.doc, anchor) : anchor) : (view ? captureAnchor(view) : null);
-      // Re-locating the passage keeps the earlier wording a review comment was made on.
-      const resolvedAnchor = located && anchor?.before ? { ...located, before: anchor.before } : located;
-      if (!resolvedAnchor) {
-        error.textContent = "Couldn’t locate the selected passage. Close this comment and select it again.";
-        error.hidden = false;
-        return;
-      }
+          await options.onEdit({ thread: latest, targetId: latest.id, body });
+          return;
+        }
+        const view = currentView();
+        const located = anchor ? (view ? currentAnchor(view.state.doc, anchor) : anchor) : (view ? captureAnchor(view) : null);
+        // Re-locating the passage keeps the earlier wording a review comment was made on.
+        const resolvedAnchor = located && anchor?.before ? { ...located, before: anchor.before } : located;
+        if (!resolvedAnchor) throw new Error("Couldn’t locate the selected passage. Close this comment and select it again.");
 
-      const submittedSelection = view?.state.selection;
-      run(async () => {
+        const submittedSelection = view?.state.selection;
         await onCreateComment({ body, anchor: resolvedAnchor });
         // Checkbox toggles refocus the editor without moving its selection.
         // Retire the submitted range, but preserve any newer user selection.
@@ -904,8 +851,11 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
             code?.dispatch({ selection: { anchor: $to.parentOffset } });
           }
         }
-      });
+      },
     });
+    const section = window.node;
+    section.classList.add('wm-annotation-composer', 'wm-comment-popover');
+    window.form.className = 'wm-annotation-form';
     return section;
   }
 
