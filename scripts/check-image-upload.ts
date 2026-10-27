@@ -7,6 +7,19 @@ import { createDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { createWebBundleResponder } from "../src/web/bundle";
 
+// Match the viewer check: macOS WebKit can fail after Chromium closes in the
+// same Bun process. Each engine also gets independent daemon/profile state.
+if (!process.env.ENGINE) {
+  for (const engine of ["chromium", "webkit"]) {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { ...process.env, ENGINE: engine }, stdout: "inherit", stderr: "inherit",
+    });
+    const code = await child.exited;
+    if (code) process.exit(code);
+  }
+  process.exit(0);
+}
+
 const root = await mkdtemp("/tmp/tether-image-upload-");
 const daemon = createDaemon({ config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }), web: await createWebBundleResponder() });
 const png = await readFile("src/web/favicon.png");
@@ -14,6 +27,7 @@ const check = (value: unknown, message: string) => { if (!value) throw new Error
 try {
   await daemon.ready;
   for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]] as const) {
+    if (process.env.ENGINE !== name) continue;
     console.log(`${name}: starting image upload checks`);
     const directory = join(root, name); await mkdir(directory);
     const path = join(directory, "document.md"); await writeFile(path, "# Uploads\n\nDrop here.\n\nPaste here.\n");
