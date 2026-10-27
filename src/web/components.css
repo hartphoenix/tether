@@ -607,6 +607,10 @@ button.tether-badge { cursor: pointer; }
 
 /* Visual review shares highlight colors, toolbar buttons and comment/card skins. */
 .wm-diagram-viewer { --wm-thread-ui-scale: var(--wm-ui-scale, 1); background: var(--tether-bg); color: var(--tether-text); font-family: var(--tether-ui-font); }
+/* Only the source bounds accept a region; distinguish the surrounding viewer space. */
+.wm-diagram-viewer.is-selecting-region .wm-diagram-stage { background: var(--tether-low); }
+:root[data-wm-designed] .wm-diagram-viewer.is-selecting-region .wm-diagram-stage { background: var(--tether-surface); }
+.wm-diagram-viewer.is-selecting-region .wm-diagram-stage > :is(svg:not(.wm-region-overlay), img) { background: var(--tether-bg); }
 .wm-diagram-controls { gap: calc(6px * var(--wm-ui-scale, 1)); padding: calc(10px * var(--wm-ui-scale, 1)) calc(16px * var(--wm-ui-scale, 1)); border-bottom: 1px solid var(--tether-card-line); background: var(--tether-glass); font: calc(13px * var(--wm-ui-scale, 1))/1.5 var(--tether-ui-font); }
 .wm-visual-status { max-width: 32em; color: var(--tether-muted); font: calc(12px * var(--wm-ui-scale, 1))/1.4 var(--tether-ui-font); }
 .wm-visual-region { border: 2px solid var(--tether-annotation); border-radius: var(--wm-region-radius); }
