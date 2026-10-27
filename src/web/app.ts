@@ -247,7 +247,7 @@ const turnControls = createTurnControls({
     const sequence = annotationState.maxSequence ?? 0, generation = documentGeneration;
     const result = await api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) });
     if (generation === documentGeneration && result.state !== 'unavailable') {
-      attentionSequence = sequence;
+      attentionSequence = Math.max(attentionSequence, sequence);
       applyAnnotationState(annotationState);
     }
     return result;

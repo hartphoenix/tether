@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium, webkit } from 'playwright';
+import { chromium, webkit, type Route } from 'playwright';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig, readControlToken } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
@@ -98,6 +98,30 @@ try {
   await attention(alpha!.id, false); await attention(beta!.id, false);
   await rail.getByRole('button', { name: 'Filter threads', exact: true }).click(); await rail.locator('[data-filter="all"]').click();
   await attention(gamma!.id, false);
+  // Different Go slots can complete in reverse order; an older completion must not restore glow.
+  for (const actor of ['first', 'second']) {
+    const armed = await fetch(`${daemon.origin}/control/turn/wait`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ path, actor, timeoutMs: 20 }) });
+    assert(armed.ok);
+  }
+  let capture: (route: Route) => void;
+  const nextRequest = () => new Promise<Route>(resolve => { capture = resolve; });
+  await page.route('**/api/turn', route => capture(route));
+  const olderRequest = nextRequest();
+  await rail.getByRole('button', { name: 'Take the next turn: first', exact: true }).click();
+  const older = await olderRequest;
+  await daemon.service.reply({ session: grant, actor: 'assistant', threadId: beta!.id, body: 'Activity between Go presses' });
+  await attention(beta!.id, true);
+  const newerRequest = nextRequest();
+  await rail.getByRole('button', { name: 'Take the next turn: second', exact: true }).click();
+  const newer = await newerRequest;
+  await daemon.service.reply({ session: grant, actor: 'assistant', threadId: alpha!.id, body: 'Activity after both Go presses' });
+  await attention(alpha!.id, true);
+  await newer.fulfill({ json: { state: 'working' } });
+  await attention(beta!.id, false); await attention(alpha!.id, true);
+  await older.fulfill({ json: { state: 'working' } });
+  // Wait for the older request's UI completion, not merely the already-cleared card.
+  await rail.getByRole('button', { name: 'first: taking its turn', exact: true }).waitFor();
+  await attention(beta!.id, false); await attention(alpha!.id, true);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${engineName}: load snapshot, agent status, live reply, human reply, seen heartbeat, Go clearing, reload, four-theme states`);
+  console.log(`PASS ${engineName}: load snapshot, agent status, live reply, human reply, seen heartbeat, Go clearing, reload, reversed Go responses, four-theme states`);
 } finally { await browser.close(); await daemon.stop(); await rm(scratch, { recursive: true, force: true }); }
