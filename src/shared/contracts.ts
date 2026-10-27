@@ -37,6 +37,8 @@ export type SerializableAnnotationState = {
 };
 
 export type DocumentSnapshot = {
+  /** Persisted reader attention cursor at the time this snapshot was loaded. */
+  seenThreadSequence?: number;
   machine?: import("./machine-path").FileMachine;
   documentId?: string;
   machineId?: string;

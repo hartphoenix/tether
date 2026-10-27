@@ -294,6 +294,8 @@ button.tether-badge { cursor: pointer; }
 .tether-thread-card.is-attention { border-color: transparent; box-shadow: var(--glow-attn); }
 .tether-thread-card.is-selected { border-color: transparent; box-shadow: var(--glow-sel); }
 .tether-thread-card.is-resolved { opacity: .62; }
+/* Clip animated content independently of the outer outline and checkbox gutter. */
+.wm-thread-card-content { max-height: 100%; overflow: clip; border-radius: inherit; }
 .wm-thread-summary { display: grid; width: 100%; gap: 6px; padding: 10px 12px; padding-right: 34px; border: 0; border-radius: inherit; color: inherit; background: transparent; cursor: pointer; font: inherit; text-align: left; }
 .wm-thread-summary:focus-visible { outline: 2px solid var(--tether-primary); outline-offset: -2px; }
 .wm-thread-identity { min-width: 0; }

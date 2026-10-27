@@ -36,6 +36,8 @@ export interface AnnotationReply {
 }
 
 export interface AnnotationThread {
+  /** Non-human annotation activity after this reader's attention snapshot. */
+  hasNewActivity?: boolean;
   unreceived?: boolean;
   id: string;
   actor: string;
@@ -1167,7 +1169,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const card = createElement("article", "wm-thread-card tether-thread-card");
     card.dataset.threadId = thread.id;
     if (thread.id === activeThreadId) card.classList.add("is-active", "is-expanded");
-    if (needsUserAttention(thread)) card.classList.add("is-attention");
+    if (thread.hasNewActivity) card.classList.add("is-attention");
     if (selected) card.classList.add("is-selected");
     if (orphaned) card.classList.add("is-orphaned");
     if (thread.resolved) card.classList.add("is-resolved");
@@ -1215,11 +1217,13 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       });
       card.append(select);
     }
-    card.append(summary);
+    const clippedContent = createElement("div", "wm-thread-card-content");
+    clippedContent.append(summary);
+    card.append(clippedContent);
 
     const details = renderThreadDetails(thread, orphaned);
     details.hidden = thread.id !== activeThreadId;
-    card.append(details);
+    clippedContent.append(details);
     const activate = () => {
       if (batchResolving) {
         if (batchSelection.has(thread.id)) batchSelection.delete(thread.id); else batchSelection.add(thread.id);

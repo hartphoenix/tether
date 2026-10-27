@@ -55,6 +55,7 @@ try {
       await page.goto(daemon.mintTicket(grant).url);
       await page.locator('.wm-mermaid svg').waitFor();
       await page.addScriptTag({ content: captureScript });
+      await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
       const ids: Record<string, string[]> = {};
       for (const kind of ['image', 'mermaid'] as const) {
         const block = blocks.find(b => b.kind === kind)!;
@@ -73,6 +74,11 @@ try {
           ids[kind]!.push(thread.id);
           if (index === 2) await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
         }
+      }
+      const seen = await daemon.service.read(grant);
+      await daemon.service.markSeen(grant, { bodyRevision: seen.bodyRevision, threadSequence: seen.annotations.maxSequence });
+      for (const kind of ['image', 'mermaid']) for (const id of ids[kind]!.slice(0, 2)) {
+        await daemon.service.reply({ session: grant, actor: 'assistant', threadId: id, body: `${kind}: New agent activity` });
       }
       // Reload only after startup traffic finishes; the suite keeps every page error.
       await page.waitForLoadState('networkidle');
@@ -149,7 +155,11 @@ try {
           await reply.fill('Keep this draft');
           await search.fill(`${kind} 1`); await search.fill(''); await region(first!).locator('button').click();
           assert.equal(await reply.inputValue(), 'Keep this draft');
+          assert(await card(first!).evaluate(node => node.classList.contains('is-selected') && node.classList.contains('is-attention')));
+          assert(await card(second!).evaluate(node => node.classList.contains('is-attention')));
+          assert.equal(await card(resolved!).evaluate(node => getComputedStyle(node).boxShadow), 'none');
           await page.waitForTimeout(300);
+          await rail.locator('.wm-annotation-rail-scroll').evaluate(node => { node.scrollTop = 0; });
           if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-${kind}-drawer.png`) });
           await reply.fill(`Reply from ${theme}`);
           await card(first!).getByRole('button', { name: 'Reply', exact: true }).click();

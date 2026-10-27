@@ -58,6 +58,25 @@ try {
         assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-grouped.png`) });
+        // Escape can collapse an expanded card while the batch gutter stays visible.
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
+        await page.keyboard.press('Escape');
+        const collapse = await card('thread-1').evaluate(async node => {
+          await new Promise(resolve => setTimeout(resolve, 80));
+          const content = node.querySelector<HTMLElement>('.wm-thread-card-content')!;
+          const details = node.querySelector<HTMLElement>('.wm-thread-details')!;
+          return { bottom: node.getBoundingClientRect().bottom, clipBottom: content.getBoundingClientRect().bottom,
+            detailsBottom: details.getBoundingClientRect().bottom, painted: !details.hidden,
+            overflow: getComputedStyle(content).overflowY, outsideClip: getComputedStyle(node).clipPath };
+        });
+        assert(collapse.painted, 'Collapsing content must remain painted during the animation');
+        assert(collapse.detailsBottom > collapse.clipBottom + 1, 'Probe must exercise overflowing collapsing details');
+        assert(collapse.clipBottom <= collapse.bottom, 'Inner content must fit inside the animated card');
+        assert.equal(collapse.overflow, 'clip');
+        assert.equal(collapse.outsideClip, 'none', 'External outline and gutter must remain unclipped');
+        await settled(page);
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
+        await card('thread-1').locator('.wm-thread-summary').click(); await settled(page);
         // Expand a different card and observe the exiting content through the height animation.
         const expansion = await page.evaluate(async () => {
           const old = document.querySelector<HTMLElement>('[data-thread-id="thread-1"]')!;
