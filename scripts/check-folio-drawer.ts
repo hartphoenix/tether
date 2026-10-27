@@ -64,19 +64,35 @@ try {
   await checkFolioLayout(page, drawer);
   assert.equal(await page.locator('#toggle-folio .lucide-book-open').count(), 1);
   const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
+  const setInterfaceScale = async (uiScale: number) => {
+    // Persist the requested scale so live preference updates cannot restore the old one mid-measurement.
+    await page.evaluate(async uiScale => {
+      const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiScale }) });
+      if (!response.ok) throw Error('Cannot set interface scale');
+      dispatchEvent(new Event('online'));
+    }, uiScale);
+    await page.waitForFunction(factor => Math.abs(Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) - factor) < 0.000001, interfaceScaleFactor(uiScale));
+  };
   for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
     const factor = interfaceScaleFactor(scale);
-    await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', String(value)), factor);
+    await setInterfaceScale(scale);
     await drawer.locator('.organization > summary').click();
     // Measure usable widths after the opening scale animation, not an intermediate frame.
     await drawer.locator('.organization-panel').evaluate(async node => {
       await new Promise(requestAnimationFrame);
       await Promise.all(node.getAnimations().map(animation => animation.finished));
     });
-    const bounds = await drawer.boundingBox(), panel = await drawer.locator('.organization-panel').boundingBox();
-    const select = await drawer.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
-    assert(bounds && panel && select && panel.width >= 240 * factor && select.width >= 200 * factor, 'View options retain usable control widths');
-    assert(panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width + 1, 'View options fit the drawer');
+    const { bounds, panel, select, computedScale, panelScale, animations } = await drawer.evaluate(root => {
+      const menu = root.querySelector<HTMLElement>('.organization-panel')!;
+      return { bounds: root.getBoundingClientRect().toJSON(), panel: menu.getBoundingClientRect().toJSON(),
+        select: menu.querySelector('select')!.getBoundingClientRect().toJSON(),
+        computedScale: getComputedStyle(root).getPropertyValue('--wm-ui-scale'), panelScale: getComputedStyle(menu).scale,
+        animations: menu.getAnimations().map(animation => ({ state: animation.playState, time: animation.currentTime })) };
+    });
+    const diagnostic = JSON.stringify({ factor, bounds, panel, select, computedScale, panelScale, animations });
+    assert(Math.abs(Number(computedScale) - factor) < 0.000001, `Reader retains the requested scale: ${diagnostic}`);
+    assert(bounds && panel && select && panel.width >= 240 * factor && select.width >= 200 * factor, `View options retain usable control widths: ${diagnostic}`);
+    assert(panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width + 1, `View options fit the drawer: ${diagnostic}`);
     await drawer.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('name');
     await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('directory');
     await drawer.getByRole('button', { name: 'Open threads', exact: true }).click();
@@ -87,7 +103,7 @@ try {
     await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('none');
     await drawer.locator('.organization > summary').click();
   }
-  await page.evaluate(value => document.documentElement.style.setProperty('--wm-ui-scale', value), originalScale);
+  await setInterfaceScale(Number(originalScale) / interfaceScale.base);
   assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
   assert.equal(await drawer.locator('.wm-turn-button').count(), 4, 'Two agents and one hidden empty slot per row');
   const row = drawer.locator(`[data-document-id="${grants[1]!.documentId}"]`);
