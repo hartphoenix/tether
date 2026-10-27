@@ -10,6 +10,7 @@ const previews = new Map<string, string>();
  */
 const STEP = 80, MIN_WIDTH = 320, MAX_WIDTH = 1200, GUTTER = 32, BLOCK_PADDING = 32;
 let width = 0, observer: ResizeObserver | undefined, mutations: MutationObserver | undefined, observed: HTMLElement | undefined, frame = 0;
+let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 
 function columns(root: HTMLElement) {
   const style = getComputedStyle(root);
@@ -18,7 +19,12 @@ function columns(root: HTMLElement) {
   return { column, available: Math.max(column, Math.min(MAX_WIDTH, scene - 2 * GUTTER)) };
 }
 function measureWidth(root: HTMLElement): number {
-  return Math.max(MIN_WIDTH, Math.floor((columns(root).available - BLOCK_PADDING - 8) / STEP) * STEP);
+  // The workspace includes the thread rail. Its width is the canvas width with
+  // that rail closed; convert to document pixels just as the canvas scene does.
+  const workspace = root.closest<HTMLElement>('#workspace');
+  const scale = Number(getComputedStyle(root).getPropertyValue('--wm-editor-scale')) || 1;
+  const available = workspace ? Math.min(MAX_WIDTH, workspace.clientWidth / scale - 2 * GUTTER) : columns(root).available;
+  return Math.max(MIN_WIDTH, Math.floor((available - BLOCK_PADDING - 8) / STEP) * STEP);
 }
 /** Widen a diagram's block to its drawing, centered on the text column. */
 function fitBlocks() {
@@ -40,23 +46,38 @@ function fitBlocks() {
   }
 }
 const scheduleFit = () => { frame ||= requestAnimationFrame(fitBlocks); };
+function refreshLayouts(root: HTMLElement) {
+  for (const preview of root.querySelectorAll<HTMLElement>('.wm-pele')) {
+    // The viewer borrows this SVG. Keep its layout until it returns, so the
+    // document and viewer cannot disagree about a saved region's geometry.
+    if (!preview.querySelector('svg') || Number(preview.dataset.layoutWidth) === width) continue;
+    preview.closest('.milkdown-code-block')?.dispatchEvent(new Event('milkdown:refresh-preview'));
+  }
+}
 /** Regions anchor to the viewBox, so only a width-bucket change re-renders diagrams. */
 function watchWidth(root: HTMLElement) {
   if (observed === root) return;
   observer?.disconnect(); mutations?.disconnect();
+  clearTimeout(resizeTimer);
   observed = root;
   width = measureWidth(root);
   observer = new ResizeObserver(() => {
     scheduleFit();
     const next = measureWidth(root);
+    clearTimeout(resizeTimer);
     if (next === width) return;
-    width = next;
-    for (const block of root.querySelectorAll('.milkdown-code-block:has(.wm-pele)')) block.dispatchEvent(new Event('milkdown:refresh-preview'));
+    resizeTimer = setTimeout(() => {
+      if (observed !== root || !root.isConnected) return;
+      width = measureWidth(root);
+      refreshLayouts(root);
+    }, 150);
   });
   observer.observe(root);
   if (root.parentElement) observer.observe(root.parentElement);
+  const workspace = root.closest<HTMLElement>('#workspace');
+  if (workspace) observer.observe(workspace);
   // Previews arrive after Crepe sanitizes them, and the viewer borrows the SVG while open.
-  mutations = new MutationObserver(scheduleFit);
+  mutations = new MutationObserver(() => { scheduleFit(); refreshLayouts(root); });
   mutations.observe(root, { childList: true, subtree: true });
 }
 
@@ -70,7 +91,7 @@ function themeOptions(): RenderOptions {
 function instantiate(svg: string, type: string): string {
   // Pele emits IDs only for accessibility titles; prefix them per mount.
   const prefix = `tether-pele-${++nextId}`;
-  return `<div class="wm-mermaid wm-pele" data-diagram="${type}">${svg.replace(/(id|aria-labelledby|aria-describedby)="pele-/g, `$1="${prefix}-`)}</div>`;
+  return `<div class="wm-mermaid wm-pele" data-diagram="${type}" data-layout-width="${width}">${svg.replace(/(id|aria-labelledby|aria-describedby)="pele-/g, `$1="${prefix}-`)}</div>`;
 }
 
 function renderNow(source: string): string {
