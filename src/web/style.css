@@ -66,7 +66,7 @@ body {
 }
 
 /* Milkdown swaps offscreen CodeMirror views for <pre> placeholders. Match
-   their line metrics, non-wrapping layout, 24px tools row, and content padding
+   their line metrics, non-wrapping layout, scaled tools row, and content padding
    so the swap cannot move the rest of the document. Theme rules override the
    typography of both representations together. */
 .milkdown .milkdown-code-block :is(.cm-content, .milkdown-code-block-placeholder) {
@@ -76,7 +76,7 @@ body {
 }
 
 .milkdown .milkdown-code-block .milkdown-code-block-placeholder {
-  padding: 27.2px 1.6px max(16px, calc(20px / var(--wm-editor-scale, 1))) 4.8px;
+  padding: calc(3.2px + 32px * var(--wm-ui-scale, 1)) 1.6px max(16px, calc(20px / var(--wm-editor-scale, 1))) 4.8px;
   white-space: pre;
   word-break: normal;
   overflow-wrap: normal;
@@ -250,7 +250,7 @@ body {
 .milkdown .milkdown-list-item-block li .label-wrapper,
 .milkdown .milkdown-list-item-block li .label-wrapper .label { width: 19.2px; }
 .milkdown .milkdown-code-block { padding: 6.4px 16px 16px; }
-.milkdown .milkdown-code-block .tools { height: 24px; }
+.milkdown .milkdown-code-block .tools { height: auto; flex-wrap: nowrap; gap: 2px; }
 .milkdown .milkdown-code-block .cm-content { padding-top: 3.2px; }
 .milkdown .milkdown-code-block .cm-line { padding: 0 1.6px 0 4.8px; }
 .milkdown .milkdown-table-block,
