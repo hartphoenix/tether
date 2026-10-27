@@ -127,12 +127,25 @@ try {
   const hide = diagram.getByRole('button', { name: 'Hide', exact: true });
   await hide.hover(); assert.equal(await hide.locator('.tether-pill').textContent(), 'Hide');
   await hide.click(); await diagram.locator('.cm-content').waitFor({ state: 'hidden' });
+  const viewer = page.locator('.wm-diagram-viewer');
+  const closeWithEscape = async (action: string) => {
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'hidden' }).catch(cause => {
+      throw new Error(`${action}: Escape did not close the viewer`, { cause });
+    });
+  };
   await diagram.getByRole('button', { name: 'Expand diagram' }).click();
-  await page.locator('.wm-diagram-viewer').waitFor();
-  await page.keyboard.press('Escape'); await page.locator('.wm-diagram-viewer').waitFor({ state: 'hidden' });
+  await viewer.waitFor();
+  await closeWithEscape('Expand diagram');
   await diagram.getByRole('button', { name: 'Comment', exact: true }).click();
-  await page.locator('.wm-diagram-viewer').waitFor();
-  await page.keyboard.press('Escape'); await page.locator('.wm-diagram-viewer').waitFor({ state: 'hidden' });
+  // Comment prepares/captures asynchronously. Escape before it is ready races
+  // selection startup and tests ordinary viewer dismissal instead of cancellation.
+  await page.locator('.wm-diagram-viewer.is-selecting-region').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.wm-diagram-viewer:not(.is-selecting-region)').waitFor();
+  assert(await viewer.isVisible(), 'Comment: cancelling selection must keep the viewer open');
+  assert.equal(await viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Comment', exact: true }).getAttribute('aria-pressed'), 'false');
+  await closeWithEscape('Comment after cancelling selection');
   await code.locator('.language-button').click();
   await code.locator('.language-list-item').filter({ hasText: /^JavaScript$/ }).click();
   await code.getByRole('button', { name: 'Language: JavaScript', exact: true }).waitFor();
@@ -140,7 +153,7 @@ try {
   await code.getByRole('button', { name: 'Copy', exact: true }).click();
   assert.match(await page.locator('html').getAttribute('data-copied') ?? '', /const answer = 42;/);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${process.env.ENGINE}: preview/source, viewer, comment, language change, copy`);
+  console.log(`PASS ${process.env.ENGINE}: preview/source, Expand Escape closes, Comment Escape cancels then closes, language change, copy`);
 } finally {
   await browser.close(); await daemon.stop(); await rm(root, { recursive: true, force: true });
 }
