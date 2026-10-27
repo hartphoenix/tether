@@ -740,6 +740,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     configureVisualAnnotations({
       createDrawer: (...args) => nextAnnotationUi.createVisualDrawer(...args),
       threads: () => normalizeThreads(annotationState),
+      setVisualThreadCurrent: (id, current) => nextAnnotationUi.setVisualThreadCurrent(id, current),
       selectThread: thread => annotationUi?.openThread(thread.id),
       prepare: async (anchor, doc) => {
         if (ledgerReadOnly || (!readOnly && !(await save()))) throw new Error("Save the document before selecting a region.");
@@ -762,8 +763,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       getEditorView,
       onNotice: (message) => chrome.setNotice(message),
       onVisibleThreadsChange: setVisualThreads,
-      onSelectThread: (thread) => { if (thread.anchor.visual) revealVisualThread(thread); },
-      onRedraw: (thread) => { revealVisualThread(thread, true); },
+      onSelectThread: (thread) => { if (thread.anchor.visual) void revealVisualThread(thread).catch(error => chrome.setNotice(error.message)); },
+      onRedraw: (thread) => { void revealVisualThread(thread, true).catch(error => chrome.setNotice(error.message)); },
       onReanchor: async (thread, anchor) => {
         const doc=getEditorView()?.state.doc;
         if (!(await save()) || doc!==getEditorView()?.state.doc) throw new Error("The document changed while saving. Select again.");

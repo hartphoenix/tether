@@ -113,6 +113,7 @@ try {
           });
           assert(palette.same, 'Selected region must share highlight color and glow'); assert.equal(palette.badge, palette.amber);
           assert(await card(first!).getByRole('button', { name: 'Resolve', exact: true }).isVisible());
+          assert(!await card(first!).getByRole('button', { name: 'Redraw selection', exact: true }).isVisible(), 'Current regions must not offer Redraw on the card');
           assert.equal(await card(first!).locator('.wm-inline-edit').count(), 0);
           // Holding the press catches controls moving away on focus before click.
           assert.equal(await card(first!).locator('.tether-reply.is-active').count(), 0);
@@ -189,6 +190,16 @@ try {
         console.log(`PASS ${engineName} ${theme}: image/diagram shared toolbar, regions, filters, batch, replies, drafts and composer`);
       }
       assert.equal(await Bun.file(path).text(), markdown, 'Visual review must not rewrite the document');
+      // Image revisions use the same earlier-card action and cancellable redraw path.
+      await writeFile(join(scratch, 'image.png'), await Bun.file('src/web/favicon.png').bytes());
+      await page.waitForLoadState('networkidle'); await page.reload();
+      await page.locator('.milkdown-image-block .wm-visual-fallback').click();
+      const imageViewer = page.locator('dialog.wm-diagram-viewer');
+      await imageViewer.locator('.wm-thread-card.is-active .wm-thread-redraw').click();
+      await page.locator('dialog.is-selecting-region').waitFor();
+      await page.keyboard.press('Escape');
+      assert(await imageViewer.isVisible(), 'Cancelling image redraw must keep the viewer open');
+      await imageViewer.getByRole('button', { name: 'Close', exact: true }).click();
       // A viewer opened directly has no initial thread. Redraw must follow the
       // stale card selected later, rather than whichever thread opened a prior viewer.
       const beforeChange = await daemon.service.read(grant);
@@ -199,12 +210,26 @@ try {
       const staleViewer = page.locator('dialog.wm-diagram-viewer');
       const target = ids.mermaid![1]!;
       await staleViewer.locator(`.wm-thread-card[data-thread-id="${target}"] .wm-thread-summary`).click();
-      await staleViewer.getByText('Region from an earlier version', { exact: true }).waitFor();
-      const redraw = staleViewer.getByRole('button', { name: 'Redraw selection', exact: true });
+      await staleViewer.locator('.wm-thread-card.is-active .wm-thread-anchor-status').getByText('The saved region no longer matches this visual.', { exact: true }).waitFor();
+      assert.equal(await staleViewer.locator('.wm-visual-status').textContent(), '');
+      await staleViewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Redraw selection', exact: true }).waitFor();
+      const redraw = staleViewer.locator(`.wm-thread-card[data-thread-id="${target}"]`).getByRole('button', { name: 'Redraw selection', exact: true });
       await redraw.waitFor();
+      assert.equal(await redraw.locator('svg.lucide-square-dashed-mouse-pointer').count(), 1);
+      assert(await redraw.evaluate(button => button.closest('.wm-thread-anchor') === button.closest('.wm-thread-details')?.firstElementChild), 'Redraw must be in the anchor area at the top of the card');
       assert.equal(await staleViewer.getAttribute('data-thread-id'), target);
       await page.waitForTimeout(300);
       if (out && engineName === 'chromium') await page.screenshot({ path: join(out, 'earlier-region.png') });
+      if (out && engineName === 'chromium') for (const theme of ['tether', 'tether-dark', 'paseo-midnight', custom.id] as const) {
+        await page.evaluate(async theme => {
+          const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme }) });
+          if (!response.ok) throw Error('Theme save failed');
+        }, theme);
+        const design = theme === custom.id ? custom : builtInDesign(theme)!;
+        await page.waitForFunction(color => document.documentElement.style.getPropertyValue('--wm-color-background') === color, design.colors.background);
+        await redraw.waitFor(); await page.waitForTimeout(300);
+        await page.screenshot({ path: join(out, `${theme}-earlier-card.png`) });
+      }
       await redraw.click();
       await page.waitForFunction(() => document.querySelector('dialog')?.classList.contains('is-selecting-region'));
       const bounds = (await staleViewer.locator('.wm-region-overlay').boundingBox())!;
@@ -215,8 +240,35 @@ try {
       assert.equal((await daemon.service.thread(grant, ids.mermaid![0]!)).thread.anchorHistory.length, 0, 'Redraw changed the wrong thread');
       await staleViewer.getByRole('button', { name: 'Close', exact: true }).click();
 
+      // A card must open a diagram before its first lazy mount, and after teardown.
+      const beforeLazy = await daemon.service.read(grant);
+      const lazyBody = '# Offscreen navigation\n\n' + 'Context before the diagram.\n\n'.repeat(65) + beforeLazy.body;
+      await daemon.service.saveBody(grant, lazyBody, beforeLazy.bodyRevision);
+      await page.waitForLoadState('networkidle'); await page.reload();
+      await page.locator('.ProseMirror').waitFor();
+      assert.equal(await page.locator('#editor .wm-mermaid > svg').count(), 0, 'Fixture must start with an unmounted diagram');
+      const documentRail = page.locator('#annotations .wm-annotation-rail');
+      if (await documentRail.getAttribute('data-open') !== 'true') await page.locator('#comment').click();
+      const earlierId = ids.mermaid![0]!;
+      const documentCard = documentRail.locator(`.wm-thread-card[data-thread-id="${earlierId}"]`);
+      await documentCard.locator('.wm-thread-summary').click();
+      const lazyViewer = page.locator('dialog.wm-diagram-viewer');
+      await lazyViewer.waitFor();
+      assert.equal(await lazyViewer.getAttribute('data-thread-id'), earlierId);
+      await lazyViewer.locator('.wm-thread-card.is-active .wm-thread-redraw').waitFor();
+      await lazyViewer.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.evaluate(() => { document.querySelector('.wm-document-scroll')!.scrollTop = 0; });
+      await page.locator('#editor .milkdown-code-block-placeholder').waitFor({ state: 'attached', timeout: 10000 });
+      assert.equal(await page.locator('#editor .wm-mermaid > svg').count(), 0);
+      await documentCard.getByRole('button', { name: 'Redraw selection', exact: true }).click();
+      await page.locator('dialog.wm-diagram-viewer.is-selecting-region').waitFor();
+      assert.equal(await lazyViewer.getAttribute('data-thread-id'), earlierId);
+      await lazyViewer.getByRole('button', { name: 'Close', exact: true }).click();
+      assert.equal(await Bun.file(path).text(), lazyBody, 'Navigation and cancelling redraw must not write the document');
+      assert.equal((await daemon.service.thread(grant, earlierId)).thread.anchorHistory.length, 0, 'Opening redraw must not change the region');
+
       assert.deepEqual(errors, []);
-      console.log(`PASS ${engineName}: selected-card redraw target and write-free review`);
+      console.log(`PASS ${engineName}: card redraw, lazy first mount/remount, selected target and write-free review`);
       await page.close();
     } catch (error) {
       const message = String(error).replace(/https?:\/\/\S+/g, '<test URL>');

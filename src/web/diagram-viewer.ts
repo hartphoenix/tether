@@ -4,13 +4,14 @@ import { installVisualSelection, type VisualSelectionOptions } from "./visual-se
 import { captureRange, type AnnotationThread, type AnnotationUiController } from "./annotations-ui";
 import { type AnnotationAnchor } from "../core/annotation-ledger";
 import type { EditorView } from "@milkdown/kit/prose/view";
-let annotationBridge: { createDrawer: AnnotationUiController["createVisualDrawer"]; threads: () => readonly AnnotationThread[]; selectThread: (thread: AnnotationThread) => void; prepare: (anchor: AnnotationAnchor, doc: unknown) => Promise<AnnotationAnchor>; save: (anchor: AnnotationAnchor, png: string, body: string, operationId: string, thread?: AnnotationThread) => Promise<void> } | undefined;
+let annotationBridge: { createDrawer: AnnotationUiController["createVisualDrawer"]; threads: () => readonly AnnotationThread[]; setVisualThreadCurrent: AnnotationUiController["setVisualThreadCurrent"]; selectThread: (thread: AnnotationThread) => void; prepare: (anchor: AnnotationAnchor, doc: unknown) => Promise<AnnotationAnchor>; save: (anchor: AnnotationAnchor, png: string, body: string, operationId: string, thread?: AnnotationThread) => Promise<void> } | undefined;
 let viewerView: EditorView | undefined;
 let activeViewer: (() => void) | undefined;
 let visualThreads: readonly AnnotationThread[] = [];
 let selectedVisualThread: string | null = null;
+let pendingReveal: AbortController | undefined;
 export function configureVisualAnnotations(bridge: typeof annotationBridge) { annotationBridge = bridge; }
-export function setVisualThreads(threads: readonly AnnotationThread[], selectedId: string | null = null) { visualThreads=threads; selectedVisualThread=selectedId; document.dispatchEvent(new Event('wm-visual-threads')); }
+export function setVisualThreads(threads: readonly AnnotationThread[], selectedId: string | null = null) { if (selectedId !== selectedVisualThread) pendingReveal?.abort(); visualThreads=threads; selectedVisualThread=selectedId; document.dispatchEvent(new Event('wm-visual-threads')); }
 function visualSource(view: EditorView, anchor: AnnotationAnchor): SVGSVGElement | HTMLImageElement | null {
  const block=locateEditorVisual(view.state.doc,anchor);if(!block)return null;
  const dom=view.nodeDOM(block.position);if(!(dom instanceof HTMLElement))return null;
@@ -43,13 +44,50 @@ function selectionOptions(source: SVGSVGElement | HTMLImageElement, view:EditorV
   thread, redraw,
  };
 }
-export function revealVisualThread(thread:AnnotationThread,redraw=false):boolean {
- if(!viewerView||!thread.anchor.visual)return false;
- const existing=document.querySelector<HTMLDialogElement>("dialog.wm-diagram-viewer");
- if(existing?.dataset.threadId===thread.id){existing.dispatchEvent(new Event("wm-show-thread"));if(redraw)existing.dispatchEvent(new Event("wm-redraw"));return true;}
- if(existing)activeViewer?.();
- const source=visualSource(viewerView,thread.anchor);if(!source)return false;
- openDiagramViewer(source,viewerView.dom,selectionOptions(source,viewerView,thread,redraw));return true;
+/** Bring a lazy block into view and wait for its preview, including after teardown. */
+async function renderedVisual(view: EditorView, thread: AnnotationThread, signal: AbortSignal) {
+ const source = visualSource(view, thread.anchor);
+ if (source) return source;
+ const located = locateEditorVisual(view.state.doc, thread.anchor);
+ const block = located && view.nodeDOM(located.position);
+ if (!(block instanceof HTMLElement)) return null;
+ return await new Promise<SVGSVGElement | HTMLImageElement | null>((resolve, reject) => {
+  const finish = (source: SVGSVGElement | HTMLImageElement | null, error?: Error) => {
+   observer.disconnect(); clearTimeout(timeout); signal.removeEventListener('abort', cancelled);
+   if (error) reject(error); else resolve(source);
+  };
+  const cancelled = () => finish(null);
+  const check = () => {
+   if (signal.aborted || view.isDestroyed || !block.isConnected) return finish(null);
+   const source = visualSource(view, thread.anchor);
+   if (source) finish(source);
+   else if (block.querySelector('.wm-mermaid-error')) finish(null, new Error('Diagram unavailable. Choose Edit on the diagram to inspect its source.'));
+  };
+  const observer = new MutationObserver(check);
+  const timeout = setTimeout(() => finish(null, new Error('The visual has not rendered yet. Try opening it again.')), 15000);
+  observer.observe(view.dom, { childList: true, subtree: true });
+  signal.addEventListener('abort', cancelled, { once: true });
+  block.scrollIntoView({ block: 'center', inline: 'nearest' });
+  check();
+ });
+}
+export async function revealVisualThread(thread: AnnotationThread, redraw = false): Promise<boolean> {
+ pendingReveal?.abort();
+ if (!viewerView || !thread.anchor.visual) return false;
+ const existing = document.querySelector<HTMLDialogElement>('dialog.wm-diagram-viewer');
+ if (existing?.dataset.threadId === thread.id) {
+  existing.dispatchEvent(new Event('wm-show-thread'));
+  if (redraw) existing.dispatchEvent(new Event('wm-redraw'));
+  return true;
+ }
+ if (existing) activeViewer?.();
+ const request = pendingReveal = new AbortController(), view = viewerView;
+ try {
+  const source = await renderedVisual(view, thread, request.signal);
+  if (!source || request.signal.aborted || view !== viewerView) return false;
+  openDiagramViewer(source, view.dom, selectionOptions(source, view, thread, redraw));
+  return true;
+ } finally { if (pendingReveal === request) pendingReveal = undefined; }
 }
 import { iconSvg } from "./icons";
 import { Plugin } from "@milkdown/kit/prose/state";
@@ -61,6 +99,7 @@ const documentImage = "img.image-inline, .milkdown-image-block .image-wrapper > 
 
 /** Diagrams move into the viewer to keep their SVG IDs unique; images are copied. */
 export function openDiagramViewer(source: SVGSVGElement | HTMLImageElement, trigger: HTMLElement, selection?: VisualSelectionOptions): () => void {
+  pendingReveal?.abort();
   activeViewer?.();
   const image = source instanceof HTMLImageElement;
   const svg = image ? source.cloneNode() as HTMLImageElement : source;
@@ -237,7 +276,11 @@ export const diagramViewer = $prose(() => new Plugin({
       for (const thread of visualThreads) {
         if (!thread.anchor.visual || thread.deleted) continue;
         const source = visualSource(view, thread.anchor);
-        if (!source) continue;
+        if (!source) {
+          const block = locateEditorVisual(view.state.doc, thread.anchor);
+          annotationBridge?.setVisualThreadCurrent(thread.id, block && block.source !== thread.anchor.visual.source ? false : undefined);
+          continue;
+        }
         const block = source.closest('.milkdown-code-block, .milkdown-image-block') ?? source.parentElement!;
         const group = groups.get(block) ?? { source, threads: [] };
         group.threads.push(thread); groups.set(block, group);
@@ -253,6 +296,7 @@ export const diagramViewer = $prose(() => new Plugin({
         badgeRecords.set(block, {source, signature, dispose:()=>{disposed=true;cleanups.forEach(fn=>fn());}});
         void Promise.all(threads.map(t=>visualMatches(source,t.anchor,currentSource).catch(()=>false))).then(matches=>{
           if(disposed)return;
+          threads.forEach((thread, index) => annotationBridge?.setVisualThreadCurrent(thread.id, matches[index]!));
           const entries=threads.flatMap((t,i)=>matches[i]?[{threadId:t.id,selected:t.id===selectedVisualThread,resolved:t.resolved,anchor:t.anchor,label:String(1 + (t.replies?.length ?? 0)),open:()=>annotationBridge?.selectThread(t)}]:[]);
           if(entries.length)cleanups.push(regionLayer(source,block as HTMLElement,entries).remove);
           const stale=threads.filter((_,i)=>!matches[i]);
@@ -287,7 +331,7 @@ export const diagramViewer = $prose(() => new Plugin({
     observer.observe(view.dom, { childList: true, subtree: true }); sync(); syncImages();
     return { update: () => syncBadges(), destroy: () => {
       view.dom.removeEventListener('load', loadedImage, true);
-      observer.disconnect(); for(const record of badgeRecords.values())record.dispose(); document.removeEventListener('wm-visual-threads',syncBadges); if(viewerView===view){viewerView=undefined;activeViewer?.();} close?.(); for (const dispose of controls.values()) dispose();
+      observer.disconnect(); for(const record of badgeRecords.values())record.dispose(); document.removeEventListener('wm-visual-threads',syncBadges); if(viewerView===view){pendingReveal?.abort();viewerView=undefined;activeViewer?.();} close?.(); for (const dispose of controls.values()) dispose();
       view.dom.removeEventListener("click", openImage);
       view.dom.removeEventListener("wheel", openImage);
       view.dom.removeEventListener("gesturestart", openImage);
