@@ -21,11 +21,13 @@ function visualSource(view: EditorView, anchor: AnnotationAnchor): SVGSVGElement
 function selectionOptions(source: SVGSVGElement | HTMLImageElement, view:EditorView, thread?:AnnotationThread, redraw=false):VisualSelectionOptions|undefined {
  const bridge=annotationBridge;if(!bridge)return;
  let anchor:AnnotationAnchor|null=null;
+ let sourcePosition = -1;
  view.state.doc.descendants((node,pos)=>{
   if(anchor)return false;
   const dom=view.nodeDOM(pos);if(!(dom instanceof HTMLElement)||!(dom===source||dom.contains(source)))return;
   if(source instanceof SVGSVGElement && node.type.name!=='code_block')return;
   if(source instanceof HTMLImageElement && !node.type.name.includes('image'))return;
+  sourcePosition = pos;
   anchor=captureRange(view.state.doc,pos+(source instanceof SVGSVGElement?1:0),pos+node.nodeSize-(source instanceof SVGSVGElement?1:0),'sha256:'+'0'.repeat(64));
   if(anchor)anchor.visual={version:1,kind:source instanceof SVGSVGElement?'mermaid':'image',source:source instanceof SVGSVGElement?node.textContent:String(node.attrs.src??''),occurrences:editorVisualBlocks(view.state.doc).blocks.filter(b=>b.kind===(source instanceof SVGSVGElement?"mermaid":"image")&&b.source===(source instanceof SVGSVGElement?node.textContent:String(node.attrs.src??""))).length,layoutRevision:'',evidence:'',width:1,height:1,region:{x:0,y:0,width:1,height:1}};
  });
@@ -34,8 +36,8 @@ function selectionOptions(source: SVGSVGElement | HTMLImageElement, view:EditorV
  return {
   createDrawer: bridge.createDrawer,
   // The viewer filters its visual independently of the document drawer.
-  threads: () => bridge.threads().filter(t => !t.deleted && t.anchor.visual &&
-    locateEditorVisual(view.state.doc, t.anchor)?.position === locateEditorVisual(view.state.doc, selected)?.position),
+  threads: () => view.state.doc !== doc ? [] : bridge.threads().filter(t => !t.deleted && t.anchor.visual &&
+    locateEditorVisual(doc, t.anchor)?.position === sourcePosition),
   currentSource: selected.visual!.source,
   isCurrent: () => owner.isConnected && view.state.doc === doc &&
     (source instanceof HTMLImageElement ? source.currentSrc === imageUrl : !owner.querySelector("svg") || owner.querySelector("svg") === source),
