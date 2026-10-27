@@ -209,3 +209,23 @@ describe("RealPathMutationQueue", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0)); expect(active).toBe(1); release(); await Promise.all([first, second, third]); expect(maximum).toBe(2);
   });
 });
+
+test("document loads expose the stored seen cursor without advancing it", async () => {
+  const file = await fixture();
+  const service = new DocumentService();
+  try {
+    const session = await service.open(file.path);
+    const initial = await service.read(session);
+    expect(initial.seenThreadSequence).toBe(0);
+    const commented = await service.appendComment({ session, actor: "assistant", body: "Review this", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision });
+    await service.markSeen(session, { bodyRevision: initial.bodyRevision, threadSequence: commented.annotations.maxSequence });
+    const loaded = await service.read(session);
+    expect(loaded.seenThreadSequence).toBe(1);
+    const threadId = (commented.annotations.threads[0] as { id: string }).id;
+    const replied = await service.reply({ session, actor: "assistant", threadId, body: "New activity" });
+    expect((await service.read(session)).seenThreadSequence).toBe(1);
+    await service.markSeen(session, { bodyRevision: initial.bodyRevision, threadSequence: replied.annotations.maxSequence });
+    expect(loaded.seenThreadSequence).toBe(1);
+    expect((await service.read(session)).seenThreadSequence).toBe(2);
+  } finally { service.store.close(); }
+});

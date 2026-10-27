@@ -1,5 +1,6 @@
 /** Shared viewer controls, filters and region selection against a disposable real reader. */
 import assert from 'node:assert/strict';
+import { checkBatchLayout } from '../tests/browser/batch-layout';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -54,6 +55,7 @@ try {
       await page.goto(daemon.mintTicket(grant).url);
       await page.locator('.wm-mermaid svg').waitFor();
       await page.addScriptTag({ content: captureScript });
+      await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
       const ids: Record<string, string[]> = {};
       for (const kind of ['image', 'mermaid'] as const) {
         const block = blocks.find(b => b.kind === kind)!;
@@ -72,6 +74,11 @@ try {
           ids[kind]!.push(thread.id);
           if (index === 2) await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
         }
+      }
+      const seen = await daemon.service.read(grant);
+      await daemon.service.markSeen(grant, { bodyRevision: seen.bodyRevision, threadSequence: seen.annotations.maxSequence });
+      for (const kind of ['image', 'mermaid']) for (const id of ids[kind]!.slice(0, 2)) {
+        await daemon.service.reply({ session: grant, actor: 'assistant', threadId: id, body: `${kind}: New agent activity` });
       }
       // Reload only after startup traffic finishes; the suite keeps every page error.
       await page.waitForLoadState('networkidle');
@@ -149,7 +156,11 @@ try {
           await reply.fill('Keep this draft');
           await search.fill(`${kind} 1`); await search.fill(''); await region(first!).locator('button').click();
           assert.equal(await reply.inputValue(), 'Keep this draft');
+          assert(await card(first!).evaluate(node => node.classList.contains('is-selected') && node.classList.contains('is-attention')));
+          assert(await card(second!).evaluate(node => node.classList.contains('is-attention')));
+          assert.equal(await card(resolved!).evaluate(node => getComputedStyle(node).boxShadow), 'none');
           await page.waitForTimeout(300);
+          await rail.locator('.wm-annotation-rail-scroll').evaluate(node => { node.scrollTop = 0; });
           if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-${kind}-drawer.png`) });
           await reply.fill(`Reply from ${theme}`);
           await card(first!).getByRole('button', { name: 'Reply', exact: true }).click();
@@ -158,6 +169,8 @@ try {
           assert.equal(stored.thread.replies.at(-1)?.body, `Reply from ${theme}`);
           await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
           await card(second!).getByRole('checkbox').check();
+          await checkBatchLayout(rail);
+          if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-${kind}-batch.png`) });
           await rail.locator('.wm-thread-batch-bar').getByRole('button', { name: 'Resolve', exact: true }).click();
           await page.waitForFunction(id => document.querySelector(`.wm-visual-drawer [data-thread-id="${id}"]`)?.classList.contains('is-resolved'), second);
           await rail.locator('.wm-thread-batch-bar').waitFor({ state: 'hidden' });

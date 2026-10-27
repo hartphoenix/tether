@@ -4,6 +4,7 @@ import { openFolioBrowser } from "./folio-browser.js";
 import { createMenu, registerMenu } from './menus';
 import { renderReviewBar, FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE, RECOVERED_DRAFT_NOTICE } from "./reader-notices";
 import { pasteTextInput } from "./text-paste";
+import { changedThreadsSince, type ThreadActivity } from "./thread-attention";
 import { createSeenReporter } from "./document-seen";
 import { viewIsVisible } from "./view-activity";
 import { subscribeTurns } from "./turn-events";
@@ -77,12 +78,14 @@ type ServerComment = { id: string; seq: number; actor: string; createdAt: string
 type ServerReply = { id: string; seq: number; actor: string; createdAt: string; body: string };
 type ServerThread = { id: string; unreceived: boolean; anchor?: AnnotationThread["anchor"]; latestEvent?: { seq: number }; comment: ServerComment; replies: ServerReply[]; status: "open" | "resolved"; orphan?: { status?: string }; deleted?: boolean };
 type AnnotationState = {
+  events?: ThreadActivity[];
   header?: { baseBodyRevision?: string };
   threads?: ServerThread[];
   acknowledgements?: Array<{ actor: string; bodyRevision: string }>;
   maxSequence?: number;
 };
 type DocumentResponse = {
+  seenThreadSequence?: number;
   path: string; body: string; content: string; bodyRevision: string; ledgerRevision: string; revision: string; annotations: AnnotationState;
   readOnly?: boolean; ledgerError?: string; bodyEditable?: boolean;
   diagramPalette?: import("../shared/diagram-theme").DiagramPalette;
@@ -153,6 +156,7 @@ let savedEditorMarkdown = "";
 let diskBody = "";
 let sourceEditor: ReturnType<typeof createSourceEditor> | null = null;
 let annotationState: AnnotationState = {};
+let attentionSequence = 0;
 let saveTimer: number | undefined;
 let saveInFlight = false;
 let saveAgain = false;
@@ -239,7 +243,15 @@ const agentMenu = createAgentMenu({
   notice: message => chrome.setNotice(message),
 });
 const turnControls = createTurnControls({
-  request: agentId => api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) }),
+  request: async agentId => {
+    const sequence = annotationState.maxSequence ?? 0, generation = documentGeneration;
+    const result = await api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) });
+    if (generation === documentGeneration && result.state !== 'unavailable') {
+      attentionSequence = Math.max(attentionSequence, sequence);
+      applyAnnotationState(annotationState);
+    }
+    return result;
+  },
   notice: message => chrome.setNotice(message),
   identity: identities.get,
   agentMenu: agentMenu.open,
@@ -491,6 +503,7 @@ function clearConflict(): void {
   syncReviewBar();
 }
 function normalizeThreads(state: AnnotationState): AnnotationThread[] {
+  const changed = changedThreadsSince(state.events ?? [], attentionSequence);
   return (state.threads ?? []).map((thread) => ({
     id: thread.id,
     actor: thread.comment.actor,
@@ -504,6 +517,7 @@ function normalizeThreads(state: AnnotationState): AnnotationThread[] {
     seq: thread.latestEvent?.seq ?? thread.comment.seq,
     deleted: thread.deleted,
     unreceived: thread.unreceived,
+    hasNewActivity: changed.has(thread.id),
   }));
 }
 function applyAnnotationState(state: AnnotationState): void {
@@ -662,6 +676,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     currentBodyRevision = documentResponse.bodyRevision;
     currentLedgerRevision = documentResponse.ledgerRevision;
     annotationState = documentResponse.annotations;
+    attentionSequence = documentResponse.seenThreadSequence ?? 0;
     setMermaidPreviews(documentResponse.diagramPreviews, documentResponse.diagramPalette);
     ledgerReadOnly = Boolean(documentResponse.readOnly);
     readOnly = ledgerReadOnly || documentResponse.bodyEditable === false;

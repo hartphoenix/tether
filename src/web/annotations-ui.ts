@@ -38,6 +38,8 @@ export interface AnnotationReply {
 }
 
 export interface AnnotationThread {
+  /** Non-human annotation activity after this reader's attention snapshot. */
+  hasNewActivity?: boolean;
   unreceived?: boolean;
   id: string;
   actor: string;
@@ -527,18 +529,17 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   orphanHeading.textContent = "Orphaned threads";
   const railHeader = createRailHeader();
   rail.prepend(railHeader.header);
-  rail.append(railHeader.batchBar);
+  railHeader.header.append(railHeader.batchBar);
   const stopHeaderOverlay = overlayScrollHeader(scroller, railHeader.header);
   const win = root.ownerDocument.defaultView!;
   let runwayFrame = 0;
   const runwayResize = win.ResizeObserver ? new win.ResizeObserver(() => {
     if (!runwayFrame) runwayFrame = win.requestAnimationFrame(() => {
       runwayFrame = 0;
-      rail.style.setProperty("--wm-batch-bar-height", `${railHeader.batchBar.offsetHeight}px`);
       updateThreadRunway();
     });
   }) : null;
-  for (const element of [scroller, content, railHeader.header, railHeader.batchBar, ...(options.turnControl ? [options.turnControl] : [])]) runwayResize?.observe(element);
+  for (const element of [scroller, content, railHeader.header, ...(options.turnControl ? [options.turnControl] : [])]) runwayResize?.observe(element);
 
   const controller: AnnotationUiController & AnnotationUiControllerLike = {
     plugin: undefined as unknown as ReturnType<typeof createAnnotationPlugin>,
@@ -1185,7 +1186,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const card = createElement("article", "wm-thread-card tether-thread-card");
     card.dataset.threadId = thread.id;
     if (thread.id === activeThreadId) card.classList.add("is-active", "is-expanded");
-    if (needsUserAttention(thread)) card.classList.add("is-attention");
+    if (thread.hasNewActivity) card.classList.add("is-attention");
     if (selected) card.classList.add("is-selected");
     if (orphaned) card.classList.add("is-orphaned");
     if (thread.resolved) card.classList.add("is-resolved");
@@ -1233,11 +1234,13 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       });
       card.append(select);
     }
-    card.append(summary);
+    const clippedContent = createElement("div", "wm-thread-card-content");
+    clippedContent.append(summary);
+    card.append(clippedContent);
 
     const details = renderThreadDetails(thread, orphaned);
     details.hidden = thread.id !== activeThreadId;
-    card.append(details);
+    clippedContent.append(details);
     const activate = () => {
       if (batchResolving) {
         if (batchSelection.has(thread.id)) batchSelection.delete(thread.id); else batchSelection.add(thread.id);

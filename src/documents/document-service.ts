@@ -243,7 +243,7 @@ export class DocumentService {
     const document = this.store.document(reference);
     if (!document) throw new DocumentAccessError("The private document record was deleted.");
     const revision = bodyRevision(source);
-    return { documentId:document.id,machineId:document.machine_id,locationVersion:document.location_version,path: document.path, body: source, content: source, bodyRevision: revision, revision, ledgerRevision: this.store.conversationRevision(reference) as Revision, annotations: this.annotationState(reference, revision) };
+    return { seenThreadSequence: this.store.seen.marker(document.id)?.threadSequence ?? 0, documentId:document.id,machineId:document.machine_id,locationVersion:document.location_version,path: document.path, body: source, content: source, bodyRevision: revision, revision, ledgerRevision: this.store.conversationRevision(reference) as Revision, annotations: this.annotationState(reference, revision) };
   }
   async barrier(session: DocumentSession | string): Promise<void> {
     const location = await this.location(session), adapter = this.fileAccess(location.machineId);

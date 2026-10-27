@@ -1,5 +1,6 @@
 /** Drawer/focus/expand/Go mockup scenarios against the reader's shared components. */
 import assert from 'node:assert/strict';
+import { checkBatchLayout } from '../tests/browser/batch-layout';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, webkit, type Page } from 'playwright';
@@ -57,6 +58,25 @@ try {
         assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-grouped.png`) });
+        // Escape can collapse an expanded card while the batch gutter stays visible.
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
+        await page.keyboard.press('Escape');
+        const collapse = await card('thread-1').evaluate(async node => {
+          await new Promise(resolve => setTimeout(resolve, 80));
+          const content = node.querySelector<HTMLElement>('.wm-thread-card-content')!;
+          const details = node.querySelector<HTMLElement>('.wm-thread-details')!;
+          return { bottom: node.getBoundingClientRect().bottom, clipBottom: content.getBoundingClientRect().bottom,
+            detailsBottom: details.getBoundingClientRect().bottom, painted: !details.hidden,
+            overflow: getComputedStyle(content).overflowY, outsideClip: getComputedStyle(node).clipPath };
+        });
+        assert(collapse.painted, 'Collapsing content must remain painted during the animation');
+        assert(collapse.detailsBottom > collapse.clipBottom + 1, 'Probe must exercise overflowing collapsing details');
+        assert(collapse.clipBottom <= collapse.bottom, 'Inner content must fit inside the animated card');
+        assert.equal(collapse.overflow, 'clip');
+        assert.equal(collapse.outsideClip, 'none', 'External outline and gutter must remain unclipped');
+        await settled(page);
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
+        await card('thread-1').locator('.wm-thread-summary').click(); await settled(page);
         // Expand a different card and observe the exiting content through the height animation.
         const expansion = await page.evaluate(async () => {
           const old = document.querySelector<HTMLElement>('[data-thread-id="thread-1"]')!;
@@ -96,6 +116,13 @@ try {
         const go = await page.locator('.wm-turn-button:visible').evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
         assert.equal(go.length, 3); assert(go.every(Boolean), 'Go stack escapes short window');
         assert(await rail.locator('.wm-annotation-rail-content').evaluate(node => parseFloat(getComputedStyle(node).paddingBottom) >= document.querySelector('.wm-turn-stack')!.getBoundingClientRect().height));
+        const stack = rail.locator('.wm-turn-stack');
+        const bottomBeforeBatch = await stack.evaluate(node => node.getBoundingClientRect().bottom);
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
+        await checkBatchLayout(rail);
+        assert(Math.abs(await stack.evaluate(node => node.getBoundingClientRect().bottom) - bottomBeforeBatch) < 1, 'Top batch bar must not lift Go from the bottom');
+        assert(await rail.locator('.wm-annotation-rail-content').evaluate(node => parseFloat(getComputedStyle(node).paddingBottom) >= node.closest('aside')!.querySelector('.wm-turn-stack')!.getBoundingClientRect().height), 'List must still clear the Go stack in batch mode');
+        await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
         await page.locator('.wm-turn-button:visible').first().click();
         assert.equal(await page.locator('.wm-turn-agent[data-state="working"]').count(), 1);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-short-go.png`) });
