@@ -23,7 +23,7 @@ import { linkFragment } from '../shared/link-fragment';
 import { headingAnchors } from './heading-anchors';
 import { configureFootnotes, footnoteIcon, footnoteOrdering } from "./footnotes";
 import { createChangesInspector, updateReaderBody } from "./reader-changes";
-import { loadImageDisplayUrl, clearImageDisplayCache, rememberUploadedImage } from "./image-url";
+import { loadImageDisplayUrl, clearImageDisplayCache, rememberUploadedImage, uploadedImageRevision } from "./image-url";
 import { renderMermaidPreview, setMermaidPreviews, setDiagramRenderer } from "./mermaid-preview";
 import { installDiagramTrace } from "./diagram-trace";
 import { installReaderFind } from "./reader-find";
@@ -717,7 +717,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
                 method: "POST", body: file,
                 headers: { "content-type": file.type, "x-tether-location-version": String(documentResponse.locationVersion) },
               });
-              rememberUploadedImage(source, file);
+              await rememberUploadedImage(source, file);
               return source;
             } catch (error) { chrome.setNotice((error as Error).message); throw error; }
           },
@@ -778,7 +778,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
         if (ledgerReadOnly || (!readOnly && !(await save()))) throw new Error("Save the document before selecting a region.");
         if (generation !== documentGeneration || doc !== getEditorView()?.state.doc) throw new Error("The document changed. Reopen the visual and select again.");
         const visual = anchor.visual!;
-        const loaded = visual.kind === "image" ? await api<{revision:string|null}>(`api/visual-source?src=${encodeURIComponent(visual.source)}`) : null;
+        const uploaded = visual.kind === "image" ? uploadedImageRevision(visual.source) : undefined;
+        const loaded = uploaded ? { revision: uploaded } : visual.kind === "image" ? await api<{revision:string|null}>(`api/visual-source?src=${encodeURIComponent(visual.source)}`) : null;
         return { ...anchor, visual: { ...visual, ...(loaded?.revision ? { sourceRevision: loaded.revision } : {}) }, bodyRevision: currentBodyRevision };
       },
       save: async (anchor, evidenceData, body, operationId, thread) => {
