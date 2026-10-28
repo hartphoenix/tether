@@ -280,13 +280,14 @@ const fileActions = createFileActions({
   },
   export: exportReview,
 });
-let appearance: { uiScale?: number; railWidth?: number; commentTextSize?: number } = {};
+let appearance: { uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number } = {};
 function applyAppearance(value: typeof appearance) {
   appearance = value;
   document.documentElement.style.setProperty('--wm-ui-scale', String(interfaceScaleFactor(value.uiScale)));
   document.documentElement.style.setProperty('--wm-comment-text-size', `${value.commentTextSize ?? 16}px`);
   appearanceSizing.update(value);
   railResize?.update(value.railWidth);
+  folioDrawer?.update(value.folioWidth);
 }
 
 function apiPath(pathname: string): string {
@@ -1027,12 +1028,14 @@ async function lease(generation = documentGeneration, path = currentPath, signal
     throw error;
   }
 }
-let stopFolioDrawer: (() => void) | undefined;
+let folioDrawer: ReturnType<typeof mountFolioDrawer> | undefined;
 async function start(): Promise<void> {
   const bootstrap = await api<SessionBootstrap>("api/bootstrap");
   sharedReader = bootstrap.sharedReader === true;
   const folioButton = document.getElementById("toggle-folio") as HTMLButtonElement | null;
-  if (folioButton && !stopFolioDrawer) stopFolioDrawer = mountFolioDrawer(folioButton, openFolioBrowser, bootstrap.document.documentId);
+  if (folioButton && !folioDrawer) folioDrawer = mountFolioDrawer(folioButton, openFolioBrowser, bootstrap.document.documentId,
+    width => api('api/preferences', { method: 'PUT', body: JSON.stringify({ folioWidth: width }) }),
+    error => chrome.setNotice(`Could not save Folio width: ${String(error)}`));
   currentLocationVersion = sharedReader ? bootstrap.document.locationVersion : undefined;
   document.getElementById("historical-reviews")?.remove();
   editorRoot.hidden = false; annotationsRoot.hidden = false;
@@ -1280,6 +1283,7 @@ addEventListener("pagehide", event => {
   selectionUi?.destroy();
   annotationUi?.destroy();
   railResize?.destroy();
+  folioDrawer?.destroy();
   toolbarLabelObserver?.disconnect();
   headingMenuCleanup?.();
   overflowMenu?.destroy();

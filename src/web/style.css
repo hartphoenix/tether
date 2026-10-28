@@ -415,3 +415,8 @@ svg.pele :is(.pele-edge path, path.pele-edge, .pele-marker, .pele-node > :first-
 .wm-trace :is(.pele-edge.is-traced path:not(.pele-marker), path.pele-edge.is-traced) { stroke: var(--wm-color-primary); stroke-width: 2px; }
 .wm-trace .pele-node.is-traced > :first-child { stroke: var(--wm-color-primary); stroke-width: 2px; }
 @media (prefers-reduced-motion: reduce) { svg.pele * { transition: none !important; } }
+
+/* Keep the reader aligned with the drawer during direct manipulation. */
+#workspace.is-resizing-rail { transition: none; }
+
+.wm-rail-resizer[data-edge="right"] { inset: 0 0 0 auto; }
