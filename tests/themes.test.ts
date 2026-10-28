@@ -7,7 +7,7 @@ test('older custom themes inherit yellow annotations and preserve a chosen color
   for (const dark of [false, true]) {
     const theme = { ...tetherDesign(dark), id: 'custom-legacy' as const, name: 'Legacy' };
     const expected = dark ? '#ffbe3e' : '#f1be5c';
-    expect(theme.colors.annotation).toBe(expected);
+    expect(theme.colors.annotation).toBe(dark ? '#d8b165' : '#f1be5c');
     const legacy = JSON.parse(JSON.stringify(theme));
     delete legacy.colors.annotation;
     const restored = preferencesFrom({ theme: theme.id, customThemes: [legacy] });

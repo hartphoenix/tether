@@ -57,10 +57,10 @@ export const themePresets = {
     "base": "tether-dark",
     "colors": {
       "background": "#20252b",
-      "on-background": "#c9cdd1",
+      "on-background": "#a7bdd3",
       "surface": "#292f36",
       "surface-low": "#242a31",
-      "on-surface": "#c9cdd1",
+      "on-surface": "#a7bdd3",
       "on-surface-variant": "#a0a8b1",
       "outline": "#717c88",
       "primary": "#6cc6be",
@@ -70,10 +70,10 @@ export const themePresets = {
       "on-inverse": "#252b32",
       "inline-code": "#8fd3cb",
       "error": "#dfa5a0",
-      "hover": "#283a3e",
+      "hover": "#154651",
       "selected": "#2b4b4e",
       "inline-area": "#26343a",
-      "annotation": "#ffbe3e"
+      "annotation": "#d8b165"
     },
     "fonts": {
       "heading": {

@@ -25,10 +25,10 @@ export const tetherThemes = [
     "appearance": "dark",
     "colors": {
       "background": "#20252b",
-      "foreground": "#c9cdd1",
+      "foreground": "#a7bdd3",
       "raised": "#292f36",
       "control": "#26343a",
-      "border": "#283a3e",
+      "border": "#154651",
       "accent": "#6cc6be",
       "mutedForeground": "#a0a8b1",
       "ring": "#717c88"
