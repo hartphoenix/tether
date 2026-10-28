@@ -2,7 +2,7 @@
 /// <reference lib="dom.iterable" />
 import { transcriptSelector } from "./dom";
 import { parseSubmitted, type SubmittedPart } from "./submitted";
-import { renderCommentBody } from "../../../src/web/comment-body";
+import { renderQuotedPassage } from "./quoted-passage";
 
 const sourceSelector = `${transcriptSelector} [data-testid="user-message"] [data-message-text="true"]:not([data-tether-submitted])`;
 const sourceAttribute = "data-tether-submitted-source";
@@ -38,7 +38,7 @@ function content(parts: SubmittedPart[]): HTMLElement {
     const section = document.createElement("section"), quote = document.createElement("blockquote"), speaker = document.createElement("div");
     speaker.className = "tether-submitted-speaker";
     speaker.textContent = part.draft.code ? "Code" : part.draft.from === "assistant" ? "Assistant" : part.draft.from === "user" ? "You" : "Selected passage";
-    const passage = part.draft.code ? document.createElement("pre") : renderCommentBody(part.draft.quote);
+    const passage = part.draft.code ? document.createElement("pre") : renderQuotedPassage(part.draft.quote);
     if (part.draft.code) {
       passage.textContent = part.draft.quote;
       passage.dataset.pmono = ""; // Opt out of Paseo's app-wide UI font rule.
