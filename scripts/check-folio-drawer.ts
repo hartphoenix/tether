@@ -31,10 +31,10 @@ try {
   const paths = ['one', 'two'].map(name => join(directory, `${name}.md`));
   for (const [index, path] of paths.entries()) {
     await writeFile(path, `# Document ${index + 1}\n\nA paragraph for review.\n`);
-    const result = await runCli(['turn', 'register', path, '--actor', `Agent ${index + 1}`], { config, env: { PASEO_AGENT_ID: `agent-${index + 1}`, TETHER_PASEO_HOST_ID: 'host' } });
+    const result = await runCli(['turn', 'register', path, '--label', 'Legacy document label', '--actor', `Agent ${index + 1}`], { config, env: { PASEO_AGENT_ID: `agent-${index + 1}`, TETHER_PASEO_HOST_ID: 'host' } });
     assert.equal(result.exitCode, 0);
   }
-  const extraAgent = await runCli(['turn', 'register', paths[0]!, '--actor', 'Agent 3'], { config, env: { PASEO_AGENT_ID: 'agent-3', TETHER_PASEO_HOST_ID: 'host' } });
+  const extraAgent = await runCli(['turn', 'register', paths[0]!, '--actor', 'Agent 2'], { config, env: { PASEO_AGENT_ID: 'agent-2', TETHER_PASEO_HOST_ID: 'host' } });
   assert.equal(extraAgent.exitCode, 0);
   daemon.hostTurns.lease("local", "host", "fixture");
   const grants = await Promise.all(paths.map(path => daemon.service.open(path)));
@@ -172,7 +172,7 @@ try {
   }
   await setInterfaceScale(Number(originalScale) / interfaceScale.base);
   assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
-  assert.equal(await drawer.locator('.wm-turn-button').count(), 5, 'Three agents and one hidden empty slot per row');
+  assert.equal(await drawer.locator('.wm-turn-button').count(), 5, 'Three registrations and one hidden empty slot per row');
   const row = drawer.locator(`[data-document-id="${grants[1]!.documentId}"]`);
   const go = row.locator('.wm-turn-agent:not([hidden]) .wm-turn-button');
   await go.hover();
@@ -181,16 +181,25 @@ try {
   const menu = page.locator('.wm-agent-menu');
   await menu.waitFor();
   assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+  const rename = page.waitForRequest(request => request.url().endsWith('/folio/api/identities/rename'));
   await menu.getByRole('menuitem', { name: 'Rename agent…' }).click();
   await page.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Second agent');
   await page.getByRole('textbox', { name: 'Agent name', exact: true }).press('Enter');
   await page.locator('.wm-agent-rename').waitFor({ state: 'detached' });
+  assert.equal((await rename).postDataJSON().documentId, grants[1]!.documentId);
   await go.filter({ has: page.locator('svg') }).waitFor();
   assert.equal(daemon.service.store.identities.resolve(['paseo:agent-2'])[0]!.name, 'Second agent');
+  await page.waitForFunction(() => [...document.querySelectorAll('#folio-drawer .wm-turn-caption')].filter(node => node.textContent === 'Second agent').length === 2);
+
   await go.press('Shift+F10'); await menu.waitFor(); await page.keyboard.press('Escape');
-  const send = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
+  let presses = 0;
+  page.on('request', request => { if (request.url().endsWith('/folio/api/turn')) presses++; });
   await go.click();
-  const sent = await send; assert.equal(sent.status(), 200); assert.equal(sent.request().postDataJSON().documentId, grants[1]!.documentId);
+  await menu.waitFor();
+  assert.equal(presses, 0, 'Single click opens the menu without Go');
+  const send = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
+  await go.dblclick();
+  const sent = await send; assert.equal(presses, 1); assert.equal(await menu.count(), 0); assert.equal(sent.status(), 200); assert.equal(sent.request().postDataJSON().documentId, grants[1]!.documentId);
   // Host placement is covered by check-folio-module; a successful handoff must not select its destination here.
   await page.route('**/folio/api/open', route => route.fulfill({ json: { opened: true } }));
   const opened = page.waitForResponse(response => response.url().endsWith('/folio/api/open'));
@@ -226,6 +235,18 @@ try {
   assert.equal(await standalone.getByRole('separator', { name: 'Folio width' }).count(), 0, 'Standalone Folio has no drawer resizer');
   await standalone.getByRole('button', { name: 'Active', exact: true }).click();
   await drawer.locator('[data-view="active"][aria-pressed="true"]').waitFor();
+  const standaloneGo = standalone.locator('.wm-turn-agent[data-state="ready"]:not([hidden]) .wm-turn-button').first();
+  let standaloneSends = 0;
+  standalone.on('request', request => { if (request.url().endsWith('/api/turn')) standaloneSends++; });
+  await standaloneGo.click();
+  await standalone.locator('.wm-agent-menu').waitFor();
+  assert.equal(standaloneSends, 0);
+  const standaloneSend = standalone.waitForResponse(response => response.url().endsWith('/api/turn'));
+  await standaloneGo.dblclick();
+  assert.equal((await standaloneSend).status(), 200);
+  assert.equal(standaloneSends, 1);
+  assert.equal(await standalone.locator('.wm-agent-menu').count(), 0);
+
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');
   const changed = await daemon.service.read(grants[1]!);
   await daemon.service.appendComment({ session: grants[1]!, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
@@ -243,6 +264,11 @@ try {
       await dots.last().hover();
       await dots.last().evaluate(async el => { await new Promise(requestAnimationFrame); await Promise.all(el.getAnimations().map(a => a.finished)); });
       await page.screenshot({ path: join(screenshots, `${theme}-agents-hover.png`) });
+      await dots.last().click();
+      await page.locator('.wm-agent-menu').waitFor();
+      await page.screenshot({ path: join(screenshots, `${theme}-agent-menu.png`) });
+      await page.keyboard.press('Escape');
+
       await page.mouse.move(1100, 0);
       await dragTo(440 * await factorNow());
       await resize.focus();

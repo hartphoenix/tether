@@ -32,7 +32,7 @@ try {
         const result = await runCli(args, { config, env: { PASEO_AGENT_ID: engineName, TETHER_PASEO_HOST_ID: 'host' } });
         assert.equal(result.exitCode, 0, JSON.stringify(result.response));
       };
-      await cli(['turn', 'register', path, '--actor', `Builder ${engineName}`]);
+      await cli(['turn', 'register', path, '--label', 'Legacy document label', '--actor', `Builder ${engineName}`]);
       const grant = await daemon.service.open(path);
       const body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',

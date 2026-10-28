@@ -703,9 +703,8 @@ export function mountFolio(
       send: async input => { await jsonPost("agent-reach", input); },
     },
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
-    saveName: async (id, name) => {
-      const file = files.find(file => file.agents?.some(agent => agent.agentId === id));
-      await jsonPost("identities/rename", { id, name, documentId: file?.id });
+    saveName: async (id, name, documentId) => {
+      await jsonPost("identities/rename", { id, name, documentId });
       await revalidate();
     },
     prompt: async ({ agentId, documentId, additional }) => {

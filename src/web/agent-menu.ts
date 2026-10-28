@@ -2,7 +2,7 @@ import type { AgentChoices } from "../server/agent-reach";
 import type { IdentityLookup } from './identities';
 import { agentChatSvg, iconSvg } from './icons';
 
-function dismissAgentOverlay(): void {
+export function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
 }
 
@@ -203,7 +203,7 @@ export async function copyAgentPrompt(text: Promise<string>): Promise<void> {
 export function createAgentMenu(options: {
   identity: IdentityLookup;
   hasGo: (agentId: string, documentId?: string) => boolean;
-  saveName: (id: string, name: string) => Promise<void>;
+  saveName: (id: string, name: string, documentId?: string) => Promise<void>;
   remove?: (id: string, documentId?: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
   reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
@@ -220,7 +220,7 @@ export function createAgentMenu(options: {
       const identity = options.identity(id);
       if (identity?.kind !== 'agent') return;
       openAgentMenu({ x, y,
-        rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name) }),
+        rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
         remove: options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
         takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
         add: async () => {

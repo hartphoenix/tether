@@ -66,3 +66,41 @@ test("empty Go copies assignment; context menu offers rename and takeover withou
     dom.window.close();
   }
 });
+
+test('compact dots open menus immediately, double-click sends once, and names stay global despite document labels', async () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
+  const keys = ['document', 'Event', 'innerWidth', 'innerHeight'] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+  try {
+    let name = 'Shared name', sends = 0;
+    const identity = (id: string) => ({ id, name, kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
+    const controls = createTurnControls({
+      compact: true, identity, notice() {},
+      request: async agentId => { sends++; return { agentId, signalId: 'signal', sequence: 1, cursor: '', state: 'working' }; },
+      agentMenu: (_id, x, y) => openAgentMenu({ x, y, rename() {}, notice() {} }),
+    });
+    const other = createTurnControls({ identity, notice() {}, request: async () => { throw Error('Unexpected send'); } });
+    document.body.append(controls.root, other.root);
+    controls.update([{ agentId: 'paseo:shared', label: 'Old document label', state: 'ready' }]);
+    other.update([{ agentId: 'paseo:shared', state: 'ready' }]);
+    const captions = () => [...document.querySelectorAll('.wm-turn-agent:not([hidden]) .wm-turn-caption')].map(node => node.textContent);
+    expect(captions()).toEqual(['Shared name', 'Shared name']);
+    name = 'Renamed everywhere'; controls.refreshIdentities(); other.refreshIdentities();
+    expect(captions()).toEqual(['Renamed everywhere', 'Renamed everywhere']);
+    const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
+    button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect(sends).toBe(0);
+    button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 2 }));
+    button.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    expect(sends).toBe(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    await Promise.resolve();
+    button.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    expect(sends).toBe(1);
+  } finally {
+    keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+    dom.window.close();
+  }
+});
