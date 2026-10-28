@@ -87,10 +87,11 @@ test('Paseo palettes preserve readable text, accents, and controls across their 
 });
 
 test('appearance preferences survive theme edits and reject invalid mutations', () => {
-  const value = preferencesFrom({ uiScale: 1.25, railWidth: 450 });
-  expect(updatePreferences(value, { theme: 'tether' })).toMatchObject({ uiScale: 1.25, railWidth: 450 });
+  const value = preferencesFrom({ uiScale: 1.25, railWidth: 450, folioWidth: 420 });
+  expect(updatePreferences(value, { theme: 'tether' })).toMatchObject({ uiScale: 1.25, railWidth: 450, folioWidth: 420 });
   expect(preferencesFrom({ uiScale: 8, railWidth: '300' })).toEqual(preferencesFrom(null));
   for (const uiScale of [0.79, 1.81, NaN, '1']) expect(() => updatePreferences(value, { uiScale })).toThrow();
+  for (const folioWidth of [279, 641, Infinity]) expect(() => updatePreferences(value, { folioWidth })).toThrow();
   for (const railWidth of [227, 641, Infinity]) expect(() => updatePreferences(value, { railWidth })).toThrow();
 });
 

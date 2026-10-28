@@ -61,6 +61,39 @@ try {
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
   assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Reader identity wins over stale workspace selection');
+  const resize = page.getByRole('separator', { name: 'Folio width', exact: true });
+  const factorNow = () => page.evaluate(() => Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')));
+  const savedWidth = (width: number) => page.waitForFunction(async width => (await (await fetch('api/preferences')).json()).folioWidth === width, width);
+  await drawer.evaluate(async el => { await new Promise(requestAnimationFrame); await Promise.all(el.getAnimations().map(a => a.finished)); });
+  await resize.focus(); await page.keyboard.press('ArrowRight');
+  await savedWidth(376);
+  const factor = await factorNow();
+  const edge = (await resize.boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 100); await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2 + 64 * factor, edge.y + 100);
+  assert(Math.abs((await drawer.boundingBox())!.width - 440 * factor) < 1, `Folio tracks the pointer immediately in scaled pixels: ${JSON.stringify({ factor, edge, bounds: await drawer.boundingBox(), value: await resize.getAttribute('aria-valuenow') })}`);
+  await page.mouse.up(); await savedWidth(440);
+  await page.reload(); await page.locator('.ProseMirror').waitFor(); await page.locator('#toggle-folio').click();
+  await resize.waitFor();
+  await drawer.evaluate(async el => { await new Promise(requestAnimationFrame); await Promise.all(el.getAnimations().map(a => a.finished)); });
+  assert.equal(await resize.getAttribute('aria-valuenow'), '440', 'Folio width survives reader reload');
+  assert(Math.abs((await drawer.boundingBox())!.width - 440 * await factorNow()) < 1);
+  // Cancel a captured drag without saving the preview width.
+  const restoredEdge = (await resize.boundingBox())!;
+  await page.mouse.move(restoredEdge.x + 3, restoredEdge.y + 100); await page.mouse.down();
+  await page.mouse.move(restoredEdge.x - 50, restoredEdge.y + 100);
+  await resize.dispatchEvent('pointercancel'); await page.mouse.up();
+  assert.equal(await resize.getAttribute('aria-valuenow'), '440');
+  const dragTo = async (x: number) => {
+    const edge = (await resize.boundingBox())!;
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 100); await page.mouse.down();
+    await page.mouse.move(x, edge.y + 100); await page.mouse.up();
+  };
+  await dragTo(2000); await savedWidth(640);
+  assert.equal(await resize.getAttribute('aria-valuenow'), '640', 'Folio maximum');
+  await dragTo(-100); await savedWidth(280);
+  assert.equal(await resize.getAttribute('aria-valuenow'), '280', 'Folio minimum');
+  await resize.dblclick(); await savedWidth(360);
   await checkFolioLayout(page, drawer);
   assert.equal(await page.locator('#toggle-folio .lucide-book-open').count(), 1);
   const originalScale = await page.evaluate(() => document.documentElement.style.getPropertyValue('--wm-ui-scale'));
@@ -76,6 +109,9 @@ try {
   for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
     const factor = interfaceScaleFactor(scale);
     await setInterfaceScale(scale);
+    await page.waitForFunction(factor => Math.abs(document.querySelector('#folio-drawer')!.getBoundingClientRect().width - 360 * factor) < 1, factor);
+    assert.equal(await resize.getAttribute('aria-valuemin'), '280');
+    assert.equal(await resize.getAttribute('aria-valuemax'), '640');
     await drawer.locator('.organization > summary').click();
     // Measure usable widths after the opening scale animation, not an intermediate frame.
     await drawer.locator('.organization-panel').evaluate(async node => {
@@ -102,6 +138,16 @@ try {
     await drawer.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('opened');
     await drawer.getByRole('combobox', { name: 'Group', exact: true }).selectOption('none');
     await drawer.locator('.organization > summary').click();
+    if (scale === interfaceScale.max) {
+      await dragTo(2000); await savedWidth(640);
+      await page.setViewportSize({ width: 800, height: 800 });
+      await page.waitForFunction(() => document.querySelector('#folio-drawer')!.getBoundingClientRect().width <= 721);
+      assert(Math.abs((await drawer.boundingBox())!.width - 720) < 1, 'Folio clamps to available desktop viewport');
+      await savedWidth(640);
+      await page.setViewportSize({ width: 1200, height: 800 });
+      await page.waitForFunction(factor => Math.abs(document.querySelector('#folio-drawer')!.getBoundingClientRect().width - 640 * factor) < 1, factor);
+      await resize.dblclick(); await savedWidth(360);
+    }
   }
   await setInterfaceScale(Number(originalScale) / interfaceScale.base);
   assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
@@ -156,6 +202,7 @@ try {
   const standalone = await context.newPage(); await standalone.goto((await controlRecentsLaunch(config, target)).url);
   await standalone.locator('[data-view="archive"][aria-pressed="true"]').waitFor();
   assert.equal(await standalone.locator('.is-current').count(), 0);
+  assert.equal(await standalone.getByRole('separator', { name: 'Folio width' }).count(), 0, 'Standalone Folio has no drawer resizer');
   await standalone.getByRole('button', { name: 'Active', exact: true }).click();
   await drawer.locator('[data-view="active"][aria-pressed="true"]').waitFor();
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');
@@ -172,6 +219,10 @@ try {
       const colors = theme === custom.id ? custom.colors : builtInDesign(theme)!.colors;
       await page.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
       await page.screenshot({ path: join(screenshots, `${theme}-drawer.png`) });
+      await dragTo(440 * await factorNow());
+      await resize.focus();
+      await page.screenshot({ path: join(screenshots, `${theme}-resized.png`) });
+      await resize.dblclick(); await savedWidth(360);
       await drawer.locator('.organization > summary').click();
       await page.screenshot({ path: join(screenshots, `${theme}-options.png`) });
       await drawer.locator('.organization > summary').click();

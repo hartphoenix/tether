@@ -418,3 +418,5 @@ svg.pele :is(.pele-edge path, path.pele-edge, .pele-marker, .pele-node > :first-
 
 /* Keep the reader aligned with the drawer during direct manipulation. */
 #workspace.is-resizing-rail { transition: none; }
+
+.wm-rail-resizer[data-edge="right"] { inset: 0 0 0 auto; }

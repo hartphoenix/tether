@@ -357,7 +357,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return operation;
   };
   function validateAppearance(base: AppPreferences, body: Record<string, unknown>) {
-    try { return updatePreferences(base, { uiScale: body.uiScale, railWidth: body.railWidth, commentTextSize: body.commentTextSize, defaultDocumentZoom: body.defaultDocumentZoom }); }
+    try { return updatePreferences(base, { uiScale: body.uiScale, railWidth: body.railWidth, folioWidth: body.folioWidth, commentTextSize: body.commentTextSize, defaultDocumentZoom: body.defaultDocumentZoom }); }
     catch (cause) { throw invalidRequest((cause as Error).message); }
   }
   function previewScale(body: Record<string, unknown>) {

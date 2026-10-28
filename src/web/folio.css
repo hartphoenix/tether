@@ -778,7 +778,7 @@
 .tether-folio .top { background: color-mix(in srgb, var(--tether-low) 70%, transparent); }
 .wm-folio-drawer {
   position: fixed; left: 0; top: var(--wm-topbar-height, 44px); bottom: 0; z-index: 40;
-  width: min(calc(360px * var(--wm-ui-scale)), 90vw); height: auto;
+  width: min(var(--wm-folio-width, calc(360px * var(--wm-ui-scale))), 90vw); height: auto;
   border: 0; border-right: 1px solid var(--tether-line); box-shadow: var(--tether-shadow);
   transform: translateX(-105%); opacity: 0; visibility: hidden;
   transition: transform var(--tether-drawer-duration) var(--tether-ease), opacity var(--tether-drawer-duration) var(--tether-ease), visibility var(--tether-drawer-duration);
