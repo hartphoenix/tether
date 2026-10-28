@@ -34,7 +34,13 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
   const revision = useTetherState(state => state.folioRevision);
   const [assignment, setAssignment] = useState<{ generation: string; agentId: string; document: string; row?: FolioEntry }>();
   const [refresh, setRefresh] = useState(0);
-  const ref = useRef<View>(null), data = item.data, desktop = isDesktop();
+  const ref = useRef<View>(null), turnRef = useRef<View>(null), data = item.data, desktop = isDesktop();
+  useEffect(() => {
+    const root = turnRef.current as unknown as HTMLElement | null;
+    if (!desktop || !root) return;
+    root.classList.add('tether-chat-user-turn');
+    return () => root.classList.remove('tether-chat-user-turn');
+  }, [desktop]);
   const documentKey = data.documentId ?? data.path;
   const row = assignment?.generation === generation && assignment?.agentId === agentId && assignment?.document === documentKey ? assignment.row : undefined;
   useEffect(() => {
@@ -64,7 +70,9 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     button.className = 'tether-pill tether-pill--turn';
     button.setAttribute('aria-label', `Open Tether document: ${data.path}`);
     const role = row?.agents?.[0];
-    const label = document.createElement('span'); label.textContent = `Tether · ${data.path.split('/').pop()?.replace(/\.md$/i, '')}`;
+    const label = document.createElement('span');
+    const documentName = (row?.name ?? data.path.split('/').pop() ?? data.path).replace(/\.(md|markdown)$/i, '');
+    label.textContent = `${role?.name ?? 'Agent'} activated on ${documentName}`;
     if (role) {
       button.style.setProperty('--tether-turn-color', role.colorSlot ? agentColor(role.colorSlot) : 'var(--tether-muted)');
       button.append(goBadge(role));
@@ -88,7 +96,7 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     root.replaceChildren(button);
     return () => { off(); root.replaceChildren(); release(); };
   }, [desktop, row, data.path, data.documentId, agentId, generation]);
-  return <View style={{ gap: 6 }}>
+  return <View ref={turnRef} style={{ gap: 6 }}>
     {!!data.annotations && (desktop ? <SubmittedAnnotations text={data.annotations} /> : <Text selectable style={{ color: theme.colors.foreground }}>{data.annotations}</Text>)}
     {desktop ? <View ref={ref} /> : <Pressable accessibilityRole="button" accessibilityLabel={`Open Tether document: ${data.path}`} onPress={() => { void reveal(); }}
       style={{ alignSelf: "flex-start", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: theme.colors.border }}>

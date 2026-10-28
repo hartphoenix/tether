@@ -57,7 +57,7 @@ const build = await Bun.build({entrypoints:['fixture:turn-chip'],target:'browser
 }}]});
 assert(build.success,String(build.logs));
 const source = await build.outputs[0]!.text();
-const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch:request=>new URL(request.url).pathname==='/app.js'?new Response(source,{headers:{'content-type':'text/javascript'}}):new Response('<!doctype html><style>body{margin:40px;background:var(--colors-surface0);color:var(--colors-foreground);font:16px/1.5 system-ui} #chip,#native{margin-bottom:30px;max-width:540px}</style><div id="chip" data-testid="user-message" data-message-id="go"></div><div data-testid="agent-chat-scroll"><div id="native" data-testid="user-message"><span data-message-text="true"></span></div></div><script type="module" src="/app.js"></script>',{headers:{'content-type':'text/html'}})});
+const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch:request=>new URL(request.url).pathname==='/app.js'?new Response(source,{headers:{'content-type':'text/javascript'}}):new Response('<!doctype html><style>body{margin:40px;background:var(--colors-surface0);color:var(--colors-foreground);font:16px/1.5 system-ui} #chip,#native{margin-bottom:30px;width:100%}.native-user-bubble{box-sizing:border-box;width:fit-content;max-width:100%;margin-left:auto;background:var(--colors-surface3);border-radius:16px 2px 16px 16px;padding:16px}</style><div id="chip" data-testid="user-message" data-message-id="go"></div><div data-testid="agent-chat-scroll"><div id="native" data-testid="user-message"><div class="native-user-bubble"><span data-message-text="true"></span></div></div></div><script type="module" src="/app.js"></script>',{headers:{'content-type':'text/html'}})});
 const screenshots = process.env.TETHER_TURN_SCREENSHOTS;
 if(screenshots) await mkdir(screenshots,{recursive:true});
 try {
@@ -70,15 +70,34 @@ try {
    await page.evaluate(({wire,annotations})=>{(window as any).fixture.render(wire);document.querySelector('#native [data-message-text]')!.textContent=annotations;},{wire:captured.text,annotations:captured.annotations!});
    const chip=page.getByRole('button',{name:'Open Tether document: /docs/design.md',exact:true});
    await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Builder activated on Design');
    assert.equal(await page.locator('#chip [data-tether-submitted] strong').textContent(),'selected');
    assert.equal(await page.locator('#chip .tether-submitted-feedback').textContent(),'Feedback on the passage.');
    assert(!await page.locator('#chip').innerText().then(text=>text.includes('<chat-selection')));
    assert.equal(await page.locator('#chip [data-tether-submitted]').innerHTML(),await page.locator('#native [data-tether-submitted]').innerHTML(),'Go uses exactly the ordinary sent annotation rendering');
    for(const theme of ['tether','tether-dark','paseo-midnight','custom']) {
     const colors={...builtInDesign(theme==='custom'?'tether':theme as any)!.colors,...(theme==='custom'?{background:'#f6f0fa',annotation:'#a84667'}:{})};
-    await page.evaluate(({colors,dark})=>{for(const [key,value] of Object.entries({surface0:colors.background,surface1:colors.surface,surface2:colors['surface-low'],foreground:colors['on-background'],'foreground-muted':colors['on-surface-variant'],accent:colors.primary,border:colors.outline}))document.documentElement.style.setProperty('--colors-'+key,value);document.documentElement.style.setProperty('--tc-annotation',colors.annotation);document.documentElement.dataset.tetherChatScheme=dark?'dark':'light';},{colors,dark:theme==='tether-dark'||theme==='paseo-midnight'});
+    // Tether custom themes map inline-area to Paseo's control surface.
+    const surface3 = theme === 'paseo-midnight' ? '#3c3e4c' : colors['inline-area'];
+    await page.evaluate(({colors,dark,surface3})=>{for(const [key,value] of Object.entries({surface0:colors.background,surface1:colors.surface,surface2:colors['surface-low'],surface3,foreground:colors['on-background'],'foreground-muted':colors['on-surface-variant'],accent:colors.primary,border:colors.outline}))document.documentElement.style.setProperty('--colors-'+key,value);document.documentElement.style.setProperty('--tc-annotation',colors.annotation);document.documentElement.dataset.tetherChatScheme=dark?'dark':'light';},{colors,surface3,dark:theme==='tether-dark'||theme==='paseo-midnight'});
     const palette=await chip.evaluate(button=>{const badge=button.querySelector('svg')!;const probe=document.createElement('span');probe.style.color='var(--tether-agent-2)';document.body.append(probe);const result=[getComputedStyle(button).color,getComputedStyle(badge).color,getComputedStyle(probe).color];probe.remove();return result;});
     assert.equal(palette[0],palette[2]);assert.equal(palette[1],palette[2]);
+    const presentation = await page.evaluate(() => {
+      const bubble = document.querySelector<HTMLElement>('#chip .tether-chat-user-turn')!;
+      const native = document.querySelector<HTMLElement>('#native .native-user-bubble')!;
+      const button = bubble.querySelector<HTMLButtonElement>('button')!;
+      const label = button.lastElementChild!.getBoundingClientRect(), badge = button.firstElementChild!.getBoundingClientRect();
+      const box = bubble.getBoundingClientRect(), chip = button.getBoundingClientRect();
+      const metrics = (el: HTMLElement) => { const css = getComputedStyle(el); return [css.backgroundColor, css.paddingTop, css.paddingRight, css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius]; };
+      return { actual: metrics(bubble), expected: metrics(native), right: box.right, parentRight: document.querySelector('#chip')!.getBoundingClientRect().right,
+        enclosed: [...bubble.children].every(el => { const rect = el.getBoundingClientRect(); return rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom; }),
+        centered: Math.abs((label.top + label.bottom) / 2 - (badge.top + badge.bottom) / 2) < .6 && Math.abs((label.top + label.bottom) / 2 - (chip.top + chip.bottom) / 2) < .6 };
+    });
+    assert.notEqual(presentation.actual[0],'rgba(0, 0, 0, 0)',`${theme}: user bubble must have a background`);
+    assert.deepEqual(presentation.actual,presentation.expected,`${theme}: Go turn matches the native user bubble`);
+    assert(Math.abs(presentation.right - presentation.parentRight) < 1,`${theme}: Go turn must align right`);
+    assert(presentation.enclosed,`${theme}: annotations and chips must be inside the user bubble`);
+    assert(presentation.centered,`${theme}: chip label must be vertically centered with its badge`);
     if(screenshots&&name==='chromium')await page.screenshot({path:join(screenshots,`${theme}-go-annotation.png`)});
    }
    await chip.click();
@@ -88,6 +107,7 @@ try {
    await page.keyboard.press('Escape');
    await page.evaluate(()=>(window as any).fixture.role());
    await chip.locator('[aria-label="Reviewer"]').waitFor();
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer activated on Design');
    assert.equal(await chip.evaluate(button=>button.style.getPropertyValue('--tether-turn-color')),'var(--tether-agent-5)');
    // Disposing native message decoration must not remove the Go item's shared styles.
    await page.evaluate(()=>(window as any).fixture.stopNative());
@@ -98,6 +118,7 @@ try {
    assert.equal(await page.locator('#chip .tether-submitted-feedback').textContent(),'Feedback on the passage.');
    await page.evaluate(()=>(window as any).fixture.render('<tether-turn path="/docs/design.md" />'));
    await page.waitForFunction(()=>!document.querySelector('#chip [data-tether-submitted]'));
+   assert.equal(await page.locator('#chip .tether-chat-user-turn button').count(),1,'Go without staged annotations retains its user bubble');
    await page.evaluate(()=>(window as any).fixture.stop());
    assert.deepEqual(errors,[]);
    console.log(`PASS ${name}: captured Go annotations, shared formatting, role badge/palette, document open, agent menu, live identity, fallback and teardown`);
