@@ -81,7 +81,7 @@ export function openAgentMenu(options: {
     button.disabled = disabled === true;
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
-    const menuIcons: Record<string, 'pencil' | 'bot-off' | 'copy-slash'> = { 'Rename agent…': 'pencil', 'Remove agent': 'bot-off', 'Copy role takeover prompt': 'copy-slash' };
+    const menuIcons: Record<string, 'pencil' | 'bot-off' | 'copy-slash' | 'bot-plus-b'> = { 'Add another agent': 'bot-plus-b', 'Rename agent…': 'pencil', 'Remove agent': 'bot-off', 'Copy role takeover prompt': 'copy-slash' };
     const icon = menuIcons[label];
     if (!options.choices && icon) button.insertAdjacentHTML('afterbegin', iconSvg(icon));
     if (!options.choices && label === 'Go to agent chat') {

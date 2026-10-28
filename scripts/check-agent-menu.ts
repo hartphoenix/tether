@@ -53,7 +53,7 @@ try {
         await menu.waitFor();
         await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.wm-agent-menu')!).opacity) === 1);
         assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
-        for (const [label, icon] of [['Rename agent…', 'pencil'], ['Remove agent', 'bot-off'], ['Copy role takeover prompt', 'copy-slash']]) {
+        for (const [label, icon] of [['Add another agent', 'bot-plus-b'], ['Rename agent…', 'pencil'], ['Remove agent', 'bot-off'], ['Copy role takeover prompt', 'copy-slash']]) {
           assert.equal(await menu.getByRole('menuitem', { name: label, exact: true }).locator('.lucide-' + icon).count(), 1);
         }
         assert.equal(await page.locator('.wm-context-menu').count(), 0);
