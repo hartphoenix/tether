@@ -923,6 +923,36 @@ test('only own unreceived root messages offer Edit, and receipt retires cached a
 });
 
 
+test('visual comment editors share redraw in both drawers and retain drafts across anchor updates', () => {
+  installDom();
+  for (const visualDrawer of [false, true]) for (const kind of ['image', 'mermaid', undefined] as const) {
+    const root = document.createElement('div'); document.body.append(root);
+    const redrawn: AnnotationThread[] = [];
+    const ui = createAnnotationUi({ root, visualDrawer, onRedraw: thread => { redrawn.push(thread); } });
+    const own = thread({ actor: 'human', unreceived: true, seq: 1 });
+    if (kind) own.anchor = { ...own.anchor, visual: { version: 1, kind, source: 'visual', occurrences: 1, width: 100, height: 100,
+      layoutRevision: bodyRevision, evidence: bodyRevision, region: { x: 0, y: 0, width: 1, height: 1 } } };
+    ui.setState({ threads: [own] }); ui.openThread(own.id);
+    root.querySelector<HTMLButtonElement>('.wm-inline-edit')!.click();
+    const field = root.querySelector<HTMLTextAreaElement>('[data-message-id] textarea')!;
+    field.value = 'Keep this unsaved edit';
+    const redraw = root.querySelector<HTMLButtonElement>('[data-message-id] .wm-thread-redraw');
+    if (kind) {
+      expect(redraw?.querySelector('span')?.textContent).toBe('Redraw selection');
+      expect(redraw?.querySelector('.lucide-square-dashed-mouse-pointer')).not.toBeNull();
+      redraw!.click();
+      expect(redrawn).toEqual([own]);
+      const updated = { ...own, seq: 2 };
+      ui.setState({ threads: [updated] });
+      expect(field.isConnected).toBe(true);
+      expect(field.value).toBe('Keep this unsaved edit');
+      redraw!.click();
+      expect(redrawn[1]).toBe(updated);
+    } else expect(redraw).toBeNull();
+    ui.destroy(); root.remove();
+  }
+});
+
 test('visual drawers share filters and selection visibility independently of the document', () => {
   installDom();
   const root = document.createElement('div'), viewerRoot = document.createElement('div');
