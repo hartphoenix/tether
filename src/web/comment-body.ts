@@ -2,75 +2,64 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import type { RootContent, Definition } from 'mdast';
+import { wikilinkRoute } from '../core/markdown-codec';
+import { localDocumentLink } from './local-document-link';
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
-/** Render Markdown to DOM without accepting executable HTML or loading remote images. */
+/** Untrusted comments are literal text, with only authored links rendered. */
 export function renderCommentBody(source: string): HTMLElement {
   const body = document.createElement('div');
   body.className = 'wm-thread-body';
+  body.dataset.commentBody = '';
   const tree = parser.parse(source);
   const definitions = new Map<string, Definition>();
   for (const node of tree.children) if (node.type === 'definition') definitions.set(node.identifier.toLowerCase(), node);
-  const literal = (node: RootContent) => source.slice(node.position?.start.offset ?? 0, node.position?.end.offset ?? source.length);
-  const text = (value: string) => document.createTextNode(value);
-  function link(url: string, children: Node[], title?: string | null): Node {
-    const a = document.createElement('a');
-    // Relative paths have no defined document scope inside a comment.
-    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
-      const span = document.createElement('span'); span.append(...children, text(` (${url})`)); return span;
+  const links: { start: number; end: number; url: string; label: string; title?: string | null }[] = [];
+  const excluded: { start: number; end: number }[] = [];
+  function collect(node: RootContent): void {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    if (['code', 'inlineCode', 'html', 'image', 'imageReference', 'definition', 'link', 'linkReference'].includes(node.type)) {
+      excluded.push({ start, end });
     }
-    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-    if (title) a.title = title;
-    a.append(...children); return a;
+    if (node.type === 'link' || node.type === 'linkReference') {
+      const target = node.type === 'link' ? node : definitions.get(node.identifier.toLowerCase());
+      if (target) {
+        const first = node.children[0]?.position?.start.offset;
+        const last = node.children.at(-1)?.position?.end.offset;
+        links.push({ start, end, url: target.url, title: target.title,
+          label: first === undefined || last === undefined ? '' : source.slice(first, last) });
+      }
+      return;
+    }
+    if ('children' in node) node.children.forEach(collect);
   }
-  function render(node: RootContent): Node {
-    if (node.type === 'text') return text(node.value);
-    if (node.type === 'break') return document.createElement('br');
-    if (node.type === 'html') return text(node.value);
-    if (node.type === 'definition') return text('');
-    if (node.type === 'link') return link(node.url, node.children.map(render), node.title);
-    if (node.type === 'linkReference') {
-      const definition = definitions.get(node.identifier.toLowerCase());
-      return definition ? link(definition.url, node.children.map(render), definition.title) : text(literal(node));
-    }
-    if (node.type === 'image') return link(node.url, [text(node.alt || 'Image')], node.title);
-    if (node.type === 'imageReference') {
-      const definition = definitions.get(node.identifier.toLowerCase());
-      return definition ? link(definition.url, [text(node.alt || 'Image')], definition.title) : text(literal(node));
-    }
-    if (node.type === 'code') {
-      const pre = document.createElement('pre'), code = document.createElement('code');
-      code.textContent = node.value; pre.append(code); return pre;
-    }
-    if (node.type === 'inlineCode') { const code = document.createElement('code'); code.textContent = node.value; return code; }
-    if (node.type === 'table') {
-      const wrapper = document.createElement('div'); wrapper.className = 'wm-comment-table';
-      const table = document.createElement('table');
-      node.children.forEach((row, index) => {
-        const tr = document.createElement('tr');
-        row.children.forEach((cell, column) => {
-          const td = document.createElement(index === 0 ? 'th' : 'td');
-          if (index === 0) td.setAttribute('scope', 'col');
-          if (node.align?.[column]) td.style.textAlign = node.align[column]!;
-          td.append(...cell.children.map(render)); tr.append(td);
-        });
-        table.append(tr);
-      });
-      wrapper.append(table); return wrapper;
-    }
-    const tags: Record<string, string> = { paragraph: 'p', strong: 'strong', emphasis: 'em', delete: 'del', blockquote: 'blockquote', thematicBreak: 'hr', listItem: 'li' };
-    const tag = node.type === 'heading' ? `h${node.depth}` : node.type === 'list' ? node.ordered ? 'ol' : 'ul' : tags[node.type];
-    if (!tag) return text(literal(node));
-    const element = document.createElement(tag);
-    if (node.type === 'list' && node.ordered && node.start != null) element.setAttribute('start', String(node.start));
-    if (node.type === 'listItem' && node.checked != null) {
-      const check = document.createElement('input'); check.type = 'checkbox'; check.checked = node.checked; check.disabled = true;
-      check.setAttribute('aria-label', node.checked ? 'Completed' : 'Not completed'); element.className = 'wm-comment-task'; element.append(check);
-    }
-    if ('children' in node) element.append(...node.children.map(render));
-    return element;
+  tree.children.forEach(collect);
+  // Scan the authored text so Markdown-looking labels remain literal too.
+  for (const match of source.matchAll(/(?<!\\)\[\[([^\]\n]+)\]\]/g)) {
+    const start = match.index, end = start + match[0].length;
+    if (excluded.some(range => start < range.end && end > range.start)) continue;
+    const value = match[1]!;
+    links.push({ start, end, url: wikilinkRoute + encodeURIComponent(value),
+      label: value.includes('|') ? value.slice(value.lastIndexOf('|') + 1) : value });
   }
-  body.append(...tree.children.map(render));
+  let cursor = 0;
+  for (const link of links.sort((a, b) => a.start - b.start)) {
+    // Browsers strip ASCII controls before interpreting schemes. Reject them first.
+    if (/[\u0000-\u001f\u007f]/.test(link.url) || link.url !== link.url.trim()) continue;
+    if (!localDocumentLink(link.url) && !/^(https?:\/\/|mailto:|#)/i.test(link.url)) continue;
+    body.append(document.createTextNode(source.slice(cursor, link.start)));
+    const anchor = document.createElement('a');
+    anchor.setAttribute('href', link.url);
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    if (link.title) anchor.title = link.title;
+    anchor.textContent = link.label;
+    body.append(anchor);
+    cursor = link.end;
+  }
+  body.append(document.createTextNode(source.slice(cursor)));
   return body;
 }

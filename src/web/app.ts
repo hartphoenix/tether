@@ -1192,18 +1192,19 @@ revertReviewButton.addEventListener("click", () => { const view = getEditorView(
 // Hosts that turn a page's new tab into their own tab let the reader open
 // documents directly, still inside the click, so no host round trip moves focus.
 let pageOpensLinks = false;
-editorRoot.addEventListener("click", (event) => {
+document.addEventListener("click", (event) => {
   const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-  const href = link?.getAttribute("href") ?? "";
+  if (!link || (!editorRoot.contains(link) && !link.closest("[data-comment-body]"))) return;
+  const href = link.getAttribute("href") ?? "";
   const target = localDocumentLink(href);
   const fragment = href.startsWith('#') ? href : target?.format === 'wikilink' && target.target.startsWith('#') ? linkFragment(target.target, target.format) : '';
-  if (link && fragment) {
+  if (fragment) {
     event.preventDefault(); event.stopPropagation();
     // Scrolling within the current reader needn't navigate the host's web tab.
     if (!scrollToDocumentAnchor(editorRoot, fragment)) chrome.setNotice('That anchor was not found in this document.');
     return;
   }
-  if (!link || !target) return;
+  if (!target) return;
   event.preventDefault();
   event.stopPropagation();
   if (pageOpensLinks && opensAsDocument(target)) {

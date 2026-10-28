@@ -61,8 +61,8 @@ function anchor(index: number) {
   return captureAnchor(view!)!;
 }
 threads = Array.from({ length: 8 }, (_, i) => ({
-  id: `thread-${i}`, actor: 'human', createdAt: `2026-10-26T12:0${i}:00Z`, anchor: anchor(i), body: `Question ${i}: Can we clarify this passage?`,
-  replies: [{ id: `agent-${i}`, actor: 'agent', body: `Answer ${i}: Here is the proposed clarification.\n\nIt keeps the original meaning and makes the next action clear.`, createdAt: `2026-10-26T13:0${i}:00Z` }],
+  id: `thread-${i}`, actor: 'human', createdAt: `2026-10-26T12:0${i}:00Z`, anchor: anchor(i), body: `Question ${i}: Can we clarify this passage? [[notes.md|Notes]]`,
+  replies: [{ id: `agent-${i}`, actor: 'agent', body: `Answer ${i}: Here is the proposed clarification.\n\nIt keeps the original meaning and makes the next action clear. [PDF](report.pdf)`, createdAt: `2026-10-26T13:0${i}:00Z` }],
 }));
 threads.splice(3, 0, { ...threads[1]!, id: 'shared', createdAt: '2026-10-26T12:09:00Z', body: 'A second conversation on this passage.', replies: [] });
 threads.push({ ...threads[0]!, id: 'orphan', orphaned: true, body: 'Where did this passage go?', replies: [] });

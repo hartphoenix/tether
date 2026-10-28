@@ -1,5 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { JSDOM } from 'jsdom';
+import { renderCommentBody } from '../src/web/comment-body';
 const html=await Bun.file('./src/web/index.html').text();
 const dom=new JSDOM(html,{url:'http://localhost/s/test/',pretendToBeVisual:true,runScripts:'outside-only'});
 const w=dom.window;
@@ -15,10 +16,12 @@ Range.prototype.getClientRects=()=>[] as any;
 let doc={path:'/tmp/workflow.md',body:'---\ntitle: Test\n---\n\n# Heading\r\n\n[Guide](guide.md) and `code`.\n\nA \\$100 stock costs **only** \\$3.\n\n- list\n',bodyRevision:'sha256:original',ledgerRevision:'empty',annotations:{threads:[]}};
 let preferences={theme:'tether',customThemes:[],uiScale:1,commentTextSize:16};
 const writes:string[]=[];
+const openedLinks: unknown[] = [];
 let revisionChain: unknown = { base: null, revisions: [] };
 const reviewed: string[] = [];
 (globalThis as any).fetch=async(url:string,options:any={})=>{
  const path=new URL(url,w.location.href).pathname;
+ if(path.endsWith('/open')){openedLinks.push(JSON.parse(options.body));return Response.json({});}
  if(path.endsWith('/revisions'))return Response.json(revisionChain);
  if(path.endsWith('/identities'))return Response.json({identities:[{id:'author',name:'Builder',icon:'balloon',colorSlot:2,kind:'agent'}],identityRevision:1});
  if(path.endsWith('/reviewed')){reviewed.push(JSON.parse(options.body).bodyRevision);return Response.json({saved:true});}
@@ -53,6 +56,22 @@ const beforeUrl = w.location.href;
 anchorLink.click();
 anchorLink.remove();
 if (!scrolled || w.location.href !== beforeUrl) throw new Error('Heading link failed to scroll without navigating');
+// Comments are portaled outside the editor in drawers, viewers and floating windows.
+// They must enter the very same local-link handler as document links.
+for (const className of ['wm-annotation-rail', 'wm-diagram-viewer', 'wm-comment-popover']) {
+ const surface = document.createElement('div'); surface.className = className;
+ const body = renderCommentBody('[[notes.md|Notes]] [PDF](report.pdf) [heading](#heading)');
+ surface.append(body); document.body.append(surface);
+ const links = body.querySelectorAll('a');
+ links[0]!.click(); links[1]!.click();
+ scrolled = false; links[2]!.click();
+ if (!scrolled || w.location.href !== beforeUrl) throw new Error('Comment heading link navigated instead of scrolling');
+ surface.remove();
+}
+await wait(() => openedLinks.length === 6);
+if (JSON.stringify(openedLinks) !== JSON.stringify(Array.from({length:3}, () => [
+ {target:'notes.md|Notes',format:'wikilink'}, {target:'report.pdf',format:'markdown'},
+]).flat())) throw new Error('Comments did not reuse document link opening');
 (document.querySelector('#source') as HTMLButtonElement).click();
 await wait(()=>!!document.querySelector('.wm-source-editor'));
 const input=EditorView.findFromDOM(document.querySelector('.wm-source-editor')!)!;
