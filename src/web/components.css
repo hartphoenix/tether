@@ -677,17 +677,24 @@ button.tether-badge { cursor: pointer; }
 .tether-menu-heading { padding: 6px 10px 3px; color: var(--tether-muted); font-size: .85em; }
 
 /* Assigned-document popovers reuse Folio rows without its toolbar or actions. */
-.tether-go-docs {
+.tether-folio.tether-go-docs {
   --wm-ui-scale: 1; --bg: var(--tether-bg); --text: var(--tether-text); --muted: var(--tether-muted);
   --line: var(--tether-line); --panel: var(--tether-surface); --hover: var(--tether-hover);
-  width: min(480px, calc(100vw - 32px)); max-height: min(400px, calc(100vh - 80px)); overflow: auto;
-  padding: 8px; margin: -8px -12px; background: var(--tether-low);
+  width: min(360px, calc(100vw - 48px)); max-width: 100%; max-height: min(400px, calc(100vh - 80px)); overflow: auto;
+  padding: 4px; margin: 0; background: transparent;
 }
 .tether-go-docs .file-path { opacity: 1; visibility: visible; }
 .tether-go-docs .file .name { transform: none; }
-.tether-go-docs-state { display: flex; align-items: center; gap: 6px; padding-right: 12px; color: var(--tether-muted); font-size: 11px; }
-.tether-go-docs-badge { display: inline-flex; align-items: center; flex-shrink: 0; }
-.tether-go-docs-badge svg { width: 20px; height: 20px; }
+.tether-go-docs-state { flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding-right: 12px; color: var(--tether-muted); font-size: 11px; }
+.tether-go-docs-badge { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; box-sizing: border-box; border: 1px solid currentColor; border-radius: 50%; }
+.tether-go-docs-badge svg { width: 65%; height: 65%; }
+.tether-go-docs .file-row:not(.select-all):hover { box-shadow: none; }
+.tether-go-docs .file { flex: 1; }
+/* Override the host's fixed icon slot, preserving its trigger and popover behavior. */
+.tether-go-docs-pill { padding: 4px !important; width: 28px !important; min-width: 28px !important; height: 28px !important; gap: 0 !important; overflow: visible !important; }
+.tether-go-docs-pill > :has(.tether-go-docs-icon) { width: 20px !important; height: 20px !important; flex-shrink: 0 !important; overflow: visible !important; }
+.tether-go-docs-icon { width: 20px; height: 20px; overflow: visible; }
+.tether-go-docs-pill > :has(.tether-go-docs-icon) + * { display: none !important; }
 
 .tether-go-docs-host :is(.wm-agent-menu, .wm-agent-rename) { z-index: 2147483000; }
 

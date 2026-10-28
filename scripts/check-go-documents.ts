@@ -14,14 +14,14 @@ import { startGoDocuments } from ${JSON.stringify(resolve('integrations/paseo/cl
 import { setState } from ${JSON.stringify(resolve('integrations/paseo/client/state.ts'))};
 window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
-const row = (id, name, state) => ({ documentId:id, path:'/project/docs/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, agents:[{...role,state}] });
+const row = (id, name, state) => ({ documentId:id, path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, agents:[{...role,state}] });
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','working')];
 const registrations = [], calls = [];
 let observer, opened = false, revision = 1;
 const root = createRoot(document.getElementById('root'));
 const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button.visible).map(r => <div key={r.agentId}>
-  <button className="host-pill" onClick={()=>{opened=!opened;draw();}}>{React.createElement(r.button.icon)}<span>{r.button.label}</span></button>
-  {opened && <div className="host-popover">{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=false;draw();}})}</div>}
+  <button className="host-pill" onClick={()=>{opened=!opened;draw();}}><div style={{width:16,height:16,overflow:"hidden"}}>{React.createElement(r.button.icon)}</div><span>{r.button.label}</span></button>
+  {opened && <div className="host-popover"><header>{r.button.title}</header>{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=false;draw();}})}</div>}
 </div>)}</>);
 const client = {
   paseo:{ agents:{ async list(){return {subscription:{subscribe(value){observer=value;},release(){}}};} } },
@@ -55,7 +55,7 @@ if (!build.success) throw new Error(build.logs.join('\n'));
 const bundle = await build.outputs[0]!.text();
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => new URL(request.url).pathname === '/app.js'
   ? new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
-  : new Response('<!doctype html><style>body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:max-content;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
+  : new Response('<!doctype html><style>body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
 try {
   for (const [name, engine] of Object.entries({ chromium, webkit })) {
     const browser = await engine.launch();
@@ -63,18 +63,39 @@ try {
       const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
       await page.goto(server.url.href);
-      const pill = page.locator('.host-pill'); await pill.getByText('Builder · 2', { exact: true }).waitFor();
+      const pill = page.locator('.host-pill'); await pill.locator('.tether-go-docs-badge').waitFor();
+      assert.equal(await pill.innerText(), '');
       await pill.click();
       assert.equal(await page.locator('.tether-go-docs .file-row').count(), 2);
       assert.equal(await page.locator('.tether-go-docs .attention:visible').count(), 0);
       assert.deepEqual(await page.locator('.tether-go-docs-state').allTextContents(), ['ready', 'working']);
       assert.equal(await page.locator('.tether-go-docs .file-path').first().isVisible(), true);
+      assert.equal(await page.locator('.host-popover header').innerText(), 'Builder');
+      assert.match(await page.locator('.tether-go-docs .file-path').first().innerText(), /^~\//);
+      assert.equal(await page.locator('.tether-go-docs').evaluate(root => root.scrollWidth <= root.clientWidth), true, 'Long paths fit without horizontal overflow');
+      assert.equal(await pill.evaluate(root => { const badge = root.querySelector('.tether-go-docs-badge')!; const rect = badge.getBoundingClientRect(), outer = root.getBoundingClientRect(); return rect.left >= outer.left && rect.right <= outer.right && getComputedStyle(badge).borderRadius === '50%'; }), true, 'Circular badge fits host icon slot');
+      await pill.click({ button: 'right' });
+      assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Rename agent…']);
+      await page.keyboard.press('Escape');
+      await page.locator('.tether-go-docs-state .tether-go-docs-badge').first().click({ button: 'right' });
+      assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+      await page.mouse.move(850, 550);
       for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
         const colors = { ...builtInDesign(theme === 'custom' ? 'tether' : theme)!.colors, ...(theme === 'custom' ? { background: '#f6f0fa', primary: '#713a82', annotation: '#a84667' } : {}) };
         await page.evaluate(({ colors, dark }) => { for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty('--wm-color-' + key, value); document.documentElement.dataset.wmScheme = dark ? 'dark' : 'light'; }, { colors, dark: theme === 'tether-dark' });
         if (process.env.TETHER_AGENT_MENU_SCREENSHOTS) {
           await mkdir(process.env.TETHER_AGENT_MENU_SCREENSHOTS, { recursive: true });
           await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-go-docs-${theme}.png`) });
+          await pill.click({ button: 'right' });
+          await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-pill-menu-${theme}.png`) });
+          await page.keyboard.press('Escape');
+          await page.locator('.tether-go-docs-state .tether-go-docs-badge').first().click({ button: 'right' });
+          await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-document-menu-${theme}.png`) });
+          await page.keyboard.press('Escape');
+          await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+          await page.mouse.move(850, 550);
         }
       }
       await page.locator('.tether-go-docs .file').first().click();
@@ -82,27 +103,27 @@ try {
       const calls = await page.evaluate(() => (window as any).fixture.calls);
       assert.deepEqual(calls.find((c: any) => c.name === 'tether.open').input, { generation: 'generation', workspaceId: 'workspace', documentId: '00000000-0000-4000-8000-000000000001' });
       assert.equal(calls.some((c: any) => c.name.includes('turn') || c.input.action === 'send'), false);
-      await pill.click({ button: 'right' });
+      await pill.click();
+      await page.locator('.tether-go-docs-state .tether-go-docs-badge').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Go', exact: true }).click();
       await page.waitForFunction(() => (window as any).fixture.calls.some((c: any) => c.name === 'tether.agent-menu' && c.input.action === 'go'));
       const goCall = await page.evaluate(() => (window as any).fixture.calls.find((c: any) => c.input.action === 'go'));
       assert.equal(goCall.input.documentId, '00000000-0000-4000-8000-000000000001');
       assert.equal(goCall.input.agentId, 'role');
       await pill.click({ button: 'right' });
-      assert.equal(await page.getByRole('menuitem').first().getAttribute('aria-label'), 'Go');
+      assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Rename agent…']);
       assert.equal(await page.locator('.tether-menu-hint').count(), 0);
       await page.getByRole('menuitem', { name: 'Rename agent…' }).click();
       await page.getByRole('textbox', { name: 'Agent name' }).fill('Reviewer');
       await page.getByRole('textbox', { name: 'Agent name' }).press('Enter');
-      await pill.getByText('Reviewer · 2', { exact: true }).waitFor();
+      await page.locator('.host-popover header').filter({hasText:'Reviewer'}).waitFor();
       await page.evaluate(() => (window as any).fixture.update());
-      await pill.getByText('Reviewer · 1', { exact: true }).waitFor();
-      await pill.click(); await page.getByText('queued', { exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 1); await page.getByText('queued', { exact: true }).waitFor();
       const badge = page.locator('.tether-go-docs-badge').last(); await badge.focus(); await badge.press('Shift+F10');
       await page.getByRole('menuitem', { name: 'Copy role takeover prompt' }).waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(() => (window as any).fixture.remove()); await pill.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
-      console.log(`PASS ${name}: Go-docs badge/count, Folio rows, four themes, open without Go, shared menus, live state and membership`);
+      console.log(`PASS ${name}: Go-docs circular badge, Folio rows, four themes, open without Go, shared menus, live state and membership`);
     } finally { await browser.close(); }
   }
 } finally { server.stop(true); await rm(directory, { recursive: true, force: true }); }
