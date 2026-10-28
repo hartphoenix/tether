@@ -268,7 +268,7 @@ try {
       return { font: parent.font, labelFont: label.font, color: parent.color, labelColor: label.color, size: parent.fontSize, radius: parent.borderRadius, badgeSize: badge.fontSize, badgeRadius: badge.borderRadius };
     });
     await page.locator('#a summary').hover();
-    assert.equal(await page.locator('#a summary').getAttribute('data-tooltip-shown'), null, 'Annotations pill suppresses the host hover tooltip');
+    // Tooltip suppression is exercised against the installed host in check-installed-paseo-pill.ts.
     assert.equal(await page.locator('#a summary svg').count(), 1);
     assert.equal(await page.locator('#a summary').getAttribute('aria-label'), '1 staged annotations');
     assert.equal(await page.locator('#a summary .tether-annotations-count').evaluate(el => getComputedStyle(el).backgroundColor), await page.locator('#a [data-tether-chat="badge"]').first().evaluate(el => getComputedStyle(el).backgroundColor), 'Count uses active annotation color');

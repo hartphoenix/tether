@@ -1121,7 +1121,8 @@ async function start(): Promise<void> {
     await Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1000))]);
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     if (canvas) canvas.scroller.scrollTop = bootstrap.scroll ?? draft?.scroll ?? 0;
-    if (location.hash) scrollToDocumentAnchor(editorRoot, location.hash, false);
+    if (location.hash === "#tether-threads") annotationUi?.setRailOpen(true);
+    else if (location.hash) scrollToDocumentAnchor(editorRoot, location.hash, false);
     initialized = true;
   } finally {
     initializing = false;
@@ -1231,7 +1232,10 @@ document.addEventListener("click", (event) => {
     }
   })().catch((error) => chrome.setNotice(`Could not open link: ${(error as Error).message}`, 0));
 }, true);
-addEventListener('hashchange', () => scrollToDocumentAnchor(editorRoot, location.hash));
+addEventListener('hashchange', () => {
+  if (location.hash === '#tether-threads') annotationUi?.setRailOpen(true);
+  else scrollToDocumentAnchor(editorRoot, location.hash);
+});
 // Where the page's new windows go nowhere (a Paseo plugin panel), web links open in the default browser.
 let hostOpensWebLinks = false;
 document.addEventListener("click", (event) => {

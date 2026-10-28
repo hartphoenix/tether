@@ -261,9 +261,16 @@ try {
   await runCli(["recents", "add", paths[1]!], { config });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await row.locator('.attention').waitFor();
+  assert(await row.locator('.folio-threads').evaluate(node => node === node.parentElement!.lastElementChild), 'Threads badge follows agents at the row edge');
   const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-folio', name: 'Folio plum', colors: { ...builtInDesign('tether')!.colors, background: '#f7f1fa', primary: '#713a82', annotation: '#a84667', selected: '#dec6eb' } };
   if (screenshots && engineName === 'chromium') {
     await mkdir(screenshots, { recursive: true });
+    const sidebarPage = await context.newPage();
+    const sidebarUrl = new URL('/sidebar-fixture', standalone.url()).href;
+    await sidebarPage.route(sidebarUrl, route => route.fulfill({ contentType: 'text/html', body: `<iframe src="${standalone.url()}" style="width:360px;height:760px;border:0"></iframe>` }));
+    await sidebarPage.goto(sidebarUrl);
+    const sidebar = sidebarPage.frameLocator('iframe');
+    await sidebar.locator('.file').first().waitFor();
     for (const theme of ['tether', 'tether-dark', 'paseo-claude', custom.id] as const) {
       await page.evaluate(async value => { const result = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }); if (!result.ok) throw Error('Theme save failed'); }, { theme, ...(theme === custom.id ? { saveTheme: custom } : {}) });
       const colors = theme === custom.id ? custom.colors : builtInDesign(theme)!.colors;
@@ -298,7 +305,19 @@ try {
       await standalone.evaluate(() => dispatchEvent(new Event("online")));
       await standalone.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
       await standalone.screenshot({ path: join(screenshots, `${theme}-standalone.png`) });
+      await sidebar.locator('html').evaluate(() => dispatchEvent(new Event('online')));
+      await sidebarPage.frames().find(frame => frame.parentFrame())!.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
+      const sidebarAgent = sidebar.locator('.wm-turn-agent:not([hidden]) .wm-turn-button').first();
+      await sidebarAgent.locator('..').locator('.wm-turn-caption').evaluate(node => { node.textContent = 'Long sidebar path or agent caption '.repeat(20); });
+      await sidebarAgent.hover();
+      await sidebar.locator('.tether-pill--cursor:visible').evaluate(async node => {
+        await new Promise(requestAnimationFrame);
+        const rect = node.getBoundingClientRect();
+        if (rect.left < 7 || rect.right > innerWidth - 7) throw Error('Sidebar pill escaped its frame');
+      });
+      await sidebarPage.screenshot({ path: join(screenshots, `${theme}-sidebar-hover.png`) });
     }
+    await sidebarPage.close();
   }
   await standalone.close();
   await drawer.locator('[data-folio-id="more"]').click();

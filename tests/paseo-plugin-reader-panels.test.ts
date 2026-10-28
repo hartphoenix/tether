@@ -142,6 +142,9 @@ test("a requested relaunch reaches the mounted panel without moving focus", asyn
   const releaseAgain = readers.mountReader(id, "w1", url => { reopened.push(url); });
   runOrHold(delivery("heading", "/w/doc.md", "http://127.0.0.1:1/launch?ticket=heading#plan"), () => {});
   expect(reopened).toEqual(["http://127.0.0.1:1/launch?ticket=heading#plan"]);
+  runOrHold(delivery("threads", "/w/doc.md", "http://127.0.0.1:1/launch?ticket=threads#tether-threads"), () => {});
+  expect(reopened.at(-1)).toBe("http://127.0.0.1:1/launch?ticket=threads#tether-threads");
+  expect(opened.at(-1)).toEqual({ id, workspaceId: "w1", location: "workspace" });
   releaseAgain();
 });
 
