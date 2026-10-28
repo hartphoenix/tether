@@ -33,7 +33,8 @@ export function startGoDocuments(client: PluginClientContext): () => void {
   };
   const register = (id: string, entry: Entry) => {
     const role = entry.rows[0]?.agents?.[0];
-    const presentation = { title: role?.name ?? 'Documents', label: '', visible: !!role };
+    // Paseo requires nonempty labels; the pill's scoped CSS hides this visual label.
+    const presentation = { title: role?.name ?? 'Documents', label: role?.name ?? 'Documents', visible: !!role };
     if (entry.registration) { entry.registration.update(presentation); return; }
     const useRows = () => useSyncExternalStore(listener => { entry.listeners.add(listener); return () => { entry.listeners.delete(listener); }; }, () => entry.rows);
     const Badge = () => {

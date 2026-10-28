@@ -5,6 +5,11 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { builtInDesign } from '../src/shared/themes';
 
+// Validate contributions with the installed host: SDK types do not reject empty labels.
+const bundlePath = process.argv[2] ?? '/Applications/Paseo.app/Contents/Resources/app-dist/_expo/static/js/web/index-0984fceda5b699fc1e01227ab559194b.js';
+const installed = await Bun.file(bundlePath).text();
+assert(installed.endsWith('__r(0);'));
+const host = installed.slice(0, -'__r(0);'.length);
 const directory = await mkdtemp('/tmp/tether-go-documents-');
 const entry = join(directory, 'fixture.tsx');
 await writeFile(entry, `
@@ -16,7 +21,11 @@ window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
 const row = (id, name, state) => ({ documentId:id, path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, agents:[{...role,state}] });
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','working')];
-const registrations = [], calls = [];
+const registrations = [], calls = [], registrationErrors = [];
+const validate = button => {
+  try { return window.__r(3661).validateButton(button, {parseIcon: icon => icon}, text => text); }
+  catch (error) { registrationErrors.push(error.message); throw error; }
+};
 let observer, opened = false, revision = 1;
 const root = createRoot(document.getElementById('root'));
 const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button.visible).map(r => <div key={r.agentId}>
@@ -35,13 +44,13 @@ const client = {
     }
     return {queued:true};
   },
-  addComposerPill(input){const registration={...input};registrations.push(registration);draw();return {update(patch){Object.assign(registration.button,patch);draw();},remove(){registration.removed=true;draw();}};}
+  addComposerPill(input){const registration={...input,button:validate(input.button)};registrations.push(registration);draw();return {update(patch){registration.button=validate({...registration.button,...patch});draw();},remove(){registration.removed=true;draw();}};}
 };
 setState({connection:{generation:'generation',tetherPath:'/tether',profile:'test'},folioRevision:1,status:{connected:true,tether:'daemon',error:null}});
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'queued'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
+window.fixture = { calls, registrationErrors, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'queued'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -53,9 +62,9 @@ const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { 
 } }] });
 if (!build.success) throw new Error(build.logs.join('\n'));
 const bundle = await build.outputs[0]!.text();
-const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => new URL(request.url).pathname === '/app.js'
+const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => new URL(request.url).pathname === '/host.js' ? new Response(host, { headers: { 'content-type': 'text/javascript' } }) : new URL(request.url).pathname === '/app.js'
   ? new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
-  : new Response('<!doctype html><style>body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
+  : new Response('<!doctype html><style>body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script src="/host.js"></script><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
 try {
   for (const [name, engine] of Object.entries({ chromium, webkit })) {
     const browser = await engine.launch();
@@ -63,6 +72,8 @@ try {
       const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
       await page.goto(server.url.href);
+      await page.waitForFunction(() => (window as any).fixture?.registrationErrors.length || document.querySelector('.host-pill'));
+      assert.deepEqual(await page.evaluate(() => (window as any).fixture.registrationErrors), [], 'Paseo accepts the pill registration');
       const pill = page.locator('.host-pill'); await pill.locator('.tether-go-docs-badge').waitFor();
       assert.equal(await pill.innerText(), '');
       await pill.click();
