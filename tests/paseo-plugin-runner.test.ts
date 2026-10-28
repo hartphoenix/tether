@@ -113,6 +113,7 @@ test("source CLI cold start works and cancelling plugin work leaves the detached
   const run = createTetherRunner({ ...options, signal: controller.signal });
   try {
     expect(await run(["folio", "list"])).toMatchObject({ files: [] });
+    expect(await run(["folio", "list", "--view", "all", "--sort", "opened"])).toMatchObject({ files: [] });
     const initial = await run(["paseo", "wait", "--timeout", "0"]) as { cursor: number; folio: number };
     const pending = run(["paseo", "wait", "--after", String(initial.cursor), "--folio", String(initial.folio), "--timeout", "20"]);
     const caught = pending.catch(error => error);
