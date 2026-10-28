@@ -142,7 +142,7 @@ function openRequest(value: unknown): OpenViewRequest {
   catch { throw new BridgeServiceError("invalid_request", "A valid Tether launch URL is required.", 400); }
   const expectedPath = body.kind === "document" ? "/launch" : "/recents/launch";
   if (destination.origin !== discovery.origin || destination.pathname !== expectedPath || !destination.searchParams.get("ticket") ||
-    destination.searchParams.size !== 1 || destination.hash || destination.username || destination.password) {
+    destination.searchParams.size !== 1 || (destination.hash && destination.hash !== "#tether-threads") || destination.username || destination.password) {
     throw new BridgeServiceError("invalid_request", "Only a current Tether launch URL of the requested kind may be opened.", 400);
   }
   return {

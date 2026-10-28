@@ -1760,7 +1760,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const launch = mintTicket(grant, session.target);
           try {
             await hostAdapter.openView({
-              url: launch.url,
+              url: launch.url + (body.openThreads === true ? "#tether-threads" : ""),
               path: grant.realPath, documentId: grant.documentId, machineId: grant.machineId,
               kind: "document",
               focus: true,

@@ -20,10 +20,27 @@ export async function checkFolioLayout(page: Page, folio: Locator): Promise<void
   assert.equal(await folio.locator('.repository').count(), 0);
   assert.equal(await folio.locator('.file[title]').count(), 0, 'Rows use inline paths, not native tooltips');
   if (!await folio.evaluate(node => node.classList.contains('wm-folio-drawer'))) assert.equal(await folio.locator('.is-current').count(), 0, 'Standalone Folio has no current reader');
+  const badges = folio.locator('.folio-threads');
+  for (const badge of await badges.all()) {
+    assert(await badge.evaluate(node => node === node.parentElement!.lastElementChild), 'Threads badge is the rightmost row control');
+  }
   await file.hover();
   assert.equal(await file.locator('.file-path').evaluate(node => getComputedStyle(node).visibility), 'visible');
   assert.equal(await file.locator('.name').evaluate(node => getComputedStyle(node).transform), 'none');
   assert(Math.abs((await file.boundingBox())!.height - original.height) < 1, 'Hover paths must not resize rows');
+
+  const agent = folio.locator('.wm-turn-agent:not([hidden]) .wm-turn-button').first();
+  if (await agent.count()) {
+    const caption = agent.locator('..').locator('.wm-turn-caption');
+    const originalCaption = await caption.textContent();
+    await caption.evaluate(node => { node.textContent = 'Long sidebar agent or path caption '.repeat(30); });
+    await agent.hover();
+    const pill = page.locator('.tether-pill--cursor:visible');
+    const bounds = await pill.evaluate(async node => { await new Promise(requestAnimationFrame); const rect = node.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: innerWidth, height: innerHeight }; });
+    assert(bounds.left >= 7 && bounds.right <= bounds.width - 7 && bounds.top >= 7 && bounds.bottom <= bounds.height - 7, `Cursor pill stays inside its view: ${JSON.stringify(bounds)}`);
+    await caption.evaluate((node, text) => { node.textContent = text; }, originalCaption);
+    await page.mouse.move(1100, 0);
+  }
 
   await folio.locator('[data-folio-id="more"]').click();
   const menu = folio.locator('[data-folio-id="app-menu"]');

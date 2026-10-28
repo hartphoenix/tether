@@ -573,6 +573,7 @@ export function mountFolio(
       }
       const checkbox = row.querySelector<HTMLInputElement>(".file-check")!;
       row.querySelector(".file")?.remove();
+      row.querySelector(".folio-threads")?.remove();
       checkbox.checked = selected.has(fileKey(file));
       checkbox.setAttribute("aria-label", "Select " + file.name);
       checkbox.onchange = () => {
@@ -677,6 +678,16 @@ export function mountFolio(
         controls.update(file.agents.map(agent => ({ ...agent, state: agent.state as TurnAgent["state"] })));
         if (!controls.root.isConnected) row.append(controls.root);
       } else { agentControls.get(file.id)?.root.remove(); agentControls.delete(file.id); }
+      const attention = button.querySelector<HTMLElement>('.attention')!;
+      if (!attention.hidden) {
+        const threads = document.createElement('button');
+        threads.type = 'button'; threads.className = 'folio-threads attention tether-badge';
+        threads.textContent = attention.textContent;
+        threads.setAttribute('aria-label', `Open threads for ${file.name}: ${attention.textContent} open conversations`);
+        threads.onclick = () => { if (selectionMode) checkbox.click(); else void action('open', fileKey(file), true); };
+        row.append(threads);
+      }
+      attention.remove();
       next.push(row);
     }
     for (const child of [...list.children])
@@ -980,14 +991,14 @@ export function mountFolio(
     $("#recovery-dialog").classList.add("open");
     actions.querySelector<HTMLElement>("button")!.focus();
   };
-  const actionError = async (error: ActionError, path: string | null) => {
+  const actionError = async (error: ActionError, path: string | null, openThreads = false) => {
     if (lifecycle.signal.aborted) return;
     if (error.code === "restore_required" && path) {
       requestConfirm(
         "This document has been archived. Restore it?",
         async () => {
           await runAction("restore", [path], false);
-          await action("open", path);
+          await action("open", path, openThreads);
         },
       );
       return;
@@ -1023,7 +1034,7 @@ export function mountFolio(
     else if (options.drawer) window.open(url, "_blank", "noopener");
     else location.assign(url);
   };
-  const action = async (name: string, path: string) => {
+  const action = async (name: string, path: string, openThreads = false) => {
     if (!verified || busy) {
       showError(
         busy
@@ -1065,14 +1076,14 @@ export function mountFolio(
       busy = true;
       setStatus("Opening…");
       try {
-        const result = await jsonPost("open", { path });
+        const result = await jsonPost("open", { path, ...(openThreads ? { openThreads: true } : {}) });
         if (caps.shared && result.url) { if (destination) destination.location.replace(result.url); else openReader(result.url); }
         setStatus("Opened.");
       } catch (cause) {
         destination?.close();
         if (lifecycle.signal.aborted) return;
         const error = failure(cause);
-        await actionError(error, path);
+        await actionError(error, path, openThreads);
       } finally {
         busy = false;
         renderControls();

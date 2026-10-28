@@ -28,6 +28,9 @@ export async function checkFolioHostOpen(browser: Browser, web: WebResponder): P
     await writeFile(path, '# Host open regression\n\nOpen this document from Folio.\n');
     await controlRecentsAdd(config, path);
     const grant = await daemon.service.open(path);
+    const snapshot = await daemon.service.read(grant);
+    await daemon.service.appendComment({ session: grant, actor: 'reviewer', body: 'A thread to open.', anchor: { exact: 'Open this document from Folio.', prefix: '', suffix: '', projectionStart: 22, projectionEnd: 51, bodyRevision: snapshot.bodyRevision }, expectedBodyRevision: snapshot.bodyRevision, operationId: 'host-badge-thread' });
+    await controlRecentsAdd(config, path);
     const identity = { window_id: windowId, workspace_id: focusedWorkspace, surface_id: surfaceId, surface_type: 'terminal' };
     const tree = { windows: [{ id: windowId, workspaces: [workspaceId, focusedWorkspace].map(id => ({ id, panes: [{ id: paneId, surfaces: [{ id: surfaceId, type: 'terminal' }] }] })) }] };
     await writeFile(cmux, `#!${process.execPath}
@@ -60,13 +63,14 @@ else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace
         if (surface === "drawer") { await page.locator(".ProseMirror").waitFor(); await page.locator("#toggle-folio").click(); }
         const row = page.locator('.file').filter({ hasText: 'Host open regression' });
         await row.waitFor();
-        for (const gesture of ['click', 'keyboard']) {
+        for (const gesture of ['click', 'keyboard', 'threads']) {
           const response = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/api/open'));
           if (gesture === 'click') await row.click();
+          else if (gesture === 'threads') await page.locator('.folio-threads').click();
           else await row.press('Enter');
           const opened = await response, body = await opened.json();
           assert.equal(opened.status(), 200, `${target.host} ${gesture}: ${JSON.stringify(body)}`);
-          assert.deepEqual(opened.request().postDataJSON(), { documentId: grant.documentId });
+          assert.deepEqual(opened.request().postDataJSON(), { documentId: grant.documentId, ...(gesture === 'threads' ? { openThreads: true } : {}) });
           assert.equal(body.opened, true); assert.equal(body.documentId, grant.documentId);
           await page.waitForFunction(() => document.querySelector('[data-folio-id="status"]')?.textContent === 'Opened.');
         }
@@ -74,19 +78,29 @@ else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace
     }
     const cmuxCommands = (await readFile(cmuxLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line).args as string[]);
     const splits = cmuxCommands.filter(args => args.includes('browser.open_split')).map(args => JSON.parse(args.at(-1)!));
-    assert.equal(splits.length, 4);
+    assert.equal(splits.length, 6);
     for (const split of splits) { assert.equal(split.workspace_id, focusedWorkspace); assert.equal(split.focus, false); assert.equal(split.show_omnibar, false); }
-    assert.equal(cmuxCommands.filter(args => args.includes('focus-panel')).length, 4);
+    assert.equal(cmuxCommands.filter(args => args.includes('focus-panel')).length, 6);
     const waves = (await readFile(waveLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(call => call.args[0] === 'createblock');
-    assert.equal(waves.length, 4);
+    assert.equal(waves.length, 6);
     for (const call of waves) { assert.equal(call.workspace, workspaceId); assert.equal(call.tab, surfaceId); assert(call.args.includes('web:hidenav=true')); }
     const batch = await controlRequest<{ intents: Array<{ kind: string; origin: string; path: string; documentId: string; target: object; url: string }> }>(config, '/control/hosts/paseo/wait', { after: 0, folio: -1, timeoutMs: 0 });
-    assert.equal(batch.intents.length, 4);
+    assert.equal(batch.intents.length, 6);
     for (const intent of batch.intents) {
       assert.equal(intent.kind, 'document'); assert.equal(intent.origin, 'user');
       assert.equal(intent.documentId, grant.documentId); assert.equal(intent.path, grant.realPath); assert.deepEqual(intent.target, paseoTarget);
       assert.equal(new URL(intent.url).pathname, '/launch');
     }
+    const threadLaunch = batch.intents.find(intent => new URL(intent.url).hash === '#tether-threads');
+    assert(threadLaunch, 'Thread badge sends a drawer-opening intent to Paseo');
+    const reader = await browser.newPage();
+    await reader.goto(threadLaunch.url); await reader.locator('.ProseMirror').waitFor();
+    await reader.locator('.wm-annotation-rail[data-open="true"]').waitFor();
+    await reader.locator('#comment').click();
+    await reader.evaluate(() => { location.hash = ''; });
+    await reader.evaluate(() => { location.hash = 'tether-threads'; });
+    await reader.locator('.wm-annotation-rail[data-open="true"]').waitFor();
+    await reader.close();
     console.log(`PASS ${browser.browserType().name()}: real Folio click/keyboard opens through cmux/Wave bridge validation and Paseo queue; host placement preserved`);
   } finally {
     await stopCmuxBridge(config).catch(() => {}); await stopWaveBridge(config).catch(() => {});

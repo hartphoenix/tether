@@ -42,7 +42,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 1
       const discovery = await readDiscovery(config);
       if (!discovery || destination.origin !== discovery.origin ||
         destination.pathname !== (body.kind === "document" ? "/launch" : "/recents/launch") ||
-        destination.username || destination.password || destination.hash ||
+        destination.username || destination.password || (destination.hash && destination.hash !== "#tether-threads") ||
         destination.searchParams.size !== 1 || !destination.searchParams.get("ticket")) throw new Error("Only current Tether launch URLs may be opened.");
       const keys = new Set(["url", "kind", "focus", "allowFocusedFallback", "target"]);
       if (Object.keys(body).some(key => !keys.has(key)) ||

@@ -220,7 +220,7 @@ export function createSharedLibrary(options: Options) {
       if (typeof body.documentId !== "string") throw invalidRequest("A document ID is required.");
       const grant = await service.openById(body.documentId, { restoreArchived: body.restoreArchived === true });
       service.close(grant);
-      return json({ url: documentRoute(body.documentId) });
+      return json({ url: documentRoute(body.documentId) + (body.openThreads === true ? "#tether-threads" : "") });
     }
     if (action === "pick") return json(await register(body));
     if (action === "relink") return json(await dispatch("document.relink", body));

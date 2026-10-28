@@ -687,3 +687,5 @@ button.tether-badge { cursor: pointer; }
 .tether-go-docs-host :is(.wm-agent-menu, .wm-agent-rename) { z-index: 2147483000; }
 
 .wm-agent-menu--choices { min-width: min(16rem, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+
+.tether-folio .folio-threads { flex-shrink: 0; align-self: center; margin-right: calc(8px * var(--wm-ui-scale)); cursor: pointer; }

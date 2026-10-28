@@ -17,8 +17,20 @@ export function bindCursorPill(button: HTMLElement, pill: HTMLElement, options: 
     if (!pill.isConnected) button.append(pill);
     pill.hidden = false;
     pill.showPopover?.();
-    pill.style.left = `${x}px`;
-    pill.style.top = `${y - 12}px`;
+    const place = () => {
+      if (pill.hidden) return;
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+      const width = viewport?.width ?? innerWidth, height = viewport?.height ?? innerHeight;
+      pill.style.maxWidth = `${Math.max(0, width - 16)}px`;
+      pill.style.boxSizing = 'border-box';
+      const rect = { width: pill.offsetWidth, height: pill.offsetHeight };
+      pill.style.left = `${Math.max(left + 8 + rect.width / 2, Math.min(x, left + width - 8 - rect.width / 2))}px`;
+      pill.style.top = `${Math.max(top + 8 + rect.height, Math.min(y - 12, top + height - 8))}px`;
+    };
+    place();
+    // Callers can update the caption later in the same pointer event.
+    requestAnimationFrame(place);
   };
   button.addEventListener('pointermove', event => show(event.clientX, event.clientY));
   if (options.focus) button.addEventListener('focus', () => {
