@@ -55,6 +55,8 @@ try {
         assert.equal(await card('thread-1').locator('.wm-thread-quote').count(), 0);
         assert.equal(await card('orphan').locator('.wm-thread-details .wm-thread-quote').count(), 1);
         assert.equal(await card('thread-1').locator('.wm-message-author[title]').count(), 2);
+        assert.equal(await card('thread-1').getByRole('link', { name: 'Notes', exact: true }).getAttribute('href'), '/_tether/wikilink/notes.md%7CNotes');
+        assert.equal(await card('thread-1').getByRole('link', { name: 'PDF', exact: true }).getAttribute('href'), 'report.pdf');
         assert.equal(await card('thread-1').locator('.wm-inline-edit').count(), 0, 'Received human and agent messages must not offer Edit');
         assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
