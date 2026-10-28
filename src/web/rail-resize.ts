@@ -22,14 +22,15 @@ export function createRailResize(workspace: HTMLElement, rail: HTMLElement, pers
     if (event.button !== 0) return;
     event.preventDefault(); handle.focus();
     dragging = { id: event.pointerId, x: event.clientX, width: displayed };
+    workspace.classList.add('is-resizing-rail');
     handle.setPointerCapture(event.pointerId);
   };
   handle.onpointermove = event => { if (dragging?.id === event.pointerId) render(dragging.width + dragging.x - event.clientX); };
   handle.onpointerup = event => {
     if (dragging?.id !== event.pointerId) return;
-    dragging = undefined; handle.releasePointerCapture(event.pointerId); commit(Math.round(displayed));
+    dragging = undefined; handle.releasePointerCapture(event.pointerId); commit(Math.round(displayed)); workspace.classList.remove('is-resizing-rail');
   };
-  handle.onlostpointercapture = handle.onpointercancel = () => { dragging = undefined; render(); };
+  handle.onlostpointercapture = handle.onpointercancel = () => { dragging = undefined; render(); workspace.classList.remove('is-resizing-rail'); };
   handle.ondblclick = () => commit(300);
   handle.onkeydown = event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -38,5 +39,5 @@ export function createRailResize(workspace: HTMLElement, rail: HTMLElement, pers
   rail.append(handle);
   const observer = new ResizeObserver(() => render());
   observer.observe(workspace); render();
-  return { update(width = 300) { saved = width; if (!dragging) render(); }, destroy() { observer.disconnect(); handle.remove(); } };
+  return { update(width = 300) { saved = width; if (!dragging) render(); }, destroy() { observer.disconnect(); workspace.classList.remove('is-resizing-rail'); handle.remove(); } };
 }

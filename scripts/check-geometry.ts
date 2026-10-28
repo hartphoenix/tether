@@ -363,7 +363,14 @@ async function appearanceGeometry(page: Page) {
   await handle.focus(); await page.keyboard.press('ArrowLeft');
   check(await handle.getAttribute('aria-valuenow') === '316', 'focused arrow resize');
   const box = (await handle.boundingBox())!;
-  await page.mouse.move(box.x + 3, box.y + 100); await page.mouse.down(); await page.mouse.move(box.x - 81, box.y + 100); await page.mouse.up();
+  await page.mouse.move(box.x + 3, box.y + 100); await page.mouse.down(); await page.mouse.move(box.x - 81, box.y + 100);
+  check(await page.evaluate(() => {
+    const editor = document.querySelector('#editor')!.getBoundingClientRect();
+    const rail = document.querySelector('.wm-annotation-rail')!.getBoundingClientRect();
+    return Math.abs(editor.right - rail.left) < 1 && getComputedStyle(document.querySelector('#workspace')!).transitionDuration === '0s';
+  }), 'reader follows live drag without a transition delay');
+  await page.mouse.up();
+  check(await page.locator('#workspace').evaluate(el => !el.classList.contains('is-resizing-rail') && getComputedStyle(el).transitionDuration !== '0s'), 'drawer motion resumes after drag');
   check(await handle.getAttribute('aria-valuenow') === '400', 'pointer resize');
   await page.setViewportSize({ width: 700, height: 800 });
   await page.waitForTimeout(60);
