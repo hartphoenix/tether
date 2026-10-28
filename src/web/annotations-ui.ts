@@ -947,6 +947,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       save.textContent = "Save";
       actions.append(remove, cancel, save);
       container.replaceChildren(textarea, actions);
+      if (targetId === thread.id && thread.anchor.visual && options.onRedraw) {
+        actions.before(redrawSelectionButton(thread));
+      }
       textarea.focus({ preventScroll: true });
       cancel.addEventListener("click", () => {
         if (!canEdit()) edit.remove();
@@ -984,6 +987,15 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     return container;
   }
 
+  function redrawSelectionButton(thread: AnnotationThread): HTMLButtonElement {
+    const redraw = createElement('button', 'tether-button wm-thread-redraw');
+    redraw.type = 'button';
+    redraw.innerHTML = iconSvg('square-dashed-mouse-pointer') + '<span>Redraw selection</span>';
+    // An open editor survives anchor updates; redraw against the latest sequence.
+    redraw.addEventListener('click', () => options.onRedraw!(state.threads.find(candidate => candidate.id === thread.id) ?? thread));
+    return redraw;
+  }
+
   function renderThreadDetails(thread: AnnotationThread, orphaned: boolean): HTMLElement {
     const details = createElement("div", "wm-thread-details");
     if (thread.anchor.visual) {
@@ -994,11 +1006,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         anchor.setAttribute('aria-label', 'Region anchor');
         const explanation = createElement('p', 'wm-thread-anchor-status');
         explanation.textContent = 'The saved region no longer matches this visual.';
-        const redraw = createElement('button', 'tether-button wm-thread-redraw');
-        redraw.type = 'button';
-        redraw.innerHTML = iconSvg('square-dashed-mouse-pointer') + '<span>Redraw selection</span>';
-        redraw.addEventListener('click', () => options.onRedraw!(thread));
-        anchor.append(explanation, redraw);
+        anchor.append(explanation, redrawSelectionButton(thread));
         details.append(anchor);
       }
     } else if (orphaned && options.onReanchor) {

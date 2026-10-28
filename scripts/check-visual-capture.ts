@@ -170,6 +170,47 @@ try {
                 if(originalScale)root.style.setProperty('--wm-ui-scale',originalScale);else root.style.removeProperty('--wm-ui-scale');text.remove();return results;
             }, [interfaceScale.min,1,interfaceScale.max,1/interfaceScale.base].map(interfaceScaleFactor));
             for (const [text, visual] of sizing) if(JSON.stringify(text)!==JSON.stringify(visual))throw Error('Visual badge sizing differs from text badges');
+            // Current regions can be redrawn from an open comment editor without
+            // submitting or discarding its text, including consecutive redraws.
+            for (const kind of ['mermaid', 'image'] as const) {
+                const thread = threads.find(thread => thread.anchor.visual!.kind === kind)!;
+                const block = kind === 'mermaid' ? '.milkdown-code-block' : '.milkdown-image-block';
+                await page.locator(`${block} .wm-visual-region[data-thread-id="${thread.id}"] .wm-visual-badge`).click();
+                const viewer = page.locator('dialog.wm-diagram-viewer');
+                const card = viewer.locator(`[data-thread-id="${thread.id}"].wm-thread-card`);
+                await card.getByRole('button', { name: 'Edit comment', exact: true }).click();
+                const field = card.getByRole('textbox', { name: 'Edit comment text', exact: true });
+                const draft = `Keep this ${kind} edit while redrawing`;
+                await field.fill(draft);
+                const redraw = card.locator('[data-message-id] .wm-thread-redraw');
+                if (await redraw.locator('.lucide-square-dashed-mouse-pointer').count() !== 1) throw Error('Editor redraw must reuse the redraw icon');
+                if (process.env.TETHER_VISUAL_ARTIFACT_DIR) await page.screenshot({path:join(process.env.TETHER_VISUAL_ARTIFACT_DIR, `edit-redraw-${kind}-${name}.png`), animations:'disabled'});
+                await redraw.click();
+                await page.locator('dialog.is-selecting-region').waitFor();
+                await page.keyboard.press('Escape');
+                if (await field.inputValue() !== draft) throw Error('Cancelling redraw discarded the comment edit');
+                // Escape also collapses thread selection; reopening retains the editor.
+                if (!await card.evaluate(node => node.classList.contains('is-expanded'))) await card.locator('.wm-thread-summary').click();
+                for (let attempt = 1; attempt <= 2; attempt++) {
+                    await redraw.click();
+                    await page.locator('dialog.is-selecting-region').waitFor();
+                    const bounds = (await viewer.locator('.wm-region-overlay').boundingBox())!;
+                    await page.mouse.move(bounds.x + bounds.width * .2, bounds.y + bounds.height * .2); await page.mouse.down();
+                    const saved = page.waitForResponse(response => response.url().endsWith('/api/annotations/reanchor') && response.request().method() === 'POST');
+                    await page.mouse.move(bounds.x + bounds.width * .6, bounds.y + bounds.height * .8, {steps:5}); await page.mouse.up();
+                    const response = await saved;
+                    if (response.status() !== 200) throw Error(`Editor redraw failed: ${await response.text()}`);
+                    await viewer.locator('.wm-region-composer').waitFor({state:'detached'});
+                    if (await field.inputValue() !== draft) throw Error('Redraw discarded the comment edit');
+                    const updated = await daemon.service.thread(grant, thread.id);
+                    if (updated.thread.anchorHistory.length !== attempt || updated.thread.comment.body !== thread.comment.body) throw Error('Editor redraw must only replace this thread\'s region');
+                }
+                await card.getByRole('button', { name: 'Save', exact: true }).click();
+                await field.waitFor({state:'detached'});
+                const edited = await daemon.service.thread(grant, thread.id);
+                if (edited.thread.comment.body !== draft) throw Error('Comment edit was not saved after redraw');
+                await viewer.getByRole('button', {name:'Close',exact:true}).click(); await viewer.waitFor({state:'detached'});
+            }
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             const reopened = page.locator('dialog.wm-diagram-viewer');
             await reopened.locator('.wm-thread-card.is-active').waitFor();
