@@ -1,8 +1,9 @@
 import type { AgentChoices } from "../server/agent-reach";
-import type { IdentityLookup } from './identities';
+import { identityColor, type IdentityLookup } from './identities';
+import { turnIcon } from './turn-icons';
 import { agentChatSvg, iconSvg } from './icons';
 
-function dismissAgentOverlay(): void {
+export function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
 }
 
@@ -34,6 +35,7 @@ function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dis
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
   x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>; remove?: () => Promise<void>;
+  go?: { send(): Promise<void>; identity: NonNullable<ReturnType<IdentityLookup>>; disabled?: boolean; doubleClickHint?: boolean };
   choices?: { label: string; action?: () => void | Promise<void>; disabled?: boolean }[]; notice(message: string): void;
   chat?: { available(): Promise<boolean>; open(): Promise<void> };
 }): void {
@@ -67,12 +69,13 @@ export function openAgentMenu(options: {
     }
   };
   for (const { label, action, disabled } of options.choices ?? ([
+    ['Go', options.go?.send],
     ['Go to agent chat', options.chat?.open],
     ['Add another agent', options.add],
     ['Rename agent…', options.rename],
     ['Remove agent', options.remove],
     ['Copy role takeover prompt', options.takeover],
-  ] as const).filter(([, action]) => action).map(([label, action]) => ({ label, action, disabled: false }))) {
+  ] as const).filter(([, action]) => action).map(([label, action]) => ({ label, action, disabled: label === 'Go' && options.go?.disabled === true }))) {
     if (!action) {
       const heading = document.createElement('div'); heading.className = 'tether-menu-heading'; heading.textContent = label; menu.append(heading); continue;
     }
@@ -81,6 +84,18 @@ export function openAgentMenu(options: {
     button.disabled = disabled === true;
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
+    if (!options.choices && label === 'Go') {
+      button.setAttribute('aria-label', 'Go');
+      const badge = document.createElement('span');
+      badge.className = 'tether-go tether-agent-menu-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.style.setProperty('--wm-agent-color', identityColor(options.go!.identity) ?? 'var(--tether-muted)');
+      badge.innerHTML = turnIcon(options.go!.identity.icon);
+      button.prepend(badge);
+      if (options.go!.doubleClickHint) {
+        const hint = document.createElement('span'); hint.className = 'tether-menu-hint'; hint.textContent = 'double-click'; button.append(hint);
+      }
+    }
     const menuIcons: Record<string, 'pencil' | 'bot-off' | 'copy-slash' | 'bot-plus-b'> = { 'Add another agent': 'bot-plus-b', 'Rename agent…': 'pencil', 'Remove agent': 'bot-off', 'Copy role takeover prompt': 'copy-slash' };
     const icon = menuIcons[label];
     if (!options.choices && icon) button.insertAdjacentHTML('afterbegin', iconSvg(icon));
@@ -104,8 +119,20 @@ export function openAgentMenu(options: {
   menu.addEventListener('dismiss', () => close(false));
   const unmount = mountAgentOverlay(menu, origin, () => close(false));
   const place = () => {
-    menu.style.left = `${Math.max(8, Math.min(options.x, innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(options.y, innerHeight - menu.offsetHeight - 8))}px`;
+    const width = menu.offsetWidth, height = menu.offsetHeight;
+    let left = Math.max(8, Math.min(options.x, innerWidth - width - 8));
+    let top = Math.max(8, Math.min(options.y, innerHeight - height - 8));
+    // Keep the invoking Go button reachable for the second click, even after viewport clamping.
+    if (origin?.matches('.wm-turn-button')) {
+      const anchor = origin.getBoundingClientRect();
+      if (left < anchor.right && left + width > anchor.left && top < anchor.bottom && top + height > anchor.top) {
+        if (anchor.left - width - 8 >= 8) left = anchor.left - width - 8;
+        else if (anchor.right + width + 16 <= innerWidth) left = anchor.right + 8;
+        else top = anchor.bottom + height + 16 <= innerHeight ? anchor.bottom + 8 : Math.max(8, anchor.top - height - 8);
+      }
+    }
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
   };
   place();
   document.addEventListener('pointerdown', outside, true);
@@ -203,7 +230,8 @@ export async function copyAgentPrompt(text: Promise<string>): Promise<void> {
 export function createAgentMenu(options: {
   identity: IdentityLookup;
   hasGo: (agentId: string, documentId?: string) => boolean;
-  saveName: (id: string, name: string) => Promise<void>;
+  saveName: (id: string, name: string, documentId?: string) => Promise<void>;
+  go?: { send(id: string, documentId?: string): Promise<void>; ready(id: string, documentId?: string): boolean; doubleClickHint?: boolean };
   remove?: (id: string, documentId?: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
   reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
@@ -220,7 +248,8 @@ export function createAgentMenu(options: {
       const identity = options.identity(id);
       if (identity?.kind !== 'agent') return;
       openAgentMenu({ x, y,
-        rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name) }),
+        go: options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint } : undefined,
+        rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
         remove: options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
         takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
         add: async () => {

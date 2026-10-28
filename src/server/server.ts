@@ -964,7 +964,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const query = new URLSearchParams(input.additional === true ? { add: "1" } : { agentId: validAgentId(input.agentId) });
           return agentPrompt(query, document.id, document.path).json();
         }
-        const route = { remove: "/agent-remove", rename: "/identities/rename", reach: "/agent-reach", send: "/agent-reach", "chat-available": "/agent-chat", chat: "/agent-chat" }[String(input.action)];
+        const route = { go: "/turn", remove: "/agent-remove", rename: "/identities/rename", reach: "/agent-reach", send: "/agent-reach", "chat-available": "/agent-chat", chat: "/agent-chat" }[String(input.action)];
         if (!route) throw invalidRequest("Unknown agent menu action.");
         if (input.action === "rename" && !allTurnAgents(document.path, document.id).some(a => a.agentId === input.agentId)) throw invalidRequest("This role is not registered on the document.");
         const get = input.action === "reach" || input.action === "chat-available";

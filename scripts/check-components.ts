@@ -110,9 +110,16 @@ try {
         assert.equal(variants.edit, '0px', `${name}: theme edit`);
         assert.equal(variants.filter, variants.selected, `${name}: active filter`);
         await page.evaluate(() => (window as any).fixture.menu());
-        await page.getByRole('menuitem', { name: 'Rename agent…' }).waitFor();
+        await page.getByRole('menuitem', { name: 'Go', exact: true }).waitFor();
+        assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Add another agent', 'Rename agent…', 'Copy role takeover prompt']);
+        assert.equal(await page.locator(':focus').textContent(), 'Go');
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
         await page.keyboard.press('ArrowDown');
         assert.equal(await page.locator(':focus').textContent(), 'Rename agent…');
+        const badge = page.locator('.tether-agent-menu-badge');
+        assert.equal(await badge.locator('svg').count(), 1);
+        assert.equal(await badge.evaluate(node => getComputedStyle(node).borderRadius), '50%');
         if (output && engine === chromium && screenshotThemes.has(name)) {
           await page.screenshot({ path: join(output, `${name}-menu-badges-highlights.png`) });
           await page.locator('#notice').screenshot({ path: join(output, `${name}-toast.png`) });
@@ -127,6 +134,19 @@ try {
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();
         await page.locator('#notice').evaluate(node => node.textContent = 'Role takeover prompt copied.');
       }
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await page.evaluate(() => (window as any).fixture.edge());
+      const edgeButton = page.locator('#edge-controls .wm-turn-agent:not([hidden]) button');
+      await edgeButton.click();
+      await page.locator('.wm-agent-menu').waitFor();
+      const anchor = (await edgeButton.boundingBox())!, menu = (await page.locator('.wm-agent-menu').boundingBox())!;
+      assert(menu.x + menu.width <= anchor.x || menu.x >= anchor.x + anchor.width || menu.y + menu.height <= anchor.y || menu.y >= anchor.y + anchor.height, 'Clamped menu must not cover its invoking dot');
+      assert.deepEqual(await page.evaluate(() => (window as any).edgeState), { sends: 0, actions: 0 });
+      await page.keyboard.press('Escape');
+      await page.mouse.dblclick(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2, { delay: 100 });
+      assert.deepEqual(await page.evaluate(() => (window as any).edgeState), { sends: 1, actions: 0 });
+      assert.equal(await page.locator('.wm-agent-menu').count(), 0);
+      await page.locator('#edge-controls').evaluate(node => node.remove());
       await page.evaluate(() => (window as any).fixture.scroll());
       await page.waitForTimeout(40);
       await page.locator('#scroll').dispatchEvent('wheel');

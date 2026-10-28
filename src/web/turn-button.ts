@@ -1,7 +1,7 @@
 import { bindCursorPill } from "./cursor-pill";
 import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
-import { bindAgentMenu } from './agent-menu';
+import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
 
 export type TurnAgent = { agentId: string; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
 export type TurnPress = { signalId: string; cursor: string; sequence: number; agentId: string; state?: TurnAgent['state']; reason?: string };
@@ -48,7 +48,21 @@ export function createTurnControls(options: {
     item.append(caption, button);
     existing = { item, button, caption, pending: false };
     const current = existing;
-    button.addEventListener('click', () => { void press(current); });
+    button.addEventListener('click', event => {
+      if (options.compact && key && options.agentMenu) {
+        event.stopPropagation();
+        if (event.detail < 2 && current.agent) {
+          button.focus({ preventScroll: true });
+          const rect = button.getBoundingClientRect();
+          options.agentMenu(current.agent.agentId, rect.right + 8, rect.top);
+        }
+      } else void press(current);
+    });
+    if (options.compact && key) button.addEventListener('dblclick', event => {
+      event.preventDefault(); event.stopPropagation();
+      dismissAgentOverlay();
+      void press(current);
+    });
     if (key && options.agentMenu) for (const target of [caption, button]) bindAgentMenu(target, (x, y) => {
       if (current.agent) options.agentMenu!(current.agent.agentId, x, y);
     });
@@ -76,11 +90,11 @@ export function createTurnControls(options: {
     if (identity?.icon && entry.icon !== identity.icon) { button.innerHTML = turnIcon(identity.icon); entry.icon = identity.icon; }
     // Keep unavailable agents focusable so their menu still works. press() guards delivery.
     button.disabled = false;
-    button.setAttribute('aria-disabled', String(agent.state !== 'ready' || entry.pending));
-    const description = `${name}${agent.label ? `: ${agent.label}` : ''}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
+    button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && (agent.state !== 'ready' || entry.pending)));
+    const description = `${name}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
     if (!options.compact) button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
-    caption.textContent = `${agent.label ?? name}${agent.state === 'queued' ? ' · queued' : agent.state === 'unavailable' ? ` · ${agent.reason ?? 'unavailable'}` : ''}`;
+    caption.textContent = `${name}${agent.state === 'queued' ? ' · queued' : agent.state === 'unavailable' ? ` · ${agent.reason ?? 'unavailable'}` : ''}`;
   };
 
   const press = async (entry: Slot) => {
@@ -118,6 +132,7 @@ export function createTurnControls(options: {
 
   return {
     root,
+    async send(agentId: string) { const entry = slots.get(agentId); if (entry) await press(entry); },
     /** Replace the agent list with the daemon's current view. */
     update(next: readonly TurnAgent[]) {
       agents = next;

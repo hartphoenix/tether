@@ -691,6 +691,7 @@ export function mountFolio(
     renderControls();
   };
   const agentMenu = createAgentMenu({
+    go: { send: async (id, documentId) => { await agentControls.get(documentId!)?.send(id); }, ready: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id && agent.state === 'ready'), doubleClickHint: true },
     identity,
     remove: async (agentId, documentId) => { await jsonPost("agent-remove", { agentId, documentId }); await revalidate(); },
     reach: {
@@ -703,9 +704,8 @@ export function mountFolio(
       send: async input => { await jsonPost("agent-reach", input); },
     },
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
-    saveName: async (id, name) => {
-      const file = files.find(file => file.agents?.some(agent => agent.agentId === id));
-      await jsonPost("identities/rename", { id, name, documentId: file?.id });
+    saveName: async (id, name, documentId) => {
+      await jsonPost("identities/rename", { id, name, documentId });
       await revalidate();
     },
     prompt: async ({ agentId, documentId, additional }) => {

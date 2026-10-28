@@ -126,6 +126,9 @@
 .tether-menu--list button:is(.is-active, [aria-checked="true"]) { color: var(--tether-primary); font-weight: 600; }
 .tether-menu--list button.danger, .tether-menu-item.danger { color: var(--tether-error); }
 .tether-menu--list button:disabled { opacity: .5; cursor: default; }
+.tether-menu--list .tether-agent-menu-badge { flex: none; width: calc(20px * var(--wm-ui-scale, 1)); height: calc(20px * var(--wm-ui-scale, 1)); box-sizing: border-box; border-color: currentColor; }
+.tether-menu--list .tether-agent-menu-badge svg { width: 65%; height: 65%; }
+.tether-menu-hint { margin-left: auto; padding-left: 16px; color: var(--tether-muted); font-size: .85em; }
 .tether-menu--list hr { width: 100%; opacity: 1; margin: 5px 0; border: 0; border-top: 1px solid var(--tether-line); }
 .tether-menu--list svg { width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1)); flex: none; }
 

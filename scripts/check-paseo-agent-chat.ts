@@ -106,9 +106,9 @@ try {
         }, { theme, ...(theme === custom.id ? { saveTheme: custom } : {}) });
         await page.waitForFunction(colors => document.documentElement.style.getPropertyValue('--wm-color-background') === colors.background, design.colors);
         await openMenu(true);
-        assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go to agent chat', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+        assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Go to agent chat', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
         assert.equal(await chat.locator('svg.phosphor-chat-circle-text').count(), 1);
-        await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Go to agent chat');
+        await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Go');
         if (screenshots && name === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-agent-menu.png`) });
         await page.keyboard.press('Escape');
       }
