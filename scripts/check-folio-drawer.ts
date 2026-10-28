@@ -180,7 +180,7 @@ try {
   await go.click({ button: 'right' });
   const menu = page.locator('.wm-agent-menu');
   await menu.waitFor();
-  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
   await menu.getByRole('menuitem', { name: 'Rename agent…' }).click();
   await page.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Second agent');
   await page.getByRole('textbox', { name: 'Agent name', exact: true }).press('Enter');
