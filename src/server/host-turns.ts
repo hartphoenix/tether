@@ -1,17 +1,18 @@
 import type { Database } from "bun:sqlite";
 
-import type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
+import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
 type Lease = { instance: string; token: string; until: number };
 const fail = (message: string, status = 409) => Object.assign(new Error(message), { code: "turn_conflict", status });
 const key = (documentId: string, agentId: string) => JSON.stringify([documentId, agentId]);
-const recipient = (subscription: HostSubscription) => subscription.recipientId ?? subscription.agentId;
+const recipient = (subscription: Pick<HostSubscription, "agentId" | "recipientId">) => subscription.recipientId ?? subscription.agentId;
 
 /** Durable human invitations. A claimed send is never implicitly replayed. */
 export class HostTurns {
   private listeners = new Set<() => void>();
   private leases = new Map<string, Lease>();
   private revision: number;
+  private inventories = new Map<string, ReachInventory>();
   constructor(private db: Database, private now = Date.now) {
     db.exec(`CREATE TABLE IF NOT EXISTS host_turn_subscriptions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS host_turn_signals (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL);
@@ -40,6 +41,36 @@ export class HostTurns {
   private saveSignal(signal: HostSignal): void {
     this.db.query("INSERT INTO host_turn_signals VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload")
       .run(signal.signalId, signal.operationId, JSON.stringify(signal));
+  }
+  inventory(owner: string, hostId: string): ReachInventory | undefined {
+    return this.connected(owner, hostId) ? this.inventories.get(key(owner, hostId)) : undefined;
+  }
+  reportInventory(owner: string, hostId: string, token: string, inventory: ReachInventory): void {
+    this.checkLease(owner, hostId, token);
+    this.inventories.set(key(owner, hostId), inventory);
+  }
+  private invitations(): HostSignal[] {
+    return (this.db.query("SELECT payload FROM host_turn_signals").all() as { payload: string }[])
+      .map(row => JSON.parse(row.payload) as HostSignal).filter(s => s.handoff && !["completed", "failed"].includes(s.state));
+  }
+  invite(input: Omit<HostSignal, "signalId" | "requestedAt" | "state" | "behavior" | "handoff">): HostSignal {
+    const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(input.operationId) as { payload: string } | null;
+    if (prior) {
+      const existing = JSON.parse(prior.payload) as HostSignal;
+      if (!existing.handoff || existing.documentId !== input.documentId || existing.agentId !== input.agentId || existing.hostId !== input.hostId) throw fail("Operation ID was already used for another invitation.");
+      return existing;
+    }
+    const preference = this.db.query("SELECT behavior FROM host_turn_behaviors WHERE id=?").get(JSON.stringify([input.owner, input.hostId, recipient(input)])) as { behavior: TurnBehavior } | null;
+    const signal: HostSignal = { ...input, handoff: true, signalId: crypto.randomUUID(), requestedAt: new Date(this.now()).toISOString(), state: "pending", behavior: preference?.behavior ?? "steer" };
+    this.saveSignal(signal); this.changed(); return signal;
+  }
+  created(owner: string, hostId: string, token: string, signalId: string, agentId: string): HostSignal {
+    this.checkLease(owner, hostId, token);
+    const signal = this.signal(signalId);
+    if (!signal?.handoff || !signal.create || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "pending") throw fail("Creation is no longer pending.");
+    signal.recipientId = agentId;
+    delete signal.create;
+    this.saveSignal(signal); this.changed(); return signal;
   }
   register(input: HostSubscription): HostSubscription {
     const existing = this.subscriptions().find(s => s.documentId === input.documentId && s.agentId === input.agentId);
@@ -151,21 +182,21 @@ export class HostTurns {
   verify(owner: string, hostId: string, token: string, signalId: string): void {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
-    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "dispatching" || !this.subscriptions().some(s => s.signalId === signalId)) throw fail("Signal is no longer dispatchable.");
+    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "dispatching" || (!signal.handoff && !this.subscriptions().some(s => s.signalId === signalId))) throw fail("Signal is no longer dispatchable.");
   }
   snapshot(owner: string, hostId: string) {
     const subscriptions = this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId);
-    return { revision: this.revision, subscriptions, signals: subscriptions.flatMap(s => {
+    return { revision: this.revision, subscriptions, signals: [...this.invitations().filter(s => s.owner === owner && s.hostId === hostId), ...subscriptions.flatMap(s => {
       const signal = s.signalId && this.signal(s.signalId);
       return signal && !["completed", "failed"].includes(signal.state) ? [signal] : [];
-    }) };
+    })] };
   }
   update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "accepted" | "completed" | "failed" | "uncertain", input: { position?: unknown; reason?: string } = {}): HostSignal {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
     if (!signal || signal.owner !== owner || signal.hostId !== hostId) throw fail("Signal does not belong to this host connection.", 403);
     const current = this.subscriptions().find(s => s.documentId === signal.documentId && s.agentId === signal.agentId);
-    if (current?.signalId !== signalId) throw fail("Signal is no longer current.");
+    if (!signal.handoff && current?.signalId !== signalId) throw fail("Signal is no longer current.");
     if (action === "claim") {
       if (signal.state !== "pending") throw fail("Signal was already claimed; inspect acceptance instead of sending again.");
       // Different documents must not dispatch concurrent turns to the same agent.

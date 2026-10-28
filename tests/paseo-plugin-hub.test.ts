@@ -403,3 +403,21 @@ test("reader launch waits for verified identity and never caches a missing or in
     expect(calls).toEqual([{ TETHER_PASEO_WORKSPACE_ID: "workspace", TETHER_PASEO_ORIGIN: "user", TETHER_PASEO_HOST_ID: "verified-host" }]);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test('agent documents include archived registrations, follow receivers, and invalidate with Folio', async () => {
+  const role = { agentId: 'role', receiverId: 'paseo:current', name: 'Builder', icon: 'flame', colorSlot: 1, state: 'ready' };
+  const tether = fakeTether([{ ...entry('/w/a.md', 1), id: 'doc-a', view: 'archive', agents: [role] }, { ...entry('/w/b.md', 1), id: 'doc-b', agents: [{ ...role, receiverId: 'paseo:other' }] }]);
+  const hub = new Hub({ run: tether.run, pumpMs: 10 });
+  try {
+    expect((await hub.agentDocuments('current')).map(row => row.path)).toEqual(['/w/a.md']);
+    expect(tether.calls).toContainEqual(['folio', 'list', '--view', 'all', '--sort', 'opened']);
+    expect(await hub.agentDocuments('retired')).toEqual([]);
+    expect(tether.calls.filter(args => args[0] === 'folio')).toHaveLength(1);
+    hub.start(); tether.push({ cursor: 0, folio: 1, intents: [], instanceId: 'daemon' }); await settle();
+    tether.state.files[0] = { ...entry('/w/a.md', 1), agents: [{ ...role, receiverId: 'paseo:replacement', state: 'working' }] };
+    tether.push({ cursor: 0, folio: 2, intents: [], instanceId: 'daemon' }); await settle();
+    expect(await hub.agentDocuments('current')).toEqual([]);
+    expect((await hub.agentDocuments('replacement'))[0]!.agents![0]!.state).toBe('working');
+    expect(tether.calls.some(args => args[0] === 'open' || args[0] === 'turn')).toBe(false);
+  } finally { hub.stop(); }
+});

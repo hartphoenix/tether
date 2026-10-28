@@ -1,5 +1,6 @@
+import type { AgentChoices } from "../server/agent-reach";
 import type { IdentityLookup } from './identities';
-import { agentChatSvg } from './icons';
+import { agentChatSvg, iconSvg } from './icons';
 
 function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
@@ -32,14 +33,15 @@ function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dis
 
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
-  x: number; y: number; rename(): void; takeover?: () => Promise<void>; add(): Promise<void>; notice(message: string): void;
+  x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>; remove?: () => Promise<void>;
+  choices?: { label: string; action?: () => void | Promise<void>; disabled?: boolean }[]; notice(message: string): void;
   chat?: { available(): Promise<boolean>; open(): Promise<void> };
 }): void {
   dismissAgentOverlay();
   const origin = document.activeElement as HTMLElement | null;
   const returnFocus = focusReturn(origin);
   const menu = document.createElement('div');
-  menu.className = 'wm-agent-menu tether-menu tether-menu--list';
+  menu.className = 'wm-agent-menu tether-menu tether-menu--list' + (options.choices ? ' wm-agent-menu--choices' : '');
   menu.setAttribute('role', 'menu');
   let closed = false;
   const close = (restoreFocus = true) => {
@@ -59,23 +61,30 @@ export function openAgentMenu(options: {
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
-      const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not([hidden])'));
+      const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not([hidden]):not(:disabled)'));
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   };
-  for (const [label, action] of [
-    ['Rename agent…', options.rename],
-    ['Copy role takeover prompt', options.takeover],
-    ['Add another agent', options.add],
+  for (const { label, action, disabled } of options.choices ?? ([
     ['Go to agent chat', options.chat?.open],
-  ] as const) {
-    if (!action) continue;
+    ['Add another agent', options.add],
+    ['Rename agent…', options.rename],
+    ['Remove agent', options.remove],
+    ['Copy role takeover prompt', options.takeover],
+  ] as const).filter(([, action]) => action).map(([label, action]) => ({ label, action, disabled: false }))) {
+    if (!action) {
+      const heading = document.createElement('div'); heading.className = 'tether-menu-heading'; heading.textContent = label; menu.append(heading); continue;
+    }
     const button = document.createElement('button');
     button.type = 'button';
+    button.disabled = disabled === true;
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
-    if (label === 'Go to agent chat') {
+    const menuIcons: Record<string, 'pencil' | 'bot-off' | 'copy-slash' | 'bot-plus-b'> = { 'Add another agent': 'bot-plus-b', 'Rename agent…': 'pencil', 'Remove agent': 'bot-off', 'Copy role takeover prompt': 'copy-slash' };
+    const icon = menuIcons[label];
+    if (!options.choices && icon) button.insertAdjacentHTML('afterbegin', iconSvg(icon));
+    if (!options.choices && label === 'Go to agent chat') {
       button.insertAdjacentHTML('afterbegin', agentChatSvg);
       button.hidden = true;
       // Query the session capability on each opening: panels and role holders change.
@@ -101,7 +110,7 @@ export function openAgentMenu(options: {
   place();
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keyboard, true);
-  menu.querySelector('button')?.focus();
+  menu.querySelector<HTMLButtonElement>('button:not([hidden]):not(:disabled)')?.focus();
 }
 
 /**
@@ -160,22 +169,25 @@ export function openAgentRename(options: { x: number; y: number; name: string; s
 }
 
 /** The same context gesture on signatures, Go controls and future Folio dots. */
-export function bindAgentMenu(element: HTMLElement, open: (x: number, y: number) => void): void {
+export function bindAgentMenu(element: HTMLElement, open: (x: number, y: number) => void): () => void {
   if (!element.matches('button, input, a[href]')) element.tabIndex = 0;
   element.setAttribute('aria-haspopup', 'menu');
   element.dataset.agentMenuTrigger = 'true';
-  element.addEventListener('contextmenu', event => {
+  const contextmenu = (event: MouseEvent) => {
     event.preventDefault(); event.stopPropagation();
     element.focus();
     const rect = element.getBoundingClientRect();
     open(event.clientX || rect.left, event.clientY || rect.bottom);
-  });
-  element.addEventListener('keydown', event => {
+  };
+  const keydown = (event: KeyboardEvent) => {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
     event.preventDefault(); event.stopPropagation();
     const rect = element.getBoundingClientRect();
     open(rect.left, rect.bottom);
-  });
+  };
+  element.addEventListener('contextmenu', contextmenu);
+  element.addEventListener('keydown', keydown);
+  return () => { element.removeEventListener('contextmenu', contextmenu); element.removeEventListener('keydown', keydown); };
 }
 
 export type AgentPromptRequest = { documentId?: string; agentId?: string; additional?: boolean };
@@ -192,7 +204,9 @@ export function createAgentMenu(options: {
   identity: IdentityLookup;
   hasGo: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string) => Promise<void>;
+  remove?: (id: string, documentId?: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
+  reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
   chat?: { available(id: string, documentId?: string): Promise<boolean>; open(id: string, documentId?: string): Promise<void> };
   notice: (message: string) => void;
 }) {
@@ -207,8 +221,21 @@ export function createAgentMenu(options: {
       if (identity?.kind !== 'agent') return;
       openAgentMenu({ x, y,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name) }),
+        remove: options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
         takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
-        add: () => copyAssignment({ documentId, additional: true }),
+        add: async () => {
+          if (!options.reach) return copyAssignment({ documentId, additional: true });
+          const choices = await options.reach.list(documentId);
+          const send = async (agentId?: string) => {
+            await options.reach!.send({ documentId, ...(agentId ? { agentId } : { create: true }), operationId: crypto.randomUUID() });
+            options.notice('Agent handoff queued.');
+          };
+          openAgentMenu({ x, y, notice: options.notice, choices: [
+            { label: 'Copy prompt', action: () => copyAssignment({ documentId, additional: true }) },
+            ...choices.groups.flatMap(group => [{ label: group.label }, ...group.agents.map(agent => ({ label: agent.name, disabled: agent.disabled, action: () => send(agent.id) }))]),
+            ...(choices.create ? [{ label: 'New agent in this workspace', action: () => send() }] : []),
+          ] });
+        },
         chat: options.chat ? { available: () => options.chat!.available(id, documentId), open: () => options.chat!.open(id, documentId) } : undefined,
         notice: options.notice,
       });

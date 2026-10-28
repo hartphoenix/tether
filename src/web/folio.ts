@@ -1,3 +1,4 @@
+import { createFolioFileButton } from "./folio-row";
 import { interfaceScaleFactor } from '../shared/interface-scale';
 import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-button";
 import { createAgentMenu } from "./agent-menu";
@@ -580,39 +581,16 @@ export function mountFolio(
           : selected.delete(fileKey(file));
         persistView(); renderControls();
       };
-      const button = document.createElement("button");
-      button.className =
-        "file" + (file.missing || file.fileIssue ? " missing" : "");
+      const button = createFolioFileButton({
+        name: file.name + (caps.shared && file.machine?.name ? " · " + file.machine.name : ""),
+        path: file.fileIssue ? file.fileIssue.message : file.missing ? "File missing" : compactPath(file.path),
+        pinned: file.pinned, missing: !!(file.missing || file.fileIssue),
+        count: file.attentionCount ?? (file.needsAttention ? 1 : 0), time: time(timestamp(file)),
+      });
       row.dataset.documentId = file.id;
       row.classList.toggle("is-unread", file.unread === true);
       row.classList.toggle("is-current", options.drawer === true && file.id === options.currentDocumentId);
       button.setAttribute("aria-haspopup", "menu");
-      button.innerHTML =
-        '<span class="pin" hidden></span><span class="file-label"><span class="name"></span><span class="file-path"><bdi dir="ltr"></bdi></span></span><span class="attention tether-badge" hidden></span><span class="time"></span>';
-      button.querySelector<HTMLElement>(".name")!.textContent =
-        file.name +
-        (caps.shared && file.machine?.name ? " · " + file.machine.name : "");
-      button.querySelector<HTMLElement>(".file-path bdi")!.textContent =
-        file.fileIssue
-          ? file.fileIssue.message
-          : file.missing
-            ? "File missing"
-            : compactPath(file.path);
-      const pinIcon = button.querySelector<HTMLElement>(".pin")!;
-      pinIcon.hidden = !file.pinned;
-      pinIcon.setAttribute("aria-label", "Pinned");
-      pinIcon.innerHTML = iconSvg("pin");
-      const badge = button.querySelector<HTMLElement>(".attention")!,
-        count = file.attentionCount ?? (file.needsAttention ? 1 : 0);
-      badge.hidden = !count;
-      badge.textContent = String(count);
-      badge.setAttribute(
-        "aria-label",
-        count + " open conversation" + (count === 1 ? "" : "s"),
-      );
-      button.querySelector<HTMLElement>(".time")!.textContent = time(
-        timestamp(file),
-      );
       button.onclick = async () => {
         if (selectionMode) {
           checkbox.click();
@@ -714,6 +692,16 @@ export function mountFolio(
   };
   const agentMenu = createAgentMenu({
     identity,
+    remove: async (agentId, documentId) => { await jsonPost("agent-remove", { agentId, documentId }); await revalidate(); },
+    reach: {
+      list: async documentId => {
+        const response = await fetch(`${api}/agent-reach?${new URLSearchParams({ documentId: documentId! })}`, { signal: lifecycle.signal });
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error?.message ?? "Cannot list agents");
+        return value;
+      },
+      send: async input => { await jsonPost("agent-reach", input); },
+    },
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
     saveName: async (id, name) => {
       const file = files.find(file => file.agents?.some(agent => agent.agentId === id));

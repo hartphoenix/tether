@@ -151,3 +151,15 @@ export const themeRpc = defineRpc({
 export const turnBehaviorRpc = defineRpc({ name: "tether.turn-behavior", input: z.object({ generation: z.string(), hostId: z.string(), agentId: z.string(), behavior: z.enum(["steer", "interrupt", "queue"]) }), output: z.object({ updated: z.boolean() }) });
 
 export const turnStatusRpc = defineRpc({ name: "tether.turn-status", input: z.object({}), output: z.object({ connected: z.boolean(), stage: z.string().optional(), connections: z.number().optional(), hostId: z.string().optional() }) });
+
+/** Registrations follow the role's current receiver; the pump supplies invalidations. */
+export const agentDocumentsRpc = defineRpc({ name: "tether.agent-documents",
+  input: z.object({ ...generationInput, agentId: idSchema }), output: z.object({ rows: z.array(folioEntrySchema) }) });
+
+/** The same scoped agent actions used by reader and Folio menus. */
+export const agentMenuRpc = defineRpc({ name: "tether.agent-menu",
+  input: z.object({ ...generationInput, workspaceId: idSchema, documentId: z.string().uuid(),
+    action: z.enum(["prompt", "rename", "remove", "reach", "send", "chat-available", "chat"]),
+    agentId: idSchema.optional(), name: z.string().max(80).optional(), additional: z.boolean().optional(),
+    create: z.boolean().optional(), operationId: idSchema.optional() }),
+  output: z.unknown() });

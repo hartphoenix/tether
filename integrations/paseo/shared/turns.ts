@@ -9,4 +9,10 @@ export type HostSignal = HostSubscription & {
   signalId: string; operationId: string; requestedAt: string; text: string;
   state: "pending" | "dispatching" | "accepted" | "completed" | "failed" | "uncertain";
   acceptedAt?: string; reason?: string; position?: unknown;
+  /** A handoff sends a prompt without granting a Go registration. */
+  handoff?: boolean;
+  create?: { workspaceId: string; templateId?: string };
 };
+
+export type ReachAgent = { id: string; name: string; workspaceId?: string; projectId?: string; canCreate?: boolean };
+export type ReachInventory = { agents: ReachAgent[]; workspaces: { id: string; projectId: string }[] };

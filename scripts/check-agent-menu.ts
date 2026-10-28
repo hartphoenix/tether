@@ -37,8 +37,13 @@ try {
       const body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 12, projectionEnd: 35, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: 'comment' });
-      await page.goto(daemon.mintTicket(grant).url);
+      await page.goto(daemon.mintTicket(grant, { host: 'paseo', hostId: 'host', workspaceId: 'workspace' }).url);
       await page.locator('.ProseMirror').waitFor();
+      const inventoryLease = daemon.hostTurns.lease('local', 'host', 'fixture');
+      daemon.hostTurns.reportInventory('local', 'host', inventoryLease.token, { workspaces: [{ id: 'workspace', projectId: 'project' }], agents: [
+        { id: `paseo:${engineName}`, name: 'Registered', workspaceId: 'workspace', projectId: 'project' },
+        { id: 'paseo:unregistered', name: 'Available builder', workspaceId: 'workspace', projectId: 'project' },
+      ] });
       await page.locator('#comment').click();
       await page.locator('.wm-thread-summary').click();
       const signature = page.locator(`.wm-message-author[data-author-id="paseo:${engineName}"]`).first();
@@ -47,9 +52,19 @@ try {
       const assertMenu = async () => {
         await menu.waitFor();
         await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.wm-agent-menu')!).opacity) === 1);
-        assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
+        assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+        for (const [label, icon] of [['Add another agent', 'bot-plus-b'], ['Rename agent…', 'pencil'], ['Remove agent', 'bot-off'], ['Copy role takeover prompt', 'copy-slash']]) {
+          assert.equal(await menu.getByRole('menuitem', { name: label, exact: true }).locator('.lucide-' + icon).count(), 1);
+        }
         assert.equal(await page.locator('.wm-context-menu').count(), 0);
       };
+      await signature.click({ button: 'right' });
+      await menu.getByRole('menuitem', { name: 'Add another agent', exact: true }).click();
+      await menu.getByRole('menuitem', { name: 'Copy prompt', exact: true }).waitFor();
+      assert.equal(await menu.getByRole('menuitem', { name: 'New agent in this workspace', exact: true }).count(), 1);
+      await menu.getByRole('menuitem', { name: 'Available builder', exact: true }).click();
+      assert.equal(daemon.hostTurns.agents(grant.documentId!).some(a => a.agentId === 'paseo:unregistered'), false, 'sending a handoff must not register its recipient');
+      assert(daemon.hostTurns.snapshot('local', 'host').signals.some(s => s.handoff && s.agentId === 'paseo:unregistered'));
       for (const target of [signature, signature.locator('.tether-author-dot'), page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button'), page.locator('.wm-turn-caption').filter({ hasText: `Builder ${engineName}` })]) {
         await target.click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
       }
@@ -57,8 +72,8 @@ try {
       await page.locator('.wm-thread-actor .tether-author-dot').click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
       await page.locator('.wm-thread-summary').click();
       await signature.focus(); await page.keyboard.press('Shift+F10'); await assertMenu();
-      await page.keyboard.press('End'); assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
-      await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Rename agent…');
+      await page.keyboard.press('End'); assert.equal(await page.locator(':focus').textContent(), 'Copy role takeover prompt');
+      await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
       await page.keyboard.press('Escape'); assert(await signature.evaluate(el => document.activeElement === el));
       await signature.press('ContextMenu'); await assertMenu();
       await page.getByRole('menuitem', { name: 'Rename agent…' }).click();
@@ -83,6 +98,13 @@ try {
         await page.waitForFunction(colors => document.documentElement.style.getPropertyValue('--wm-color-background') === colors.background && document.documentElement.style.getPropertyValue('--wm-color-primary') === colors.primary, design.colors);
         await signature.click({ button: 'right' }); await assertMenu();
         if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-signature.png`) });
+        if (screenshots && engineName === 'chromium') {
+          daemon.hostTurns.lease('local', 'host', 'fixture');
+          await menu.getByRole('menuitem', { name: 'Add another agent', exact: true }).click();
+          await menu.getByRole('menuitem', { name: 'Copy prompt', exact: true }).waitFor();
+          await page.screenshot({ path: join(screenshots, `${theme}-add-agent.png`) });
+        }
+
         await page.keyboard.press('Escape');
         await page.waitForTimeout(550);
         await page.locator('.tether-review-inserted').first().click({ button: 'right' });
@@ -174,10 +196,11 @@ try {
       await dialog.evaluate(el => el.remove());
       await dialog.waitFor({ state: 'detached' }); assert.equal(await page.locator('.wm-agent-rename').count(), 0);
       // Losing Go leaves a historical author renameable and add-agent available.
-      await cli(['turn', 'unregister', path]);
+      await signature.click({ button: 'right' });
+      await menu.getByRole('menuitem', { name: 'Remove agent', exact: true }).click();
       await page.locator('.wm-turn-agent[data-state="none"]').waitFor({ state: 'visible' });
       await signature.click({ button: 'right' });
-      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Add another agent']);
+      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…']);
       assert.equal(daemon.service.store.identities.resolve([`paseo:${engineName}`])[0]!.name, `Dot renamed ${engineName}`);
       assert.deepEqual(errors, []);
       console.log(`PASS ${engineName}: signatures/dots/Go, keyboard, rename, change-heading focus, modal viewer names/dots/rename/cleanup, historical agent and four themes`);

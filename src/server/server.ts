@@ -1,3 +1,5 @@
+import { agentChoices } from "./agent-reach";
+import type { ReachInventory } from "../../integrations/paseo/shared/turns";
 import { interfaceScale } from '../shared/interface-scale';
 import { creationPath, createMarkdown } from "../documents/create-markdown";
 import { assertAuthority } from "../cli/relocation";
@@ -952,6 +954,39 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }
         return lease;
       }
+      if (body.action === "agent-menu") {
+        if (owner !== "local") throw invalidRequest("Agent menus require this machine's profile.");
+        const input = body.input as Record<string, unknown>;
+        if (!input || typeof input.documentId !== "string") throw invalidRequest("A document is required.");
+        const document = await folioRecord({ documentId: input.documentId });
+        const target = { host: PASEO_HOST, hostId, workspaceId: turnIdentifier(input.workspaceId, "workspace") };
+        if (input.action === "prompt") {
+          const query = new URLSearchParams(input.additional === true ? { add: "1" } : { agentId: validAgentId(input.agentId) });
+          return agentPrompt(query, document.id, document.path).json();
+        }
+        const route = { remove: "/agent-remove", rename: "/identities/rename", reach: "/agent-reach", send: "/agent-reach", "chat-available": "/agent-chat", chat: "/agent-chat" }[String(input.action)];
+        if (!route) throw invalidRequest("Unknown agent menu action.");
+        if (input.action === "rename" && !allTurnAgents(document.path, document.id).some(a => a.agentId === input.agentId)) throw invalidRequest("This role is not registered on the document.");
+        const get = input.action === "reach" || input.action === "chat-available";
+        const payload = { ...input, id: input.agentId, roleId: input.agentId };
+        const request = new Request(`http://localhost${route}${get && input.agentId ? `?roleId=${encodeURIComponent(String(input.agentId))}` : ""}`, { method: get ? "GET" : "POST", ...(get ? {} : { body: JSON.stringify(payload), headers: { "content-type": "application/json" } }) });
+        const response = await agentRequest(request, route, document, target);
+        if (!response) throw invalidRequest("Unknown agent menu action.");
+        const result = await response.json();
+        if (!response.ok) throw invalidRequest(result.error?.message ?? "Agent action failed.");
+        return result;
+      }
+      if (body.action === "inventory") {
+        const input = body.inventory as ReachInventory;
+        if (!input || !Array.isArray(input.agents) || input.agents.length > 10000 || !Array.isArray(input.workspaces) || input.workspaces.length > 10000) throw invalidRequest("Invalid agent inventory.");
+        const inventory: ReachInventory = {
+          agents: input.agents.map(a => ({ id: validAgentId(a.id), name: String(a.name).slice(0, 256), canCreate: a.canCreate !== false, ...(a.workspaceId ? { workspaceId: turnIdentifier(a.workspaceId, "workspace") } : {}), ...(a.projectId ? { projectId: turnIdentifier(a.projectId, "project") } : {}) })),
+          workspaces: input.workspaces.map(w => ({ id: turnIdentifier(w.id, "workspace"), projectId: turnIdentifier(w.projectId, "project") })),
+        };
+        hostTurns.reportInventory(owner, hostId, turnIdentifier(body.token, "lease token"), inventory);
+        return { updated: true };
+      }
+      if (body.action === "created") return hostTurns.created(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), validAgentId(body.agentId));
       if (body.action === "release") { hostTurns.release(owner, hostId, turnIdentifier(body.token, "lease token")); return { released: true }; }
       if (body.action === "availability") {
         hostTurns.availability(owner, hostId, turnIdentifier(body.token, "lease token"), validAgentId(body.agentId), typeof body.reason === "string" ? body.reason.slice(0, 400) : undefined);
@@ -1014,9 +1049,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (operation === "status") return { agents: allTurnAgents(grant.path, grant.documentId!), availableIcons: privateStore.identities.availableIcons(now()), identityRevision: privateStore.identities.revision() };
       const agentId = operation === "unregister" ? privateStore.identities.signingId(validAgentId(body.agentId)) : validAgentId(body.agentId);
       if (operation === "unregister") {
-        const removed = hostTurns.unregister(grant.documentId!, agentId, owner) || turns.unregister(grant.path, agentId);
-        await bodyAttribution.sync();
-        return { removed };
+        return unregisterAgent(grant.documentId!, grant.path, agentId, owner);
       }
       if (operation === "send") {
         if (!canSend) throw Object.assign(new Error("Only a human reader or explicitly authorized CLI may start a turn."), { status: 403, code: "human_action_required" });
@@ -1174,7 +1207,38 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   const imageAssets = new ImageAssets();
 
+  async function unregisterAgent(documentId: string, path: string, agentId: string, owner = "local") {
+    const removed = hostTurns.unregister(documentId, agentId, owner) || turns.unregister(path, agentId);
+    await bodyAttribution.sync();
+    return { removed };
+  }
+
   async function agentRequest(request: Request, apiPath: string, document: { id: string; path: string }, target?: HostTarget): Promise<Response | undefined> {
+    if (apiPath === "/agent-remove" && request.method === "POST") {
+      const body = await requestJson(request);
+      return json(await unregisterAgent(document.id, document.path, validAgentId(body.agentId)));
+    }
+    if (apiPath === "/agent-reach" && ["GET", "POST"].includes(request.method)) {
+      const hostId = target?.host === PASEO_HOST ? target.hostId : undefined;
+      const workspaceId = hostId ? target?.workspaceId : undefined;
+      const inventory = hostId && workspaceId ? hostTurns.inventory("local", hostId) : undefined;
+      const registrations = hostTurns.subscriptions().filter(s => s.owner === "local");
+      const documentAgents = allTurnAgents(document.path, document.id);
+      const names = new Map(privateStore.identities.resolve([...new Set([...registrations, ...documentAgents].map(s => s.agentId))], now()).map(i => [i.id, i.name]));
+      const choices = agentChoices({ documentId: document.id, registrations, names, documentAgents, inventory, hostId, workspaceId });
+      if (request.method === "GET") return json(choices, { headers: { "cache-control": "no-store" } });
+      if (!hostId || !inventory || !workspaceId) throw invalidRequest("Agent delivery requires a connected Paseo workspace.");
+      const body = await requestJson(request);
+      const create = body.create === true;
+      const agentId = create ? "paseo:new" : validAgentId(body.agentId);
+      if (create ? !choices.create : !choices.groups.some(g => g.agents.some(a => a.id === agentId && !a.disabled))) throw invalidRequest("This agent is unavailable in this workspace.");
+      const handoff = await agentPrompt(new URLSearchParams({ add: "1" }), document.id, document.path).json() as { prompt: string };
+      const template = registrations.find(s => s.documentId === document.id && s.hostId === hostId && inventory.agents.some(a => a.id === (s.recipientId ?? s.agentId)));
+      const signal = hostTurns.invite({ documentId: document.id, path: document.path, machineId: privateStore.localMachineId,
+        agentId, hostId, owner: "local", operationId: turnIdentifier(body.operationId, "operation ID"), text: handoff.prompt,
+        ...(create ? { create: { workspaceId, templateId: template ? template.recipientId ?? template.agentId : undefined } } : {}) });
+      return json({ queued: true, signalId: signal.signalId });
+    }
     if (apiPath === "/agent-chat" && (request.method === "GET" || request.method === "POST")) {
       const body = request.method === "POST" ? await requestJson(request) : Object.fromEntries(new URL(request.url).searchParams);
       const roleId = validAgentId(body.roleId);
@@ -1638,7 +1702,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return agentPrompt(url.searchParams, record.id, record.path);
         } catch (cause) { return controlError(cause); }
       }
-      if (["/api/agent-chat", "/api/turn", "/api/identities/rename"].includes(suffix)) {
+      if (["/api/agent-remove", "/api/agent-reach", "/api/agent-chat", "/api/turn", "/api/identities/rename"].includes(suffix)) {
         if (request.method !== "GET" && !sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         try {
           const body = request.method === "GET" ? Object.fromEntries(url.searchParams) : await requestJson(request.clone());

@@ -50,10 +50,10 @@ export class TurnDispatcher {
   update(snapshot: TurnSnapshot): void {
     if (this.lifetime.aborted || snapshot.revision < this.snapshot.revision) return;
     this.snapshot = snapshot;
-    const agents = new Set(snapshot.subscriptions.map(s => s.recipientId ?? s.agentId));
+    const agents = new Set([...snapshot.subscriptions, ...snapshot.signals].map(s => s.recipientId ?? s.agentId));
     for (const [id, off] of this.watchers) if (!agents.has(id)) { off(); this.watchers.delete(id); }
     for (const id of agents) {
-      if (!this.watchers.has(id)) this.watchers.set(id, this.host.agent(id.slice(6)).subscribe(() => this.wake(id)));
+      if (!snapshot.signals.some(s => s.create && s.agentId === id) && !this.watchers.has(id)) this.watchers.set(id, this.host.agent(id.slice(6)).subscribe(() => this.wake(id)));
       this.wake(id);
     }
   }
@@ -67,7 +67,7 @@ export class TurnDispatcher {
     this.active.set(agentId, task);
   }
   private current(signal: HostSignal): boolean {
-    return !this.lifetime.aborted && this.snapshot.signals.some(s => s.signalId === signal.signalId) && this.snapshot.subscriptions.some(s => s.signalId === signal.signalId);
+    return !this.lifetime.aborted && this.snapshot.signals.some(s => s.signalId === signal.signalId) && (signal.handoff === true || this.snapshot.subscriptions.some(s => s.signalId === signal.signalId));
   }
   private async receipt(signal: HostSignal, action: string, input: Record<string, unknown> = {}): Promise<HostSignal> {
     this.lifetime.throwIfAborted();
@@ -90,6 +90,17 @@ export class TurnDispatcher {
   }
   private async reconcile(agentId: string): Promise<void> {
     const signals = this.snapshot.signals.filter(s => (s.recipientId ?? s.agentId) === agentId).sort((a, b) => (a.state === "pending" ? 1 : 0) - (b.state === "pending" ? 1 : 0) || a.requestedAt.localeCompare(b.requestedAt));
+    const creation = signals.find(s => s.create);
+    if (creation) {
+      if (!this.host.createAgent) return;
+      try {
+        const recipientId = await this.host.createAgent(creation.create!.workspaceId, creation.create!.templateId, creation.operationId);
+        if (this.current(creation)) await this.receipt(creation, "created", { agentId: recipientId });
+      } catch {
+        if (this.current(creation)) await this.receipt(creation, "failed", { reason: "Agent creation could not be confirmed. Check the workspace before retrying." });
+      }
+      return;
+    }
     const agent = this.host.agent(agentId.slice(6));
     const initial = (await agent.refresh())?.agent;
     const reason = unavailable(initial);

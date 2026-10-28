@@ -48,6 +48,10 @@ const { pathToFileURL } = require("node:url");
       for (let i=0;i<4;i++) agents.push(await client.createAgent({provider:"tether-go-fixture",model:"fixture",cwd:${JSON.stringify(scratch)},title:"Tether transport fixture "+i}));
       process.stdout.write(JSON.stringify(agents.map(agent=>agent.id))); return;
     }
+    if (process.argv[3] === "list") {
+      const page = await client.fetchAgents({ filter: { includeArchived: false } });
+      process.stdout.write(JSON.stringify(page.entries.map(entry => ({ id: entry.agent.id, workspaceId: entry.agent.workspaceId, provider: entry.agent.provider, model: entry.agent.model })))); return;
+    }
     if (process.argv[3] === "metadata") {
       const result = await client.fetchAgent(process.argv[4]);
       process.stdout.write(JSON.stringify(result)); return;
@@ -164,7 +168,37 @@ try {
     const timeline = JSON.parse(await inspect(1, "timeline", recipient));
     assert.equal(timeline.filter((item: any) => item.text.includes(resumed.signalId)).length, 1);
   }
-  console.log(`Paseo ${version}: plugin startup without app, SDK bootstrap, plugin reload, Tether reconnect and host restart with closed-session steer/queue resume, creator auto-registration, selected-agent delivery, recipient signal IDs, durable receipts, held invitation recovery, completion and duplicate suppression passed; zero model calls. Evidence: ${scratch}`);
+  // The real inventory and SDK creation path, using only the deterministic provider.
+  const before = JSON.parse(await inspect(1, "list")) as { id: string; workspaceId?: string; provider: string; model: string }[];
+  const workspaceId = before.find(agent => agent.id === agents[3])?.workspaceId;
+  assert.ok(workspaceId, "The fixture agent belongs to a workspace");
+  const document = await controlRequest<any>(tetherConfig, "/control/document/read", { path: creatorPath });
+  const menu = (input: object) => controlRequest<any>(tetherConfig, "/control/turn/adapter", { action: "agent-menu", hostId: first.hostId, input: { documentId: document.documentId, workspaceId, ...input } });
+  let choices;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    choices = await menu({ action: "reach" });
+    if (choices.create) break;
+    await Bun.sleep(200);
+  }
+  assert.equal(choices.create, true, "Connected inventory offers workspace creation");
+  const invitation = await menu({ action: "send", create: true, operationId: "runtime-create-handoff" });
+  let added: typeof before[number] | undefined, messages: any[] = [];
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const after = JSON.parse(await inspect(1, "list")) as typeof before;
+    added = after.find(agent => !before.some(prior => prior.id === agent.id));
+    if (added) {
+      messages = JSON.parse(await inspect(1, "timeline", added.id));
+      if (messages.length) break;
+    }
+    await Bun.sleep(200);
+  }
+  assert.ok(added, "New agent was created");
+  assert.equal(added.workspaceId, workspaceId);
+  assert.equal(added.provider, "tether-go-fixture"); assert.equal(added.model, "fixture");
+  assert.equal(messages.length, 1); assert.match(messages[0].text, /turn assign/);
+  assert.equal(messages[0].clientMessageId ?? messages[0].messageId, invitation.signalId);
+  assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: creatorPath })).agents.length, 1, "Delivery does not register the created agent");
+  console.log(`Paseo ${version}: plugin startup without app, SDK bootstrap, plugin reload, Tether reconnect and host restart with closed-session steer/queue resume, creator auto-registration, selected-agent delivery, recipient signal IDs, durable receipts, held invitation recovery, completion, duplicate suppression and new workspace agent handoffs passed; zero model calls. Evidence: ${scratch}`);
 } finally {
   await host("daemon", "stop").catch(() => {});
   await run(resolve("tether"), ["daemon", "stop"]).catch(() => {});
