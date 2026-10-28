@@ -661,7 +661,9 @@ button.tether-badge { cursor: pointer; }
 .folio-agents .wm-turn-agent:not(:hover):not(:focus-within) .wm-turn-button { box-shadow: none; }
 
 /* The annotations composer pill owns its icon and count, not neighboring host pills. */
-.tether-pill.tether-pill--annotations { display: inline-flex; align-items: center; gap: calc(5px * var(--wm-ui-scale, 1)); }
+/* Match Paseo's composerPillStyles.body/bodyActive host theme tokens. */
+.tether-pill.tether-pill--annotations { display: inline-flex; align-items: center; gap: calc(5px * var(--wm-ui-scale, 1)); background: var(--colors-surface1, var(--tether-surface)); }
+.tether-pill.tether-pill--annotations:is(:hover, :active, [aria-expanded="true"]) { background: var(--colors-surface2, var(--tether-low)); }
 .tether-annotations-icon svg { display: block; width: 16px; height: 16px; }
 .tether-pill.tether-pill--annotations .tether-annotations-count {
   display: inline-flex; align-items: center; justify-content: center;

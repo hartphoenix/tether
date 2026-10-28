@@ -18,10 +18,10 @@ const server = Bun.serve({ port: 0, fetch: request => new URL(request.url).pathn
   ? new Response(source, { headers: { 'content-type': 'text/javascript' } })
   : new Response('<!doctype html><div id="root"></div><script src="/host.js"></script>', { headers: { 'content-type': 'text/html' } }) });
 try {
-  for (const engine of [chromium, webkit]) {
+  for (const engine of [chromium, webkit]) for (const colorScheme of ['light', 'dark'] as const) {
     const browser = await engine.launch();
     try {
-      const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
+      const page = await browser.newPage({ colorScheme, viewport: { width: 900, height: 500 } });
       await page.goto(server.url.toString());
       await page.addStyleTag({ content: await Bun.file('src/web/components.css').text() });
       await page.evaluate(() => {
@@ -29,11 +29,13 @@ try {
         r(159); // Installed theme configuration, before any host stylesheets.
         const React = r(35), { Tooltip, TooltipTrigger, TooltipContent } = r(3926);
         const { MenuRoot, MenuTrigger } = r(3918), { View } = r(1007);
+        const { composerPillStyles } = r(4808);
         const pill = (id: string, title: string) => React.createElement(MenuRoot, { compactMode: 'sheet' },
           React.createElement(Tooltip, null,
             React.createElement(TooltipTrigger, { asChild: true },
               React.createElement(MenuTrigger, { accessibilityRole: 'button', accessibilityLabel: title,
-                style: { margin: 60, padding: 16, flexDirection: 'row' }, testID: id },
+                style: ({ hovered, pressed, open }: any) => [composerPillStyles.body, { margin: 60 },
+                  (hovered || pressed || open) && composerPillStyles.bodyActive], testID: id },
                 React.createElement(View, { style: { width: 16, height: 16 } }, React.createElement(View)), React.createElement('span', null, '2'))),
             React.createElement(TooltipContent, null, React.createElement('span', null, title))));
         r(87).createRoot(document.querySelector('#root')).render(React.createElement(React.Fragment, null,
@@ -51,23 +53,33 @@ try {
         (window as any).removeLegacy = () => { for (const name of events) node.removeEventListener(name, stop, true); };
       });
       await page.keyboard.press('Tab'); await tooltip.waitFor({ state: 'visible' });
-      if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-installed-before.png`) });
+      if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-${colorScheme}-installed-before.png`) });
       await page.evaluate(async source => {
         (window as any).removeLegacy();
         const module = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
         (window as any).releasePill = module.styleComposerPillIcon(document.querySelector('[data-testid="annotations"] > div > div'));
       }, hook);
+      await page.mouse.move(880, 480);
+      const background = (id: string) => page.getByTestId(id).evaluate(node => getComputedStyle(node).backgroundColor);
+      const idleBackground = await background('unrelated');
+      assert.equal(await background('annotations'), idleBackground, 'Annotations uses the host idle pill background');
+      await page.getByTestId('unrelated').hover();
+      const activeBackground = await background('unrelated');
+      assert.notEqual(activeBackground, idleBackground, 'Host active and idle tokens differ');
+      await pill.hover();
+      assert.equal(await background('annotations'), activeBackground, 'Annotations uses the host active pill background');
+      console.log(`${engine.name()} ${colorScheme}: idle=${idleBackground}, active=${activeBackground}`);
       // Re-enter focus after mounting, as the live plugin does.
       await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
       await tooltip.waitFor({ state: 'hidden' });
       await pill.hover(); await page.waitForTimeout(700);
       assert.equal(await tooltip.isVisible(), false, 'Installed host tooltip stays hidden on hover and focus');
-      if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-installed-after.png`) });
+      if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-${colorScheme}-installed-after.png`) });
       await page.getByTestId('unrelated').hover();
       await page.locator('[role="tooltip"]').filter({ hasText: 'Other host pill' }).first().waitFor({ state: 'visible' });
       await page.evaluate(() => (window as any).releasePill());
       await pill.hover(); await tooltip.waitFor({ state: 'visible' });
-      console.log(`PASS ${engine.name()}: installed Paseo menu/tooltip baseline, legacy focus leak, suppression, unrelated tooltip and cleanup`);
+      console.log(`PASS ${engine.name()} ${colorScheme}: installed Paseo menu/tooltip baseline, legacy focus leak, suppression, unrelated tooltip and cleanup`);
     } finally { await browser.close(); }
   }
 } finally { server.stop(); }
