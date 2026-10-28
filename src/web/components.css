@@ -375,21 +375,21 @@ button.tether-badge { cursor: pointer; }
 .wm-thread-body hr { margin: .8em 0; border: 0; border-top: calc(1px * var(--wm-ui-scale, 1)) solid var(--wm-annotation-border); }
 
 /* The common field skin; wrappers and native controls differ only in layout. */
-.tether-reply textarea, .tether-comment-surface textarea, .tether-field, .tether-input,
+.tether-reply textarea, :is(.tether-comment-surface textarea, .tether-comment-field), .tether-field, .tether-input,
 :where(.tether-dialog, .tether-form, .tether-notice) :is(input:where(:not([type=range], [type=checkbox], [type=radio], [type=color])), select, textarea) {
   box-sizing: border-box; border: 1px solid var(--tether-card-line); border-radius: 7px; background-color: var(--tether-bg); color: var(--tether-text);
 }
-.tether-reply textarea, .tether-comment-surface textarea, .tether-field { font: 13px/1.45 var(--tether-ui-font); }
+.tether-reply textarea, :is(.tether-comment-surface textarea, .tether-comment-field), .tether-field { font: 13px/1.45 var(--tether-ui-font); }
 .tether-reply textarea { font-size: var(--wm-comment-text-size, 13px); overflow: hidden; display: block; width: 100%; height: 32px; min-height: 32px; padding: 6px 10px; resize: none; transition: height var(--tether-card-duration) var(--tether-ease); }
 /* Focusing Resolve/Reopen must not move the button between pointerdown and click. */
 .tether-reply.is-active textarea { height: 88px; overflow: auto; }
 .tether-reply .tether-reply-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .tether-reply:not(.is-active) .tether-reply-actions > :not(.wm-button-secondary) { display: none; }
 .tether-comment-surface { box-sizing: border-box; font: 13px/1.45 var(--tether-ui-font); width: 360px; max-width: calc(100vw - 24px); padding: 12px; border: 1px solid var(--tether-card-line); border-radius: 10px; background: var(--tether-surface); color: var(--tether-text); box-shadow: var(--tether-shadow); }
-.tether-comment-surface textarea { width: 100%; min-height: 104px; padding: 9px 11px; resize: vertical; font-size: var(--wm-comment-text-size, 15px); outline: none; box-shadow: none; }
+:is(.tether-comment-surface textarea, .tether-comment-field) { width: 100%; min-height: 104px; padding: 9px 11px; resize: vertical; font-size: var(--wm-comment-text-size, 15px); outline: none; box-shadow: none; }
 .tether-comment-surface form { margin: 0; }
-.tether-comment-surface textarea:focus { outline: none; box-shadow: none; }
-.tether-comment-surface textarea::placeholder { color: var(--tether-muted); }
+:is(.tether-comment-surface textarea, .tether-comment-field):focus { outline: none; box-shadow: none; }
+:is(.tether-comment-surface textarea, .tether-comment-field)::placeholder { color: var(--tether-muted); }
 .tether-comment-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .tether-comment-actions .danger { color: var(--tether-error); margin-right: auto; }
 .tether-comment-surface button:focus-visible { outline: 2px solid var(--tether-primary); outline-offset: 2px; }

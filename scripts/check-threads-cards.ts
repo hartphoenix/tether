@@ -187,14 +187,27 @@ try {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.evaluate(() => (window as any).audit.annotations.openThread('thread-0'));
         assert.equal(await rail.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length), 0);
-        // Rendering never replaces the author's raw Markdown in an edit field.
+        // Inline edit uses the ordinary comment field's shared skin and text-size preference.
+        await page.evaluate(() => document.documentElement.style.setProperty('--wm-comment-text-size', '19px'));
         await page.evaluate(() => (window as any).audit.comment());
         const raw = '**Raw source** with [[notes.md|Notes]].';
         await composer.locator('textarea').fill(raw);
+        const commentSkin = await composer.locator('textarea').evaluate(node => {
+          const css = getComputedStyle(node);
+          return [css.color, css.backgroundColor, css.fontSize, css.fontFamily, css.lineHeight, css.borderColor, css.outlineStyle];
+        });
         await composer.getByRole('button', { name: 'Comment', exact: true }).click();
         await page.evaluate(() => (window as any).audit.annotations.openThread('new-comment'));
         await card('new-comment').getByRole('button', { name: 'Edit comment', exact: true }).click();
         assert.equal(await card('new-comment').getByRole('textbox', { name: 'Edit comment text', exact: true }).inputValue(), raw);
+        const editedSkin = await card('new-comment').getByRole('textbox', { name: 'Edit comment text', exact: true }).evaluate(node => {
+          const css = getComputedStyle(node);
+          return [css.color, css.backgroundColor, css.fontSize, css.fontFamily, css.lineHeight, css.borderColor, css.outlineStyle];
+        });
+        assert.deepEqual(editedSkin, commentSkin, 'Inline editing matches the shared comment window');
+        assert.equal(editedSkin[2], '19px');
+        if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-inline-edit.png`) });
+        await page.evaluate(() => document.documentElement.style.removeProperty('--wm-comment-text-size'));
         await card('new-comment').getByRole('button', { name: 'Cancel', exact: true }).click();
         assert.equal(await card('new-comment').locator('strong').textContent(), 'Raw source');
         assert.equal(await card('new-comment').getByRole('link', { name: 'Notes', exact: true }).getAttribute('href'), '/_tether/wikilink/notes.md%7CNotes');

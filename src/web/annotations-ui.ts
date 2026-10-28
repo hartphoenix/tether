@@ -931,7 +931,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     if (canEdit()) header.append(edit);
     // Receipt may carry an already-started edit here without offering a new Edit action.
     const beginEdit = () => {
-      const textarea = createElement("textarea", "wm-annotation-textarea");
+      const textarea = createElement("textarea", "tether-comment-field");
       textarea.value = value;
       textarea.setAttribute("aria-label", targetId === thread.id ? "Edit comment text" : "Edit reply text");
       textarea.rows = 3;
