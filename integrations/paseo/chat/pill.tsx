@@ -5,7 +5,7 @@ import { View } from "react-native";
 import type { CollectionHost } from "./collections";
 import { styleComposerPillIcon } from "./pill-style";
 
-function NoIcon() {
+function AnnotationIcon() {
   const ref = useRef<View>(null);
   useEffect(() => {
     const element = ref.current as unknown as HTMLElement | null;
@@ -26,7 +26,7 @@ export function createComposerCollections(client: PluginClientContext): Collecti
     const workspace = workspaces.get(agent);
     if (!workspace) { entry.registration?.remove(); entry.registration = undefined; return; }
     if (entry.registration && entry.workspace === workspace) {
-      entry.registration.update({ label: entry.label, visible: entry.visible }); return;
+      entry.registration.update({ label: String(parseInt(entry.label, 10) || 0), visible: entry.visible }); return;
     }
     entry.registration?.remove(); entry.workspace = workspace;
     const Content = (props: PluginButtonContentProps) => {
@@ -42,7 +42,7 @@ export function createComposerCollections(client: PluginClientContext): Collecti
       return <View ref={ref} />;
     };
     entry.registration = client.addComposerPill({ id: "tether-annotations", workspaceId: workspace, agentId: agent,
-      button: { title: "Annotations", icon: NoIcon, label: entry.label, visible: entry.visible, behavior: { kind: "popover", Content } } });
+      button: { title: "Annotations", icon: AnnotationIcon, label: String(parseInt(entry.label, 10) || 0), visible: entry.visible, behavior: { kind: "popover", Content } } });
   };
   void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
     if (lifetime.signal.aborted) { void subscription.release(); return; }
