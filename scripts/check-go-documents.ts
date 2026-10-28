@@ -83,6 +83,14 @@ try {
       assert.deepEqual(calls.find((c: any) => c.name === 'tether.open').input, { generation: 'generation', workspaceId: 'workspace', documentId: '00000000-0000-4000-8000-000000000001' });
       assert.equal(calls.some((c: any) => c.name.includes('turn') || c.input.action === 'send'), false);
       await pill.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Go', exact: true }).click();
+      await page.waitForFunction(() => (window as any).fixture.calls.some((c: any) => c.name === 'tether.agent-menu' && c.input.action === 'go'));
+      const goCall = await page.evaluate(() => (window as any).fixture.calls.find((c: any) => c.input.action === 'go'));
+      assert.equal(goCall.input.documentId, '00000000-0000-4000-8000-000000000001');
+      assert.equal(goCall.input.agentId, 'role');
+      await pill.click({ button: 'right' });
+      assert.equal(await page.getByRole('menuitem').first().getAttribute('aria-label'), 'Go');
+      assert.equal(await page.locator('.tether-menu-hint').count(), 0);
       await page.getByRole('menuitem', { name: 'Rename agent…' }).click();
       await page.getByRole('textbox', { name: 'Agent name' }).fill('Reviewer');
       await page.getByRole('textbox', { name: 'Agent name' }).press('Enter');

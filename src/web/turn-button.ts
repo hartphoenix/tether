@@ -52,6 +52,7 @@ export function createTurnControls(options: {
       if (options.compact && key && options.agentMenu) {
         event.stopPropagation();
         if (event.detail < 2 && current.agent) {
+          button.focus({ preventScroll: true });
           const rect = button.getBoundingClientRect();
           options.agentMenu(current.agent.agentId, rect.right + 8, rect.top);
         }
@@ -89,7 +90,7 @@ export function createTurnControls(options: {
     if (identity?.icon && entry.icon !== identity.icon) { button.innerHTML = turnIcon(identity.icon); entry.icon = identity.icon; }
     // Keep unavailable agents focusable so their menu still works. press() guards delivery.
     button.disabled = false;
-    button.setAttribute('aria-disabled', String(agent.state !== 'ready' || entry.pending));
+    button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && (agent.state !== 'ready' || entry.pending)));
     const description = `${name}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
     if (!options.compact) button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
@@ -131,6 +132,7 @@ export function createTurnControls(options: {
 
   return {
     root,
+    async send(agentId: string) { const entry = slots.get(agentId); if (entry) await press(entry); },
     /** Replace the agent list with the daemon's current view. */
     update(next: readonly TurnAgent[]) {
       agents = next;

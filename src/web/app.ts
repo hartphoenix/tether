@@ -226,6 +226,7 @@ const reviewMenu = createChangeReviewMenu({
 });
 let turnAgents: readonly TurnAgent[] = [];
 const agentMenu = createAgentMenu({
+  go: { send: id => turnControls.send(id), ready: id => turnAgents.some(agent => agent.agentId === id && agent.state === 'ready') },
   remove: async agentId => { await api("api/agent-remove", { method: "POST", body: JSON.stringify({ agentId }) }); },
   identity: identities.get,
   reach: {

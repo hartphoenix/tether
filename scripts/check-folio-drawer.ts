@@ -180,7 +180,7 @@ try {
   await go.click({ button: 'right' });
   const menu = page.locator('.wm-agent-menu');
   await menu.waitFor();
-  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Godouble-click', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
   const rename = page.waitForRequest(request => request.url().endsWith('/folio/api/identities/rename'));
   await menu.getByRole('menuitem', { name: 'Rename agent…' }).click();
   await page.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Second agent');
@@ -191,12 +191,20 @@ try {
   assert.equal(daemon.service.store.identities.resolve(['paseo:agent-2'])[0]!.name, 'Second agent');
   await page.waitForFunction(() => [...document.querySelectorAll('#folio-drawer .wm-turn-caption')].filter(node => node.textContent === 'Second agent').length === 2);
 
+  // The shared role also lives on the first document; a menu Go must use that row.
+  await dots.last().click();
+  const menuSend = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
+  await menu.getByRole('menuitem', { name: 'Go', exact: true }).click();
+  const menuSent = await menuSend;
+  assert.equal(menuSent.status(), 200);
+  assert.equal(menuSent.request().postDataJSON().documentId, grants[0]!.documentId);
   await go.press('Shift+F10'); await menu.waitFor(); await page.keyboard.press('Escape');
   let presses = 0;
   page.on('request', request => { if (request.url().endsWith('/folio/api/turn')) presses++; });
   await go.click();
   await menu.waitFor();
   assert.equal(presses, 0, 'Single click opens the menu without Go');
+  assert.equal(await menu.locator('.tether-menu-hint').textContent(), 'double-click');
   const send = page.waitForResponse(response => response.url().endsWith('/folio/api/turn'));
   await go.dblclick();
   const sent = await send; assert.equal(presses, 1); assert.equal(await menu.count(), 0); assert.equal(sent.status(), 200); assert.equal(sent.request().postDataJSON().documentId, grants[1]!.documentId);

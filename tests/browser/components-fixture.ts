@@ -7,6 +7,7 @@ import '../../src/web/theme-maker.css';
 import '../../src/web/thread-layout.css';
 import { applyDesign } from '../../src/web/themes';
 import { createAnnotationUi } from '../../src/web/annotations-ui';
+import { createTurnControls } from '../../src/web/turn-button';
 import { openAgentMenu } from '../../src/web/agent-menu';
 import { renderRelaunchNotice } from '../../src/web/relaunch-notice';
 import { componentMotion, smoothScroll } from '../../src/web/motion';
@@ -37,7 +38,20 @@ Object.assign(window, {
       return { empty, pending, cleared };
     },
     theme(design: ThemeDesign) { applyDesign(document.querySelector<HTMLElement>('#editor')!, design.base, design); },
-    menu() { openAgentMenu({ x: 80, y: 480, rename() {}, async takeover() {}, async add() {}, notice() {} }); },
+    menu() { openAgentMenu({ x: 80, y: 480, go: { send: async () => {}, identity: { id: 'agent', name: 'Agent', kind: 'agent', icon: 'flame', colorSlot: 1 } }, rename() {}, async takeover() {}, async add() {}, notice() {} }); },
+    edge() {
+      const state = { sends: 0, actions: 0 };
+      const identity = { id: 'agent', name: 'Agent', kind: 'agent' as const, icon: 'flame', colorSlot: 1 };
+      const controls = createTurnControls({ compact: true, identity: () => identity, notice() {},
+        request: async agentId => { state.sends++; return { agentId, signalId: 'signal', sequence: 1, cursor: '', state: 'working' }; },
+        agentMenu: (_id, x, y) => openAgentMenu({ x, y, go: { identity, send: async () => { state.actions++; } },
+          rename() { state.actions++; }, async add() { state.actions++; }, notice() {} }),
+      });
+      controls.root.id = 'edge-controls';
+      controls.root.style.cssText = 'position:fixed;right:28px;top:200px;bottom:auto';
+      document.body.append(controls.root); controls.update([{ agentId: 'agent', state: 'ready' }]);
+      Object.assign(window, { edgeState: state });
+    },
     dialog() { renderRelaunchNotice(document.querySelector('#notice')!, 'Placement unavailable. In cmux, run: `tether host connect cmux`'); },
     motion() { return componentMotion(document.body, 'drawer'); },
     scroll() { const node = document.querySelector<HTMLElement>('#scroll')!; return smoothScroll(node, 700); },
