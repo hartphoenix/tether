@@ -23,7 +23,7 @@ export function renderGoDocuments(root: HTMLElement, rows: readonly FolioEntry[]
   const elements = rows.map(file => {
     const row = document.createElement('div'); row.className = 'file-row';
     row.dataset.documentId = file.documentId ?? file.path;
-    const button = createFolioFileButton({ name: file.name, path: file.path, missing: file.missing, pinned: file.pinned });
+    const button = createFolioFileButton({ name: file.name, path: file.path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~'), missing: file.missing, pinned: file.pinned });
     button.disabled = file.missing;
     button.onclick = () => { void options.open(file).catch(error => options.notice(error instanceof Error ? error.message : 'Could not open the document.')); };
     row.append(button);

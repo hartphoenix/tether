@@ -229,6 +229,8 @@ export async function copyAgentPrompt(text: Promise<string>): Promise<void> {
 /** A row passes its document ID; omitted IDs use the reader's current document. */
 export function createAgentMenu(options: {
   identity: IdentityLookup;
+  /** False for an agent itself, with no selected document. */
+  documentContext?: boolean;
   hasGo: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string, documentId?: string) => Promise<void>;
   go?: { send(id: string, documentId?: string): Promise<void>; ready(id: string, documentId?: string): boolean; doubleClickHint?: boolean };
@@ -247,12 +249,13 @@ export function createAgentMenu(options: {
     open(id: string, x: number, y: number, documentId?: string) {
       const identity = options.identity(id);
       if (identity?.kind !== 'agent') return;
+      const documentContext = options.documentContext !== false;
       openAgentMenu({ x, y,
-        go: options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint } : undefined,
+        go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint } : undefined,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
-        remove: options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
-        takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
-        add: async () => {
+        remove: documentContext && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
+        takeover: documentContext && options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
+        add: documentContext ? async () => {
           if (!options.reach) return copyAssignment({ documentId, additional: true });
           const choices = await options.reach.list(documentId);
           const send = async (agentId?: string) => {
@@ -264,7 +267,7 @@ export function createAgentMenu(options: {
             ...choices.groups.flatMap(group => [{ label: group.label }, ...group.agents.map(agent => ({ label: agent.name, disabled: agent.disabled, action: () => send(agent.id) }))]),
             ...(choices.create ? [{ label: 'New agent in this workspace', action: () => send() }] : []),
           ] });
-        },
+        } : undefined,
         chat: options.chat ? { available: () => options.chat!.available(id, documentId), open: () => options.chat!.open(id, documentId) } : undefined,
         notice: options.notice,
       });

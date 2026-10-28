@@ -27,13 +27,13 @@ export function startGoDocuments(client: PluginClientContext): () => void {
     if (!generation || generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
     return client.rpc(agentMenuRpc, { ...input, generation, workspaceId: entry.workspace });
   };
-  const menu = (entry: Entry, role: GoRole, row: FolioEntry, x: number, y: number) => {
-    openGoAgentMenu({ role, row, rows: entry.rows, x, y, notice,
+  const menu = (entry: Entry, role: GoRole, row: FolioEntry | undefined, x: number, y: number) => {
+    openGoAgentMenu({ role, row, rows: entry.rows, x, y, notice, ownChat: true,
       action: input => action(entry, input), changed: () => { entry.revision = ''; refresh(); } });
   };
   const register = (id: string, entry: Entry) => {
     const role = entry.rows[0]?.agents?.[0];
-    const presentation = { label: role ? `${role.name} · ${entry.rows.length}` : 'Documents', visible: !!role };
+    const presentation = { title: role?.name ?? 'Documents', label: '', visible: !!role };
     if (entry.registration) { entry.registration.update(presentation); return; }
     const useRows = () => useSyncExternalStore(listener => { entry.listeners.add(listener); return () => { entry.listeners.delete(listener); }; }, () => entry.rows);
     const Badge = () => {
@@ -43,7 +43,13 @@ export function startGoDocuments(client: PluginClientContext): () => void {
         if (!mount || !row || !role) return;
         mount.replaceChildren(goBadge(role));
         const target = mount.closest<HTMLElement>('button, [role="button"]') ?? mount;
-        return bindAgentMenu(target, (x, y) => menu(entry, role, row, x, y));
+        const mark = () => { if (!target.classList.contains('tether-go-docs-pill')) target.classList.add('tether-go-docs-pill'); };
+        mark();
+        const observer = new MutationObserver(mark);
+        observer.observe(target, { attributes: true, attributeFilter: ['class'] });
+        mount.classList.add('tether-go-docs-icon');
+        const unbind = bindAgentMenu(target, (x, y) => menu(entry, role, undefined, x, y));
+        return () => { observer.disconnect(); unbind(); target.classList.remove('tether-go-docs-pill'); };
       }, [rows]);
       return <View ref={ref} />;
     };
@@ -65,7 +71,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
       return <View ref={ref} />;
     };
     entry.registration = client.addComposerPill({ id: 'tether-go-documents', workspaceId: entry.workspace, agentId: id,
-      button: { title: 'Assigned documents', icon: Badge, ...presentation, behavior: { kind: 'popover', Content } } });
+      button: { icon: Badge, ...presentation, behavior: { kind: 'popover', Content } } });
   };
   const refresh = () => {
     const state = getState(), generation = state.connection?.generation;
