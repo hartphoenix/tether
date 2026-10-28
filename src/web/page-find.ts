@@ -11,7 +11,6 @@ export function installPageFind(options: { roots: () => Element[]; sources?: () 
   const input = bar.querySelector('input')!, count = bar.querySelector('output')!, buttons = bar.querySelectorAll('button');
   let matches: { source: FindSource; from: number; to: number }[] = [];
   let index = -1, frame = 0, generation = 0;
-  let priorFocus: HTMLElement | null = null;
   const domSources = (): FindSource[] => options.roots().flatMap(root => {
     // A paragraph/row is one search unit, so inline formatting does not split matches.
     const blocks = root.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,pre,td,th,.file');
@@ -80,7 +79,7 @@ export function installPageFind(options: { roots: () => Element[]; sources?: () 
     updateCount(); paint(); if (navigate) reveal();
   };
   const move = (direction: number) => { if (!matches.length) return; index = (index + direction + matches.length) % matches.length; updateCount(); reveal(); };
-  const close = () => { generation++; bar.hidden = true; matches = []; paint(); if (priorFocus?.isConnected) priorFocus.focus({ preventScroll: true }); };
+  const close = () => { generation++; bar.hidden = true; matches = []; paint(); };
   input.addEventListener('input', event => { if (!(event as InputEvent).isComposing) search(); });
   input.addEventListener('compositionend', () => search());
   buttons[0]!.onclick = () => move(-1); buttons[1]!.onclick = () => move(1); buttons[2]!.onclick = close;
@@ -88,7 +87,7 @@ export function installPageFind(options: { roots: () => Element[]; sources?: () 
     if (event.isComposing) return;
     if (event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === 'f') {
       event.preventDefault(); event.stopPropagation();
-      if (bar.hidden) { priorFocus = document.activeElement as HTMLElement; bar.hidden = false; search(false); }
+      if (bar.hidden) { bar.hidden = false; search(false); }
       input.focus(); input.select();
     } else if (!bar.hidden && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     else if (bar.contains(event.target as Node) && event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1); }

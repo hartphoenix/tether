@@ -292,7 +292,7 @@ try {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       const path = join(scratch, `${engineName}.md`);
-      await writeFile(path, '# Top bar\n\nA paragraph for review.\n\nFormatting sample.\n');
+      await writeFile(path, '# Top bar\n\nA paragraph for review.\n\nFormatting sample.\n' + '\nScroll test paragraph.\n'.repeat(40) + '\nFind destination.\n');
       const grant = await daemon.service.open(path);
       await page.goto(daemon.mintTicket(grant, { host: 'paseo', surface: 'panel' }).url);
       await page.locator('.ProseMirror').waitFor();
@@ -408,6 +408,19 @@ try {
       await page.locator('.wm-find input').fill('Formatting');
       await page.waitForFunction(() => document.querySelector('.wm-find output')?.textContent?.includes('1 / 1'));
       await page.keyboard.press('Escape');
+      for (const exit of ['Escape', 'button']) {
+        await heading.click({ clickCount: 3 });
+        await page.keyboard.press('ControlOrMeta+f');
+        await page.locator('.wm-find input').fill('Find destination');
+        await page.waitForTimeout(300);
+        const positions = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('*')].filter(el => el.scrollTop > 0).map(el => ({ tag: el.tagName, className: el.className, top: el.scrollTop })));
+        const before = await positions();
+        assert(before.length > 0, 'Find must scroll away from the previous selection');
+        if (exit === 'Escape') await page.keyboard.press('Escape');
+        else await page.getByRole('button', { name: 'Close Find', exact: true }).click();
+        await page.waitForTimeout(300);
+        assert.deepEqual(await positions(), before, `${exit}: closing Find must preserve its exit scroll position`);
+      }
       assert.equal(errors.length, 0, errors.join('\n'));
       await context.close();
       console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), preference updates preserve menu focus, unified zoom and Settings synchronization/persistence, source saves/remount, heading editing and Paseo page find`);
