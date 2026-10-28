@@ -98,8 +98,8 @@ try {
       return {
         update(key: string, input: HTMLTextAreaElement, panel: HTMLElement, label: string, visible: boolean) {
           let host = hosts.get(key);
-          if (!host) { host = document.createElement('details'); host.dataset.tetherChat = 'collection-host'; const padded = document.createElement('div'); padded.style.padding = '12px'; padded.append(panel); const summary = document.createElement('summary'); summary.setAttribute('role', 'button'); summary.className = 'fixture-pill'; summary.innerHTML = '<div><div></div></div><span></span>'; host.append(summary, padded); host.releasePill = pill.styleComposerPillIcon(summary.querySelector('div div'));  input.closest('[data-testid="message-input-root"]')!.before(host); hosts.set(key, host); }
-          host.querySelector('summary span').textContent = label; host.hidden = !visible;
+          if (!host) { host = document.createElement('details'); host.dataset.tetherChat = 'collection-host'; const padded = document.createElement('div'); padded.style.padding = '12px'; padded.append(panel); const summary = document.createElement('summary'); summary.setAttribute('role', 'button'); summary.className = 'fixture-pill'; summary.innerHTML = '<div><div></div></div><span></span>'; summary.addEventListener('pointerover', () => { summary.dataset.tooltipShown = 'true'; }); host.append(summary, padded); host.releasePill = pill.styleComposerPillIcon(summary.querySelector('div div'));  input.closest('[data-testid="message-input-root"]')!.before(host); hosts.set(key, host); }
+          host.querySelector('summary span').textContent = String(parseInt(label, 10) || 0); host.hidden = !visible;
         },
         remove(key: string) { hosts.get(key)?.releasePill(); hosts.get(key)?.remove(); hosts.delete(key); },
         dispose() { for (const host of hosts.values()) { host.releasePill(); host.remove(); } hosts.clear(); },
@@ -108,7 +108,7 @@ try {
     w.stop = w.start();
   }, { source, pillSource, windowSource, a, b });
   const input = page.locator('#a textarea[data-composer-input]');
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent?.includes("0 annotations"));
+  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "0");
   await page.locator('#new textarea').fill("create"); await page.locator('#new textarea').press("Enter");
   assert.equal(await page.evaluate(() => (window as any).newSends), 1); assert.equal(await page.locator('#new [data-tether-chat]').count(), 0);
   await input.fill("ordinary"); await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 1);
@@ -253,9 +253,9 @@ try {
   assert.equal(await page.locator('[data-tether-chat="card"]').count(), 0);
   // Empty feedback and no additional prose, while another chat retains its batch.
   await select("b"); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#b summary')?.textContent?.startsWith("1 annotation"));
+  await page.waitForFunction(() => document.querySelector('#b summary')?.textContent === "1");
   await select("a", 1); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent?.startsWith("1 annotation"));
+  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1");
   // A host render can replace its classes without remounting the registered icon.
   await page.locator('#a summary').evaluate(pill => { pill.setAttribute('class', 'fixture-pill'); });
   await page.waitForFunction(() => document.querySelector('#a summary')?.classList.contains('tether-pill--host'));
@@ -267,7 +267,11 @@ try {
       const badge = getComputedStyle(document.querySelector('#a [data-tether-chat="badge"]')!);
       return { font: parent.font, labelFont: label.font, color: parent.color, labelColor: label.color, size: parent.fontSize, radius: parent.borderRadius, badgeSize: badge.fontSize, badgeRadius: badge.borderRadius };
     });
-    assert.equal(skin.font, skin.labelFont); assert.equal(skin.color, skin.labelColor);
+    await page.locator('#a summary').hover();
+    assert.equal(await page.locator('#a summary').getAttribute('data-tooltip-shown'), null, 'Annotations pill suppresses the host hover tooltip');
+    assert.equal(await page.locator('#a summary svg').count(), 1);
+    assert.equal(await page.locator('#a summary').getAttribute('aria-label'), '1 staged annotations');
+    assert.equal(await page.locator('#a summary .tether-annotations-count').evaluate(el => getComputedStyle(el).backgroundColor), await page.locator('#a [data-tether-chat="badge"]').first().evaluate(el => getComputedStyle(el).backgroundColor), 'Count uses active annotation color');
     assert.equal(skin.size, '11px'); assert.equal(skin.radius, '999px');
     assert.equal(skin.badgeSize, '9px'); assert.equal(skin.badgeRadius, '999px');
     if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-pill-badges.png`) });
@@ -406,10 +410,10 @@ try {
   // A Go press accepts outside the native composer; its open collection must
   // refresh without a chat reload, another send, or a manual reconciliation.
   store.operate({ host: "host", agent: a, operation: { kind: "save", draft: { id: "external-go", quote: "Go quote", feedback: "Go feedback" } } });
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1 annotation");
+  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1");
   const external = captureTurnAnnotations(store, { host: "host", agent: a }, "external-signal", '<tether-turn path="/tmp/doc.md" />');
   external.dispatch("external-signal", { messageId: "external-signal", activeTurnBehavior: "steer" }); external.accepted("external-signal");
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "0 annotations");
+  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "0");
   assert.equal(await page.locator('#a [data-tether-chat="batch"] li').count(), 0);
   // Element and mixed selection boundaries must survive saving and repainting.
   await page.evaluate(() => {

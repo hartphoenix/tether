@@ -34,6 +34,8 @@ try {
     const result = await runCli(['turn', 'register', path, '--actor', `Agent ${index + 1}`], { config, env: { PASEO_AGENT_ID: `agent-${index + 1}`, TETHER_PASEO_HOST_ID: 'host' } });
     assert.equal(result.exitCode, 0);
   }
+  const extraAgent = await runCli(['turn', 'register', paths[0]!, '--actor', 'Agent 3'], { config, env: { PASEO_AGENT_ID: 'agent-3', TETHER_PASEO_HOST_ID: 'host' } });
+  assert.equal(extraAgent.exitCode, 0);
   daemon.hostTurns.lease("local", "host", "fixture");
   const grants = await Promise.all(paths.map(path => daemon.service.open(path)));
   const target = { host: 'paseo', workspaceId: 'workspace-one', hostId: 'host' };
@@ -61,6 +63,25 @@ try {
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
   assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Reader identity wins over stale workspace selection');
+  const dots = drawer.locator(`[data-document-id="${grants[0]!.documentId}"] .wm-turn-agent:not([hidden]) .wm-turn-button`);
+  assert.equal(await dots.count(), 2);
+  assert.equal(await drawer.locator('.wm-turn-button[title]').count(), 0, 'Compact Go buttons have no native tooltip');
+  await drawer.evaluate(async el => { await new Promise(requestAnimationFrame); await Promise.all(el.getAnimations().map(a => a.finished)); });
+  await page.mouse.move(1100, 0);
+  const beforeDot = (await dots.first().boundingBox())!;
+  await dots.last().hover();
+  const samples = await dots.first().evaluate(async node => {
+    const frames = [];
+    for (let i = 0; i < 15; i++) {
+      const rect = node.getBoundingClientRect(), row = node.closest('.file-row')!.getBoundingClientRect();
+      frames.push({ x: rect.x, center: rect.y + rect.height / 2, rowCenter: row.y + row.height / 2 });
+      await new Promise(requestAnimationFrame);
+    }
+    return frames;
+  });
+  assert(samples.every(sample => Math.abs(sample.center - sample.rowCenter) < 1), 'Neighbor dots stay vertically centered throughout expansion');
+  assert(samples.at(-1)!.x < beforeDot.x - 2, 'Neighbor dots slide horizontally to make room');
+  await page.mouse.move(1100, 0);
   const resize = page.getByRole('separator', { name: 'Folio width', exact: true });
   const factorNow = () => page.evaluate(() => Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')));
   const savedWidth = (width: number) => page.waitForFunction(async width => (await (await fetch('api/preferences')).json()).folioWidth === width, width);
@@ -151,7 +172,7 @@ try {
   }
   await setInterfaceScale(Number(originalScale) / interfaceScale.base);
   assert.deepEqual(await page.locator('.ProseMirror').boundingBox(), editorBefore, 'Folio overlays without moving the canvas');
-  assert.equal(await drawer.locator('.wm-turn-button').count(), 4, 'Two agents and one hidden empty slot per row');
+  assert.equal(await drawer.locator('.wm-turn-button').count(), 5, 'Three agents and one hidden empty slot per row');
   const row = drawer.locator(`[data-document-id="${grants[1]!.documentId}"]`);
   const go = row.locator('.wm-turn-agent:not([hidden]) .wm-turn-button');
   await go.hover();
@@ -219,6 +240,10 @@ try {
       const colors = theme === custom.id ? custom.colors : builtInDesign(theme)!.colors;
       await page.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, colors.background);
       await page.screenshot({ path: join(screenshots, `${theme}-drawer.png`) });
+      await dots.last().hover();
+      await dots.last().evaluate(async el => { await new Promise(requestAnimationFrame); await Promise.all(el.getAnimations().map(a => a.finished)); });
+      await page.screenshot({ path: join(screenshots, `${theme}-agents-hover.png`) });
+      await page.mouse.move(1100, 0);
       await dragTo(440 * await factorNow());
       await resize.focus();
       await page.screenshot({ path: join(screenshots, `${theme}-resized.png`) });

@@ -61,8 +61,9 @@ export function createTurnControls(options: {
     if (!agent) {
       item.dataset.state = 'none';
       button.disabled = !options.copyAssignment || entry.pending;
-      button.title = options.copyAssignment ? 'Copy agent assignment prompt' : 'No agent is waiting';
-      button.setAttribute('aria-label', button.title);
+      const label = options.copyAssignment ? 'Copy agent assignment prompt' : 'No agent is waiting';
+      if (!options.compact) button.title = label;
+      button.setAttribute('aria-label', label);
       caption.textContent = '';
       return;
     }
@@ -77,7 +78,7 @@ export function createTurnControls(options: {
     button.disabled = false;
     button.setAttribute('aria-disabled', String(agent.state !== 'ready' || entry.pending));
     const description = `${name}${agent.label ? `: ${agent.label}` : ''}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
-    button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
+    if (!options.compact) button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
     caption.textContent = `${agent.label ?? name}${agent.state === 'queued' ? ' · queued' : agent.state === 'unavailable' ? ` · ${agent.reason ?? 'unavailable'}` : ''}`;
   };

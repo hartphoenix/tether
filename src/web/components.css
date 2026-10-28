@@ -645,7 +645,7 @@ button.tether-badge { cursor: pointer; }
 .tether-folio .toolbar input { background: var(--tether-bg); border-color: var(--tether-line); }
 .tether-folio .toolbar .filter-entry input.has-filter { background: var(--tether-bg); border-color: var(--tether-line); box-shadow: none; }
 /* The Go stack keeps its shared behavior; only its compact dot presentation differs. */
-.folio-agents.wm-turn-stack { position: static; flex-direction: row; flex-wrap: wrap; flex-shrink: 0; gap: calc(6px * var(--wm-ui-scale)); padding-right: calc(8px * var(--wm-ui-scale)); max-width: 45%; pointer-events: auto; }
+.folio-agents.wm-turn-stack { align-items: center; position: static; flex-direction: row; flex-wrap: wrap; flex-shrink: 0; gap: calc(6px * var(--wm-ui-scale)); padding-right: calc(8px * var(--wm-ui-scale)); max-width: 45%; pointer-events: auto; }
 .folio-agents .wm-turn-agent { position: relative; }
 .folio-agents .wm-turn-button {
   width: calc(9px * var(--wm-ui-scale)); height: calc(9px * var(--wm-ui-scale)); padding: 0;
@@ -659,3 +659,12 @@ button.tether-badge { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .folio-agents .wm-turn-button { transition: none; } }
 
 .folio-agents .wm-turn-agent:not(:hover):not(:focus-within) .wm-turn-button { box-shadow: none; }
+
+/* The annotations composer pill owns its icon and count, not neighboring host pills. */
+.tether-pill.tether-pill--annotations { display: inline-flex; align-items: center; gap: calc(5px * var(--wm-ui-scale, 1)); }
+.tether-annotations-icon svg { display: block; width: 16px; height: 16px; }
+.tether-pill.tether-pill--annotations .tether-annotations-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px;
+  background: var(--tether-annotation); color: var(--tether-annotation-ink); font-size: 9px; line-height: 1;
+}
