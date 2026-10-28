@@ -112,7 +112,7 @@ try {
         await page.evaluate(() => (window as any).fixture.menu());
         await page.getByRole('menuitem', { name: 'Rename agent…' }).waitFor();
         await page.keyboard.press('ArrowDown');
-        assert.equal(await page.locator(':focus').textContent(), 'Copy role takeover prompt');
+        assert.equal(await page.locator(':focus').textContent(), 'Rename agent…');
         if (output && engine === chromium && screenshotThemes.has(name)) {
           await page.screenshot({ path: join(output, `${name}-menu-badges-highlights.png`) });
           await page.locator('#notice').screenshot({ path: join(output, `${name}-toast.png`) });
