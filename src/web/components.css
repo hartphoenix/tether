@@ -349,7 +349,7 @@ button.tether-badge { cursor: pointer; }
 .tether-thread-card .tether-button { min-height: 28px; padding: 4px 10px; font: calc(12px * var(--wm-thread-ui-scale, 1))/1.5 var(--tether-ui-font); }
 .tether-thread-card .tether-button.danger { color: var(--tether-error); }
 .tether-pill--cursor { margin: 0; inset: auto; transform: translate(-50%, -100%); }
-.wm-thread-body { white-space: pre-wrap; }
+.wm-thread-body { white-space: normal; }
 .wm-thread-body :is(p, blockquote, li, th, td) { white-space: pre-wrap; }
 .wm-thread-body p, .wm-thread-reply .wm-thread-body p { margin: 0 0 .65em; }
 .wm-thread-body > :last-child, .wm-thread-reply .wm-thread-body > :last-child { margin-bottom: 0; }
@@ -687,3 +687,6 @@ button.tether-badge { cursor: pointer; }
 .tether-go-docs-host :is(.wm-agent-menu, .wm-agent-rename) { z-index: 2147483000; }
 
 .wm-agent-menu--choices { min-width: min(16rem, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+
+/* A Go invitation keeps the role's badge and palette in the host transcript. */
+.tether-pill--turn { --tether-turn-color: var(--tether-muted); display: inline-flex; width: fit-content; gap: 6px; cursor: pointer; color: var(--tether-turn-color); border: 1px solid currentColor; background: color-mix(in srgb, var(--tether-turn-color) 10%, var(--tether-bg)); padding: 6px 10px; }

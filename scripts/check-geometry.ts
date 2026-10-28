@@ -386,8 +386,7 @@ async function appearanceGeometry(page: Page) {
   }
   await page.evaluate(() => { const a = (window as any).audit.annotations; a.setRailOpen(false); a.openThread('overflow'); });
   await assertOverflow('.wm-thread-card.is-active');
-  check(await page.locator('.wm-thread-card.is-active .wm-thread-body').last().evaluate(el =>
-    !el.querySelector('pre, code') && el.textContent!.includes('```') && el.scrollWidth <= el.clientWidth), 'comment code syntax stays literal and wraps within the card');
+  check(await page.locator('.wm-thread-card.is-active pre').evaluate(el => el.scrollWidth > el.clientWidth), 'long code scrolls internally');
   await page.setViewportSize({ width: 1200, height: 800 });
   console.log('PASS overflow, rail resize, reflow, and interface scale');
 }

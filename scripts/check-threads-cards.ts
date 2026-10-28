@@ -57,6 +57,8 @@ try {
         assert.equal(await card('thread-1').locator('.wm-message-author[title]').count(), 2);
         assert.equal(await card('thread-1').getByRole('link', { name: 'Notes', exact: true }).getAttribute('href'), '/_tether/wikilink/notes.md%7CNotes');
         assert.equal(await card('thread-1').getByRole('link', { name: 'PDF', exact: true }).getAttribute('href'), 'report.pdf');
+        assert.equal(await card('thread-1').locator('.wm-thread-body li strong').first().textContent(), 'Weight of an input class.');
+        assert.equal(await card('thread-1').locator('.wm-thread-body code').textContent(), 'score');
         assert.equal(await card('thread-1').locator('.wm-inline-edit').count(), 0, 'Received human and agent messages must not offer Edit');
         assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
@@ -185,6 +187,17 @@ try {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.evaluate(() => (window as any).audit.annotations.openThread('thread-0'));
         assert.equal(await rail.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length), 0);
+        // Rendering never replaces the author's raw Markdown in an edit field.
+        await page.evaluate(() => (window as any).audit.comment());
+        const raw = '**Raw source** with [[notes.md|Notes]].';
+        await composer.locator('textarea').fill(raw);
+        await composer.getByRole('button', { name: 'Comment', exact: true }).click();
+        await page.evaluate(() => (window as any).audit.annotations.openThread('new-comment'));
+        await card('new-comment').getByRole('button', { name: 'Edit comment', exact: true }).click();
+        assert.equal(await card('new-comment').getByRole('textbox', { name: 'Edit comment text', exact: true }).inputValue(), raw);
+        await card('new-comment').getByRole('button', { name: 'Cancel', exact: true }).click();
+        assert.equal(await card('new-comment').locator('strong').textContent(), 'Raw source');
+        assert.equal(await card('new-comment').getByRole('link', { name: 'Notes', exact: true }).getAttribute('href'), '/_tether/wikilink/notes.md%7CNotes');
         assert.deepEqual(errors, []);
         console.log(`PASS ${engineName} ${theme}: drawer, focus, grouping, expansion, reply hint, Go`);
         await page.close();

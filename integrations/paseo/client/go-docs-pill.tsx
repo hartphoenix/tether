@@ -3,13 +3,13 @@ import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientCo
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 import { mountComponentStyles, showComponentNotice } from '../../../src/web/component-styles';
-import { createAgentMenu, bindAgentMenu } from '../../../src/web/agent-menu';
-import type { AgentChoices } from '../../../src/server/agent-reach';
+import { bindAgentMenu } from '../../../src/web/agent-menu';
 import folioCss from '../../../src/web/folio.css' with { type: 'text' };
 import { agentDocumentsRpc, agentMenuRpc, openRpc, type FolioEntry } from '../shared/contracts';
 import { getState, subscribeState } from './state';
 import { goBadge, renderGoDocuments, type GoRole } from './go-docs';
 import { isDesktop } from './web';
+import { openGoAgentMenu } from './go-agent-menu';
 
 type Entry = { workspace: string; rows: FolioEntry[]; revision: string; generation?: string; pending: boolean; listeners: Set<() => void>; registration?: PluginButtonRegistration };
 
@@ -28,24 +28,8 @@ export function startGoDocuments(client: PluginClientContext): () => void {
     return client.rpc(agentMenuRpc, { ...input, generation, workspaceId: entry.workspace });
   };
   const menu = (entry: Entry, role: GoRole, row: FolioEntry, x: number, y: number) => {
-    if (!row.documentId) return;
-    const documentId = row.documentId;
-    createAgentMenu({
-      identity: id => { const agent = entry.rows.flatMap(r => r.agents ?? []).find(a => a.agentId === id); return agent ? { id, name: agent.name, icon: agent.icon, colorSlot: agent.colorSlot, kind: 'agent' } : undefined; },
-      hasGo: id => entry.rows.some(r => r.agents?.some(a => a.agentId === id)),
-      remove: async agentId => { await action(entry, { action: 'remove', documentId, agentId }); entry.revision = ''; refresh(); },
-      saveName: async (agentId, name) => { await action(entry, { action: 'rename', documentId, agentId, name }); entry.revision = ''; refresh(); },
-      prompt: async request => (await action(entry, { action: 'prompt', documentId: request.documentId ?? documentId, agentId: request.agentId, additional: request.additional }) as { prompt: string }).prompt,
-      reach: {
-        list: async () => await action(entry, { action: 'reach', documentId }) as AgentChoices,
-        send: async input => { await action(entry, { ...input, documentId, action: 'send' }); },
-      },
-      chat: {
-        available: async agentId => (await action(entry, { action: 'chat-available', documentId, agentId }) as { available: boolean }).available,
-        open: async agentId => { await action(entry, { action: 'chat', documentId, agentId }); },
-      },
-      notice,
-    }).open(role.agentId, x, y, documentId);
+    openGoAgentMenu({ role, row, rows: entry.rows, x, y, notice,
+      action: input => action(entry, input), changed: () => { entry.revision = ''; refresh(); } });
   };
   const register = (id: string, entry: Entry) => {
     const role = entry.rows[0]?.agents?.[0];

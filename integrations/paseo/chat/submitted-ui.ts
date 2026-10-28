@@ -24,7 +24,7 @@ const css = `
 [data-tether-submitted] pre { margin:0; font:inherit; font-family:ui-monospace,monospace; white-space:pre-wrap; }
 `;
 
-function content(parts: SubmittedPart[]): HTMLElement {
+export function renderSubmittedParts(parts: SubmittedPart[]): HTMLElement {
   const body = document.createElement("div");
   body.dataset.tetherSubmitted = "true";
   body.dataset.messageText = "true"; // Keep visible text available to native find-in-chat.
@@ -61,10 +61,21 @@ function content(parts: SubmittedPart[]): HTMLElement {
   return body;
 }
 
+// Native message decoration and plugin timeline items share one style lifetime.
+let styleMount: { element: HTMLStyleElement; users: number } | undefined;
+export function mountSubmittedStyles(): () => void {
+  if (!styleMount) {
+    const element = document.createElement("style"); element.textContent = css;
+    document.head.append(element); styleMount = { element, users: 0 };
+  }
+  const mount = styleMount; mount.users++;
+  return () => { if (--mount.users === 0) { mount.element.remove(); styleMount = undefined; } };
+}
+
 /** Paseo 0.11.2's public renderer replaces attachments and actions too. Keep its
  * native row and React-owned text untouched; mount only a reversible text view. */
 export function startSubmittedAnnotations() {
-  const style = document.createElement("style"); style.textContent = css; document.head.append(style);
+  const releaseStyles = mountSubmittedStyles();
   const entries = new Map<HTMLElement, { text: string; body: HTMLElement; aria: string | null }>();
   const restore = (source: HTMLElement) => {
     const entry = entries.get(source); if (!entry) return;
@@ -80,7 +91,7 @@ export function startSubmittedAnnotations() {
       if (entry && entry.text !== text) { restore(source); entry = undefined; }
       if (!entry) {
         const parts = parseSubmitted(text); if (!parts) continue;
-        entry = { text, body: content(parts), aria: source.getAttribute("aria-hidden") };
+        entry = { text, body: renderSubmittedParts(parts), aria: source.getAttribute("aria-hidden") };
         entries.set(source, entry);
         source.setAttribute(sourceAttribute, ""); source.setAttribute("aria-hidden", "true");
       }
@@ -97,5 +108,5 @@ export function startSubmittedAnnotations() {
   });
   observer.observe(document.body, { childList: true, characterData: true, subtree: true });
   refresh();
-  return { refresh, dispose() { observer.disconnect(); cancelAnimationFrame(frame); for (const [source] of entries) restore(source); style.remove(); } };
+  return { refresh, dispose() { observer.disconnect(); cancelAnimationFrame(frame); for (const [source] of entries) restore(source); releaseStyles(); } };
 }
