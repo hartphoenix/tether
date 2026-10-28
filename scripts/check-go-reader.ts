@@ -62,6 +62,7 @@ try {
   await button.click({ button: "right" });
   const signalCount = daemon.hostTurns.snapshot("local", "fixture-host").signals.length;
   await page.getByRole("menuitem", { name: "Add another agent", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Copy prompt", exact: true }).click();
   await page.getByText("New agent assignment prompt copied.", { exact: true }).waitFor();
   const additional = await page.evaluate(() => navigator.clipboard.readText());
   assert(additional.includes("turn assign"));

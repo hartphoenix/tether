@@ -714,6 +714,15 @@ export function mountFolio(
   };
   const agentMenu = createAgentMenu({
     identity,
+    reach: {
+      list: async documentId => {
+        const response = await fetch(`${api}/agent-reach?${new URLSearchParams({ documentId: documentId! })}`, { signal: lifecycle.signal });
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error?.message ?? "Cannot list agents");
+        return value;
+      },
+      send: async input => { await jsonPost("agent-reach", input); },
+    },
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
     saveName: async (id, name) => {
       const file = files.find(file => file.agents?.some(agent => agent.agentId === id));

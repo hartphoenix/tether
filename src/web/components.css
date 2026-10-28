@@ -659,3 +659,5 @@ button.tether-badge { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .folio-agents .wm-turn-button { transition: none; } }
 
 .folio-agents .wm-turn-agent:not(:hover):not(:focus-within) .wm-turn-button { box-shadow: none; }
+
+.tether-menu-heading { padding: 6px 10px 3px; color: var(--muted); font-size: .85em; }

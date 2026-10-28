@@ -250,3 +250,33 @@ test("add-agent handoff creates a separate Go identity without replacing the exi
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(2);
   } finally { await f.close(); }
 });
+
+test('reader handoffs require its Paseo host and only the recipient registers after delivery', async () => {
+  const f = await fixture();
+  try {
+    const lease = f.lease();
+    f.daemon.hostTurns.reportInventory('local', 'host', lease.token, { agents: [{ id: 'paseo:receiver', name: 'Receiver', workspaceId: 'workspace' }], workspaces: [{ id: 'workspace', projectId: 'project' }] });
+    const grant = await f.daemon.service.open(f.path);
+    const open = async (target?: Record<string, string>) => {
+      const launch = await fetch(f.daemon.mintTicket(grant, target).url, { redirect: 'manual' });
+      const cookie = launch.headers.get('set-cookie')!.split(';', 1)[0]!;
+      const base = `${f.daemon.origin}${launch.headers.get('location')!}`;
+      return (body?: object) => fetch(new URL('api/agent-reach', base), { method: body ? 'POST' : 'GET', headers: { cookie, origin: f.daemon.origin, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    };
+    const browser = await open();
+    expect((await (await browser()).json()).create).toBe(false);
+    expect((await browser({ agentId: 'paseo:receiver', operationId: 'bad' })).ok).toBe(false);
+    const reader = await open({ host: 'paseo', hostId: 'host', workspaceId: 'workspace' });
+    expect((await (await reader()).json()).create).toBe(true);
+    expect((await reader({ agentId: 'paseo:unknown', operationId: 'bad' })).ok).toBe(false);
+    const result = await reader({ agentId: 'paseo:receiver', operationId: 'invite' });
+    expect(result.ok).toBe(true);
+    const { signalId } = await result.json();
+    const signal = f.daemon.hostTurns.signal(signalId)!;
+    expect(signal.text).toContain('turn assign');
+    expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
+    const handoff = /handoff:[a-f0-9-]{36}/.exec(signal.text)![0];
+    expect((await f.cli(['turn', 'assign', handoff], 'receiver')).ok).toBe(true);
+    expect(f.daemon.hostTurns.subscriptions()[0]!.recipientId).toBe('paseo:receiver');
+  } finally { await f.close(); }
+});

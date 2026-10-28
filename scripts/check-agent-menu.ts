@@ -37,8 +37,13 @@ try {
       const body = await daemon.service.read(grant);
       await daemon.service.appendComment({ session: grant, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 12, projectionEnd: 35, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: 'comment' });
-      await page.goto(daemon.mintTicket(grant).url);
+      await page.goto(daemon.mintTicket(grant, { host: 'paseo', hostId: 'host', workspaceId: 'workspace' }).url);
       await page.locator('.ProseMirror').waitFor();
+      const inventoryLease = daemon.hostTurns.lease('local', 'host', 'fixture');
+      daemon.hostTurns.reportInventory('local', 'host', inventoryLease.token, { workspaces: [{ id: 'workspace', projectId: 'project' }], agents: [
+        { id: `paseo:${engineName}`, name: 'Registered', workspaceId: 'workspace', projectId: 'project' },
+        { id: 'paseo:unregistered', name: 'Available builder', workspaceId: 'workspace', projectId: 'project' },
+      ] });
       await page.locator('#comment').click();
       await page.locator('.wm-thread-summary').click();
       const signature = page.locator(`.wm-message-author[data-author-id="paseo:${engineName}"]`).first();
@@ -50,6 +55,13 @@ try {
         assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
         assert.equal(await page.locator('.wm-context-menu').count(), 0);
       };
+      await signature.click({ button: 'right' });
+      await menu.getByRole('menuitem', { name: 'Add another agent', exact: true }).click();
+      await menu.getByRole('menuitem', { name: 'Copy prompt', exact: true }).waitFor();
+      assert.equal(await menu.getByRole('menuitem', { name: 'New agent in this workspace', exact: true }).count(), 1);
+      await menu.getByRole('menuitem', { name: 'Available builder', exact: true }).click();
+      assert.equal(daemon.hostTurns.agents(grant.documentId!).some(a => a.agentId === 'paseo:unregistered'), false, 'sending a handoff must not register its recipient');
+      assert(daemon.hostTurns.snapshot('local', 'host').signals.some(s => s.handoff && s.agentId === 'paseo:unregistered'));
       for (const target of [signature, signature.locator('.tether-author-dot'), page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button'), page.locator('.wm-turn-caption').filter({ hasText: `Builder ${engineName}` })]) {
         await target.click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
       }

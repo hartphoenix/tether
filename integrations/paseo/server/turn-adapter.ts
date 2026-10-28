@@ -36,6 +36,12 @@ export function startTurnAdapter(run: TetherRunner, connection: string, lifetime
           renewing = true;
           void transport.command({ action: "lease", hostId: host!.hostId, instance }).then(value => { lease = value; }, () => controller.abort()).finally(() => { renewing = false; });
         }, 15_000);
+        const reportInventory = async () => {
+          if (host?.inventory) await transport.command({ action: "inventory", hostId: host.hostId, token: lease.token, inventory: await host.inventory() });
+        };
+        await reportInventory();
+        const inventoryTimer = setInterval(() => { void reportInventory().catch(() => {}); }, 15_000);
+        signal.addEventListener("abort", () => clearInterval(inventoryTimer), { once: true });
         backoff = 500; stage = "events";
         await transport.events(host.hostId, snapshot => dispatcher?.update(snapshot));
       } catch { /* Fixed diagnostics elsewhere; never log credentials or raw errors. */ }

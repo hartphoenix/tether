@@ -2,10 +2,10 @@ import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { HostTurns } from "../src/server/host-turns";
 import { TurnDispatcher, findTurnInput } from "../integrations/paseo/server/turn-dispatcher";
-import type { TurnAgentHandle, TimelinePage } from "../integrations/paseo/server/turn-sdk";
+import type { TurnAgentHandle, TimelinePage, TurnHost } from "../integrations/paseo/server/turn-sdk";
 import type { TurnTransport } from "../integrations/paseo/server/turn-transport";
 
-function fixture(behavior: "queue" | "steer" | "interrupt" = "steer") {
+function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgent?: TurnHost["createAgent"]) {
   const db = new Database(":memory:"), service = new HostTurns(db), lifetime = new AbortController();
   const entries: TimelinePage["entries"] = [];
   let status = "idle", permissions: unknown[] = [], lost = false, log = true;
@@ -29,12 +29,13 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer") {
   const lease = service.lease("owner", "host", "instance");
   const transport: TurnTransport = {
     command: async input => {
+      if (input.action === "created") return service.created("owner", "host", lease.token, input.signalId as string, input.agentId as string);
       if (input.action === "verify") return service.verify("owner", "host", lease.token, input.signalId as string);
       if (input.action === "availability") return service.availability("owner", "host", lease.token, input.agentId as string, input.reason as string | undefined);
       return service.update("owner", "host", lease.token, input.signalId as string, input.action as any, input);
     }, events: async () => {},
   };
-  const dispatcher = new TurnDispatcher({ hostId: "host", home: "/nonexistent-tether-test", agent: id => { accessed.push(id); return handle; }, disconnected: () => () => {}, close: async () => {} },
+  const dispatcher = new TurnDispatcher({ hostId: "host", home: "/nonexistent-tether-test", createAgent, agent: id => { accessed.push(id); return handle; }, disconnected: () => () => {}, close: async () => {} },
     transport, () => lease.token, lifetime.signal, [1, 1]);
   const off = service.subscribe(() => dispatcher.update(service.snapshot("owner", "host")));
   dispatcher.update(service.snapshot("owner", "host"));
@@ -250,5 +251,40 @@ test("archival after claim is rechecked before sending", async () => {
     expect(f.sends).toHaveLength(0);
     expect(f.service.signal(signal.signalId)?.state).toBe("failed");
     expect(f.service.signal(signal.signalId)?.reason).toContain("archived");
+  } finally { f.close(); }
+});
+
+test('handoffs use the existing queue/steer send path without registering their document', async () => {
+  const f = fixture();
+  try {
+    f.service.behavior('owner', 'host', 'paseo:agent', 'queue');
+    f.set({ status: 'running' }); await f.settle();
+    const signal = f.service.invite({ documentId: 'new-doc', path: '/new.md', machineId: 'machine', hostId: 'host', owner: 'owner', agentId: 'paseo:agent', operationId: 'handoff', text: 'Run turn assign handoff' });
+    await f.settle(); expect(f.sends).toHaveLength(0);
+    f.set({ status: 'idle' }); await f.settle();
+    expect(f.sends).toHaveLength(1);
+    expect(f.sends[0]!.text).toBe('Run turn assign handoff');
+    expect(f.sends[0]!.options.activeTurnBehavior).toBe('steer');
+    expect(f.service.signal(signal.signalId)?.state).toBe('accepted');
+    expect(f.service.agents('new-doc')).toEqual([]);
+    f.dispatcher.update(f.service.snapshot('owner', 'host')); await f.settle();
+    expect(f.sends).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+
+test('new agent creation precedes its first handoff send and does not replay on updates', async () => {
+  const creations: string[][] = [];
+  const f = fixture('steer', async (workspace, template, operation) => { creations.push([workspace, template!, operation]); return 'paseo:created'; });
+  try {
+    const signal = f.service.invite({ documentId: 'new-doc', path: '/new.md', machineId: 'machine', hostId: 'host', owner: 'owner', agentId: 'paseo:new', operationId: 'create', text: 'First handoff', create: { workspaceId: 'workspace', templateId: 'paseo:agent' } });
+    await f.settle();
+    expect(creations).toEqual([['workspace', 'paseo:agent', 'create']]);
+    expect(f.sends.map(s => s.text)).toEqual(['First handoff']);
+    expect(f.service.signal(signal.signalId)?.recipientId).toBe('paseo:created');
+    expect(f.service.agents('new-doc')).toEqual([]);
+    f.dispatcher.update(f.service.snapshot('owner', 'host')); await f.settle();
+    expect(creations).toHaveLength(1);
+    expect(f.sends).toHaveLength(1);
   } finally { f.close(); }
 });

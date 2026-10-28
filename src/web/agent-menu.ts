@@ -1,3 +1,4 @@
+import type { AgentChoices } from "../server/agent-reach";
 import type { IdentityLookup } from './identities';
 import { agentChatSvg } from './icons';
 
@@ -32,7 +33,8 @@ function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dis
 
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
-  x: number; y: number; rename(): void; takeover?: () => Promise<void>; add(): Promise<void>; notice(message: string): void;
+  x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>;
+  choices?: { label: string; action?: () => void | Promise<void>; disabled?: boolean }[]; notice(message: string): void;
   chat?: { available(): Promise<boolean>; open(): Promise<void> };
 }): void {
   dismissAgentOverlay();
@@ -59,20 +61,23 @@ export function openAgentMenu(options: {
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
-      const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not([hidden])'));
+      const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not([hidden]):not(:disabled)'));
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   };
-  for (const [label, action] of [
+  for (const { label, action, disabled } of options.choices ?? ([
     ['Rename agent…', options.rename],
     ['Copy role takeover prompt', options.takeover],
     ['Add another agent', options.add],
     ['Go to agent chat', options.chat?.open],
-  ] as const) {
-    if (!action) continue;
+  ] as const).filter(([, action]) => action).map(([label, action]) => ({ label, action, disabled: false }))) {
+    if (!action) {
+      const heading = document.createElement('div'); heading.className = 'tether-menu-heading'; heading.textContent = label; menu.append(heading); continue;
+    }
     const button = document.createElement('button');
     button.type = 'button';
+    button.disabled = disabled === true;
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
     if (label === 'Go to agent chat') {
@@ -193,6 +198,7 @@ export function createAgentMenu(options: {
   hasGo: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
+  reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
   chat?: { available(id: string, documentId?: string): Promise<boolean>; open(id: string, documentId?: string): Promise<void> };
   notice: (message: string) => void;
 }) {
@@ -208,7 +214,19 @@ export function createAgentMenu(options: {
       openAgentMenu({ x, y,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name) }),
         takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
-        add: () => copyAssignment({ documentId, additional: true }),
+        add: async () => {
+          if (!options.reach) return copyAssignment({ documentId, additional: true });
+          const choices = await options.reach.list(documentId);
+          const send = async (agentId?: string) => {
+            await options.reach!.send({ documentId, ...(agentId ? { agentId } : { create: true }), operationId: crypto.randomUUID() });
+            options.notice('Agent handoff queued.');
+          };
+          openAgentMenu({ x, y, notice: options.notice, choices: [
+            { label: 'Copy prompt', action: () => copyAssignment({ documentId, additional: true }) },
+            ...choices.groups.flatMap(group => [{ label: group.label }, ...group.agents.map(agent => ({ label: agent.name, disabled: agent.disabled, action: () => send(agent.id) }))]),
+            ...(choices.create ? [{ label: 'New agent in this workspace', action: () => send() }] : []),
+          ] });
+        },
         chat: options.chat ? { available: () => options.chat!.available(id, documentId), open: () => options.chat!.open(id, documentId) } : undefined,
         notice: options.notice,
       });
