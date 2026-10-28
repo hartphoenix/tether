@@ -1,3 +1,4 @@
+import { startGoDocuments } from "./client/go-docs-pill";
 import { registerTurnChip } from "./client/turn-chip";
 import { createComposerCollections } from "./chat/pill";
 import { getState } from "./client/state";
@@ -15,6 +16,7 @@ import { tetherThemes } from "./client/themes";
 import { disposeFolioViews } from "./client/web-folio";
 
 export default function contribute(client: PluginClientContext) {
+  const stopGoDocuments = startGoDocuments(client);
   const stopTurnChip = registerTurnChip(client);
   const removeThemes = tetherThemes.map(theme => client.addTheme(theme));
   const stopSidebarSelection = startSidebarSelection();
@@ -31,6 +33,7 @@ export default function contribute(client: PluginClientContext) {
     disposeFolioViews();
     clearThemeReports();
     stopTurnChip();
+    stopGoDocuments();
     stopChat();
     stopButtons();
     stopPump();

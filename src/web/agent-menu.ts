@@ -41,7 +41,7 @@ export function openAgentMenu(options: {
   const origin = document.activeElement as HTMLElement | null;
   const returnFocus = focusReturn(origin);
   const menu = document.createElement('div');
-  menu.className = 'wm-agent-menu tether-menu tether-menu--list';
+  menu.className = 'wm-agent-menu tether-menu tether-menu--list' + (options.choices ? ' wm-agent-menu--choices' : '');
   menu.setAttribute('role', 'menu');
   let closed = false;
   const close = (restoreFocus = true) => {
@@ -165,22 +165,25 @@ export function openAgentRename(options: { x: number; y: number; name: string; s
 }
 
 /** The same context gesture on signatures, Go controls and future Folio dots. */
-export function bindAgentMenu(element: HTMLElement, open: (x: number, y: number) => void): void {
+export function bindAgentMenu(element: HTMLElement, open: (x: number, y: number) => void): () => void {
   if (!element.matches('button, input, a[href]')) element.tabIndex = 0;
   element.setAttribute('aria-haspopup', 'menu');
   element.dataset.agentMenuTrigger = 'true';
-  element.addEventListener('contextmenu', event => {
+  const contextmenu = (event: MouseEvent) => {
     event.preventDefault(); event.stopPropagation();
     element.focus();
     const rect = element.getBoundingClientRect();
     open(event.clientX || rect.left, event.clientY || rect.bottom);
-  });
-  element.addEventListener('keydown', event => {
+  };
+  const keydown = (event: KeyboardEvent) => {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
     event.preventDefault(); event.stopPropagation();
     const rect = element.getBoundingClientRect();
     open(rect.left, rect.bottom);
-  });
+  };
+  element.addEventListener('contextmenu', contextmenu);
+  element.addEventListener('keydown', keydown);
+  return () => { element.removeEventListener('contextmenu', contextmenu); element.removeEventListener('keydown', keydown); };
 }
 
 export type AgentPromptRequest = { documentId?: string; agentId?: string; additional?: boolean };

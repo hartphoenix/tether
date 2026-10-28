@@ -95,6 +95,13 @@ try {
         await page.waitForFunction(colors => document.documentElement.style.getPropertyValue('--wm-color-background') === colors.background && document.documentElement.style.getPropertyValue('--wm-color-primary') === colors.primary, design.colors);
         await signature.click({ button: 'right' }); await assertMenu();
         if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-signature.png`) });
+        if (screenshots && engineName === 'chromium') {
+          daemon.hostTurns.lease('local', 'host', 'fixture');
+          await menu.getByRole('menuitem', { name: 'Add another agent', exact: true }).click();
+          await menu.getByRole('menuitem', { name: 'Copy prompt', exact: true }).waitFor();
+          await page.screenshot({ path: join(screenshots, `${theme}-add-agent.png`) });
+        }
+
         await page.keyboard.press('Escape');
         await page.waitForTimeout(550);
         await page.locator('.tether-review-inserted').first().click({ button: 'right' });

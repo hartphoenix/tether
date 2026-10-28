@@ -50,6 +50,22 @@ function fileName(path: string): string {
   return path.split("/").pop()?.replace(/\.(md|markdown)$/i, "") ?? path;
 }
 
+function folioEntries(files: Array<Record<string, unknown>>): FolioEntry[] {
+  return files.map(file => ({
+    ...(typeof file.id === "string" ? { documentId: file.id } : {}),
+    ...(typeof file.machineId === "string" ? { machineId: file.machineId } : {}),
+    path: String(file.path),
+    name: String(file.name ?? fileName(String(file.path))),
+    directory: String(file.directory ?? ""),
+    repository: typeof file.repository === "string" ? file.repository : null,
+    pinned: file.pinned === true,
+    missing: file.missing === true,
+    ...folioEntrySchema.pick({ agents: true, seen: true, unread: true }).parse(file),
+    attentionCount: typeof file.attentionCount === "number" ? file.attentionCount : 0,
+    openedAt: typeof file.openedAt === "number" ? file.openedAt : 0,
+  }));
+}
+
 /**
  * The plugin's single piece of state. It pulls Tether's queue for the whole
  * installation, hands each user intent to exactly one client that can open
@@ -69,6 +85,7 @@ export class Hub {
   private folioVersion = -1;
   private instanceId: string | null = null;
   private folio: FolioEntry[] | null = null;
+  private agentFolio?: { revision: number; rows: Promise<FolioEntry[]> };
   private readonly held = new Map<string, Held>();
   private readonly notices = new Map<string, Announced>();
   private readonly waiters = new Set<() => void>();
@@ -219,19 +236,7 @@ export class Hub {
   private async refreshFolio(): Promise<void> {
     const data = await this.transport.list();
     this.assertActive();
-    const entries: FolioEntry[] = data.files.map(file => ({
-      ...(typeof file.id === "string" ? { documentId: file.id } : {}),
-      ...(typeof file.machineId === "string" ? { machineId: file.machineId } : {}),
-      path: String(file.path),
-      name: String(file.name ?? fileName(String(file.path))),
-      directory: String(file.directory ?? ""),
-      repository: typeof file.repository === "string" ? file.repository : null,
-      pinned: file.pinned === true,
-      missing: file.missing === true,
-      ...folioEntrySchema.pick({ agents: true, seen: true, unread: true }).parse(file),
-      attentionCount: typeof file.attentionCount === "number" ? file.attentionCount : 0,
-      openedAt: typeof file.openedAt === "number" ? file.openedAt : 0,
-    }));
+    const entries = folioEntries(data.files);
     this.folio = entries;
     this.folioRevision += 1;
     // A notice lasts until its document is opened anywhere, which records a newer open.
@@ -281,6 +286,18 @@ export class Hub {
       readerPanels: this.options.readerPanels?.() === true,
       status: this.status,
     };
+  }
+
+  /** Reuse the Folio change stream; include archived registrations in the badge. */
+  async agentDocuments(agentId: string): Promise<FolioEntry[]> {
+    this.assertActive();
+    if (!this.agentFolio || this.agentFolio.revision !== this.folioRevision) {
+      const rows = this.transport.list("all").then(data => { this.assertActive(); return folioEntries(data.files); });
+      const cached = this.agentFolio = { revision: this.folioRevision, rows };
+      void rows.catch(() => { if (this.agentFolio === cached) this.agentFolio = undefined; });
+    }
+    return (await this.agentFolio.rows).filter(row => row.agents?.some(agent => agent.receiverId === `paseo:${agentId}`))
+      .map(row => ({ ...row, agents: row.agents!.filter(agent => agent.receiverId === `paseo:${agentId}`) }));
   }
 
   async ack(ids: string[]): Promise<number> {

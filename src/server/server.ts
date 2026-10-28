@@ -954,6 +954,28 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }
         return lease;
       }
+      if (body.action === "agent-menu") {
+        if (owner !== "local") throw invalidRequest("Agent menus require this machine's profile.");
+        const input = body.input as Record<string, unknown>;
+        if (!input || typeof input.documentId !== "string") throw invalidRequest("A document is required.");
+        const document = await folioRecord({ documentId: input.documentId });
+        const target = { host: PASEO_HOST, hostId, workspaceId: turnIdentifier(input.workspaceId, "workspace") };
+        if (input.action === "prompt") {
+          const query = new URLSearchParams(input.additional === true ? { add: "1" } : { agentId: validAgentId(input.agentId) });
+          return agentPrompt(query, document.id, document.path).json();
+        }
+        const route = { rename: "/identities/rename", reach: "/agent-reach", send: "/agent-reach", "chat-available": "/agent-chat", chat: "/agent-chat" }[String(input.action)];
+        if (!route) throw invalidRequest("Unknown agent menu action.");
+        if (input.action === "rename" && !allTurnAgents(document.path, document.id).some(a => a.agentId === input.agentId)) throw invalidRequest("This role is not registered on the document.");
+        const get = input.action === "reach" || input.action === "chat-available";
+        const payload = { ...input, id: input.agentId, roleId: input.agentId };
+        const request = new Request(`http://localhost${route}${get && input.agentId ? `?roleId=${encodeURIComponent(String(input.agentId))}` : ""}`, { method: get ? "GET" : "POST", ...(get ? {} : { body: JSON.stringify(payload), headers: { "content-type": "application/json" } }) });
+        const response = await agentRequest(request, route, document, target);
+        if (!response) throw invalidRequest("Unknown agent menu action.");
+        const result = await response.json();
+        if (!response.ok) throw invalidRequest(result.error?.message ?? "Agent action failed.");
+        return result;
+      }
       if (body.action === "inventory") {
         const input = body.inventory as ReachInventory;
         if (!input || !Array.isArray(input.agents) || input.agents.length > 10000 || !Array.isArray(input.workspaces) || input.workspaces.length > 10000) throw invalidRequest("Invalid agent inventory.");

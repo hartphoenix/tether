@@ -280,3 +280,22 @@ test('reader handoffs require its Paseo host and only the recipient registers af
     expect(f.daemon.hostTurns.subscriptions()[0]!.recipientId).toBe('paseo:receiver');
   } finally { await f.close(); }
 });
+
+test('composer agent-menu bridge reuses document-scoped role actions', async () => {
+  const f = await fixture();
+  try {
+    f.lease();
+    const handoff = await f.prompt();
+    const assigned = await f.cli(['turn', 'assign', handoff.handoff]);
+    const documentId = assigned.data.registrations[0].documentId;
+    const agentId = assigned.data.identity.id;
+    const menu = (input: object) => f.daemon.turnOperation('adapter', { action: 'agent-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }) as Promise<any>;
+    const renamed = await menu({ action: 'rename', agentId, name: 'Composer builder' });
+    expect(renamed.identity.name).toBe('Composer builder');
+    const takeover = await menu({ action: 'prompt', agentId });
+    expect(takeover.prompt).toContain('turn takeover');
+    const reach = await menu({ action: 'reach' });
+    expect(reach.groups[0].agents[0].name).toBe('Composer builder');
+    await expect(menu({ action: 'rename', agentId: 'paseo:unknown', name: 'Unknown' })).rejects.toThrow('not registered');
+  } finally { await f.close(); }
+});
