@@ -349,7 +349,7 @@ button.tether-badge { cursor: pointer; }
 .tether-thread-card .tether-button { min-height: 28px; padding: 4px 10px; font: calc(12px * var(--wm-thread-ui-scale, 1))/1.5 var(--tether-ui-font); }
 .tether-thread-card .tether-button.danger { color: var(--tether-error); }
 .tether-pill--cursor { margin: 0; inset: auto; transform: translate(-50%, -100%); }
-.wm-thread-body { white-space: pre-wrap; }
+.wm-thread-body { white-space: normal; }
 .wm-thread-body :is(p, blockquote, li, th, td) { white-space: pre-wrap; }
 .wm-thread-body p, .wm-thread-reply .wm-thread-body p { margin: 0 0 .65em; }
 .wm-thread-body > :last-child, .wm-thread-reply .wm-thread-body > :last-child { margin-bottom: 0; }
