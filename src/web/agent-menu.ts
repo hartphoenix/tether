@@ -1,6 +1,6 @@
 import type { AgentChoices } from "../server/agent-reach";
 import type { IdentityLookup } from './identities';
-import { agentChatSvg } from './icons';
+import { agentChatSvg, iconSvg } from './icons';
 
 function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
@@ -33,7 +33,7 @@ function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dis
 
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
-  x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>;
+  x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>; remove?: () => Promise<void>;
   choices?: { label: string; action?: () => void | Promise<void>; disabled?: boolean }[]; notice(message: string): void;
   chat?: { available(): Promise<boolean>; open(): Promise<void> };
 }): void {
@@ -67,10 +67,11 @@ export function openAgentMenu(options: {
     }
   };
   for (const { label, action, disabled } of options.choices ?? ([
-    ['Rename agent…', options.rename],
-    ['Copy role takeover prompt', options.takeover],
-    ['Add another agent', options.add],
     ['Go to agent chat', options.chat?.open],
+    ['Add another agent', options.add],
+    ['Rename agent…', options.rename],
+    ['Remove agent', options.remove],
+    ['Copy role takeover prompt', options.takeover],
   ] as const).filter(([, action]) => action).map(([label, action]) => ({ label, action, disabled: false }))) {
     if (!action) {
       const heading = document.createElement('div'); heading.className = 'tether-menu-heading'; heading.textContent = label; menu.append(heading); continue;
@@ -80,7 +81,10 @@ export function openAgentMenu(options: {
     button.disabled = disabled === true;
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
-    if (label === 'Go to agent chat') {
+    const menuIcons: Record<string, 'pencil' | 'bot-off' | 'copy-slash'> = { 'Rename agent…': 'pencil', 'Remove agent': 'bot-off', 'Copy role takeover prompt': 'copy-slash' };
+    const icon = menuIcons[label];
+    if (!options.choices && icon) button.insertAdjacentHTML('afterbegin', iconSvg(icon));
+    if (!options.choices && label === 'Go to agent chat') {
       button.insertAdjacentHTML('afterbegin', agentChatSvg);
       button.hidden = true;
       // Query the session capability on each opening: panels and role holders change.
@@ -106,7 +110,7 @@ export function openAgentMenu(options: {
   place();
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keyboard, true);
-  menu.querySelector('button')?.focus();
+  menu.querySelector<HTMLButtonElement>('button:not([hidden]):not(:disabled)')?.focus();
 }
 
 /**
@@ -200,6 +204,7 @@ export function createAgentMenu(options: {
   identity: IdentityLookup;
   hasGo: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string) => Promise<void>;
+  remove?: (id: string, documentId?: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
   reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
   chat?: { available(id: string, documentId?: string): Promise<boolean>; open(id: string, documentId?: string): Promise<void> };
@@ -216,6 +221,7 @@ export function createAgentMenu(options: {
       if (identity?.kind !== 'agent') return;
       openAgentMenu({ x, y,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name) }),
+        remove: options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
         takeover: options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
         add: async () => {
           if (!options.reach) return copyAssignment({ documentId, additional: true });

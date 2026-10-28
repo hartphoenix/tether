@@ -52,7 +52,10 @@ try {
       const assertMenu = async () => {
         await menu.waitFor();
         await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.wm-agent-menu')!).opacity) === 1);
-        assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Copy role takeover prompt', 'Add another agent']);
+        assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+        for (const [label, icon] of [['Rename agent…', 'pencil'], ['Remove agent', 'bot-off'], ['Copy role takeover prompt', 'copy-slash']]) {
+          assert.equal(await menu.getByRole('menuitem', { name: label, exact: true }).locator('.lucide-' + icon).count(), 1);
+        }
         assert.equal(await page.locator('.wm-context-menu').count(), 0);
       };
       await signature.click({ button: 'right' });
@@ -69,8 +72,8 @@ try {
       await page.locator('.wm-thread-actor .tether-author-dot').click({ button: 'right' }); await assertMenu(); await page.keyboard.press('Escape');
       await page.locator('.wm-thread-summary').click();
       await signature.focus(); await page.keyboard.press('Shift+F10'); await assertMenu();
-      await page.keyboard.press('End'); assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
-      await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Rename agent…');
+      await page.keyboard.press('End'); assert.equal(await page.locator(':focus').textContent(), 'Copy role takeover prompt');
+      await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
       await page.keyboard.press('Escape'); assert(await signature.evaluate(el => document.activeElement === el));
       await signature.press('ContextMenu'); await assertMenu();
       await page.getByRole('menuitem', { name: 'Rename agent…' }).click();
@@ -193,10 +196,11 @@ try {
       await dialog.evaluate(el => el.remove());
       await dialog.waitFor({ state: 'detached' }); assert.equal(await page.locator('.wm-agent-rename').count(), 0);
       // Losing Go leaves a historical author renameable and add-agent available.
-      await cli(['turn', 'unregister', path]);
+      await signature.click({ button: 'right' });
+      await menu.getByRole('menuitem', { name: 'Remove agent', exact: true }).click();
       await page.locator('.wm-turn-agent[data-state="none"]').waitFor({ state: 'visible' });
       await signature.click({ button: 'right' });
-      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Rename agent…', 'Add another agent']);
+      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Add another agent', 'Rename agent…']);
       assert.equal(daemon.service.store.identities.resolve([`paseo:${engineName}`])[0]!.name, `Dot renamed ${engineName}`);
       assert.deepEqual(errors, []);
       console.log(`PASS ${engineName}: signatures/dots/Go, keyboard, rename, change-heading focus, modal viewer names/dots/rename/cleanup, historical agent and four themes`);

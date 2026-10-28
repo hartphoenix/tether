@@ -692,6 +692,7 @@ export function mountFolio(
   };
   const agentMenu = createAgentMenu({
     identity,
+    remove: async (agentId, documentId) => { await jsonPost("agent-remove", { agentId, documentId }); await revalidate(); },
     reach: {
       list: async documentId => {
         const response = await fetch(`${api}/agent-reach?${new URLSearchParams({ documentId: documentId! })}`, { signal: lifecycle.signal });

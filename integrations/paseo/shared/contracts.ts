@@ -159,7 +159,7 @@ export const agentDocumentsRpc = defineRpc({ name: "tether.agent-documents",
 /** The same scoped agent actions used by reader and Folio menus. */
 export const agentMenuRpc = defineRpc({ name: "tether.agent-menu",
   input: z.object({ ...generationInput, workspaceId: idSchema, documentId: z.string().uuid(),
-    action: z.enum(["prompt", "rename", "reach", "send", "chat-available", "chat"]),
+    action: z.enum(["prompt", "rename", "remove", "reach", "send", "chat-available", "chat"]),
     agentId: idSchema.optional(), name: z.string().max(80).optional(), additional: z.boolean().optional(),
     create: z.boolean().optional(), operationId: idSchema.optional() }),
   output: z.unknown() });

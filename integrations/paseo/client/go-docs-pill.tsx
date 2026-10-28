@@ -33,6 +33,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
     createAgentMenu({
       identity: id => { const agent = entry.rows.flatMap(r => r.agents ?? []).find(a => a.agentId === id); return agent ? { id, name: agent.name, icon: agent.icon, colorSlot: agent.colorSlot, kind: 'agent' } : undefined; },
       hasGo: id => entry.rows.some(r => r.agents?.some(a => a.agentId === id)),
+      remove: async agentId => { await action(entry, { action: 'remove', documentId, agentId }); entry.revision = ''; refresh(); },
       saveName: async (agentId, name) => { await action(entry, { action: 'rename', documentId, agentId, name }); entry.revision = ''; refresh(); },
       prompt: async request => (await action(entry, { action: 'prompt', documentId: request.documentId ?? documentId, agentId: request.agentId, additional: request.additional }) as { prompt: string }).prompt,
       reach: {

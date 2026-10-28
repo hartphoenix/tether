@@ -964,7 +964,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const query = new URLSearchParams(input.additional === true ? { add: "1" } : { agentId: validAgentId(input.agentId) });
           return agentPrompt(query, document.id, document.path).json();
         }
-        const route = { rename: "/identities/rename", reach: "/agent-reach", send: "/agent-reach", "chat-available": "/agent-chat", chat: "/agent-chat" }[String(input.action)];
+        const route = { remove: "/agent-remove", rename: "/identities/rename", reach: "/agent-reach", send: "/agent-reach", "chat-available": "/agent-chat", chat: "/agent-chat" }[String(input.action)];
         if (!route) throw invalidRequest("Unknown agent menu action.");
         if (input.action === "rename" && !allTurnAgents(document.path, document.id).some(a => a.agentId === input.agentId)) throw invalidRequest("This role is not registered on the document.");
         const get = input.action === "reach" || input.action === "chat-available";
@@ -1049,9 +1049,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (operation === "status") return { agents: allTurnAgents(grant.path, grant.documentId!), availableIcons: privateStore.identities.availableIcons(now()), identityRevision: privateStore.identities.revision() };
       const agentId = operation === "unregister" ? privateStore.identities.signingId(validAgentId(body.agentId)) : validAgentId(body.agentId);
       if (operation === "unregister") {
-        const removed = hostTurns.unregister(grant.documentId!, agentId, owner) || turns.unregister(grant.path, agentId);
-        await bodyAttribution.sync();
-        return { removed };
+        return unregisterAgent(grant.documentId!, grant.path, agentId, owner);
       }
       if (operation === "send") {
         if (!canSend) throw Object.assign(new Error("Only a human reader or explicitly authorized CLI may start a turn."), { status: 403, code: "human_action_required" });
@@ -1209,7 +1207,17 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   const imageAssets = new ImageAssets();
 
+  async function unregisterAgent(documentId: string, path: string, agentId: string, owner = "local") {
+    const removed = hostTurns.unregister(documentId, agentId, owner) || turns.unregister(path, agentId);
+    await bodyAttribution.sync();
+    return { removed };
+  }
+
   async function agentRequest(request: Request, apiPath: string, document: { id: string; path: string }, target?: HostTarget): Promise<Response | undefined> {
+    if (apiPath === "/agent-remove" && request.method === "POST") {
+      const body = await requestJson(request);
+      return json(await unregisterAgent(document.id, document.path, validAgentId(body.agentId)));
+    }
     if (apiPath === "/agent-reach" && ["GET", "POST"].includes(request.method)) {
       const hostId = target?.host === PASEO_HOST ? target.hostId : undefined;
       const workspaceId = hostId ? target?.workspaceId : undefined;
@@ -1694,7 +1702,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return agentPrompt(url.searchParams, record.id, record.path);
         } catch (cause) { return controlError(cause); }
       }
-      if (["/api/agent-reach", "/api/agent-chat", "/api/turn", "/api/identities/rename"].includes(suffix)) {
+      if (["/api/agent-remove", "/api/agent-reach", "/api/agent-chat", "/api/turn", "/api/identities/rename"].includes(suffix)) {
         if (request.method !== "GET" && !sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         try {
           const body = request.method === "GET" ? Object.fromEntries(url.searchParams) : await requestJson(request.clone());

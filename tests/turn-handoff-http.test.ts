@@ -297,5 +297,12 @@ test('composer agent-menu bridge reuses document-scoped role actions', async () 
     const reach = await menu({ action: 'reach' });
     expect(reach.groups[0].agents[0].name).toBe('Composer builder');
     await expect(menu({ action: 'rename', agentId: 'paseo:unknown', name: 'Unknown' })).rejects.toThrow('not registered');
+    const registration = f.daemon.hostTurns.subscriptions().find(s => s.agentId === agentId)!;
+    f.daemon.hostTurns.register({ ...registration, documentId: 'another-document' });
+    f.daemon.hostTurns.register({ ...registration, agentId: 'paseo:other-role' });
+    expect(await menu({ action: 'remove', agentId })).toEqual({ removed: true });
+    expect(f.daemon.hostTurns.agents(documentId).map(a => a.agentId)).toEqual(['paseo:other-role']);
+    expect(f.daemon.hostTurns.agents('another-document').map(a => a.agentId)).toEqual([agentId]);
+    expect(await menu({ action: 'remove', agentId })).toEqual({ removed: false });
   } finally { await f.close(); }
 });
