@@ -78,5 +78,22 @@ try {
   await page.reload(); await page.waitForTimeout(600);
   const remaining = await page.evaluate(async () => (await (await fetch('api/bootstrap')).json()).tableLayouts);
   assert.deepEqual(remaining, [], 'Unmatched saved layouts were not dropped');
-  console.log('PASS resize, private persistence, reordered headers/table insertion, reset, viewport fit, unmatched-header removal, Markdown unchanged');
+  // Typography changes must resize content columns even when outer boxes stay fixed.
+  const settleFonts = () => page.evaluate(async () => {
+    document.querySelector('table.children')!.getBoundingClientRect();
+    await document.fonts.ready;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--wm-bodySpacing', '2px');
+  });
+  await settleFonts();
+  const fontWidths = await sizes();
+  await page.setViewportSize({width:1101,height:800});
+  await settleFonts();
+  await page.setViewportSize({width:1100,height:800});
+  await settleFonts();
+  const remeasured = await sizes();
+  assert(fontWidths.every((width, i) => Math.abs(width - remeasured[i]!) < 1), `Font change left stale columns: ${fontWidths} -> ${remeasured}`);
+  console.log('PASS resize, private persistence, reordered headers/table insertion, reset, viewport fit, unmatched-header removal, typography reflow, Markdown unchanged');
 } finally { await browser.close(); await daemon.stop(); await rm(root,{recursive:true,force:true}); }
