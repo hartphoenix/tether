@@ -1,3 +1,4 @@
+import { turnIcons } from '../src/web/turn-icons';
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { createWebBundleResponder } from "../src/web/bundle";
 import assert from 'node:assert/strict';
@@ -22,6 +23,11 @@ const html = `<!doctype html><link rel="stylesheet" href="/components-fixture.cs
 <main id="editor"><h1>Shared components</h1><div id="specimens">
 <section class="specimen" id="highlights"><p>Review <span class="wm-annotation-highlight">the marked passage</span><button class="wm-annotation-count tether-badge">2</button> and its conversation.</p><p><span class="tether-highlight is-selected">The passage in focus</span><button class="wm-annotation-count tether-badge">1</button></p><div id="agents">${Array.from({length:12},(_,i)=>`<div class="agent" style="--wm-agent-color:var(--tether-agent-${i+1})"><span class="dot"></span><span class="wm-turn-caption tether-pill tether-pill--agent">Agent ${i+1}</span></div>`).join('')}</div></section>
 <section id="badges" class="specimen"><span class="tether-badge">3</span><span class="wm-pending-badge tether-badge tether-badge--pending">3 open threads</span><span class="wm-thread-count tether-badge tether-badge--messages">2 messages</span><span class="tether-badge" data-tether-chat="badge" style="position:static">4</span></section>
+<section id="badge-centering" class="specimen" style="display:flex;gap:16px;letter-spacing:5px;text-indent:8px">
+<button class="tether-badge">1</button><span class="tether-badge">8</span><button class="tether-badge">12</button>
+<button class="tether-go">${turnIcons[0]}</button><span class="tether-go tether-agent-menu-badge">${turnIcons[1]}</span>
+<span class="tether-go-docs-badge">${turnIcons[2]}</span><span class="tether-pill tether-pill--annotations"><span class="tether-annotations-count">3</span></span>
+</section>
 <div id="variants" style="position:absolute;left:-10000px">
 <div class="tether-dialog"><button class="primary">Primary</button></div>
 <div class="tether-offer tether-notice"><button data-primary>Offer</button></div>
@@ -117,7 +123,17 @@ try {
         assert.equal(await page.locator(':focus').textContent(), 'Add another agent');
         await page.keyboard.press('ArrowDown');
         assert.equal(await page.locator(':focus').textContent(), 'Rename agent…');
-        const badge = page.locator('.tether-agent-menu-badge');
+        const centers = await page.locator('#badge-centering :is(.tether-badge, .tether-go, .tether-go-docs-badge, .tether-annotations-count)').evaluateAll(nodes => nodes.map(node => {
+          const frame = node.getBoundingClientRect(), svg = node.querySelector('svg');
+          const range = document.createRange(); range.selectNodeContents(node);
+          const content = svg ? svg.getBoundingClientRect() : range.getBoundingClientRect();
+          return { kind: node.className, dx: content.x + content.width / 2 - frame.x - frame.width / 2,
+            dy: content.y + content.height / 2 - frame.y - frame.height / 2 };
+        }));
+        for (const center of centers) {
+          assert(Math.abs(center.dx) <= 1 && Math.abs(center.dy) <= 1, `${name}: badge contents off center ${JSON.stringify(center)}`);
+        }
+        const badge = page.locator('.tether-menu .tether-agent-menu-badge');
         assert.equal(await badge.locator('svg').count(), 1);
         assert.equal(await badge.evaluate(node => getComputedStyle(node).borderRadius), '50%');
         if (output && engine === chromium && screenshotThemes.has(name)) {

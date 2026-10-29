@@ -1224,9 +1224,15 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       }
     };
     summary.addEventListener("click", activate);
+    const collapse = createElement("button", "wm-thread-collapse");
+    collapse.type = "button";
+    collapse.setAttribute("aria-label", `Collapse thread started by ${authorName(thread.actor)}`);
+    collapse.addEventListener("click", activate);
+    clippedContent.append(collapse);
     card.addEventListener("click", event => {
       if (!(event.target instanceof Element) || event.target.closest('button, input, textarea, a, summary, [aria-haspopup]')) return;
       if (!card.ownerDocument.getSelection()?.isCollapsed) return;
+      if (activeThreadId === thread.id && !batchResolving) return;
       activate();
     });
     if (cached) {
@@ -1309,7 +1315,9 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       card.classList.toggle('is-selected', selectedIds.has(id));
       card.querySelector('.wm-thread-summary')?.setAttribute('aria-expanded', String(expanded));
       const details = card.querySelector<HTMLElement>('.wm-thread-details')!;
-      if (!expanded && details.contains(document.activeElement)) card.querySelector<HTMLButtonElement>('.wm-thread-summary')?.focus({ preventScroll: true });
+      if (!expanded && (details.contains(document.activeElement) || card.querySelector('.wm-thread-collapse') === document.activeElement)) {
+        card.querySelector<HTMLButtonElement>('.wm-thread-summary')?.focus({ preventScroll: true });
+      }
       details.inert = !expanded;
       details.hidden = !expanded;
     }

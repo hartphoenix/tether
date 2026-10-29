@@ -64,6 +64,17 @@ try {
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-grouped.png`) });
         await settled(page);
+        // Body clicks preserve expansion; only the top and bottom controls collapse.
+        await card('thread-1').locator('.wm-thread-body').first().click();
+        assert.equal(await card('thread-1').locator('.wm-thread-summary').getAttribute('aria-expanded'), 'true');
+        await card('thread-1').locator('.wm-thread-collapse').focus();
+        await page.keyboard.press('Enter'); await settled(page);
+        assert(await card('thread-1').locator('.wm-thread-summary').evaluate(node => node === document.activeElement), 'Bottom-edge collapse restores focus to the top control');
+        assert.equal(await card('thread-1').locator('.wm-thread-summary').getAttribute('aria-expanded'), 'false');
+        await card('thread-1').locator('.wm-thread-summary').click(); await settled(page);
+        await card('thread-1').locator('.wm-thread-summary').click(); await settled(page);
+        assert.equal(await card('thread-1').locator('.wm-thread-summary').getAttribute('aria-expanded'), 'false');
+        await card('thread-1').locator('.wm-thread-summary').click(); await settled(page);
         await checkBatchMotion(page, rail);
         // Escape can collapse an expanded card while the batch gutter stays visible.
         await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
