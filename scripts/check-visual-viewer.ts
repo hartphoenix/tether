@@ -123,7 +123,7 @@ try {
           });
           assert(palette.same, 'Selected region must share highlight color and glow'); assert.equal(palette.badge, palette.amber);
           assert(await card(first!).getByRole('button', { name: 'Resolve', exact: true }).isVisible());
-          assert(!await card(first!).getByRole('button', { name: 'Redraw selection', exact: true }).isVisible(), 'Current regions must not offer Redraw on the card');
+          assert(!await card(first!).getByRole('button', { name: 'Reselect', exact: true }).isVisible(), 'Current regions must not offer Redraw on the card');
           assert.equal(await card(first!).locator('.wm-inline-edit').count(), 0);
           // Holding the press catches controls moving away on focus before click.
           assert.equal(await card(first!).locator('.tether-reply.is-active').count(), 0);
@@ -228,8 +228,8 @@ try {
       await staleViewer.locator(`.wm-thread-card[data-thread-id="${target}"] .wm-thread-summary`).click();
       await staleViewer.locator('.wm-thread-card.is-active .wm-thread-anchor-status').getByText('The saved region no longer matches this visual.', { exact: true }).waitFor();
       assert.equal(await staleViewer.locator('.wm-visual-status').textContent(), '');
-      await staleViewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Redraw selection', exact: true }).waitFor();
-      const redraw = staleViewer.locator(`.wm-thread-card[data-thread-id="${target}"]`).getByRole('button', { name: 'Redraw selection', exact: true });
+      await staleViewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Reselect', exact: true }).waitFor();
+      const redraw = staleViewer.locator(`.wm-thread-card[data-thread-id="${target}"]`).getByRole('button', { name: 'Reselect', exact: true });
       await redraw.waitFor();
       assert.equal(await redraw.locator('svg.lucide-square-dashed-mouse-pointer').count(), 1);
       assert(await redraw.evaluate(button => button.closest('.wm-thread-anchor') === button.closest('.wm-thread-details')?.firstElementChild), 'Redraw must be in the anchor area at the top of the card');
@@ -276,7 +276,7 @@ try {
       await page.evaluate(() => { document.querySelector('.wm-document-scroll')!.scrollTop = 0; });
       await page.locator('#editor .milkdown-code-block-placeholder').waitFor({ state: 'attached', timeout: 10000 });
       assert.equal(await page.locator('#editor .wm-mermaid > svg').count(), 0);
-      await documentCard.getByRole('button', { name: 'Redraw selection', exact: true }).click();
+      await documentCard.getByRole('button', { name: 'Reselect', exact: true }).click();
       await page.locator('dialog.wm-diagram-viewer.is-selecting-region').waitFor();
       assert.equal(await lazyViewer.getAttribute('data-thread-id'), earlierId);
       await lazyViewer.getByRole('button', { name: 'Close', exact: true }).click();

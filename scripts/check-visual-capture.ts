@@ -184,6 +184,16 @@ try {
                 await field.fill(draft);
                 const redraw = card.locator('[data-message-id] .wm-thread-redraw');
                 if (await redraw.locator('.lucide-square-dashed-mouse-pointer').count() !== 1) throw Error('Editor redraw must reuse the redraw icon');
+                const row = await redraw.evaluate(button => {
+                    const actions = button.parentElement!, row = actions.getBoundingClientRect();
+                    return { row: { left: row.left, right: row.right }, buttons: [...actions.querySelectorAll('button')].map(node => {
+                        const box = node.getBoundingClientRect();
+                        return { label: node.textContent?.trim(), left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+                    }) };
+                });
+                if (row.buttons.map(button => button.label).join(',') !== 'Reselect,Delete,Cancel,Save') throw Error('Reselect must share the edit action row');
+                if (Math.abs(row.buttons[0]!.left - row.row.left) > 1 || Math.abs(row.buttons[3]!.right - row.row.right) > 1) throw Error('Reselect must align left and Save must align right');
+                if (row.buttons.some(button => Math.abs(button.top - row.buttons[0]!.top) > 1 || button.bottom > row.buttons[0]!.bottom + 1)) throw Error('Edit actions must remain on one row');
                 if (process.env.TETHER_VISUAL_ARTIFACT_DIR) await page.screenshot({path:join(process.env.TETHER_VISUAL_ARTIFACT_DIR, `edit-redraw-${kind}-${name}.png`), animations:'disabled'});
                 await redraw.click();
                 await page.locator('dialog.is-selecting-region').waitFor();
@@ -231,7 +241,7 @@ try {
             if (!await reopened.isVisible() || await reopened.locator('.wm-annotation-rail').isVisible()) throw Error('Closing comment should dismiss only the card');
             await reopened.locator('.wm-visual-badge').first().click();
             await reopened.getByRole('button', {name:'Hide threads',exact:true}).waitFor();
-            const redraw = reopened.locator('.wm-diagram-controls').getByRole('button', { name: 'Redraw selection', exact: true });
+            const redraw = reopened.locator('.wm-diagram-controls').getByRole('button', { name: 'Reselect', exact: true });
             if (await redraw.isVisible()) throw Error('Unchanged visual offers redraw');
             if (await reopened.getByRole('button', {name:'Saved visual evidence',exact:true}).count()) throw Error('Evidence control remains');
             if (await reopened.locator('.wm-thread-quote, .wm-thread-context').count()) throw Error('Visual thread displays source quote');
@@ -259,7 +269,7 @@ try {
             await page.waitForSelector('.wm-mermaid svg');
             await page.locator('.wm-visual-fallback').first().click();
             await redraw.waitFor();
-            if (await redraw.locator('svg.lucide-square-dashed-mouse-pointer').count() !== 1) throw Error('Redraw selection must use square-dashed-mouse-pointer');
+            if (await redraw.locator('svg.lucide-square-dashed-mouse-pointer').count() !== 1) throw Error('Reselect must use square-dashed-mouse-pointer');
             await redraw.click();
             await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'tap an element or draw a region, [esc] to cancel');
             await page.keyboard.press('Escape');

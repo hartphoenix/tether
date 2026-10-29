@@ -158,7 +158,7 @@ try {
     await viewer.locator('.wm-thread-card.is-active').waitFor();
     assert.deepEqual(await layout(viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay)')), baseline);
     assert.equal(await viewer.locator('.wm-thread-anchor').evaluate(node => (node as HTMLElement).hidden), true);
-    assert.equal(await viewer.getByRole('button', { name: 'Redraw selection', exact: true }).isVisible(), false);
+    assert.equal(await viewer.getByRole('button', { name: 'Reselect', exact: true }).isVisible(), false);
     await checkSelectionMask(page, screenshot, 'diagram');
     await page.keyboard.press('Escape'); await viewer.waitFor({ state: 'detached' });
     await assertCurrent();
