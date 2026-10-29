@@ -12,6 +12,9 @@ const source = installed.slice(0, -'__r(0);'.length);
 const build = await Bun.build({ entrypoints: ['integrations/paseo/chat/pill-style.ts'], target: 'browser' });
 assert(build.success);
 const hook = await build.outputs[0].text();
+const rowsBuild = await Bun.build({ entrypoints: ['integrations/paseo/client/go-docs.ts'], target: 'browser' });
+assert(rowsBuild.success);
+const rowsModule = await rowsBuild.outputs[0].text();
 const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots, { recursive: true });
 const server = Bun.serve({ port: 0, fetch: request => new URL(request.url).pathname === '/host.js'
@@ -81,6 +84,62 @@ try {
       await page.evaluate(() => (window as any).releasePill());
       await pill.hover(); await tooltip.waitFor({ state: 'visible' });
       console.log(`PASS ${engine.name()} ${colorScheme}: installed Paseo menu/tooltip baseline, legacy focus leak, suppression, unrelated tooltip and cleanup`);
+      await page.addStyleTag({ content: await Bun.file('src/web/folio.css').text() });
+      await page.evaluate(async source => {
+        const r = (window as any).__r, React = r(35), { MenuRoot, MenuTrigger } = r(3918), { PluginPopoverSurface } = r(4506);
+        const module = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+        document.documentElement.classList.add('tether-go-docs-host');
+        const container = document.createElement('div'); document.body.append(container);
+        const Rows = () => {
+          const ref = React.useRef(null);
+          React.useEffect(() => { module.renderGoDocuments(ref.current, [
+            {documentId:'00000000-0000-4000-8000-000000000001',name:'Makeover build spec',path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/build-spec.md',pinned:false,missing:false,attentionCount:2,agents:[],openedAt:1},
+            {documentId:'00000000-0000-4000-8000-000000000002',name:'Makeover review',path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/test/stop45-test.md',pinned:false,missing:false,attentionCount:1,agents:[],openedAt:1},
+          ], {open:async()=>{},send:async()=>({}),menu:()=>{},notice:()=>{}}); }, []);
+          return React.createElement(r(1007).View, null, React.createElement('div', {ref}));
+        };
+        r(87).createRoot(container).render(React.createElement(MenuRoot, {open:true,compactMode:'sheet'},
+          React.createElement(MenuTrigger, {testID:'go-trigger',style:{margin:80}}, React.createElement('span',null,'Go')),
+          React.createElement(PluginPopoverSurface, {testID:'go-surface',sheetTitle:'Builder',side:'bottom',align:'start'}, React.createElement(Rows))));
+      }, rowsModule);
+      const surface = page.getByTestId('go-surface');
+      await page.locator('.tether-go-docs .file-row').first().waitFor();
+      await page.waitForTimeout(400);
+      const bounds = await surface.boundingBox();
+      assert(bounds && bounds.width >= 280 && bounds.width <= 282 && bounds.height <= 440);
+      const spacing = await page.locator('.tether-go-docs').evaluate(node => {
+        const host = document.querySelector<HTMLElement>('[data-testid="go-surface"]')!;
+        const outer = host.getBoundingClientRect(), box = {top:outer.top+host.clientTop, bottom:outer.bottom-host.clientTop, left:outer.left+host.clientLeft, right:outer.right-host.clientLeft}, first = node.firstElementChild!.getBoundingClientRect(), last = node.lastElementChild!.getBoundingClientRect();
+        const probe = document.createElement('span'); probe.style.cssText = 'position:absolute;width:var(--folio-gutter)'; node.append(probe);
+        const gutter = parseFloat(getComputedStyle(probe).width); probe.remove();
+        return { gutter, top:first.top-box.top, bottom:box.bottom-last.bottom, left:first.left-box.left, right:box.right-first.right };
+      });
+      for (const side of ['top','bottom','left','right'] as const) assert.equal(spacing[side], spacing.gutter, `Folio gutter on ${side}`);
+      console.log(`${engine.name()} ${colorScheme}: Go-docs surface ${bounds.width}px; equal Folio gutters ${spacing.gutter}px`);
+      if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-${colorScheme}-installed-go-docs.png`) });
+      await page.locator('.tether-go-docs').evaluate(node => {
+        const row = node.firstElementChild!;
+        for(let i=0;i<30;i++) {
+          const clone = row.cloneNode(true) as HTMLElement;
+          clone.querySelector('.name')!.textContent = 'An unusually long document title '.repeat(20);
+          node.append(clone);
+        }
+      });
+      await page.waitForTimeout(300);
+      const scroll = await surface.evaluate(node => {
+        const elements = [node, ...node.querySelectorAll<HTMLElement>('*')];
+        const scrolling = elements.find(el => el.scrollHeight > el.clientHeight && ['auto','scroll'].includes(getComputedStyle(el).overflowY));
+        if (!scrolling) return null;
+        scrolling.scrollTop = 100;
+        return {height:scrolling.clientHeight,scrollTop:scrolling.scrollTop,width:scrolling.clientWidth,scrollWidth:scrolling.scrollWidth,
+          horizontal:elements.filter(el => ['auto','scroll'].includes(getComputedStyle(el).overflowX)).every(el => el.scrollWidth === el.clientWidth)};
+      });
+      assert(scroll && scroll.height <= 440 && scroll.scrollTop > 0, 'Installed host scrolls a long list within its height cap');
+      assert.equal(scroll.scrollWidth, scroll.width, 'Long titles never create horizontal scrolling');
+      assert(scroll.horizontal);
+      assert.equal(await page.locator('.tether-go-docs').evaluate(node => node.scrollWidth === node.clientWidth), true);
+      console.log(`${engine.name()} ${colorScheme}: long list scrolls inside ${scroll.height}px cap; horizontal extent ${scroll.scrollWidth} = ${scroll.width}px`);
+      if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-${colorScheme}-installed-go-docs-long.png`) });
     } finally { await browser.close(); }
   }
 } finally { server.stop(); }
