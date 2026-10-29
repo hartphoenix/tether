@@ -20,7 +20,8 @@ import { setState } from ${JSON.stringify(resolve('integrations/paseo/client/sta
 import { startSubmittedAnnotations } from ${JSON.stringify(resolve('integrations/paseo/chat/submitted-ui.ts'))};
 window.paseoDesktop = {};
 let role = {agentId:'role',receiverId:'paseo:agent',name:'Builder',icon:'flame',colorSlot:2,state:'ready'};
-const row = () => ({documentId:${JSON.stringify(doc)},path:'/docs/design.md',name:'Design',directory:'/docs',repository:null,pinned:false,missing:false,attentionCount:0,openedAt:1,agents:[role]});
+let title = 'Design';
+const row = () => ({documentId:${JSON.stringify(doc)},path:'/docs/design.md',name:title,directory:'/docs',repository:null,pinned:false,missing:false,attentionCount:0,openedAt:1,agents:[{...role,agentId:'other-role',receiverId:'paseo:other',name:'Unrelated agent',icon:'notebook-pen',colorSlot:8},role]});
 const calls = []; let renderer, transformer, revision = 1, hidden = false;
 window.host = {agents:{ref:() => ({refresh:async()=>({agent:{workspaceId:'workspace'}})})}};
 window.fixtureRpc = async (name,input) => {
@@ -41,6 +42,7 @@ window.fixture = {
   const item = transformer.transform({item:{text}}).items[0];
   root.render(React.createElement(renderer.Component,{agentId:'agent',item,theme:{colors:{foreground:'var(--colors-foreground)',border:'var(--colors-border)'}}}));
  },
+ names(agentName,documentName){role={...role,name:agentName};title=documentName;setState({folioRevision:++revision});},
  role(){role={...role,name:'Reviewer',icon:'cake-slice',colorSlot:5};setState({folioRevision:++revision});},
  missing(){hidden=true;setState({folioRevision:++revision});},
  stopNative(){decorator.dispose();nativeStopped=true;},
@@ -101,6 +103,29 @@ try {
     assert(presentation.centered,`${theme}: chip label must be vertically centered with its badge`);
     assert((await chip.locator('strong').evaluateAll(nodes=>nodes.map(node=>Number(getComputedStyle(node).fontWeight)))).every(weight=>weight>=600),`${theme}: both names must render bold`);
     if(screenshots&&name==='chromium')await page.screenshot({path:join(screenshots,`${theme}-go-annotation.png`)});
+    const agentName = 'Research coordinator with a very long registered agent name';
+    const documentName = "A detailed system design, implementation plan, and coordination guide across many projects";
+    await page.evaluate(({agentName,documentName}) => (window as any).fixture.names(agentName,documentName), {agentName,documentName});
+    await chip.getByText(agentName,{exact:true}).waitFor();
+    assert.deepEqual(await chip.locator('strong').allTextContents(),[agentName,documentName]);
+    for (const width of [640,360,220,160,96]) {
+      await page.locator('#chip').evaluate((el,width) => { (el as HTMLElement).style.width = width+'px'; (el as HTMLElement).style.marginLeft = 'auto'; },width);
+      const layout = await chip.evaluate(button => {
+        const label = button.querySelector<HTMLElement>('.tether-turn-label')!, badge = button.querySelector<HTMLElement>('.tether-go-docs-badge')!;
+        const box = button.getBoundingClientRect(), frame = button.closest('.tether-chat-user-turn')!.getBoundingClientRect(), icon = badge.getBoundingClientRect();
+        const css = getComputedStyle(label);
+        return {chipFits:box.left >= frame.left && box.right <= frame.right, badgeFits:icon.left >= box.left && icon.right <= box.right,
+          clipped:label.scrollWidth > label.clientWidth, ellipsis:css.textOverflow, hidden:css.overflowX,
+          bold:[...label.querySelectorAll('strong')].every(el => Number(getComputedStyle(el).fontWeight)>=600), pageFits:document.documentElement.scrollWidth<=innerWidth};
+      });
+      assert(layout.chipFits && layout.badgeFits && layout.pageFits,`${theme} ${width}px: entire chip and badge must fit: ${JSON.stringify(layout)}`);
+      assert(layout.clipped && layout.ellipsis==='ellipsis' && layout.hidden==='hidden' && layout.bold,`${theme} ${width}px: truncate the composite label while keeping both names bold`);
+      if(screenshots&&name==='chromium'&&width===220)await page.screenshot({path:join(screenshots,`${theme}-long-go-chip.png`)});
+    }
+    await page.locator('#chip').evaluate(el => { (el as HTMLElement).style.width = ''; (el as HTMLElement).style.marginLeft = ''; });
+    await page.evaluate(() => (window as any).fixture.names('Builder','Design'));
+    await chip.getByText('Builder',{exact:true}).waitFor();
+
    }
    await chip.click();
    assert(await page.evaluate(()=>(window as any).fixture.calls.some((call: {name:string;input:Record<string,unknown>})=>call.name==='tether.open'&&call.input.documentId==='00000000-0000-4000-8000-000000000001'&&call.input.workspaceId==='workspace')));

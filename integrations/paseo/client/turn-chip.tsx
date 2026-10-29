@@ -69,8 +69,8 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     const button = document.createElement('button'); button.type = 'button';
     button.className = 'tether-pill tether-pill--turn';
     button.setAttribute('aria-label', `Open Tether document: ${data.path}`);
-    const role = row?.agents?.[0];
-    const label = document.createElement('span');
+    const role = row?.agents?.find(role => role.receiverId === `paseo:${agentId}`);
+    const label = document.createElement('span'); label.className = 'tether-turn-label';
     const documentName = (row?.name ?? data.path.split('/').pop() ?? data.path).replace(/\.(md|markdown)$/i, '');
     const agentName = document.createElement('strong'); agentName.textContent = role?.name ?? 'Agent';
     const documentLabel = document.createElement('strong'); documentLabel.textContent = documentName;

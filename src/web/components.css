@@ -698,7 +698,9 @@ button.tether-badge { cursor: pointer; }
 .wm-agent-menu--choices { min-width: min(16rem, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
 
 /* A Go invitation keeps the role's badge and palette in the host transcript. */
-.tether-pill--turn { --tether-turn-color: var(--tether-muted); display: inline-flex; align-items: center; width: fit-content; gap: 6px; cursor: pointer; color: var(--tether-turn-color); border: 1px solid currentColor; background: color-mix(in srgb, var(--tether-turn-color) 10%, var(--tether-bg)); padding: 6px 10px; }
+.tether-pill--turn { --tether-turn-color: var(--tether-muted); box-sizing: border-box; display: inline-flex; align-items: center; width: fit-content; max-width: 100%; min-width: 0; overflow: hidden; gap: 6px; cursor: pointer; color: var(--tether-turn-color); border: 1px solid currentColor; background: color-mix(in srgb, var(--tether-turn-color) 10%, var(--tether-bg)); padding: 6px 10px; }
+
+.tether-turn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tether-folio .folio-threads { flex-shrink: 0; align-self: center; margin-right: calc(8px * var(--wm-ui-scale)); cursor: pointer; }
 /* Match Paseo's user-message bubble, including Go items with no annotations. */
