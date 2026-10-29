@@ -112,7 +112,7 @@ export const themePresets = {
       "surface": "#eeefed",
       "surface-low": "#e8ebe9",
       "on-surface": "#29323d",
-      "on-surface-variant": "#a2adb8",
+      "on-surface-variant": "#5d6b79",
       "outline": "#75818d",
       "primary": "#46667d",
       "secondary": "#d8e2e9",
