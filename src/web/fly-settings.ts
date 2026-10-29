@@ -1,4 +1,6 @@
-/** Self-contained so local and shared Settings use exactly the same application. */
+import { requestConfirmation } from "./confirmation-dialog";
+
+/** Local and shared Settings mount the same Fly application. */
 export function mountFlySettings(root: HTMLElement, send: (action: string, body?: unknown) => Promise<any>, localOwner: boolean, stepUrls = false, idPrefix = `fly-${crypto.randomUUID()}-`) {
   const lifecycle = new AbortController();
   const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
@@ -236,7 +238,14 @@ export function mountFlySettings(root: HTMLElement, send: (action: string, body?
         const machineActions = actions(saveMachine, cancelMachine);
         group.append(name.element, qualify.element, preview, machineActions);
         const clients = state.clients.filter((client: any) => client.machineId === machine.id && client.revokedAt === null);
-        if (clients.length) { const revoke = button(`Revoke access`, () => { if (confirm(`Revoke ${machine.name}?\n${clients.map((client: any) => `${client.name} (${client.kind})`).join("\n")}`)) void run(() => action("revoke-machine", { machineId: machine.id, clientIds: clients.map((client: any) => client.id), confirmed: true }, "Machine access revoked.")); }); revoke.className = "danger"; machineActions.append(revoke); }
+        if (clients.length) {
+          const revoke = button("Revoke access", () => void run(async () => {
+            if (await requestConfirmation({ message: `Revoke ${machine.name}?\n${clients.map((client: any) => `${client.name} (${client.kind})`).join("\n")}`, title: "Revoke access", confirmLabel: "Revoke access", danger: true, trigger: revoke, signal: lifecycle.signal })) {
+              await action("revoke-machine", { machineId: machine.id, clientIds: clients.map((client: any) => client.id), confirmed: true }, "Machine access revoked.");
+            }
+          }));
+          revoke.className = "danger"; machineActions.append(revoke);
+        }
         machines.append(group); name.input.focus();
       };
       for (const machine of state.machines) {
@@ -258,7 +267,12 @@ export function mountFlySettings(root: HTMLElement, send: (action: string, body?
             await action("associate", { clientId: client.id, machineId: select.value });
           })));
         }
-        const revoke = button("Revoke access", () => { if (confirm(`Revoke ${client.name}?`)) void run(() => action("revoke", { clientId: client.id, confirmed: true }, "Access revoked.")); }); revoke.className = "danger"; row.append(revoke); sessions.append(row);
+        const revoke = button("Revoke access", () => void run(async () => {
+          if (await requestConfirmation({ message: `Revoke ${client.name}?`, title: "Revoke access", confirmLabel: "Revoke access", danger: true, trigger: revoke, signal: lifecycle.signal })) {
+            await action("revoke", { clientId: client.id, confirmed: true }, "Access revoked.");
+          }
+        }));
+        revoke.className = "danger"; row.append(revoke); sessions.append(row);
       }
       const advanced = disclosure("Hub controls", content);
       advanced.append(hint("Configure internet access, disconnect clients, or move the hub to another computer."), button("Internet access", () => wizard()), button("Choose hub", () => wizard(undefined, true)));
