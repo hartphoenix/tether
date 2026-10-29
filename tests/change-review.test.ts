@@ -5,6 +5,7 @@ import { JSDOM } from "jsdom";
 import { validateAnnotationEvent, type CommentEvent } from "../src/core/annotation-ledger";
 import { PrivateStore } from "../src/storage/private-store";
 import { createChangeReviewMenu } from "../src/web/change-review-menu";
+import { reviewNoteIconSvg } from "../src/web/icons";
 import { bodyRevision } from "../src/core/index";
 
 let crepe: import("@milkdown/crepe").Crepe;
@@ -64,7 +65,10 @@ test("stored revision chains paint each agent's surviving text with its resolved
     const target = document.createElement("span");
     target.className = "tether-review-before";
     target.dataset.hunk = String(review.reviewState(view)!.hunks[0]!.fromB);
-    return menu.items(view, { target, clientX: 0, clientY: 0 } as unknown as MouseEvent)!.filter(item => "kind" in item);
+    const items = menu.items(view, { target, clientX: 0, clientY: 0 } as unknown as MouseEvent)!;
+    const comment = items.find(item => item.label === 'Comment');
+    expect(comment && 'icon' in comment ? comment.icon : undefined).toBe(reviewNoteIconSvg);
+    return items.filter(item => "kind" in item);
   };
   expect(headings().map(item => item.label)).toEqual(["alice"]);
   expect(headings()[0]!.badge?.querySelector("svg")).toBeTruthy();

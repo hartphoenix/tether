@@ -91,7 +91,10 @@ try {
                 finally { clone.remove(); }
             });
             if(!remountStable)throw Error('Mounted SVG IDs changed layout identity');
-            if (await page.locator('.milkdown-code-block .wm-visual-comment svg').evaluate(el => getComputedStyle(el).fill) !== 'none') throw Error('Diagram comment icon must be outlined');
+            for (const block of ['.milkdown-code-block', '.milkdown-image-block']) {
+                const icon = page.locator(`${block} .wm-visual-comment svg[data-tether-icon="comment"]`);
+                if (await icon.count() !== 1 || !await icon.locator('path').evaluateAll(paths => paths.every(path => getComputedStyle(path).fill === 'none'))) throw Error('Visual Comment must use the outlined lined bubble');
+            }
             let checkedStaleSave = false;
             for (const label of ['Expand diagram', 'image', 'Expand diagram']) {
                 if (label === 'image')
@@ -102,7 +105,7 @@ try {
                     await page.locator('.milkdown-code-block .wm-visual-comment').click();
                 const dialog = page.locator('dialog.wm-diagram-viewer');
                 await dialog.getByRole('button', { name: 'Comment', exact: true }).waitFor();
-                if (await dialog.locator('.wm-region-select svg.lucide-message-square').count() !== 1) throw Error('Comment must use message-square');
+                if (await dialog.locator('.wm-region-select svg[data-tether-icon="comment"]').count() !== 1) throw Error('Comment must use the shared lined bubble');
                 await page.waitForFunction(() => document.querySelector('.wm-region-overlay')?.getAttribute('style')?.includes('pointer-events: auto'));
                 await dialog.locator('.wm-region-overlay').click({ position: { x: 4, y: 4 } });
                 if (await dialog.locator('.wm-region-composer').count()) throw Error('A click created a region composer');

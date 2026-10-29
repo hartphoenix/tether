@@ -1,6 +1,6 @@
 import { bindSubmitShortcut } from "./submit-shortcut";
 import type { AnnotationThread, AnnotationUiController } from './annotations-ui';
-import { iconSvg } from './icons';
+import { iconSvg, reviewNoteIconSvg } from './icons';
 import { regionLayer, visualMatches, elementRegion, elementTarget, coveredTargets, targetsRegion } from './visual-regions';
 import { captureVisual } from './visual-capture';
 import { validateRegion, type Region } from '../core/visual-anchor';
@@ -74,7 +74,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     const select = document.createElement('button');
     select.type = 'button';
     select.className = 'tether-tool-button wm-region-select';
-    select.innerHTML = iconSvg('message-square');
+    select.innerHTML = reviewNoteIconSvg;
     select.title = 'Comment';
     select.setAttribute('aria-label', 'Comment');
     select.disabled = true;
@@ -104,7 +104,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     const setRedrawing = (value: boolean) => {
         redrawing = value;
         select.hidden = false;
-        select.innerHTML = iconSvg(value ? 'square-dashed-mouse-pointer' : 'message-square');
+        select.innerHTML = value ? iconSvg('square-dashed-mouse-pointer') : reviewNoteIconSvg;
         select.title = value ? 'Reselect' : 'Comment';
         select.setAttribute('aria-label', value ? 'Reselect' : 'Comment');
     };

@@ -178,6 +178,7 @@ try {
           check(await reader.locator('.wm-context-menu [role="menuitem"]').count() === 4, 'heading entered action list');
           check(await reader.locator('.wm-context-menu').getAttribute('aria-description') === 'Edited by Author unknown', 'menu attribution description missing');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Comment', 'header stole initial focus');
+          check(await reader.getByRole('menuitem', { name: 'Comment', exact: true }).locator('svg[data-tether-icon="comment"]').count() === 1, 'change Comment must use the shared lined bubble');
           await reader.keyboard.press('ArrowUp');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Revert this change', 'keyboard navigation did not skip heading');
           await reader.getByRole('menuitem', { name: 'Comment', exact: true }).click();

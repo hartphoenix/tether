@@ -108,6 +108,7 @@ try {
           await checkBatchMotion(page, rail);
           const tools = await viewer.locator('.wm-diagram-controls button').evaluateAll(buttons => buttons.map(b => ({ shared: b.classList.contains('tether-tool-button'), label: b.getAttribute('aria-label'), icon: Boolean(b.querySelector('svg')) })));
           assert.equal(tools.length, 5); assert(tools.every(b => b.shared && b.label && b.icon));
+          assert.equal(await viewer.locator('.wm-region-select svg[data-tether-icon="comment"]').count(), 1, 'Viewer Comment must use the shared lined bubble');
           // Rectangles and badges both open the same card; selection follows card clicks.
           await region(first!).click({ position: { x: 5, y: 10 } });
           assert(await card(first!).evaluate(el => el.classList.contains('is-active')));
