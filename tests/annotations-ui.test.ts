@@ -938,8 +938,10 @@ test('visual comment editors share redraw in both drawers and retain drafts acro
     field.value = 'Keep this unsaved edit';
     const redraw = root.querySelector<HTMLButtonElement>('[data-message-id] .wm-thread-redraw');
     if (kind) {
-      expect(redraw?.querySelector('span')?.textContent).toBe('Redraw selection');
+      expect(redraw?.querySelector('span')?.textContent).toBe('Reselect');
       expect(redraw?.querySelector('.lucide-square-dashed-mouse-pointer')).not.toBeNull();
+      expect(redraw?.parentElement?.classList.contains('wm-annotation-actions')).toBe(true);
+      expect([...redraw!.parentElement!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['Reselect', 'Delete', 'Cancel', 'Save']);
       redraw!.click();
       expect(redrawn).toEqual([own]);
       const updated = { ...own, seq: 2 };

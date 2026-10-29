@@ -57,7 +57,7 @@ try {
   await card.locator('.wm-thread-summary').click(); await viewer.waitFor();
   await viewer.getByRole('button', { name: 'Close', exact: true }).click(); await viewer.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 800, height: 700 });
-  const redraw = card.getByRole('button', { name: 'Redraw selection', exact: true });
+  const redraw = card.getByRole('button', { name: 'Reselect', exact: true });
   await redraw.waitFor();
   assert.notEqual(await page.locator('#editor .wm-mermaid > svg').getAttribute('viewBox'), originalBox, 'Window width must make the targetless saved region stale');
   const teardown = async () => {
@@ -87,7 +87,7 @@ try {
   await page.locator('dialog.is-selecting-region').waitFor();
   assert.equal(await viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay)').getAttribute('viewBox'), originalBox);
   assert.equal(await viewer.getAttribute('data-thread-id'), ids[0]);
-  assert.equal(await viewer.locator('.wm-region-select').getAttribute('aria-label'), 'Redraw selection');
+  assert.equal(await viewer.locator('.wm-region-select').getAttribute('aria-label'), 'Reselect');
   const bounds = (await viewer.locator('.wm-region-overlay').boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width * .2, bounds.y + bounds.height * .2); await page.mouse.down();
   const saved = page.waitForResponse(response => response.url().endsWith('/api/annotations/reanchor') && response.request().method() === 'POST');

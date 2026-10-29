@@ -51,7 +51,7 @@ for (const [icon, labels] of [
   ['square-check', ['Select documents', 'Mark seen']],
   ['rotate-cw', ['Restart service', 'Revert']],
   ['circle-chevrons-left', ['Show earlier wording', 'Show current wording']],
-  ['message-square', ['Comment', 'Redraw selection']],
+  ['message-square', ['Comment', 'Reselect']],
 ] as const) assert.throws(() => assertUnique(new Map([[icon, new Set(labels)]])));
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {

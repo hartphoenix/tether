@@ -105,8 +105,8 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         redrawing = value;
         select.hidden = false;
         select.innerHTML = iconSvg(value ? 'square-dashed-mouse-pointer' : 'message-square');
-        select.title = value ? 'Redraw selection' : 'Comment';
-        select.setAttribute('aria-label', value ? 'Redraw selection' : 'Comment');
+        select.title = value ? 'Reselect' : 'Comment';
+        select.setAttribute('aria-label', value ? 'Reselect' : 'Comment');
     };
     let snapped: string | undefined;
     let capture: Awaited<ReturnType<typeof captureVisual>> | undefined, anchor: AnnotationAnchor | undefined;

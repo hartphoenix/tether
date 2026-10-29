@@ -948,7 +948,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       actions.append(remove, cancel, save);
       container.replaceChildren(textarea, actions);
       if (targetId === thread.id && thread.anchor.visual && options.onRedraw) {
-        actions.before(redrawSelectionButton(thread));
+        actions.prepend(redrawSelectionButton(thread));
       }
       textarea.focus({ preventScroll: true });
       cancel.addEventListener("click", () => {
@@ -990,7 +990,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   function redrawSelectionButton(thread: AnnotationThread): HTMLButtonElement {
     const redraw = createElement('button', 'tether-button wm-thread-redraw');
     redraw.type = 'button';
-    redraw.innerHTML = iconSvg('square-dashed-mouse-pointer') + '<span>Redraw selection</span>';
+    redraw.innerHTML = iconSvg('square-dashed-mouse-pointer') + '<span>Reselect</span>';
     // An open editor survives anchor updates; redraw against the latest sequence.
     redraw.addEventListener('click', () => options.onRedraw!(state.threads.find(candidate => candidate.id === thread.id) ?? thread));
     return redraw;
