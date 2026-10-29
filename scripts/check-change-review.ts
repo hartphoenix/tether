@@ -402,6 +402,50 @@ try {
         // Let review receipts and reverted-body saves finish before replacing the next fixture.
         await reader.waitForTimeout(900);
       }
+      phase = 'read-only latest changes';
+      // Supply the supported body capability; the reader and its updates run unmodified.
+      await reader.addInitScript(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (async (input, init) => {
+          const response = await originalFetch(input, init);
+          const url = input instanceof Request ? input.url : String(input);
+          if (!response.ok || !new URL(url, location.href).pathname.endsWith('/api/bootstrap')) return response;
+          const bootstrap = await response.clone().json();
+          bootstrap.document.bodyEditable = false;
+          return new Response(JSON.stringify(bootstrap), { status: response.status, headers: response.headers });
+        }) as typeof window.fetch;
+      });
+      const latestBase = '# Latest changes\n\nStable text.\n\nThe current paragraph is original.\n\n| Field | Value |\n| --- | --- |\n| State | stable |\n';
+      await writeFile(path, latestBase); await reader.reload();
+      await reader.locator('.ProseMirror[contenteditable="false"]').waitFor();
+      let previousBody = latestBase;
+      for (const [nextBody, expected] of [
+        [latestBase.replace('original', 'first update'), ['The current paragraph is original.', 'The current paragraph is first update.']],
+        [latestBase.replace('original', 'latest update'), ['The current paragraph is first update.', 'The current paragraph is latest update.']],
+        [latestBase.replace('The current paragraph is original.', 'This revised paragraph has latest updates.'), ['The current paragraph is latest update.', 'This revised paragraph has latest updates.']],
+        [latestBase.replace('original', 'latest update') + '\nAdded paragraph.\n', ['This revised paragraph has latest updates.', 'The current paragraph is latest update.', '(empty)', 'Added paragraph.']],
+        [latestBase.replace('original', 'latest update'), ['Added paragraph.', '(empty)']],
+        [latestBase.replace('original', 'latest update') + '\n- a\n- c\n', ['(empty)', 'a\nc']],
+        [latestBase.replace('original', 'latest update') + '\n- a\n- b\n- c\n', ['a\nc', 'a\nb\nc']],
+        [latestBase.replace('original', 'latest update') + '\n- a\n- c\n', ['a\nb\nc', 'a\nc']],
+      ] as const) {
+        await writeFile(path, nextBody);
+        const loaded = reader.waitForResponse(response => response.url().endsWith('/api/file') && response.ok());
+        await reader.evaluate(() => dispatchEvent(new Event('online')));
+        await (await loaded).finished();
+        await reader.waitForTimeout(100);
+        await reader.getByRole('button', { name: 'View changes', exact: true }).click();
+        const dialog = reader.getByRole('dialog', { name: 'Document changes', exact: true });
+        const summaries = await dialog.locator('section pre').allTextContents();
+        check(JSON.stringify(summaries) === JSON.stringify(expected), `latest change summaries: ${JSON.stringify(summaries)} expected ${JSON.stringify(expected)}`);
+        await dialog.getByText('Full Markdown comparison', { exact: true }).click();
+        const full = await dialog.locator('details pre').allTextContents();
+        check(full[0] === previousBody && full[1] === nextBody, 'Full comparison lost the immediately preceding revision');
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        check(await readFile(path, 'utf8') === nextBody, 'Read-only change inspection wrote Markdown');
+        previousBody = nextBody;
+      }
+      console.log(`PASS ${name}: latest changes show complete blocks without empty pairs or duplicate summaries`);
       check(errors.length === 0, errors.join('\n'));
       console.log(`PASS ${name}: hunk reverts, seen lines, Done, earlier wording, review comments, mid-review changes`);
       await context.tracing.stop();
