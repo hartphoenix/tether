@@ -1,5 +1,5 @@
 /** Private reader preferences; never part of the Markdown document. */
-export type TableLayout = { headers: string[]; widths: Record<string, number> };
+export type TableLayout = { headers: string[]; widthEm: number; widths: Record<string, number> };
 export function headerKeys(headers: string[]): string[] {
   return headers.map((header, index) => header && headers.filter(value => value === header).length === 1 ? `name:${header}` : `position:${index}`);
 }
@@ -23,6 +23,7 @@ export function matchTables(tables: string[][], layouts: TableLayout[]): (TableL
 }
 export function validTableLayouts(value: unknown): value is TableLayout[] {
   return Array.isArray(value) && value.length <= 200 && value.every(layout => layout &&
+    typeof layout.widthEm === 'number' && Number.isFinite(layout.widthEm) && layout.widthEm > 0 && layout.widthEm <= 10000 &&
     Array.isArray(layout.headers) && layout.headers.length <= 200 && layout.headers.every((h: unknown) => typeof h === 'string' && h.length <= 2000) &&
     layout.widths && typeof layout.widths === 'object' && !Array.isArray(layout.widths) && Object.entries(layout.widths).length <= 200 &&
     Object.entries(layout.widths).every(([key, width]) => key.length <= 2010 && typeof width === 'number' && Number.isFinite(width) && width > 0 && width <= 1));

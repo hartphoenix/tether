@@ -429,3 +429,11 @@ svg.pele :is(.pele-edge path, path.pele-edge, .pele-marker, .pele-node > :first-
   overflow-wrap: normal; word-break: normal; min-width: 0;
 }
 .milkdown .ProseMirror .column-resize-handle { background: var(--tether-primary); }
+
+/* The right edge resizes the whole table; inner borders trade neighboring widths. */
+.milkdown .milkdown-table-block table.children tr:first-child > :last-child::before {
+  content: ''; position: absolute; right: -3px; top: 25%; bottom: 25%; width: 6px;
+  border-radius: 3px; background: var(--tether-primary); opacity: .5; cursor: col-resize;
+}
+.milkdown .milkdown-table-block table.children tr:first-child > :last-child:hover::before { opacity: 1; }
+.milkdown .ProseMirror.wm-table-resizing, .milkdown .ProseMirror.wm-table-resizing * { cursor: col-resize !important; }

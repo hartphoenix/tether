@@ -19,19 +19,6 @@ export const resizableTableView = $view(tableSchema.node, ctx => (node, view, ge
     if ((event.type === 'mousedown' || event.type === 'pointerdown') && (event as MouseEvent).button !== 0) return true;
     const handle = columnResizingPluginKey.getState(view.state)?.activeHandle ?? -1;
     if ((event.type === 'mousedown' || event.type === 'pointerdown') && handle >= 0) {
-      if (event.type === 'mousedown' && (event as MouseEvent).button === 0) {
-        const table = result.dom.querySelector<HTMLTableElement>('table.children');
-        const start = getPos();
-        if (table && start !== undefined) {
-          const scale = table.getBoundingClientRect().width / table.offsetWidth;
-          const widths = [...table.rows[0]!.cells].map(cell => Math.round(cell.getBoundingClientRect().width / scale));
-          const tr = view.state.tr.setMeta('addToHistory', false);
-          result.node.forEach((row, rowOffset) => row.forEach((cell, offset, index) => {
-            tr.setNodeMarkup(start + 2 + rowOffset + offset, undefined, { ...cell.attrs, colwidth: [widths[index]] });
-          }));
-          view.dispatch(tr);
-        }
-      }
       return false;
     }
     return stop(event);
@@ -39,17 +26,19 @@ export const resizableTableView = $view(tableSchema.node, ctx => (node, view, ge
   return result;
 });
 
-/** DOM widths are private reader layout; only the GFM resize plugin touches colwidth attrs. */
+/** Resize previews and saved dimensions are private reader state, never document edits. */
 export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: TableLayout[]) => void) {
   return $prose(() => new Plugin({ view(view) {
     let frame = 0, disposed = false;
+    let cancelDrag: (() => void) | undefined;
+    const minimumWidths = new WeakMap<HTMLTableElement, number[]>();
     let closeMenu: (() => void) | undefined;
     const tables = () => [...view.dom.querySelectorAll<HTMLTableElement>('.milkdown-table-block table.children')];
     const headers = (table: HTMLTableElement) => [...(table.rows[0]?.cells ?? [])].map(cell => cell.textContent?.trim() ?? '');
     const schedule = () => { if (!frame && !disposed) frame = requestAnimationFrame(layout); };
     function layout() {
       frame = 0;
-      if (columnResizingPluginKey.getState(view.state)?.dragging) return;
+      if (cancelDrag) return;
       const scene = view.dom.closest<HTMLElement>('.wm-canvas-scene');
       if (!scene) return;
       observer.observe(scene);
@@ -74,10 +63,11 @@ export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: T
         table.style.width = 'min-content';
         const minimums = [...table.rows[0]!.cells].map(cell => cell.getBoundingClientRect().width / scale);
         table.style.width = 'max-content';
+        minimumWidths.set(table, minimums);
         const natural = [...table.rows[0]!.cells].map(cell => cell.getBoundingClientRect().width / scale);
         const total = Math.min(available, natural.reduce((a, b) => a + b, 0));
         const prefs = saved ? headerKeys(names).map((key, i) => saved.widths[key] ?? natural[i]! / Math.max(total, 1)) : natural;
-        const widths = fitColumns(prefs, minimums, saved ? available : total);
+        const widths = fitColumns(prefs, minimums, saved ? Math.min(available, saved.widthEm * parseFloat(getComputedStyle(table).fontSize)) : total);
         // Pathological unbreakable content wider than the whole view scrolls inside the wrapper.
         table.style.width = `${Math.min(available, widths.reduce((a, b) => a + b, 0))}px`;
         table.style.tableLayout = 'fixed';
@@ -85,22 +75,72 @@ export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: T
       }
       if (retained.length !== read().length) write(retained);
     }
-    function capture(handle: number) {
-      const cell = view.nodeDOM(handle) as HTMLElement | null;
-      const table = cell?.closest<HTMLTableElement>('table.children');
-      if (!table) return;
+    function save(table: HTMLTableElement, widths: number[]) {
       const names = headers(table), layouts = [...read()];
-      const $cell = view.state.doc.resolve(handle);
-      const row = $cell.node(-1).firstChild!;
-      const widths: number[] = [];
-      row.forEach(cell => widths.push(cell.attrs.colwidth?.[0] ?? 25));
       const total = widths.reduce((a, b) => a + b, 0);
       const current = tables();
       const old = matchTables(current.map(headers), layouts)[current.indexOf(table)];
       if (old) layouts.splice(layouts.indexOf(old), 1);
-      layouts.push({ headers: names, widths: Object.fromEntries(headerKeys(names).map((key, i) => [key, widths[i]! / total])) });
+      layouts.push({ headers: names, widthEm: total / parseFloat(getComputedStyle(table).fontSize),
+        widths: Object.fromEntries(headerKeys(names).map((key, i) => [key, widths[i]! / total])) });
       write(layouts); schedule();
     }
+    // GFM supplies border hover/decorations. Keep the gesture and its preview private:
+    // inner borders exchange neighboring widths; the right edge resizes the total.
+    const resize = (event: MouseEvent) => {
+      if (event.button !== 0 || cancelDrag) return;
+      const table = tables().find(table => {
+        const r = table.getBoundingClientRect();
+        return event.clientY >= r.top && event.clientY <= r.bottom &&
+          [...table.rows[0]!.cells].some(cell => Math.abs(event.clientX - cell.getBoundingClientRect().right) <= 5);
+      });
+      if (!table) return;
+      const cells = [...table.rows[0]!.cells];
+      const index = cells.findIndex(cell => Math.abs(event.clientX - cell.getBoundingClientRect().right) <= 5);
+      const scene = view.dom.closest<HTMLElement>('.wm-canvas-scene')!;
+      const scale = scene.getBoundingClientRect().width / scene.offsetWidth;
+      const available = scene.clientWidth - 32 / scale;
+      const initial = cells.map(cell => cell.getBoundingClientRect().width / scale);
+      const minimums = minimumWidths.get(table);
+      if (!minimums) return;
+      const total = initial.reduce((a, b) => a + b, 0);
+      const startX = event.clientX;
+      let widths = initial, moved = false;
+      event.preventDefault(); event.stopImmediatePropagation();
+      closeMenu?.();
+      const move = (event: MouseEvent) => {
+        event.preventDefault(); event.stopPropagation();
+        const delta = (event.clientX - startX) / scale;
+        moved ||= Math.abs(delta) > 1;
+        if (index === initial.length - 1) {
+          // Both sides move because the table stays centered under the pointer.
+          widths = fitColumns(initial, minimums, Math.min(available, Math.max(0, total + 2 * delta)));
+        } else {
+          const change = Math.max(minimums[index]! - initial[index]!, Math.min(delta, initial[index + 1]! - minimums[index + 1]!));
+          widths = initial.slice();
+          widths[index]! += change; widths[index + 1]! -= change;
+        }
+        table.style.width = `${widths.reduce((a, b) => a + b, 0)}px`;
+        [...table.querySelectorAll('col')].forEach((col, i) => col.style.width = `${widths[i]}px`);
+      };
+      const cleanup = () => {
+        window.removeEventListener('mousemove', move, true);
+        window.removeEventListener('mouseup', finish, true);
+        window.removeEventListener('keydown', key, true);
+        window.removeEventListener('blur', cancel);
+        view.dom.classList.remove('wm-table-resizing');
+        cancelDrag = undefined;
+      };
+      const cancel = () => { cleanup(); schedule(); };
+      const finish = () => { cleanup(); if (moved && table.isConnected) save(table, widths); else schedule(); };
+      const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); } };
+      cancelDrag = cancel;
+      view.dom.classList.add('wm-table-resizing');
+      window.addEventListener('mousemove', move, true);
+      window.addEventListener('mouseup', finish, true);
+      window.addEventListener('keydown', key, true);
+      window.addEventListener('blur', cancel);
+    };
     const context = (event: MouseEvent) => {
       const cell = tables().flatMap(table => [...table.querySelectorAll<HTMLElement>('th, td')]).find(cell => {
         const r = cell.getBoundingClientRect();
@@ -131,15 +171,14 @@ export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: T
     const fonts = view.dom.ownerDocument.fonts;
     fonts?.addEventListener?.('loadingdone', schedule);
     void fonts?.ready.then(schedule);
+    view.dom.addEventListener('mousedown', resize, true);
     view.dom.addEventListener('contextmenu', context, true);
     schedule();
     return {
       update(next: EditorView, previous) {
-        const before = columnResizingPluginKey.getState(previous), after = columnResizingPluginKey.getState(next.state);
-        if (before?.dragging && !after?.dragging) { cancelAnimationFrame(frame); frame = 0; capture(before.activeHandle); return; }
-        if (next.state.doc !== previous.doc) schedule();
+        if (next.state.doc !== previous.doc) { cancelDrag?.(); schedule(); }
       },
-      destroy() { disposed = true; cancelAnimationFrame(frame); observer.disconnect(); typography.disconnect(); fonts?.removeEventListener?.('loadingdone', schedule); closeMenu?.(); view.dom.removeEventListener('contextmenu', context, true); },
+      destroy() { disposed = true; cancelDrag?.(); view.dom.removeEventListener('mousedown', resize, true); cancelAnimationFrame(frame); observer.disconnect(); typography.disconnect(); fonts?.removeEventListener?.('loadingdone', schedule); closeMenu?.(); view.dom.removeEventListener('contextmenu', context, true); },
     };
   } }));
 }

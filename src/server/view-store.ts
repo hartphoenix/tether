@@ -1,4 +1,4 @@
-import type { TableLayout } from '../shared/table-layout';
+import { validTableLayouts, type TableLayout } from '../shared/table-layout';
 import type { Database } from "bun:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { HostTarget } from "../hosts/host-adapter";
@@ -79,7 +79,12 @@ export class ViewStore {
   }
   tableLayouts(id: string): TableLayout[] {
     const row = this.db.query("SELECT layouts FROM reader_table_layouts WHERE view_id=?").get(id) as { layouts: string } | null;
-    return row ? JSON.parse(row.layouts) : [];
+    if (!row) return [];
+    const stored: unknown[] = JSON.parse(row.layouts);
+    // Share-only layouts cannot recover the width the reader chose. Return to auto.
+    const layouts = stored.filter(layout => validTableLayouts([layout])) as TableLayout[];
+    if (layouts.length !== stored.length) this.saveTableLayouts(id, layouts);
+    return layouts;
   }
   saveTableLayouts(id: string, layouts: TableLayout[]): void {
     this.db.query("INSERT OR REPLACE INTO reader_table_layouts VALUES (?,?)").run(id, JSON.stringify(layouts));
