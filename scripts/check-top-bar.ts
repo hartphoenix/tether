@@ -34,6 +34,28 @@ const screenshots = process.env.TETHER_TOPBAR_SCREENSHOTS;
 const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-topbar-plum', name: 'Top bar plum',
   colors: { ...builtInDesign('tether')!.colors, primary: '#713a82', annotation: '#a84667', selected: '#dec6eb', background: '#f7f1fa' } };
 const near = (actual: number, expected: number, label: string) => assert(Math.abs(actual - expected) < 1, `${label}: ${actual} ≠ ${expected}`);
+async function assertHostShortcuts(page: Page, context: string) {
+  const before = await page.locator('.ProseMirror, .wm-source-editor .cm-content').allTextContents();
+  for (const shortcut of ['Meta+e', 'Meta+b', 'Meta+Shift+b', 'Meta+[', 'Meta+]', ...Array.from({ length: 8 }, (_, i) => `Meta+Alt+${i + 1}`)]) {
+    assert(await page.evaluate(() => (document.activeElement as HTMLElement)?.isContentEditable), `${context}: editor must have text focus`);
+    const key = shortcut.split('+').at(-1)!;
+    const code = /^[1-8]$/.test(key) ? `Digit${key}` : key === '[' ? 'BracketLeft' : key === ']' ? 'BracketRight' : `Key${key.toUpperCase()}`;
+    await page.evaluate(() => {
+      (window as any).hostKey = null;
+      const receive = (event: KeyboardEvent) => {
+        if (['Meta', 'Control', 'Alt', 'Shift'].includes(event.key)) return;
+        window.removeEventListener('keydown', receive);
+        (window as any).hostKey = { prevented: event.defaultPrevented, code: event.code };
+        // Like Paseo, consume the forwarded shortcut before the browser's default action.
+        event.preventDefault();
+      };
+      window.addEventListener('keydown', receive);
+    });
+    await page.keyboard.press(shortcut);
+    assert.deepEqual(await page.evaluate(() => (window as any).hostKey), { prevented: false, code }, `${context}: ${shortcut} must reach the host unhandled`);
+  }
+  assert.deepEqual(await page.locator('.ProseMirror, .wm-source-editor .cm-content').allTextContents(), before, `${context}: host shortcuts must not edit content`);
+}
 async function assertLayout(page: Page) {
   const boxes = await page.evaluate(() => {
     const rect = (selector: string) => {
@@ -292,7 +314,7 @@ try {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       const path = join(scratch, `${engineName}.md`);
-      await writeFile(path, '# Top bar\n\nA paragraph for review.\n\nFormatting sample.\n' + '\nScroll test paragraph.\n'.repeat(40) + '\nFind destination.\n');
+      await writeFile(path, '# Top bar\n\nA paragraph for review.\n\nFormatting sample.\n\n- First item\n- Second item\n\n| Cell | Other |\n| --- | --- |\n| Value | Value |\n\n```js\nconst example = 1;\n```\n' + '\nScroll test paragraph.\n'.repeat(40) + '\nFind destination.\n');
       const grant = await daemon.service.open(path);
       await page.goto(daemon.mintTicket(grant, { host: 'paseo', surface: 'panel' }).url);
       await page.locator('.ProseMirror').waitFor();
@@ -421,9 +443,22 @@ try {
         await page.waitForTimeout(300);
         assert.deepEqual(await positions(), before, `${exit}: closing Find must preserve its exit scroll position`);
       }
+      await heading.click();
+      await assertHostShortcuts(page, 'prose caret');
+      await heading.click({ clickCount: 3 });
+      await assertHostShortcuts(page, 'prose selection');
+      await page.locator('.ProseMirror li').filter({ hasText: 'Second item' }).click();
+      await assertHostShortcuts(page, 'list');
+      await page.locator('.ProseMirror td').first().click();
+      await assertHostShortcuts(page, 'table');
+      await page.locator('.ProseMirror .cm-content').click();
+      await assertHostShortcuts(page, 'code block');
+      await page.locator('#source').click();
+      await page.locator('.wm-source-editor .cm-content').click();
+      await assertHostShortcuts(page, 'source');
       assert.equal(errors.length, 0, errors.join('\n'));
       await context.close();
-      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), preference updates preserve menu focus, unified zoom and Settings synchronization/persistence, source saves/remount, heading editing and Paseo page find`);
+      console.log(`PASS ${engineName}: top-bar grouping, four themes, centered mark/badge, exclusive menu pairs and focus (pointer/keyboard, including remount), preference updates preserve menu focus, unified zoom and Settings synchronization/persistence, source saves/remount, heading editing, Paseo page find and host shortcut propagation in prose/lists/tables/code/source`);
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(scratch, { recursive: true, force: true }); }

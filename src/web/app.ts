@@ -15,6 +15,9 @@ import { mountMobileFolio } from "./mobile-folio";
 import { createSourceEditor } from './source-editor';
 import { diagramViewer, configureVisualAnnotations, setVisualThreads, revealVisualThread } from "./diagram-viewer";
 import { codeToolbar } from './code-toolbar';
+import { codeBlockConfig } from '@milkdown/kit/component/code-block';
+import { codeEditorSetup } from './code-editor-setup';
+import { configureEditorKeymaps } from './editor-keymaps';
 import { configureMarkdownSerialization } from "./markdown-serialization";
 import { createAppearanceSizing } from './thread-sizing';
 import { createFileActions } from './file-actions';
@@ -860,6 +863,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       },
     })));
     nextCrepe.editor.config(configureFootnotes);
+    nextCrepe.editor.config(configureEditorKeymaps);
+    nextCrepe.editor.config(ctx => ctx.update(codeBlockConfig.key, config => ({ ...config, extensions: codeEditorSetup })));
     nextCrepe.editor.config(configureMarkdownSerialization);
     nextCrepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
     const reviewBarPlugin = $prose(() => new Plugin({ view: () => ({ update(view, previous) {
@@ -889,6 +894,10 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       canvas = createCanvas(view, updateNotice, updateButton);
       view.setProps({
         handleScrollToSelection: scrollSelectionIntoView,
+        handleDOMEvents: {
+          // Bypass ProseMirror's built-in Mod-b suppression without cancelling host delivery.
+          keydown: (_view, event) => event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b',
+        },
         // File payloads take precedence over clipboard HTML (which may contain
         // a temporary file URL); otherwise Milkdown's clipboard plugin wins.
         handlePaste: (view, event, slice) => {

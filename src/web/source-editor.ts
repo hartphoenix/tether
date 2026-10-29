@@ -4,6 +4,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
+import { editorKeybindings } from './editor-keymaps';
 
 const markdownColors = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.escape, tags.character, tags.atom], color: 'var(--wm-color-primary)' },
@@ -25,7 +26,7 @@ export function createSourceEditor(body: string, readOnly: boolean, onChange: ()
         EditorView.contentAttributes.of({ 'aria-label': 'Markdown source', spellcheck: 'false' }),
         EditorView.lineWrapping,
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of(editorKeybindings([...defaultKeymap, ...historyKeymap])),
         markdown({ base: markdownLanguage, addKeymap: false, completeHTMLTags: false }),
         syntaxHighlighting(markdownColors),
         EditorView.updateListener.of(update => { if (update.docChanged) onChange(); }),
