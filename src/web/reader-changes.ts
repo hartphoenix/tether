@@ -5,6 +5,26 @@ import { EditorState, TextSelection } from '@milkdown/kit/prose/state';
 import { computeDocDiff } from '@milkdown/kit/plugin/diff';
 import { trailingConfig } from '@milkdown/kit/plugin/trailing';
 import { normalizeFootnotes } from './footnotes';
+import { blockRange, type Range } from './incoming-diff';
+import type { Node } from '@milkdown/kit/prose/model';
+
+/** Summaries show whole changed blocks; edit transactions still use the exact diff. */
+function summarizeChanges(before: Node, after: Node, changes: readonly Range[]) {
+  const ranges: Range[] = [];
+  for (const change of changes) {
+    const a = change.fromA === change.toA && before.resolve(change.fromA).depth === 0 ? { from: change.fromA, to: change.toA } : blockRange(before, change.fromA, change.toA);
+    const b = change.fromB === change.toB && after.resolve(change.fromB).depth === 0 ? { from: change.fromB, to: change.toB } : blockRange(after, change.fromB, change.toB);
+    const previous = ranges.at(-1);
+    if (previous && (a.from < previous.toA || b.from < previous.toB)) {
+      previous.fromA = Math.min(previous.fromA, a.from); previous.fromB = Math.min(previous.fromB, b.from);
+      previous.toA = Math.max(previous.toA, a.to); previous.toB = Math.max(previous.toB, b.to);
+    } else ranges.push({ fromA: a.from, toA: a.to, fromB: b.from, toB: b.to });
+  }
+  return ranges.map(range => ({
+    before: before.textBetween(range.fromA, range.toA, '\n'),
+    after: after.textBetween(range.fromB, range.toB, '\n'),
+  })).filter(change => change.before !== change.after);
+}
 
 /** Apply the same structural diff as desktop review, without rebuilding the editor. */
 export function updateReaderBody(editor: Editor, markdown: string): Array<{ before: string; after: string }> {
@@ -18,10 +38,7 @@ export function updateReaderBody(editor: Editor, markdown: string): Array<{ befo
     if (trailing.shouldAppend(state.doc.lastChild, state)) state = state.apply(state.tr.insert(state.doc.content.size, trailing.getNode(state)));
     const before = view.state.doc, after = state.doc;
     const changes = computeDocDiff(before, after);
-    const summaries = changes.map(change => ({
-      before: before.textBetween(change.fromA, change.toA, '\n'),
-      after: after.textBetween(change.fromB, change.toB, '\n'),
-    }));
+    const summaries = summarizeChanges(before, after, changes);
     const lane = view.dom.closest<HTMLElement>('.wm-document-scroll');
     const scroll = lane?.scrollTop ?? 0;
     const box = lane?.getBoundingClientRect();
