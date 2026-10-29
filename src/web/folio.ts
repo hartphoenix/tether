@@ -423,6 +423,7 @@ export function mountFolio(
   const closeMenus = () => {
     rowMenu.classList.remove("open");
     appMenu.classList.remove("open");
+    $("#more").setAttribute("aria-expanded", "false");
     selectedPath = null;
   };
   const position = (element: HTMLElement, x: number, y: number) => {
@@ -1240,6 +1241,8 @@ export function mountFolio(
     if (!wasOpen) {
       if (options.drawer) { const rect = $("#more").getBoundingClientRect(); position(appMenu, rect.left, rect.bottom); }
       else appMenu.classList.add("open");
+      $("#more").setAttribute("aria-expanded", "true");
+      appMenu.querySelector<HTMLButtonElement>('button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
     }
   };
   const resetSettings = () => {
@@ -1419,8 +1422,10 @@ export function mountFolio(
     if (
       !appMenu.contains(event.target as Node) &&
       event.target !== $<HTMLButtonElement>("#more")
-    )
+    ) {
       appMenu.classList.remove("open");
+      $("#more").setAttribute("aria-expanded", "false");
+    }
   });
   listen(root, "keydown", (event) => {
     if (root.closest("[hidden],[inert]")) return;
@@ -1443,6 +1448,13 @@ export function mountFolio(
       ]?.focus();
     }
     if (event.key === "Escape") {
+      if (menu) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenus();
+        if (menu === appMenu) $("#more").focus({ preventScroll: true });
+        return;
+      }
       closeMenus();
       closeConfirm();
       closeRecovery();

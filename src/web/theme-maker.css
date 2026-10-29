@@ -150,7 +150,7 @@
 }
 .wm-theme-maker label .wm-maker-confirm { bottom: auto; top: 100%; }
 
-:root[data-wm-designed] :is(.wm-annotation-rail, .wm-popover, .wm-footnote-popover) {
+:root[data-wm-designed] :is(.wm-popover, .wm-footnote-popover) {
   color: var(--wm-color-on-background); background: var(--wm-color-surface); border-color: var(--wm-color-outline);
 }
 :root[data-wm-designed] :is(.wm-button-secondary):where(:not(.tether-button)) { background: var(--wm-color-hover); }

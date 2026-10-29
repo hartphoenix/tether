@@ -4,6 +4,7 @@
 :root {
   --tether-bg: var(--wm-color-background, var(--colors-surface0, Canvas));
   --tether-surface: var(--wm-color-surface, var(--colors-surface1, Canvas));
+  --tether-drawer-header-background: color-mix(in srgb, var(--tether-low) 85%, transparent);
   --tether-low: var(--wm-color-surface-low, var(--colors-surface2, Canvas));
   --tether-text: var(--wm-color-on-background, var(--colors-foreground, CanvasText));
   --tether-muted: var(--wm-color-on-surface-variant, var(--colors-foreground-muted, GrayText));
@@ -299,7 +300,7 @@ button.tether-badge { cursor: pointer; }
 
 /* Shared drawers, conversations and composers. */
 .tether-drawer { background: var(--tether-low); display: grid; grid-template-rows: 44px auto minmax(0, 1fr) auto; border-inline-start: 1px solid var(--tether-line); overflow: hidden; transition: transform var(--tether-drawer-duration) var(--tether-ease), opacity var(--tether-drawer-duration) var(--tether-ease); }
-.tether-drawer-header, .tether-drawer-tools { position: relative; z-index: 2; background: color-mix(in srgb, var(--tether-low) 70%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.tether-drawer-header, .tether-drawer-tools { position: relative; z-index: 2; background: var(--tether-drawer-header-background); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .tether-drawer-header { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 14px; }
 .tether-drawer-list { overflow: auto; min-height: 0; overscroll-behavior: contain; overflow-anchor: none; padding: 4px 12px 12px; display: grid; gap: 10px; align-content: start; }
 /* Cards retain one DOM identity while their preview and details change height. */
@@ -383,7 +384,7 @@ button.tether-badge { cursor: pointer; }
 :where(.tether-dialog, .tether-form, .tether-notice) :is(input:where(:not([type=range], [type=checkbox], [type=radio], [type=color])), select, textarea) {
   box-sizing: border-box; border: 1px solid var(--tether-card-line); border-radius: 7px; background-color: var(--tether-bg); color: var(--tether-text);
 }
-.tether-reply textarea, :is(.tether-comment-surface textarea, .tether-comment-field), .tether-field { font: 13px/1.45 var(--tether-ui-font); }
+.tether-reply textarea, :is(.tether-comment-surface textarea, .tether-comment-field) { font: 13px/1.45 var(--tether-ui-font); }
 .tether-reply textarea { font-size: var(--wm-comment-text-size, 13px); overflow: hidden; display: block; width: 100%; height: 32px; min-height: 32px; padding: 6px 10px; resize: none; transition: height var(--tether-card-duration) var(--tether-ease); }
 /* Focusing Resolve/Reopen must not move the button between pointerdown and click. */
 .tether-reply.is-active textarea { height: 88px; overflow: auto; }
@@ -404,9 +405,14 @@ button.tether-badge { cursor: pointer; }
 .tether-go { width: 40px; height: 40px; border: 1px solid var(--tether-card-line); border-radius: 50%; background: var(--tether-bg); color: var(--wm-agent-color); cursor: pointer; }
 .tether-go svg { width: 20px; height: 20px; }
 .tether-go:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.tether-field { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; }
+.tether-field {
+  display: flex; align-items: center; gap: calc(6px * var(--wm-ui-scale, 1));
+  height: calc(30px * var(--wm-ui-scale, 1)); padding: 0 calc(9px * var(--wm-ui-scale, 1));
+  border-width: calc(1px * var(--wm-ui-scale, 1)); border-radius: calc(7px * var(--wm-ui-scale, 1));
+  font: calc(13px * var(--wm-ui-scale, 1))/1.45 var(--tether-ui-font);
+}
 .tether-field input:focus { outline: none; box-shadow: none; }
-.tether-field input { min-width: 0; flex: 1; border: 0; background: transparent; color: inherit; font: inherit; }
+.tether-field input { min-width: 0; flex: 1; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
 .tether-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--tether-card-line); border-radius: 12px; background: transparent; color: var(--tether-muted); font: 12px var(--tether-ui-font); cursor: pointer; }
 .tether-chip[aria-pressed="true"] { color: var(--tether-text); background: color-mix(in srgb, var(--tether-selected) 70%, transparent); border-color: color-mix(in srgb, var(--tether-primary) 45%, transparent); }
 
@@ -470,7 +476,7 @@ button.tether-badge { cursor: pointer; }
   display: flex; flex-direction: column; gap: calc(8px * var(--wm-ui-scale, 1));
   margin: 0;
   padding: calc(12px * var(--wm-ui-scale, 1)) calc(12px * var(--wm-ui-scale, 1)) calc(8px * var(--wm-ui-scale, 1));
-  --wm-rail-header-background: color-mix(in srgb, var(--tether-low) 85%, transparent);
+  --wm-rail-header-background: var(--tether-drawer-header-background);
   background: var(--wm-rail-header-background);
   -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
   backdrop-filter: blur(calc(12px * var(--wm-ui-scale, 1)));
@@ -647,8 +653,7 @@ button.tether-badge { cursor: pointer; }
 .tether-folio .file.missing .file-path { visibility: visible; }
 .tether-folio .file.missing .name { transform: none; }
 .tether-folio .tab.active { color: var(--tether-text); background: var(--tether-selected); box-shadow: none; }
-.tether-folio .toolbar input { background: var(--tether-bg); border-color: var(--tether-line); }
-.tether-folio .toolbar .filter-entry input.has-filter { background: var(--tether-bg); border-color: var(--tether-line); box-shadow: none; }
+.tether-folio .top { background: var(--tether-drawer-header-background); }
 /* The Go stack keeps its shared behavior; only its compact dot presentation differs. */
 .folio-agents.wm-turn-stack { align-items: center; position: static; flex-direction: row; flex-wrap: wrap; flex-shrink: 0; gap: calc(6px * var(--wm-ui-scale)); padding-right: calc(8px * var(--wm-ui-scale)); max-width: 45%; pointer-events: auto; }
 .folio-agents .wm-turn-agent { position: relative; }

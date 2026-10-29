@@ -66,6 +66,17 @@ test('desktop component skins have one stylesheet owner', async () => {
     for (const [, selector, body] of source.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       // A trigger may react to an open menu without owning that menu's skin.
       const targetSelector = selector!.replace(/:has\((?:[^()]|\([^()]*\))*\)/g, '');
+      // Drawer/header grounds and filter skins must not acquire local overrides.
+      const drawerGround = /\.wm-annotation-rail(?![\w-])(?=\s*(?:$|[,)]))|\.top\s*$/.test(targetSelector);
+      const folioFilter = path.endsWith('/folio.css') && /\.(?:toolbar|filter-entry)(?![\w-])/.test(targetSelector)
+        && !/\.(?:icon|tether-icon)|#filter-(?:save|clear)|select/.test(targetSelector);
+      for (const declaration of body!.split(';')) {
+        const property = declaration.split(':')[0]!.trim();
+        if ((drawerGround && /^background(?:-.+)?$/.test(property))
+          || (folioFilter && /^(?:background(?:-.+)?|border(?:-.+)?|font(?:-.+)?|box-shadow)$/.test(property))) {
+          violations.push(`${path}: ${selector!.trim()} duplicates shared drawer/field ${property}`);
+        }
+      }
       if (!hooks.test(targetSelector) && !/\[data-tether-chat="(?:menu|badge)"\]|\.tether-collection-number/.test(targetSelector) && !/\.(?:milkdown-toolbar|top-bar-heading-(?:dropdown|option)|language-list-item|list-wrapper)(?![\w-])/.test(selector!)) continue;
       for (const declaration of body!.split(';')) {
         const property = declaration.split(':')[0]!.trim();
