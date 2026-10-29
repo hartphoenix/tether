@@ -1,3 +1,4 @@
+import { validTableLayouts } from '../shared/table-layout';
 import { agentChoices } from "./agent-reach";
 import type { ReachInventory } from "../../integrations/paseo/shared/turns";
 import { interfaceScale } from '../shared/interface-scale';
@@ -1314,7 +1315,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(session.grant);
         const basePreferences = await preferences();
-        return json({ protocol: PROTOCOL_VERSION, sessionId: session.id, sharedReader:session.shared === true, draft: session.shared ? null : views.draft(session.id), scroll: session.shared ? 0 : views.position(session.id), zoom: session.shared ? basePreferences.defaultDocumentZoom ?? 100 : views.zoom(session.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(session.grant.machineId) }, directoryPicker: !session.shared && Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(session.target),...(session.grant.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, session.target), basePreferences)), actor: options.actor ?? "assistant" });
+        return json({ protocol: PROTOCOL_VERSION, sessionId: session.id, sharedReader:session.shared === true, draft: session.shared ? null : views.draft(session.id), tableLayouts: session.shared ? [] : views.tableLayouts(session.id), scroll: session.shared ? 0 : views.position(session.id), zoom: session.shared ? basePreferences.defaultDocumentZoom ?? 100 : views.zoom(session.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(session.grant.machineId) }, directoryPicker: !session.shared && Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(session.target),...(session.grant.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, session.target), basePreferences)), actor: options.actor ?? "assistant" });
       }
       if (apiPath === "/machine" && request.method === "GET") return json({ machine: privateStore.machines.get(session.grant.machineId) });
       if (apiPath === "/revisions" && request.method === "GET") {
@@ -1354,7 +1355,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (typeof body.scroll !== "number" || !Number.isFinite(body.scroll) || body.scroll < 0) throw invalidRequest("Invalid reader position.");
         if (body.zoom !== undefined && (typeof body.zoom !== "number" || !Number.isFinite(body.zoom) || body.zoom < 75 || body.zoom > 175)) throw invalidRequest("Invalid reader zoom.");
         if (session.shared) return json({saved:false,local:true});
+        if (body.tableLayouts !== undefined && !validTableLayouts(body.tableLayouts)) throw invalidRequest("Invalid table layouts.");
         views.savePosition(session.id, body.scroll, body.zoom as number | undefined);
+        if (body.tableLayouts !== undefined) views.saveTableLayouts(session.id, body.tableLayouts);
         return json({ saved: true });
       }
       if (apiPath === "/draft" && request.method === "POST") {

@@ -1,3 +1,4 @@
+import type { TableLayout } from '../shared/table-layout';
 import type { Database } from "bun:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { HostTarget } from "../hosts/host-adapter";
@@ -36,6 +37,8 @@ export class ViewStore {
       body TEXT NOT NULL, base_revision TEXT NOT NULL, scroll REAL NOT NULL, updated_at INTEGER NOT NULL
     ); CREATE TABLE IF NOT EXISTS reader_positions (
       view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, scroll REAL NOT NULL
+    ); CREATE TABLE IF NOT EXISTS reader_table_layouts (
+      view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, layouts TEXT NOT NULL
     ); CREATE TABLE IF NOT EXISTS reader_zoom (
       view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, zoom REAL NOT NULL
     );`);
@@ -74,6 +77,13 @@ export class ViewStore {
     this.db.query("INSERT OR IGNORE INTO reader_zoom (view_id,zoom) VALUES (?,?)").run(id, defaultZoom);
     return (this.db.query("SELECT zoom FROM reader_zoom WHERE view_id=?").get(id) as { zoom: number }).zoom;
   }
+  tableLayouts(id: string): TableLayout[] {
+    const row = this.db.query("SELECT layouts FROM reader_table_layouts WHERE view_id=?").get(id) as { layouts: string } | null;
+    return row ? JSON.parse(row.layouts) : [];
+  }
+  saveTableLayouts(id: string, layouts: TableLayout[]): void {
+    this.db.query("INSERT OR REPLACE INTO reader_table_layouts VALUES (?,?)").run(id, JSON.stringify(layouts));
+  }
   savePosition(id: string, scroll: number, zoom?: number): void {
     this.db.transaction(() => {
       this.db.query("INSERT OR REPLACE INTO reader_positions VALUES (?,?)").run(id, scroll);
@@ -82,7 +92,7 @@ export class ViewStore {
   }
   forget(id: string): void {
     this.db.transaction(() => {
-      for (const table of ["reader_drafts", "reader_positions", "reader_zoom"]) this.db.query(`DELETE FROM ${table} WHERE view_id=?`).run(id);
+      for (const table of ["reader_drafts", "reader_positions", "reader_zoom", "reader_table_layouts"]) this.db.query(`DELETE FROM ${table} WHERE view_id=?`).run(id);
       this.db.query("DELETE FROM reader_views WHERE id=?").run(id);
     })();
   }

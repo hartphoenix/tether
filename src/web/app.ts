@@ -1,3 +1,5 @@
+import { tableLayoutsPlugin, tableBlockView, resizableTableView, columnResizingPlugin } from './table-layout';
+import { validTableLayouts, type TableLayout } from '../shared/table-layout';
 import { interfaceScaleFactor } from '../shared/interface-scale';
 import { mountFolioDrawer } from "./folio-drawer";
 import { openFolioBrowser } from "./folio-browser.js";
@@ -883,7 +885,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
         });
       }
     } }) }));
-    nextCrepe.editor.use(headingAnchors).use(diagramViewer).use(codeToolbar).use(footnoteOrdering).use(reviewBarPlugin).use(nextSelectionUi.plugin).use(annotationPlugin).use(incomingDiffPlugins);
+    nextCrepe.editor.remove(tableBlockView);
+    nextCrepe.editor.use(resizableTableView).use(columnResizingPlugin).use(tableLayoutsPlugin(() => tableLayouts, layouts => { tableLayouts = layouts; persistPosition(); })).use(headingAnchors).use(diagramViewer).use(codeToolbar).use(footnoteOrdering).use(reviewBarPlugin).use(nextSelectionUi.plugin).use(annotationPlugin).use(incomingDiffPlugins);
     try { await nextCrepe.create(); }
     catch (error) { nextSelectionUi.destroy(); nextAnnotationUi.destroy(); throw error; }
     crepe = nextCrepe;
@@ -1057,8 +1060,10 @@ async function start(): Promise<void> {
   if (sharedReader) try {
     const position = JSON.parse(localStorage.getItem(`tether.position:${location.pathname}`) ?? "null");
     if (position && typeof position.scroll === "number" && position.scroll >= 0) bootstrap.scroll = position.scroll;
+    if (position && validTableLayouts(position.tableLayouts)) bootstrap.tableLayouts = position.tableLayouts;
     if (position && typeof position.zoom === "number" && position.zoom >= 75 && position.zoom <= 175) bootstrap.zoom = position.zoom;
   } catch {}
+  tableLayouts = bootstrap.tableLayouts ?? [];
   if (!document.getElementById("phone-comment")) {
     const button = document.createElement("button");
     button.id = "phone-comment"; button.type = "button"; button.innerHTML = iconSvg("pencil-line");
@@ -1140,15 +1145,16 @@ async function start(): Promise<void> {
   }
 }
 
+let tableLayouts: TableLayout[] = [];
 let positionTimer: number | undefined;
 function persistPosition(keepalive = false): void {
   clearTimeout(positionTimer);
   if (!initialized || initializing) return;
   if (sharedReader) {
-    try { localStorage.setItem(`tether.position:${location.pathname}`, JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom() })); } catch {}
+    try { localStorage.setItem(`tether.position:${location.pathname}`, JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom(), tableLayouts })); } catch {}
     return;
   }
-  void api("api/position", { method: "POST", body: JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom() }), keepalive }).catch(() => {});
+  void api("api/position", { method: "POST", body: JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom(), tableLayouts }), keepalive }).catch(() => {});
 }
 addEventListener("scroll", (event) => {
   if (event.target !== canvas?.scroller) return;

@@ -420,3 +420,12 @@ svg.pele :is(.pele-edge path, path.pele-edge, .pele-marker, .pele-node > :first-
 #workspace.is-resizing-rail { transition: none; }
 
 .wm-rail-resizer[data-edge="right"] { inset: 0 0 0 auto; }
+
+/* Tables use the canvas width while prose keeps its reading measure. */
+.milkdown .milkdown-table-block .table-wrapper { max-width: 100%; overflow-x: auto; }
+.milkdown .milkdown-table-block table.children { margin: 0; }
+.milkdown .ProseMirror .milkdown-table-block :is(th, td),
+.milkdown .ProseMirror .milkdown-table-block :is(th, td) code {
+  overflow-wrap: normal; word-break: normal; min-width: 0;
+}
+.milkdown .ProseMirror .column-resize-handle { background: var(--tether-primary); }

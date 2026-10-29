@@ -72,6 +72,7 @@ export type SessionBootstrap = {
   draft?: { body: string; baseRevision: string; scroll: number; updatedAt: number } | null;
   scroll?: number;
   zoom?: number;
+  tableLayouts?: import("./table-layout").TableLayout[];
 };
 
 export type ProtocolSuccess<T = unknown> = {
