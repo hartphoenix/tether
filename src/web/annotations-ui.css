@@ -13,7 +13,6 @@
   overflow: auto;
   padding: 12px 10px 36px;
   border-left: 1px solid var(--wm-annotation-border);
-  background: color-mix(in srgb, var(--wm-annotation-surface) 96%, transparent);
   color: #3a332c;
   font: calc(13px * var(--wm-thread-ui-scale, 1))/1.4 system-ui, sans-serif;
 }

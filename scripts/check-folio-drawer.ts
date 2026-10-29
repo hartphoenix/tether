@@ -1,3 +1,4 @@
+import { checkDrawerConsistency } from '../tests/browser/drawer-consistency';
 import { checkFolioLayout } from '../tests/browser/folio-layout';
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import assert from 'node:assert/strict';
@@ -62,6 +63,18 @@ try {
   const drawer = page.locator('#folio-drawer');
   await drawer.locator('.file').first().waitFor();
   assert.equal(await drawer.locator('.file').count(), 2);
+  const checkMenuEscape = async (surface: typeof drawer) => {
+    const trigger = surface.getByRole('button', { name: 'Folio menu', exact: true });
+    await trigger.click();
+    assert(await surface.locator('.menu.open button').first().evaluate(node => node === document.activeElement), 'Opening Folio menu focuses its first item');
+    await surface.locator('.menu.open button').first().press('Escape');
+    assert.equal(await surface.locator('.menu.open').count(), 0, 'Escape closes Folio menu');
+    assert(await trigger.evaluate(node => node === document.activeElement), 'Escape restores Folio menu trigger focus');
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+  };
+  await checkMenuEscape(drawer);
+  assert.equal(await page.locator('#toggle-folio').getAttribute('aria-expanded'), 'true', 'Menu Escape retains reader Folio');
+
   assert.equal(await drawer.locator('.is-current').getAttribute('data-document-id'), grants[0]!.documentId, 'Reader identity wins over stale workspace selection');
   const dots = drawer.locator(`[data-document-id="${grants[0]!.documentId}"] .wm-turn-agent:not([hidden]) .wm-turn-button`);
   assert.equal(await dots.count(), 2);
@@ -245,6 +258,8 @@ try {
   await drawer.locator('[data-view="active"][aria-pressed="true"]').waitFor();
   const standaloneGo = standalone.locator('.wm-turn-agent[data-state="ready"]:not([hidden]) .wm-turn-button').first();
   let standaloneSends = 0;
+  await checkMenuEscape(standalone.locator('.tether-folio'));
+  await checkDrawerConsistency(page, engineName!, process.env.TETHER_DRAWER_SCREENSHOTS, standalone);
   standalone.on('request', request => { if (request.url().endsWith('/api/turn')) standaloneSends++; });
   await standaloneGo.click();
   await standalone.locator('.wm-agent-menu').waitFor();

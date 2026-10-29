@@ -66,7 +66,6 @@
   gap: calc(8px * var(--wm-ui-scale));
   margin-bottom: calc(10px * var(--wm-ui-scale));
 }
-:where(.tether-folio) .toolbar input,
 :where(.tether-folio) .toolbar select {
   border: calc(1px * var(--wm-ui-scale)) solid var(--line);
   border-radius: calc(7px * var(--wm-ui-scale));
@@ -295,9 +294,6 @@
 :where(.tether-folio) .toolbar :is(#filter,[data-folio-id="filter"]) {
   flex: 1;
   width: 0;
-  border-color: transparent;
-  background: var(--panel);
-  padding: calc(10px * var(--wm-ui-scale)) calc(12px * var(--wm-ui-scale));
 }
 :where(.tether-folio) .organization {
   position: relative;
@@ -464,12 +460,6 @@
 :where(.tether-folio) .file:focus-visible .name {
   transform: none;
 }
-:where(.tether-folio) .toolbar :is(#filter,[data-folio-id="filter"]).has-filter {
-  background: var(--selected);
-  border-color: var(--accent);
-  box-shadow: inset calc(3px * var(--wm-ui-scale)) 0 0 var(--accent);
-  color: var(--text);
-}
 :where(.tether-folio) .filter-entry {
   position: relative;
   display: flex;
@@ -477,23 +467,12 @@
   min-width: 0;
   align-items: center;
 }
-:where(.tether-folio) .toolbar .filter-entry :is(#filter,[data-folio-id="filter"]).has-filter {
-  padding-right: calc(66px * var(--wm-ui-scale));
-}
 :where(.tether-folio) .filter-entry .icon {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
+  flex: none;
   width: calc(24px * var(--wm-ui-scale));
   height: calc(24px * var(--wm-ui-scale));
   padding: calc(4px * var(--wm-ui-scale));
   font-size: calc(14px * 9 / 11 * var(--wm-ui-scale));
-}
-:where(.tether-folio) .filter-entry :is(#filter-save,[data-folio-id="filter-save"]) {
-  right: calc(34px * var(--wm-ui-scale));
-}
-:where(.tether-folio) .filter-entry :is(#filter-clear,[data-folio-id="filter-clear"]) {
-  right: calc(6px * var(--wm-ui-scale));
 }
 :where(.tether-folio) .filter-entry .tether-icon {
   width: calc(14px * var(--wm-ui-scale));
@@ -674,7 +653,6 @@
   gap: calc(6px * var(--wm-ui-scale));
   margin: 0 auto;
   padding: 0 calc(12px * var(--wm-ui-scale));
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
   -webkit-backdrop-filter: blur(calc(12px * var(--wm-ui-scale)));
   backdrop-filter: blur(calc(12px * var(--wm-ui-scale)));
   border-bottom: calc(1px * var(--wm-ui-scale)) solid
@@ -775,7 +753,6 @@
 /* Placement only: both Folio surfaces use the same rows and controls. */
 .tether-folio { background: var(--tether-low); --folio-gutter: calc(14px * var(--wm-ui-scale)); }
 .tether-folio .folio-content { padding-top: calc(10px * var(--wm-ui-scale)); }
-.tether-folio .top { background: color-mix(in srgb, var(--tether-low) 70%, transparent); }
 .wm-folio-drawer {
   position: fixed; left: 0; top: var(--wm-topbar-height, 44px); bottom: 0; z-index: 40;
   width: min(var(--wm-folio-width, calc(360px * var(--wm-ui-scale))), 90vw); height: auto;
