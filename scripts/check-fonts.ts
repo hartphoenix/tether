@@ -22,7 +22,10 @@ const baseline = createDaemon({ config: resolveConfig({ runtimeDir: join(directo
 } });
 const current = createDaemon({ config: resolveConfig({ runtimeDir: join(directory, 'new-runtime'), configDir: join(directory, 'new-config') }), web: await createWebBundleResponder() });
 const measure = (page: Page) => page.evaluate(async () => {
+  // Flush the theme's styles before waiting for its fonts, then allow table/CodeMirror layout.
+  document.querySelector('.ProseMirror')!.getBoundingClientRect();
   await document.fonts.ready;
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   return [...document.querySelectorAll<HTMLElement>('.ProseMirror h1, .ProseMirror p, .ProseMirror strong, .ProseMirror em, .ProseMirror .katex, .ProseMirror table')].map(element => {
     const box = element.getBoundingClientRect();
     const style = getComputedStyle(element);
@@ -49,7 +52,7 @@ try {
         assert.equal(after!.length, before!.length);
         for (let i = 0; i < before!.length; i++) {
           assert.equal(after![i]!.text, before![i]!.text); assert.equal(after![i]!.font, before![i]!.font);
-          for (const metric of ['width', 'height', 'top'] as const) assert(Math.abs(after![i]![metric] - before![i]![metric]) < 1, `${name} ${theme.value} ${metric} differs`);
+          for (const metric of ['width', 'height', 'top'] as const) assert(Math.abs(after![i]![metric] - before![i]![metric]) < 1, `${name} ${theme.value} element ${i} ${metric}: ${before![i]![metric]} → ${after![i]![metric]} (delta ${after![i]![metric] - before![i]![metric]})`);
         }
       }
       console.log(`${name}: all ${builtInThemes.length} themes match embedded-font geometry for math, non-Latin text, bold, italic, wrapping and tables`);

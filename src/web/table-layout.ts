@@ -124,6 +124,13 @@ export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: T
       control.open();
     };
     const observer = new ResizeObserver(schedule); observer.observe(view.dom);
+    // Fixed table widths can hide glyph-metric changes from ResizeObserver.
+    // Theme variables also change for cached fonts, without a loadingdone event.
+    const typography = new MutationObserver(schedule);
+    typography.observe(view.dom.ownerDocument.documentElement, { attributes: true, attributeFilter: ['style', 'data-wm-theme'] });
+    const fonts = view.dom.ownerDocument.fonts;
+    fonts?.addEventListener?.('loadingdone', schedule);
+    void fonts?.ready.then(schedule);
     view.dom.addEventListener('contextmenu', context, true);
     schedule();
     return {
@@ -132,7 +139,7 @@ export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: T
         if (before?.dragging && !after?.dragging) { cancelAnimationFrame(frame); frame = 0; capture(before.activeHandle); return; }
         if (next.state.doc !== previous.doc) schedule();
       },
-      destroy() { disposed = true; cancelAnimationFrame(frame); observer.disconnect(); closeMenu?.(); view.dom.removeEventListener('contextmenu', context, true); },
+      destroy() { disposed = true; cancelAnimationFrame(frame); observer.disconnect(); typography.disconnect(); fonts?.removeEventListener?.('loadingdone', schedule); closeMenu?.(); view.dom.removeEventListener('contextmenu', context, true); },
     };
   } }));
 }
