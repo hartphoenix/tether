@@ -1,3 +1,4 @@
+import { goDocumentActions } from "../../../src/shared/folio-document-actions";
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
@@ -19,6 +20,8 @@ export const folioEntrySchema = z.object({
   pinned: z.boolean(),
   missing: z.boolean(),
   attentionCount: z.number(),
+  view: z.enum(["active", "archive"]).optional(),
+  hasConversation: z.boolean().optional(),
   agents: z.array(z.object({ agentId: idSchema, receiverId: idSchema, name: z.string(), icon: z.string().nullable(), colorSlot: z.number().nullable(), state: z.string(), label: z.string().optional(), reason: z.string().optional() })).optional(),
   seen: z.object({ bodyRevision: z.string(), threadSequence: z.number().int().min(0) }).nullable().optional(),
   unread: z.boolean().optional(),
@@ -163,3 +166,9 @@ export const agentMenuRpc = defineRpc({ name: "tether.agent-menu",
     agentId: idSchema.optional(), name: z.string().max(80).optional(), additional: z.boolean().optional(),
     create: z.boolean().optional(), operationId: idSchema.optional() }),
   output: z.unknown() });
+
+/** Deliberately narrower than the Folio HTTP action endpoint. */
+export const documentMenuRpc = defineRpc({ name: "tether.document-menu",
+  input: z.object({ ...generationInput, workspaceId: idSchema, documentId: z.string().uuid(),
+    action: z.enum(goDocumentActions), confirmed: z.boolean().optional() }).strict(),
+  output: z.object({ copiedPath: z.string().optional(), confirmationRequired: z.boolean().optional() }) });

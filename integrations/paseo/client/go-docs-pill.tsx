@@ -1,3 +1,5 @@
+import { goDocumentActions, type GoDocumentAction } from '../../../src/shared/folio-document-actions';
+import { openFolioDocumentMenu } from '../../../src/web/folio-menu';
 import { registerComposerPill } from './composer-pills';
 import type { TurnPress } from '../../../src/web/turn-button';
 import type { z } from "zod";
@@ -7,7 +9,7 @@ import { View } from 'react-native';
 import { mountComponentStyles, showComponentNotice } from '../../../src/web/component-styles';
 import { bindAgentMenu } from '../../../src/web/agent-menu';
 import folioCss from '../../../src/web/folio.css' with { type: 'text' };
-import { agentDocumentsRpc, agentMenuRpc, openRpc, type FolioEntry } from '../shared/contracts';
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, openRpc, type FolioEntry } from '../shared/contracts';
 import { getState, subscribeState } from './state';
 import { goBadge, renderGoDocuments, type GoRole } from './go-docs';
 import { isDesktop } from './web';
@@ -29,12 +31,12 @@ export function startGoDocuments(client: PluginClientContext): () => void {
     if (!generation || generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
     return client.rpc(agentMenuRpc, { ...input, generation, workspaceId: entry.workspace });
   };
-  const menu = (entry: Entry, role: GoRole, row: FolioEntry | undefined, x: number, y: number) => {
-    openGoAgentMenu({ role, row, rows: entry.rows, x, y, notice, ownChat: true,
+  const menu = (id: string, entry: Entry, role: GoRole, row: FolioEntry | undefined, x: number, y: number) => {
+    openGoAgentMenu({ role, row, rows: entry.rows, x, y, notice, ownChat: role.receiverId === `paseo:${id}`,
       action: input => action(entry, input), changed: () => { entry.revision = ''; refresh(); } });
   };
   const register = (id: string, entry: Entry) => {
-    const role = entry.rows[0]?.agents?.[0];
+    const role = entry.rows.flatMap(row => row.agents ?? []).find(role => role.receiverId === `paseo:${id}`);
     // Paseo requires nonempty labels; the pill's scoped CSS hides this visual label.
     const presentation = { title: role?.name ?? 'Documents', label: role?.name ?? 'Documents', visible: !!role };
     if (entry.registration) { entry.registration.update(presentation); return; }
@@ -42,7 +44,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
     const Badge = () => {
       const rows = useRows(), ref = useRef<View>(null);
       useEffect(() => {
-        const mount = ref.current as unknown as HTMLElement | null, row = rows[0], role = row?.agents?.[0];
+        const mount = ref.current as unknown as HTMLElement | null, row = rows[0], role = row?.agents?.find(role => role.receiverId === `paseo:${id}`);
         if (!mount || !row || !role) return;
         mount.replaceChildren(goBadge(role));
         const target = mount.closest<HTMLElement>('button, [role="button"]') ?? mount;
@@ -51,7 +53,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
         const observer = new MutationObserver(mark);
         observer.observe(target, { attributes: true, attributeFilter: ['class'] });
         mount.classList.add('tether-go-docs-icon');
-        const unbind = bindAgentMenu(target, (x, y) => menu(entry, role, undefined, x, y));
+        const unbind = bindAgentMenu(target, (x, y) => menu(id, entry, role, undefined, x, y));
         return () => { observer.disconnect(); unbind(); target.classList.remove('tether-go-docs-pill'); };
       }, [rows]);
       return <View ref={ref} />;
@@ -62,7 +64,25 @@ export function startGoDocuments(client: PluginClientContext): () => void {
         const mount = ref.current as unknown as HTMLElement | null;
         if (!mount || props.context !== 'agent' || props.agentId !== id) return;
         const panel = document.createElement('div'); mount.append(panel);
-        renderGoDocuments(panel, rows, { menu: (role, row, x, y) => menu(entry, role, row, x, y), notice,
+        let closeDocumentMenu = () => {};
+        let closeConfirm = () => {};
+        const documentAction = async (row: FolioEntry, name: string, confirmed = false): Promise<void> => {
+          if (!entry.generation || getState().connection?.generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
+          const result = await client.rpc(documentMenuRpc, { generation: entry.generation, workspaceId: entry.workspace, documentId: row.documentId!, action: name as GoDocumentAction, ...(confirmed ? { confirmed: true } : {}) });
+          if (result.confirmationRequired) {
+            const dialog = document.createElement('dialog'); dialog.className = 'tether-dialog'; dialog.setAttribute('aria-label', 'Confirm archive');
+            dialog.innerHTML = '<p>Archive retention is immediate. Delete this Folio entry and its conversation?</p><div class="tether-dialog-actions"><button class="tether-button" data-cancel>Cancel</button><button class="tether-button" data-confirm>Confirm</button></div>';
+            closeConfirm = () => { dialog.close(); dialog.remove(); };
+            dialog.querySelector<HTMLButtonElement>('[data-cancel]')!.onclick = closeConfirm;
+            dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.onclick = () => { closeConfirm(); void documentAction(row, name, true).catch(error => notice(error.message)); };
+            dialog.oncancel = closeConfirm; document.body.append(dialog); dialog.showModal(); return;
+          }
+          if (result.copiedPath !== undefined) { await navigator.clipboard.writeText(result.copiedPath); notice('File path copied.'); }
+          else { entry.revision = ''; refresh(); }
+        };
+        renderGoDocuments(panel, rows, {
+          documentMenu: (row, x, y) => { closeDocumentMenu(); closeDocumentMenu = openFolioDocumentMenu({ file: row, allowed: goDocumentActions, x, y, notice, action: name => documentAction(row, name) }); },
+          menu: (role, row, x, y) => menu(id, entry, role, row, x, y), notice,
           send: async (row, agentId) => await action(entry, { action: 'go', documentId: row.documentId!, agentId, operationId: crypto.randomUUID() }) as TurnPress,
           open: async (row, openThreads) => {
             if (!entry.generation || getState().connection?.generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
@@ -70,7 +90,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
               ...(row.documentId ? { documentId: row.documentId } : { path: row.path }) });
             props.close();
           } });
-        return () => panel.remove();
+        return () => { closeDocumentMenu(); closeConfirm(); panel.remove(); };
       }, [rows]);
       return <View ref={ref} />;
     };

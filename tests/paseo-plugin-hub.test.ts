@@ -406,10 +406,11 @@ test("reader launch waits for verified identity and never caches a missing or in
 
 test('agent documents include archived registrations, follow receivers, and invalidate with Folio', async () => {
   const role = { agentId: 'role', receiverId: 'paseo:current', name: 'Builder', icon: 'flame', colorSlot: 1, state: 'ready' };
-  const tether = fakeTether([{ ...entry('/w/a.md', 1), id: 'doc-a', view: 'archive', agents: [role] }, { ...entry('/w/b.md', 1), id: 'doc-b', agents: [{ ...role, receiverId: 'paseo:other' }] }]);
+  const tether = fakeTether([{ ...entry('/w/a.md', 1), id: 'doc-a', view: 'archive', hasConversation: true, agents: [{ ...role, agentId: 'other-role', receiverId: 'paseo:other' }, role] }, { ...entry('/w/b.md', 1), id: 'doc-b', agents: [{ ...role, receiverId: 'paseo:other' }] }]);
   const hub = new Hub({ run: tether.run, pumpMs: 10 });
   try {
     expect((await hub.agentDocuments('current')).map(row => row.path)).toEqual(['/w/a.md']);
+    expect((await hub.agentDocuments('current'))[0]).toMatchObject({ view: 'archive', hasConversation: true, agents: [{ agentId: 'other-role' }, { agentId: 'role' }] });
     expect(tether.calls).toContainEqual(['folio', 'list', '--view', 'all', '--sort', 'opened']);
     expect(await hub.agentDocuments('retired')).toEqual([]);
     expect(tether.calls.filter(args => args[0] === 'folio')).toHaveLength(1);

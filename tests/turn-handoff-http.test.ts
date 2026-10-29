@@ -6,11 +6,11 @@ import { resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { TurnHandoffs } from "../src/server/turn-handoffs";
 
-async function fixture() {
+async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}) {
   const directory = await mkdtemp("/tmp/tether-handoffs-"), path = join(directory, "doc.md");
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  let daemon = createDaemon({ config, startupGraceMs: 600_000 }); await daemon.ready;
+  let daemon = createDaemon({ config, startupGraceMs: 600_000, ...options }); await daemon.ready;
   const cli = async (args: string[], session = "agent") => (await runCli(args, { config, env: { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: "host" } })).response as any;
   const lease = () => daemon.hostTurns.lease("local", "host", "plugin");
   async function prompt(role?: string, additional = false) {
@@ -26,7 +26,7 @@ async function fixture() {
     return { prompt, handoff };
   }
   return { directory, path, config, cli, lease, prompt, get daemon() { return daemon; },
-    async restart() { await daemon.stop(); daemon = createDaemon({ config, startupGraceMs: 600_000 }); await daemon.ready; },
+    async restart() { await daemon.stop(); daemon = createDaemon({ config, startupGraceMs: 600_000, ...options }); await daemon.ready; },
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 
@@ -307,5 +307,60 @@ test('composer agent-menu bridge reuses document-scoped role actions', async () 
     expect(f.daemon.hostTurns.agents(documentId).map(a => a.agentId)).toEqual(['paseo:other-role']);
     expect(f.daemon.hostTurns.agents('another-document').map(a => a.agentId)).toEqual([agentId]);
     expect(await menu({ action: 'remove', agentId })).toEqual({ removed: false });
+  } finally { await f.close(); }
+});
+
+
+test('Go-docs document bridge allowlists actions and ignores client paths and targets', async () => {
+  const revealed: string[] = [], opened: string[] = []; let picks = 0;
+  const f = await fixture({ pickFiles: async () => { picks++; return []; }, hostAdapter: {
+    id: 'paseo', detect: async () => true,
+    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    openView: async () => {}, revealFile: async path => { revealed.push(path); }, openExternal: async path => { opened.push(path); },
+  } });
+  try {
+    expect((await runCli(['folio', 'add', f.path], { config: f.config })).response.ok).toBe(true);
+    const listed = await f.cli(['folio', 'list', '--view', 'all']);
+    const documentId = listed.data.files[0].id;
+    const menu = (input: object, owner = 'local') => f.daemon.turnOperation('adapter', { action: 'document-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }, owner) as Promise<any>;
+    for (const action of ['pin', 'unpin', 'export', 'delete-conversation', 'trash', 'delete', 'settings', 'service', 'add', '__proto__', 'constructor']) {
+      await expect(menu({ action, confirmed: true })).rejects.toThrow('Unknown document menu action');
+    }
+    await expect(menu({ action: 'copy-path' }, 'remote-owner')).rejects.toThrow('this machine');
+    await expect(menu({ action: 'copy-path', documentId: crypto.randomUUID() })).rejects.toThrow('no longer exists');
+    await expect(menu({ action: 'copy-path', documentId: undefined, path: f.path })).rejects.toThrow('document ID');
+    expect(await menu({ action: 'copy-path', path: '/unregistered.md', documentIds: [crypto.randomUUID()], target: '/elsewhere' })).toEqual({ copiedPath: listed.data.files[0].path });
+    await menu({ action: 'reveal', path: '/unregistered.md' });
+    await menu({ action: 'default', path: '/unregistered.md' });
+    expect(revealed).toEqual([listed.data.files[0].path]); expect(opened).toEqual(revealed);
+    await menu({ action: 'locate', target: '/unregistered.md' }); expect(picks).toBe(1);
+    await menu({ action: 'archive' });
+    expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files.find((file: any) => file.id === documentId).view).toBe('archive');
+    await menu({ action: 'restore' });
+    expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files.find((file: any) => file.id === documentId).view).toBe('active');
+    const { controlRequest } = await import('../src/server/lifecycle');
+    await controlRequest(f.config, '/control/folio/settings', { retention: { mode: 'immediate' }, confirmed: true });
+    expect(await menu({ action: 'archive' })).toEqual({ confirmationRequired: true });
+    expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files.find((file: any) => file.id === documentId).view).toBe('active');
+    await menu({ action: 'remove-entry' });
+    expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files.some((file: any) => file.id === documentId)).toBe(false);
+  } finally { await f.close(); }
+});
+
+
+test('Go-docs cannot remove a conversation and immediate archive requires confirmation', async () => {
+  const f = await fixture();
+  try {
+    const note = join(f.directory, 'note.txt'); await writeFile(note, 'Keep this conversation.');
+    expect((await f.cli(['comment', f.path, '--actor', 'human', '--quote', 'Review this.', '--body-file', note, '--operation-id', 'retained-note'], 'human')).ok).toBe(true);
+    const documentId = (await f.cli(['folio', 'list', '--view', 'all'])).data.files[0].id;
+    const menu = (action: string, confirmed = false) => f.daemon.turnOperation('adapter', { action:'document-menu', hostId:'host', input:{ documentId, workspaceId:'workspace', action, confirmed } });
+    await expect(menu('remove-entry', true)).rejects.toThrow('conversation history');
+    const { controlRequest } = await import('../src/server/lifecycle');
+    await controlRequest(f.config, '/control/folio/settings', { retention:{mode:'immediate'}, confirmed:true });
+    expect(await menu('archive')).toEqual({confirmationRequired:true});
+    expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files).toHaveLength(1);
+    await menu('archive', true);
+    expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files).toHaveLength(0);
   } finally { await f.close(); }
 });

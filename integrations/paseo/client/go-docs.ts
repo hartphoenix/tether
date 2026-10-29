@@ -16,6 +16,7 @@ export function goBadge(role: GoRole): HTMLElement {
 
 /** A Folio row segment, with the same dots, threads badge and gestures. */
 export function renderGoDocuments(root: HTMLElement, rows: readonly FolioEntry[], options: {
+  documentMenu?(row: FolioEntry, x: number, y: number): void;
   open(row: FolioEntry, openThreads?: boolean): Promise<void>; send(row: FolioEntry, agentId: string): Promise<TurnPress>; menu(role: GoRole, row: FolioEntry, x: number, y: number): void; notice(message: string): void;
 }): void {
   root.className = 'tether-folio tether-go-docs';
@@ -25,7 +26,7 @@ export function renderGoDocuments(root: HTMLElement, rows: readonly FolioEntry[]
     row.dataset.documentId = file.documentId ?? file.path;
     const button = createFolioFileButton({ name: file.name, path: file.path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~'), missing: file.missing, pinned: file.pinned, count: file.attentionCount });
     button.disabled = file.missing;
-    bindFolioRow(row, button, { unread: file.unread, open: () => options.open(file).catch(error => options.notice(error instanceof Error ? error.message : 'Could not open the document.')) });
+    bindFolioRow(row, button, { unread: file.unread, menu: options.documentMenu ? (x, y) => options.documentMenu!(file, x, y) : undefined, open: () => options.open(file).catch(error => options.notice(error instanceof Error ? error.message : 'Could not open the document.')) });
     row.append(button);
     const agents = file.agents ?? [];
     if (agents.length) {
