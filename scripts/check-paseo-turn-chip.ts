@@ -70,7 +70,8 @@ try {
    await page.evaluate(({wire,annotations})=>{(window as any).fixture.render(wire);document.querySelector('#native [data-message-text]')!.textContent=annotations;},{wire:captured.text,annotations:captured.annotations!});
    const chip=page.getByRole('button',{name:'Open Tether document: /docs/design.md',exact:true});
    await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
-   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Builder activated on Design');
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Builder → Design');
+   assert.deepEqual(await chip.locator(':scope > span:last-child strong').allTextContents(),['Builder','Design']);
    assert.equal(await page.locator('#chip [data-tether-submitted] strong').textContent(),'selected');
    assert.equal(await page.locator('#chip .tether-submitted-feedback').textContent(),'Feedback on the passage.');
    assert(!await page.locator('#chip').innerText().then(text=>text.includes('<chat-selection')));
@@ -98,6 +99,7 @@ try {
     assert(Math.abs(presentation.right - presentation.parentRight) < 1,`${theme}: Go turn must align right`);
     assert(presentation.enclosed,`${theme}: annotations and chips must be inside the user bubble`);
     assert(presentation.centered,`${theme}: chip label must be vertically centered with its badge`);
+    assert((await chip.locator('strong').evaluateAll(nodes=>nodes.map(node=>Number(getComputedStyle(node).fontWeight)))).every(weight=>weight>=600),`${theme}: both names must render bold`);
     if(screenshots&&name==='chromium')await page.screenshot({path:join(screenshots,`${theme}-go-annotation.png`)});
    }
    await chip.click();
@@ -107,7 +109,7 @@ try {
    await page.keyboard.press('Escape');
    await page.evaluate(()=>(window as any).fixture.role());
    await chip.locator('[aria-label="Reviewer"]').waitFor();
-   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer activated on Design');
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer → Design');
    assert.equal(await chip.evaluate(button=>button.style.getPropertyValue('--tether-turn-color')),'var(--tether-agent-5)');
    // Disposing native message decoration must not remove the Go item's shared styles.
    await page.evaluate(()=>(window as any).fixture.stopNative());
