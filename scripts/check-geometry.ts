@@ -271,11 +271,13 @@ async function topology(page: Page, scale: number) {
   const tableCaret = await page.evaluate(() => {
     const v = (window as any).audit.view;
     const c = v.coordsAtPos(v.state.selection.head);
-    const scroller = document.querySelector('.milkdown-table-block')!;
+    // The table wrapper owns horizontal overflow; the outer block holds its controls.
+    const scroller = document.querySelector('.milkdown-table-block .table-wrapper')!;
     const b = scroller.getBoundingClientRect();
-    return { caret: c.left, left: b.left, right: b.right, scroll: scroller.scrollLeft, text: v.state.selection.$from.parent.textContent };
+    const outer = scroller.closest('.milkdown-table-block')!.getBoundingClientRect();
+    return { caret: c.left, left: b.left, right: b.right, outerLeft: outer.left, outerRight: outer.right, scroll: scroller.scrollLeft, text: v.state.selection.$from.parent.textContent };
   });
-  check(tableCaret.text === 'cell two' && tableCaret.scroll > 0 && tableCaret.caret >= tableCaret.left && tableCaret.caret <= tableCaret.right, `nested table caret scroll at ${scale}: ${JSON.stringify(tableCaret)}`);
+  check(tableCaret.text === 'cell two' && tableCaret.scroll > 0 && tableCaret.caret >= tableCaret.left && tableCaret.caret <= tableCaret.right && tableCaret.caret >= tableCaret.outerLeft && tableCaret.caret <= tableCaret.outerRight, `nested table caret scroll at ${scale}: ${JSON.stringify(tableCaret)}`);
   await page.evaluate(() => { const scroller = document.querySelector('.wm-document-scroll')!; scroller.scrollTop = scroller.scrollHeight; });
   const bottom = await page.locator('.ProseMirror p').last().boundingBox();
   check(bottom && bottom.y >= 0 && bottom.y + bottom.height <= 800, `last paragraph unreachable at ${scale}`);
