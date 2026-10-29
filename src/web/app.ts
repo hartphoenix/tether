@@ -212,7 +212,7 @@ const reviewMenu = createChangeReviewMenu({
   identity: identities.get,
   getView: () => getEditorView(),
   closeMenus: () => selectionUi?.close(),
-  onAgentMenu: (id, x, y) => agentMenu.open(id, x, y),
+  onAgentMenu: (id, x, y) => agentMenu.open(id, x, y, undefined, 'author'),
   onComment: (view, hunk) => {
     const state = reviewState(view);
     const range = hunkCommentRange(view, hunk);
@@ -812,7 +812,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       },
       localActor,
       identity: identities.get,
-      onAgentMenu: agentMenu.open,
+      onAgentMenu: (id, x, y) => agentMenu.open(id, x, y, undefined, 'author'),
       onPendingCountChange: (count) => {
         pendingCount.textContent = String(count);
         pendingCount.hidden = count === 0;

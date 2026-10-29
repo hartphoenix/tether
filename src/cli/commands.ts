@@ -71,7 +71,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   restore: { name: "restore", usage: "tether restore --source <backup-directory> --directory <new-directory>", min: 0, max: 0, flags: { "--source": { value: true }, "--directory": { value: true } }, required: ["--source", "--directory"] },
   update: { name: "update", usage: "tether update [--check] [--version <vX.Y.Z>]", min: 0, max: 0, flags: { "--version": { value: true }, "--check": {} } },
   uninstall: { name: "uninstall", usage: "tether uninstall --confirm", min: 0, max: 0, flags: { "--confirm": {} }, required: ["--confirm"] },
-  open: { name: "open", usage: "mdreview open <file> [--focus|--no-focus] [--resume <view-id>]", min: 1, max: 1, flags: { ...focusFlags, "--resume": { value: true } } },
+  open: { name: "open", usage: "mdreview open <file> [--focus|--no-focus] [--resume <view-id>] [--open-threads]", min: 1, max: 1, flags: { ...focusFlags, "--resume": { value: true }, "--open-threads": {} } },
   recent: { name: "recent", usage: "mdreview recent <1|2|3> [--focus|--no-focus]", min: 1, max: 1, flags: focusFlags },
   recents: { name: "recents", usage: "mdreview recents [--url] [--host auto|browser|wave|cmux|paseo] [--focus|--no-focus]", min: 0, max: 0, flags: { ...focusFlags, "--url": {} } },
   "recents.add": { name: "recents.add", usage: "mdreview recents add <file>", min: 1, max: 1 },

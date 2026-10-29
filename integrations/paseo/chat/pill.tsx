@@ -1,3 +1,4 @@
+import { registerComposerPill } from '../client/composer-pills';
 // Composer pill and panel presentation adapted from Annotations (NOTICE.md).
 import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 import { useEffect, useRef } from "react";
@@ -41,7 +42,7 @@ export function createComposerCollections(client: PluginClientContext): Collecti
       }, []);
       return <View ref={ref} />;
     };
-    entry.registration = client.addComposerPill({ id: "tether-annotations", workspaceId: workspace, agentId: agent,
+    entry.registration = registerComposerPill(client, { id: "tether-annotations", workspaceId: workspace, agentId: agent,
       button: { title: "Annotations", icon: AnnotationIcon, label: String(parseInt(entry.label, 10) || 0), visible: entry.visible, behavior: { kind: "popover", Content } } });
   };
   void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {

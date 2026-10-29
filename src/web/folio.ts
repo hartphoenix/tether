@@ -1,4 +1,4 @@
-import { createFolioFileButton } from "./folio-row";
+import { createFolioFileButton, bindFolioRow, createFolioAgentControls, appendFolioThreads } from "./folio-row";
 import { interfaceScaleFactor } from '../shared/interface-scale';
 import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-button";
 import { createAgentMenu } from "./agent-menu";
@@ -589,10 +589,8 @@ export function mountFolio(
         count: file.attentionCount ?? (file.needsAttention ? 1 : 0), time: time(timestamp(file)),
       });
       row.dataset.documentId = file.id;
-      row.classList.toggle("is-unread", file.unread === true);
       row.classList.toggle("is-current", options.drawer === true && file.id === options.currentDocumentId);
-      button.setAttribute("aria-haspopup", "menu");
-      button.onclick = async () => {
+      const openFile = async () => {
         if (selectionMode) {
           checkbox.click();
           return;
@@ -644,26 +642,12 @@ export function mountFolio(
           .querySelector<HTMLButtonElement>("button:not([hidden])")
           ?.focus();
       };
-      row.oncontextmenu = (event) => {
-        event.preventDefault();
-        showMenu(event.clientX, event.clientY);
-      };
-      button.onkeydown = (event) => {
-        if (
-          event.key === "ContextMenu" ||
-          (event.shiftKey && event.key === "F10")
-        ) {
-          event.preventDefault();
-          const rect = button.getBoundingClientRect();
-          showMenu(rect.left + 16, rect.bottom);
-        }
-      };
+      bindFolioRow(row, button, { unread: file.unread, open: openFile, menu: showMenu });
       row.insertBefore(button, row.querySelector(".folio-agents"));
       if (file.agents?.length) {
         let controls = agentControls.get(file.id);
         if (!controls) {
-          controls = createTurnControls({
-            compact: true,
+          controls = createFolioAgentControls({
             identity,
             request: async agentId => {
               const result: TurnPress = await jsonPost("turn", { documentId: file.id, agentId, operationId: crypto.randomUUID() });
@@ -672,22 +656,12 @@ export function mountFolio(
             agentMenu: (id, x, y) => agentMenu.open(id, x, y, file.id),
             notice: setStatus,
           });
-          controls.root.classList.add("folio-agents");
           agentControls.set(file.id, controls);
         }
         controls.update(file.agents.map(agent => ({ ...agent, state: agent.state as TurnAgent["state"] })));
         if (!controls.root.isConnected) row.append(controls.root);
       } else { agentControls.get(file.id)?.root.remove(); agentControls.delete(file.id); }
-      const attention = button.querySelector<HTMLElement>('.attention')!;
-      if (!attention.hidden) {
-        const threads = document.createElement('button');
-        threads.type = 'button'; threads.className = 'folio-threads attention tether-badge';
-        threads.textContent = attention.textContent;
-        threads.setAttribute('aria-label', `Open threads for ${file.name}: ${attention.textContent} open conversations`);
-        threads.onclick = () => { if (selectionMode) checkbox.click(); else void action('open', fileKey(file), true); };
-        row.append(threads);
-      }
-      attention.remove();
+      appendFolioThreads(row, button, file.name, () => { if (selectionMode) checkbox.click(); else void action('open', fileKey(file), true); });
       next.push(row);
     }
     for (const child of [...list.children])

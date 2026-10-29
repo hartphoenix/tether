@@ -38,7 +38,7 @@ Object.assign(window, {
       return { empty, pending, cleared };
     },
     theme(design: ThemeDesign) { applyDesign(document.querySelector<HTMLElement>('#editor')!, design.base, design); },
-    menu() { openAgentMenu({ x: 80, y: 480, go: { send: async () => {}, identity: { id: 'agent', name: 'Agent', kind: 'agent', icon: 'flame', colorSlot: 1 } }, rename() {}, async takeover() {}, async add() {}, notice() {} }); },
+    menu() { openAgentMenu({ x: 80, y: 480, go: { send: async () => {}, identity: { id: 'agent', name: 'Agent', kind: 'agent', icon: 'flame', colorSlot: 1 } }, rename() {}, async takeover() {}, async add() {}, async remove() {}, notice() {} }); },
     edge() {
       const state = { sends: 0, actions: 0 };
       const identity = { id: 'agent', name: 'Agent', kind: 'agent' as const, icon: 'flame', colorSlot: 1 };

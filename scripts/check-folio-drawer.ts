@@ -180,7 +180,7 @@ try {
   await go.click({ button: 'right' });
   const menu = page.locator('.wm-agent-menu');
   await menu.waitFor();
-  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Godouble-click', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Godouble-click', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt'], 'Folio retains the approved document-management menu');
   const rename = page.waitForRequest(request => request.url().endsWith('/folio/api/identities/rename'));
   await menu.getByRole('menuitem', { name: 'Rename agent…' }).click();
   await page.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Second agent');

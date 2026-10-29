@@ -80,13 +80,15 @@ test("captures one host target per launch and propagates view kind and focus", a
     openExternal: async () => {},
   };
 
-  expect((await runCli(["open", path, "--no-focus"], { config, host })).response).toMatchObject({ ok: true, command: "open" });
+  expect((await runCli(["open", path, "--no-focus", "--open-threads"], { config, host })).response).toMatchObject({ ok: true, command: "open" });
   expect((await runCli(["recents", "--focus"], { config, host })).response).toMatchObject({ ok: true, command: "recents" });
   expect(captures).toBe(2);
   expect(requests).toEqual([
     { url: expect.stringContaining("/launch?ticket="), path: await realpath(path), kind: "document", focus: false, allowFocusedFallback: false, target: { host: "browser", capture: "1" } },
     { url: expect.stringContaining("/recents/launch?ticket="), kind: "recents", focus: true, allowFocusedFallback: true, target: { host: "browser", capture: "2" } },
   ]);
+
+  expect(new URL(requests[0]!.url).hash).toBe("#tether-threads");
 
   const conflicting = await runCli(["open", path, "--focus", "--no-focus"], { config, host });
   expect(conflicting).toMatchObject({ exitCode: 2, response: { error: { code: "usage" } } });

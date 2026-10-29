@@ -101,7 +101,7 @@ export const ackRpc = defineRpc({
 /** Ask Tether to open a document for the user in a workspace; the tab arrives as an intent. */
 export const openRpc = defineRpc({
   name: "tether.open",
-  input: z.object({ ...generationInput, path: pathSchema.optional(), documentId: z.string().uuid().optional(), workspaceId: idSchema }).refine(value => Boolean(value.documentId || value.path)),
+  input: z.object({ ...generationInput, path: pathSchema.optional(), documentId: z.string().uuid().optional(), workspaceId: idSchema, openThreads: z.boolean().optional() }).refine(value => Boolean(value.documentId || value.path)),
   output: z.object({ queued: z.boolean() }),
 });
 

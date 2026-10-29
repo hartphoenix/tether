@@ -1,7 +1,7 @@
-import { createFolioFileButton } from '../../../src/web/folio-row';
+import { createFolioFileButton, bindFolioRow, createFolioAgentControls, appendFolioThreads } from '../../../src/web/folio-row';
 import { agentColor } from '../../../src/web/agent-colors';
 import { turnIcon } from '../../../src/web/turn-icons';
-import { bindAgentMenu } from '../../../src/web/agent-menu';
+import type { TurnAgent, TurnPress } from '../../../src/web/turn-button';
 import type { FolioEntry } from '../shared/contracts';
 
 export type GoRole = NonNullable<FolioEntry['agents']>[number];
@@ -14,27 +14,30 @@ export function goBadge(role: GoRole): HTMLElement {
   return badge;
 }
 
-/** Folio's document renderer, with role state instead of review counts or controls. */
+/** A Folio row segment, with the same dots, threads badge and gestures. */
 export function renderGoDocuments(root: HTMLElement, rows: readonly FolioEntry[], options: {
-  open(row: FolioEntry): Promise<void>; menu(role: GoRole, row: FolioEntry, x: number, y: number): void; notice(message: string): void;
+  open(row: FolioEntry, openThreads?: boolean): Promise<void>; send(row: FolioEntry, agentId: string): Promise<TurnPress>; menu(role: GoRole, row: FolioEntry, x: number, y: number): void; notice(message: string): void;
 }): void {
   root.className = 'tether-folio tether-go-docs';
   root.setAttribute('aria-label', 'Assigned documents');
   const elements = rows.map(file => {
     const row = document.createElement('div'); row.className = 'file-row';
     row.dataset.documentId = file.documentId ?? file.path;
-    const button = createFolioFileButton({ name: file.name, path: file.path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~'), missing: file.missing, pinned: file.pinned });
+    const button = createFolioFileButton({ name: file.name, path: file.path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~'), missing: file.missing, pinned: file.pinned, count: file.attentionCount });
     button.disabled = file.missing;
-    button.onclick = () => { void options.open(file).catch(error => options.notice(error instanceof Error ? error.message : 'Could not open the document.')); };
+    bindFolioRow(row, button, { unread: file.unread, open: () => options.open(file).catch(error => options.notice(error instanceof Error ? error.message : 'Could not open the document.')) });
     row.append(button);
-    for (const role of file.agents ?? []) {
-      const state = document.createElement('span'); state.className = 'tether-go-docs-state';
-      const badge = goBadge(role);
-      bindAgentMenu(badge, (x, y) => options.menu(role, file, x, y));
-      const label = document.createElement('span'); label.textContent = role.state;
-      state.title = role.reason ?? `${role.name}: ${role.state}`;
-      state.append(badge, label); row.append(state);
+    const agents = file.agents ?? [];
+    if (agents.length) {
+      const controls = createFolioAgentControls({
+        identity: id => { const agent = agents.find(a => a.agentId === id); return agent ? { id, name: agent.name, icon: agent.icon, colorSlot: agent.colorSlot, kind: 'agent' } : undefined; },
+        request: id => options.send(file, id), notice: options.notice,
+        agentMenu: (id, x, y) => { const role = agents.find(a => a.agentId === id); if (role) options.menu(role, file, x, y); },
+      });
+      controls.update(agents as TurnAgent[]);
+      row.append(controls.root);
     }
+    appendFolioThreads(row, button, file.name, () => { void options.open(file, true).catch(error => options.notice(error instanceof Error ? error.message : 'Could not open threads.')); });
     return row;
   });
   if (!elements.length) { const empty = document.createElement('p'); empty.textContent = 'No assigned documents.'; root.replaceChildren(empty); }

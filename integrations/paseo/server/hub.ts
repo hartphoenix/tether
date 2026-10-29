@@ -325,9 +325,9 @@ export class Hub {
   }
 
   /** Open a document for the user; the tab returns through `pump` as an intent. */
-  async open(path: string, workspaceId: string): Promise<void> {
+  async open(path: string, workspaceId: string, openThreads = false): Promise<void> {
     this.assertActive();
-    const reader = await this.transport.open(path, workspaceId);
+    const reader = await this.transport.open(path, workspaceId, openThreads);
     this.assertActive();
     if (reader) {
       sharedReaderSchema.parse(reader);

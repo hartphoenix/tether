@@ -6,6 +6,10 @@ Use `tether` from an installed package, or `./tether` and `./mdreview` from a so
 
 Start with `tether --help` to find a command group, then use focused help such as `tether reply --help` for its exact flags. Replace the uppercase ID placeholders in these examples with the values Tether returns.
 
+## Open a document
+
+`tether open FILE --open-threads` opens the document with its threads drawer expanded. Without `--open-threads`, opening preserves the reader's usual drawer behavior. The flag also works with a document ID (`id:UUID`).
+
 ## Review comments
 
 Pending identifies changed events without returning their bodies or anchors. Read each affected thread once when current text is needed. If you're missing passage context, ask for nearby text or an outline before reading the full document.

@@ -92,7 +92,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(turnBehaviorRpc, input => operate(input, ({ turns }) => turns.behavior(input.hostId, input.agentId, input.behavior)));
   server.handle(agentChatRpc, input => operate(input, ({ hub }) => hub.agentChat(input.documentId, input.roleId)));
   server.handle(ackRpc, input => operate(input, async ({ hub }) => ({ acknowledged: await hub.ack(input.ids) })));
-  server.handle(openRpc, (input, context) => operate(input, async session => { attach(session, context); await session.hub.open(input.documentId ? `id:${input.documentId}` : input.path!, input.workspaceId); return { queued: true }; }));
+  server.handle(openRpc, (input, context) => operate(input, async session => { attach(session, context); await session.hub.open(input.documentId ? `id:${input.documentId}` : input.path!, input.workspaceId, input.openThreads); return { queued: true }; }));
   server.handle(openNoticeRpc, input => operate(input, async ({ hub }) => { await hub.openNotice(input.documentId, input.workspaceId); return { queued: true }; }));
   server.handle(pinRpc, input => operate(input, async ({ hub }) => { await hub.pin(input.documentId ? `id:${input.documentId}` : input.path!, input.pinned); return { pinned: input.pinned }; }));
   server.handle(themeRpc, input => operate(input, ({ hub }) => hub.theme(input.clientId, input.theme)));

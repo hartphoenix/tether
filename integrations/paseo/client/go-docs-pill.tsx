@@ -1,3 +1,5 @@
+import { registerComposerPill } from './composer-pills';
+import type { TurnPress } from '../../../src/web/turn-button';
 import type { z } from "zod";
 import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientContext } from '@getpaseo/plugin/client';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -61,9 +63,10 @@ export function startGoDocuments(client: PluginClientContext): () => void {
         if (!mount || props.context !== 'agent' || props.agentId !== id) return;
         const panel = document.createElement('div'); mount.append(panel);
         renderGoDocuments(panel, rows, { menu: (role, row, x, y) => menu(entry, role, row, x, y), notice,
-          open: async row => {
+          send: async (row, agentId) => await action(entry, { action: 'go', documentId: row.documentId!, agentId, operationId: crypto.randomUUID() }) as TurnPress,
+          open: async (row, openThreads) => {
             if (!entry.generation || getState().connection?.generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
-            await client.rpc(openRpc, { generation: entry.generation, workspaceId: props.workspaceId,
+            await client.rpc(openRpc, { generation: entry.generation, workspaceId: props.workspaceId, ...(openThreads ? { openThreads: true } : {}),
               ...(row.documentId ? { documentId: row.documentId } : { path: row.path }) });
             props.close();
           } });
@@ -71,7 +74,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
       }, [rows]);
       return <View ref={ref} />;
     };
-    entry.registration = client.addComposerPill({ id: 'tether-go-documents', workspaceId: entry.workspace, agentId: id,
+    entry.registration = registerComposerPill(client, { id: 'tether-go-documents', workspaceId: entry.workspace, agentId: id,
       button: { icon: Badge, ...presentation, behavior: { kind: 'popover', Content } } });
   };
   const refresh = () => {
