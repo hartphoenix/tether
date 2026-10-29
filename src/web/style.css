@@ -423,7 +423,7 @@ svg.pele :is(.pele-edge path, path.pele-edge, .pele-marker, .pele-node > :first-
 
 /* Tables use the canvas width while prose keeps its reading measure. */
 .milkdown .milkdown-table-block .table-wrapper { max-width: 100%; overflow-x: auto; }
-.milkdown .milkdown-table-block table.children { margin: 0; }
+.milkdown .milkdown-table-block table.children { margin: 0 auto; }
 .milkdown .ProseMirror .milkdown-table-block :is(th, td),
 .milkdown .ProseMirror .milkdown-table-block :is(th, td) code {
   overflow-wrap: normal; word-break: normal; min-width: 0;

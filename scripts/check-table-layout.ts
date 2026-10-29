@@ -78,6 +78,18 @@ try {
   await page.reload(); await page.waitForTimeout(600);
   const remaining = await page.evaluate(async () => (await (await fetch('api/bootstrap')).json()).tableLayouts);
   assert.deepEqual(remaining, [], 'Unmatched saved layouts were not dropped');
+  const placement = await table.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const column = document.querySelector('.ProseMirror h1')!.getBoundingClientRect();
+    return { left: bounds.left, right: bounds.right, center: (bounds.left + bounds.right) / 2,
+      columnLeft: column.left, columnRight: column.right, columnCenter: (column.left + column.right) / 2,
+      alignment: getComputedStyle(element.querySelector('td')!).textAlign };
+  });
+  assert(placement.left >= placement.columnLeft && placement.right <= placement.columnRight,
+    `Narrow table escaped prose margins: ${JSON.stringify(placement)}`);
+  assert(Math.abs(placement.center - placement.columnCenter) < 1,
+    `Narrow table is not centered: ${JSON.stringify(placement)}`);
+  assert(['left', 'start'].includes(placement.alignment), `Cell alignment changed: ${placement.alignment}`);
   // Typography changes must resize content columns even when outer boxes stay fixed.
   const settleFonts = () => page.evaluate(async () => {
     document.querySelector('table.children')!.getBoundingClientRect();
