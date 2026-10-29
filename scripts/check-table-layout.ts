@@ -1,14 +1,23 @@
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
 import assert from 'node:assert/strict';
+if (!process.env.TETHER_CHECK_ENGINE) {
+  for (const engine of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { ...process.env, TETHER_CHECK_ENGINE: engine }, stdout: 'inherit', stderr: 'inherit',
+    });
+    if (await child.exited !== 0) throw new Error(`${engine} table-layout checks failed`);
+  }
+  process.exit(0);
+}
 const root = await mkdtemp('/tmp/tether-table-check-');
 const web = await createWebBundleResponder();
 const daemon = createDaemon({config: resolveConfig({runtimeDir:join(root,'runtime'), configDir:join(root,'config')}), web, webAssets:web});
-const browser = await chromium.launch({headless:true});
+const browser = await (process.env.TETHER_CHECK_ENGINE === 'webkit' ? webkit : chromium).launch({headless:true});
 try {
   await daemon.ready;
   const path = join(root, 'table.md');
@@ -48,7 +57,13 @@ try {
   const widths = await matched.locator('th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
   assert(Math.abs(widths[2]! - resized[0]!) < 4, `Header match: ${resized} -> ${widths}`);
   const border = await matched.locator('th').first().boundingBox();
+  // Cell padding retains the ordinary context menu; only the border resets layout.
+  await page.mouse.click(border!.x + 4, border!.y + border!.height / 2, {button:'right'});
+  await page.getByRole('menu', {name:'Insert', exact:true}).waitFor();
+  assert.equal(await page.getByRole('menuitem', {name:'Reset layout', exact:true}).count(), 0);
+  await page.keyboard.press('Escape');
   await page.mouse.click(border!.x + border!.width - 1, border!.y + border!.height / 2, {button:'right'});
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Reset layout']);
   await page.getByRole('menuitem', {name:'Reset layout', exact:true}).click();
   await page.waitForTimeout(300);
   const reset = await matched.locator('th').nth(2).evaluate(cell => cell.getBoundingClientRect().width);
