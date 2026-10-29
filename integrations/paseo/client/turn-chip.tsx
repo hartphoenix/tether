@@ -72,7 +72,9 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     const role = row?.agents?.[0];
     const label = document.createElement('span');
     const documentName = (row?.name ?? data.path.split('/').pop() ?? data.path).replace(/\.(md|markdown)$/i, '');
-    label.textContent = `${role?.name ?? 'Agent'} activated on ${documentName}`;
+    const agentName = document.createElement('strong'); agentName.textContent = role?.name ?? 'Agent';
+    const documentLabel = document.createElement('strong'); documentLabel.textContent = documentName;
+    label.append(agentName, ' → ', documentLabel);
     if (role) {
       button.style.setProperty('--tether-turn-color', role.colorSlot ? agentColor(role.colorSlot) : 'var(--tether-muted)');
       button.append(goBadge(role));
