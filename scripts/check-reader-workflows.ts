@@ -4,6 +4,8 @@ import { renderCommentBody } from '../src/web/comment-body';
 const html=await Bun.file('./src/web/index.html').text();
 const dom=new JSDOM(html,{url:'http://localhost/s/test/',pretendToBeVisual:true,runScripts:'outside-only'});
 const w=dom.window;
+Object.defineProperty(w.HTMLDialogElement.prototype, 'showModal', { value() { this.open = true; } });
+Object.defineProperty(w.HTMLDialogElement.prototype, 'close', { value() { this.open = false; this.dispatchEvent(new w.Event('close')); } });
 for(const key of ['window','document','navigator','Node','NodeFilter','Element','HTMLElement','HTMLInputElement','HTMLTextAreaElement','HTMLDivElement','HTMLButtonElement','DocumentFragment','MutationObserver','DOMParser','getComputedStyle','Event','KeyboardEvent','MouseEvent','Range','ShadowRoot','SVGElement','location','history']) (globalThis as any)[key]=key==='window'?w:(w as any)[key];
 for(const key of ['requestAnimationFrame','cancelAnimationFrame','addEventListener','removeEventListener']) (globalThis as any)[key]=(w as any)[key].bind(w);
 (globalThis as any).ResizeObserver=class{observe(){} unobserve(){} disconnect(){}};
@@ -21,7 +23,7 @@ let revisionChain: unknown = { base: null, revisions: [] };
 const reviewed: string[] = [];
 (globalThis as any).fetch=async(url:string,options:any={})=>{
  const path=new URL(url,w.location.href).pathname;
- if(path.endsWith('/open')){openedLinks.push(JSON.parse(options.body));return Response.json({});}
+ if(path.endsWith('/open')){const link=JSON.parse(options.body);openedLinks.push(link);if(link.target==='archived.md'&&!link.restoreArchived)return Response.json({error:{message:'Restore required',code:'restore_required'}},{status:409});return Response.json({});}
  if(path.endsWith('/revisions'))return Response.json(revisionChain);
  if(path.endsWith('/identities'))return Response.json({identities:[{id:'author',name:'Builder',icon:'balloon',colorSlot:2,kind:'agent'}],identityRevision:1});
  if(path.endsWith('/reviewed')){reviewed.push(JSON.parse(options.body).bodyRevision);return Response.json({saved:true});}
@@ -72,6 +74,29 @@ await wait(() => openedLinks.length === 6);
 if (JSON.stringify(openedLinks) !== JSON.stringify(Array.from({length:3}, () => [
  {target:'notes.md|Notes',format:'wikilink'}, {target:'report.pdf',format:'markdown'},
 ]).flat())) throw new Error('Comments did not reuse document link opening');
+// Archived links must never restore on cancellation or dismissal.
+for (const outcome of ['confirm', 'cancel', 'escape', 'close', 'remove', 'backdrop']) {
+ const body = renderCommentBody('[Archived](archived.md)'); document.body.append(body);
+ const link = body.querySelector('a')!; link.focus(); link.click();
+ await wait(() => !!document.querySelector('dialog[open]'));
+ const dialog = document.querySelector<HTMLDialogElement>('dialog')!;
+ if (dialog.querySelector('p')!.textContent !== 'This document has been archived. Restore it?') throw new Error('Restore wording changed');
+ const before = openedLinks.filter((link: any) => link.restoreArchived).length;
+ const confirm = dialog.querySelector<HTMLButtonElement>('button')!;
+ if (outcome === 'confirm') confirm.click();
+ else if (outcome === 'cancel') dialog.querySelectorAll<HTMLButtonElement>('button')[1]!.click();
+ else if (outcome === 'escape') dialog.dispatchEvent(new w.Event('cancel', {cancelable:true}));
+ else if (outcome === 'close') dialog.close('confirm');
+ else if (outcome === 'remove') dialog.remove();
+ else dialog.dispatchEvent(new w.MouseEvent('click', {clientX:-1,clientY:-1}));
+ if (outcome !== 'confirm') confirm.click();
+ await Bun.sleep(0);
+ const restores = openedLinks.filter((link: any) => link.restoreArchived);
+ if (restores.length !== before + (outcome === 'confirm' ? 1 : 0)) throw new Error(`Restore requires explicit confirm: ${outcome}`);
+ if (document.activeElement !== link) throw new Error(`Restore dialog lost trigger focus: ${outcome}`);
+ if (document.querySelector('dialog')) throw new Error('Restore dialog was not removed');
+ body.remove();
+}
 (document.querySelector('#source') as HTMLButtonElement).click();
 await wait(()=>!!document.querySelector('.wm-source-editor'));
 const input=EditorView.findFromDOM(document.querySelector('.wm-source-editor')!)!;

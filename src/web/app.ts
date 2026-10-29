@@ -1,3 +1,4 @@
+import { requestConfirmation } from "./confirmation-dialog";
 import { tableLayoutsPlugin, tableBlockView, resizableTableView, columnResizingPlugin } from './table-layout';
 import { validTableLayouts, type TableLayout } from '../shared/table-layout';
 import { interfaceScaleFactor } from '../shared/interface-scale';
@@ -1241,7 +1242,8 @@ document.addEventListener("click", (event) => {
     try { await api("api/open", { method: "POST", body: JSON.stringify(target) }); }
     catch (error) {
       if ((error as Error & { code?: string }).code !== "restore_required") throw error;
-      if (confirm("This document has been archived. Restore it?")) {
+      const generation = documentGeneration;
+      if (await requestConfirmation({ message: "This document has been archived. Restore it?", title: "Restore document", confirmLabel: "Restore", trigger: link }) && generation === documentGeneration) {
         await api("api/open", { method: "POST", body: JSON.stringify({ ...target, restoreArchived: true }) });
       }
     }

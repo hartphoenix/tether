@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { requestConfirmation } from "../src/web/confirmation-dialog";
 import { mountFlySettings } from "../src/web/fly-settings";
 
 function fixture(state: any, request?: (action: string) => Promise<any>, localOwner = true) {
@@ -12,12 +13,12 @@ function fixture(state: any, request?: (action: string) => Promise<any>, localOw
     return action === "status" ? structuredClone(state) : request ? request(action) : {};
   };
   Object.defineProperty(dom.window.HTMLDialogElement.prototype, "showModal", { value() { this.open = true; } });
-  Object.defineProperty(dom.window.HTMLDialogElement.prototype, "close", { value() { this.open = false; } });
+  Object.defineProperty(dom.window.HTMLDialogElement.prototype, "close", { value() { this.open = false; this.dispatchEvent(new dom.window.Event("close")); } });
   let scheduled: (() => Promise<void>) | undefined, nextTimer = 0;
   const timers = new Map<number, { callback: () => Promise<void>; delay: number }>();
   dom.window.setTimeout = ((callback: () => Promise<void>, delay: number) => { if (delay === 3000) scheduled = callback; const id = ++nextTimer; timers.set(id, { callback, delay }); return id; }) as any;
   dom.window.clearTimeout = (id) => { timers.delete(id!); };
-  const dispose = dom.window.eval(`(${mountFlySettings.toString()})(document.querySelector('#fly'),request,${localOwner})`) as () => void;
+  const dispose = dom.window.eval(`const requestConfirmation = ${requestConfirmation.toString()}; (${mountFlySettings.toString()})(document.querySelector('#fly'),request,${localOwner})`) as () => void;
   const click = (label: string) => { const button = [...dom.window.document.querySelectorAll('button')].find(button => button.textContent === label); if (!button) throw new Error(`Missing button: ${label}`); button.click(); };
   return { dom, calls, click, dispose, timers, disconnect: () => { offline = true; }, poll: async () => { await scheduled?.(); } };
 }
@@ -214,3 +215,41 @@ test("disposing pending enrollment prevents a late response from navigating its 
     expect(f.dom.window.document.querySelector('[role=status]')!.textContent).toBe('');
   } finally { f.dispose(); f.dom.window.close(); }
 });
+
+for (const target of ['machine', 'client'] as const) for (const outcome of ['confirm', 'cancel', 'escape', 'close', 'backdrop', 'remove', 'dispose'] as const) {
+  test(`${target} revoke requires explicit confirmation (${outcome})`, async () => {
+    const clients = [
+      { id: 'machine-client', name: 'Paseo', kind: 'agent', machineId: 'local', revokedAt: null },
+      { id: 'browser-client', name: 'Browser', kind: 'browser', revokedAt: null, expiresAt: 0 },
+    ];
+    const f = fixture({ ...structuredClone(state), clients });
+    try {
+      await Bun.sleep(0);
+      if (target === 'machine') f.dom.window.document.querySelector<HTMLButtonElement>('[data-edit-machine="local"]')!.click();
+      const trigger = [...f.dom.window.document.querySelectorAll('button')].find(button => button.textContent === 'Revoke access')!;
+      trigger.focus(); trigger.click();
+      const dialog = f.dom.window.document.querySelector('dialog')!;
+      const confirm = dialog.querySelector('button')!;
+      expect(dialog.open).toBe(true);
+      expect(dialog.classList.contains('tether-dialog')).toBe(true);
+      expect(dialog.querySelector('p')!.textContent).toBe(target === 'machine' ? 'Revoke Mac?\nPaseo (agent)' : 'Revoke Browser?');
+      expect(f.calls.some(call => call.action.startsWith('revoke'))).toBe(false);
+      if (outcome === 'confirm') confirm.click();
+      else if (outcome === 'cancel') dialog.querySelectorAll('button')[1]!.click();
+      else if (outcome === 'escape') dialog.dispatchEvent(new f.dom.window.Event('cancel', { cancelable: true }));
+      else if (outcome === 'close') dialog.close('confirm');
+      else if (outcome === 'backdrop') dialog.dispatchEvent(new f.dom.window.MouseEvent('click', { clientX: -1, clientY: -1 }));
+      else if (outcome === 'remove') dialog.remove();
+      else f.dispose();
+      if (outcome !== 'confirm') confirm.click(); // Retained controls cannot approve a dismissed dialog.
+      await Bun.sleep(0);
+      const revokes = f.calls.filter(call => call.action.startsWith('revoke'));
+      expect(revokes).toHaveLength(outcome === 'confirm' ? 1 : 0);
+      if (outcome === 'confirm') expect(revokes[0]).toEqual(target === 'machine'
+        ? { action: 'revoke-machine', body: { machineId: 'local', clientIds: ['machine-client'], confirmed: true } }
+        : { action: 'revoke', body: { clientId: 'browser-client', confirmed: true } });
+      expect(f.dom.window.document.querySelector('dialog')).toBeNull();
+      if (outcome !== 'confirm') expect(f.dom.window.document.activeElement).toBe(trigger);
+    } finally { f.dispose(); f.dom.window.close(); }
+  });
+}
