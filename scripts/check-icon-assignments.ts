@@ -44,6 +44,8 @@ function assertUnique(assignments: Map<string, Set<string>>) {
     assert(allowed && [...labels].every(label => allowed.has(label)),
       `${icon} carries different operations: ${[...labels].join(', ')}`);
   }
+  const commentIcons = [...assignments].filter(([, labels]) => labels.has('Comment')).map(([icon]) => icon);
+  if (commentIcons.length) assert.deepEqual(commentIcons, ['comment'], 'Comment must use the shared lined bubble everywhere');
 }
 // Prove the guard rejects the original collisions, even across separate pages.
 for (const [icon, labels] of [
@@ -53,6 +55,8 @@ for (const [icon, labels] of [
   ['circle-chevrons-left', ['Show earlier wording', 'Show current wording']],
   ['message-square', ['Comment', 'Reselect']],
 ] as const) assert.throws(() => assertUnique(new Map([[icon, new Set(labels)]])));
+assert.throws(() => assertUnique(new Map([['message-square', new Set(['Comment'])]])));
+assert.throws(() => assertUnique(new Map([['comment', new Set(['Comment'])], ['message-square', new Set(['Comment'])]])));
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
@@ -218,6 +222,7 @@ try {
         await folio.reload(); await folio.locator('#freshness').waitFor({ state: 'hidden' });
         assert.equal(await folio.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), design.colors.background);
         await openChangeMenu();
+        assert.equal(await reader.getByRole('menuitem', { name: 'Comment', exact: true }).locator('svg[data-tether-icon="comment"]').count(), 1);
         await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
         await expectMenuStroke(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }));
         await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');

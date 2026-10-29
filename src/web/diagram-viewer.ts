@@ -91,7 +91,7 @@ export async function revealVisualThread(thread: AnnotationThread, redraw = fals
   return true;
  } finally { if (pendingReveal === request) pendingReveal = undefined; }
 }
-import { iconSvg } from "./icons";
+import { iconSvg, reviewNoteIconSvg } from "./icons";
 import { Plugin } from "@milkdown/kit/prose/state";
 import { $prose } from "@milkdown/kit/utils";
 
@@ -237,7 +237,7 @@ export const diagramViewer = $prose(() => new Plugin({
         block.addEventListener("gesturestart", pinch, { passive: false });
         const comment = document.createElement('button');
         comment.type = 'button'; comment.className = 'wm-visual-comment';
-        comment.innerHTML = iconSvg('message-square') + 'Comment';
+        comment.innerHTML = reviewNoteIconSvg + 'Comment';
         comment.onclick = () => {
           const svg = block.querySelector<SVGSVGElement>('.wm-mermaid svg');
           if (!svg) return;
@@ -259,7 +259,7 @@ export const diagramViewer = $prose(() => new Plugin({
         if (!operations) continue;
         const comment = document.createElement('button');
         comment.type = 'button'; comment.className = 'operation-item wm-visual-comment';
-        comment.innerHTML = iconSvg('message-square') + 'Comment';
+        comment.innerHTML = reviewNoteIconSvg + 'Comment';
         comment.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
         comment.onclick = event => {
           event.preventDefault(); event.stopPropagation();
