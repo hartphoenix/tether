@@ -109,7 +109,8 @@ export function tableLayoutsPlugin(read: () => TableLayout[], write: (layouts: T
       const table = cell?.closest<HTMLTableElement>('table.children');
       if (!cell || !table) return;
       const rect = cell.getBoundingClientRect();
-      if (Math.min(Math.abs(event.clientX - rect.left), Math.abs(event.clientX - rect.right), Math.abs(event.clientY - rect.top), Math.abs(event.clientY - rect.bottom)) > 6) return;
+      // A cell padding click belongs to the editor/change menu, not the border.
+      if (Math.min(Math.abs(event.clientX - rect.left), Math.abs(event.clientX - rect.right), Math.abs(event.clientY - rect.top), Math.abs(event.clientY - rect.bottom)) > 2) return;
       event.preventDefault(); event.stopPropagation(); closeMenu?.();
       const menu = document.createElement('div'); menu.className = 'tether-menu tether-menu--list'; menu.role = 'menu'; menu.hidden = true;
       Object.assign(menu.style, { position: 'fixed', zIndex: '1000', left: `${Math.min(event.clientX, innerWidth - 150)}px`, top: `${Math.min(event.clientY, innerHeight - 50)}px` });
