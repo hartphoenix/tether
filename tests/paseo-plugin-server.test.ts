@@ -44,9 +44,16 @@ test("native Folio open and pin RPCs preserve UUID identity instead of substitut
   const open = spyOn(Hub.prototype,"open").mockResolvedValue(), pin = spyOn(Hub.prototype,"pin").mockResolvedValue();
   try {
     const server = setup(), {connection} = await server.pump(), documentId = crypto.randomUUID();
-    await server.call("open",{generation:connection.generation,documentId,path:"/same/document.md",workspaceId:"workspace"});
+    for (const openThreads of [undefined, false, true]) {
+      await server.call("open", { generation: connection.generation, documentId, path: "/same/document.md", workspaceId: "workspace",
+        ...(openThreads === undefined ? {} : { openThreads }) });
+    }
     await server.call("pin",{generation:connection.generation,documentId,path:"/same/document.md",pinned:true});
-    expect(open).toHaveBeenCalledWith(`id:${documentId}`,"workspace");
+    expect(open.mock.calls).toEqual([
+      [`id:${documentId}`, "workspace", undefined],
+      [`id:${documentId}`, "workspace", false],
+      [`id:${documentId}`, "workspace", true],
+    ]);
     expect(pin).toHaveBeenCalledWith(`id:${documentId}`,true);
   } finally { open.mockRestore(); pin.mockRestore(); }
 });
