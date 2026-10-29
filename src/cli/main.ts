@@ -438,7 +438,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       let notified = false;
       if (process.env.TETHER_SUPPRESS_BROWSER !== "1") {
         try {
-          const result = await host.openView({ url: launch.url, path: launch.path, ...(documentId || host.id === "paseo" ? { documentId: launch.documentId } : {}), kind: "document", focus, allowFocusedFallback: focus, target });
+          const result = await host.openView({ url: launch.url + (parsed.flags.has("--open-threads") ? "#tether-threads" : ""), path: launch.path, ...(documentId || host.id === "paseo" ? { documentId: launch.documentId } : {}), kind: "document", focus, allowFocusedFallback: focus, target });
           if (result?.launchConsumed === false) await cancelLaunch(config, launch.url);
           notified = result?.notified === true;
         }

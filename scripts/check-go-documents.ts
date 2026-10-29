@@ -17,25 +17,27 @@ import React from ${JSON.stringify(resolve('node_modules/react/index.js'))};
 import { createRoot } from ${JSON.stringify(resolve('node_modules/react-dom/client.js'))};
 import { startGoDocuments } from ${JSON.stringify(resolve('integrations/paseo/client/go-docs-pill.tsx'))};
 import { setState } from ${JSON.stringify(resolve('integrations/paseo/client/state.ts'))};
+import { registerComposerPill } from ${JSON.stringify(resolve('integrations/paseo/client/composer-pills.ts'))};
+import { styleComposerPillIcon } from ${JSON.stringify(resolve('integrations/paseo/chat/pill-style.ts'))};
 window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
-const row = (id, name, state) => ({ documentId:id, path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, agents:[{...role,state}] });
+const row = (id, name, state) => ({ documentId:id, path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, unread:true, agents:[{...role,state}] });
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','working')];
 const registrations = [], calls = [], registrationErrors = [];
 const validate = button => {
   try { return window.__r(3661).validateButton(button, {parseIcon: icon => icon}, text => text); }
   catch (error) { registrationErrors.push(error.message); throw error; }
 };
-let observer, opened = false, revision = 1;
+let observer, opened = null, revision = 1;
 const root = createRoot(document.getElementById('root'));
-const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button.visible).map(r => <div key={r.agentId}>
-  <button className="host-pill" onClick={()=>{opened=!opened;draw();}}><div style={{width:16,height:16,overflow:"hidden"}}>{React.createElement(r.button.icon)}</div><span>{r.button.label}</span></button>
-  {opened && <div className="host-popover"><header>{r.button.title}</header>{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=false;draw();}})}</div>}
+const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button.visible).map(r => <div key={r.id}>
+  <button className="host-pill" onClick={()=>{opened=opened===r.id?null:r.id;draw();}}><div style={{width:16,height:16,overflow:"hidden"}}>{React.createElement(r.button.icon)}</div><span>{r.button.label}</span></button>
+  {opened===r.id && <div className="host-popover"><header>{r.button.title}</header>{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=null;draw();}})}</div>}
 </div>)}</>);
 const client = {
   paseo:{ agents:{ async list(){return {subscription:{subscribe(value){observer=value;},release(){}}};} } },
   async rpc(contract,input){calls.push({name:contract.name,input});
-    if(contract.name==='tether.agent-documents') return {rows};
+    if(contract.name==='tether.agent-documents') return {rows:structuredClone(rows)};
     if(contract.name==='tether.agent-menu') {
       if(input.action==='chat-available') return {available:true};
       if(input.action==='rename') {rows=rows.map(row=>({...row,agents:row.agents.map(a=>({...a,name:input.name}))})); return {};}
@@ -47,10 +49,12 @@ const client = {
   addComposerPill(input){const registration={...input,button:validate(input.button)};registrations.push(registration);draw();return {update(patch){registration.button=validate({...registration.button,...patch});draw();},remove(){registration.removed=true;draw();}};}
 };
 setState({connection:{generation:'generation',tetherPath:'/tether',profile:'test'},folioRevision:1,status:{connected:true,tether:'daemon',error:null}});
+const AnnotationIcon = () => { const ref=React.useRef(null); React.useEffect(()=>styleComposerPillIcon(ref.current),[]); return <div ref={ref}/>; };
+const annotation = registerComposerPill(client, {id:'tether-annotations',workspaceId:'workspace',agentId:'agent',button:{title:'Annotations',label:'2',visible:true,icon:AnnotationIcon,behavior:{kind:'popover',Content:()=>null}}});
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, registrationErrors, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'queued'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
+window.fixture = { calls, registrationErrors, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'queued'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -64,7 +68,7 @@ if (!build.success) throw new Error(build.logs.join('\n'));
 const bundle = await build.outputs[0]!.text();
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => new URL(request.url).pathname === '/host.js' ? new Response(host, { headers: { 'content-type': 'text/javascript' } }) : new URL(request.url).pathname === '/app.js'
   ? new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
-  : new Response('<!doctype html><style>body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script src="/host.js"></script><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
+  : new Response('<!doctype html><style>#root{display:flex;gap:8px;align-items:flex-start}.host-popover{position:absolute;left:40px;top:68px}body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script src="/host.js"></script><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
 try {
   for (const [name, engine] of Object.entries({ chromium, webkit })) {
     const browser = await engine.launch();
@@ -72,14 +76,18 @@ try {
       const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
       await page.goto(server.url.href);
-      await page.waitForFunction(() => (window as any).fixture?.registrationErrors.length || document.querySelector('.host-pill'));
+      await page.waitForFunction(() => (window as any).fixture?.registrationErrors.length || document.querySelector('.tether-go-docs-pill'));
       assert.deepEqual(await page.evaluate(() => (window as any).fixture.registrationErrors), [], 'Paseo accepts the pill registration');
-      const pill = page.locator('.host-pill'); await pill.locator('.tether-go-docs-badge').waitFor();
+      const pill = page.locator('.tether-go-docs-pill'); await pill.locator('.tether-go-docs-badge').waitFor();
       assert.equal(await pill.innerText(), '');
+      assert.deepEqual(await page.locator('.host-pill').evaluateAll(nodes => nodes.map(n => n.classList.contains('tether-go-docs-pill') ? 'go' : 'annotations')), ['go','annotations']);
+      assert.equal(await pill.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
       await pill.click();
       assert.equal(await page.locator('.tether-go-docs .file-row').count(), 2);
-      assert.equal(await page.locator('.tether-go-docs .attention:visible').count(), 0);
-      assert.deepEqual(await page.locator('.tether-go-docs-state').allTextContents(), ['ready', 'working']);
+      assert.equal(await page.locator('.tether-go-docs .folio-threads:visible').count(), 2);
+      assert.equal(await page.locator('.tether-go-docs .is-unread').count(), 2);
+      assert.deepEqual(await page.locator('.tether-go-docs .wm-turn-agent:not([data-state=none])').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-state'))), ['ready', 'working']);
+      await page.locator('.tether-go-docs .file').first().hover();
       assert.equal(await page.locator('.tether-go-docs .file-path').first().isVisible(), true);
       assert.equal(await page.locator('.host-popover header').innerText(), 'Builder');
       assert.match(await page.locator('.tether-go-docs .file-path').first().innerText(), /^~\//);
@@ -88,9 +96,15 @@ try {
       await pill.click({ button: 'right' });
       assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Rename agent…']);
       await page.keyboard.press('Escape');
-      await page.locator('.tether-go-docs-state .tether-go-docs-badge').first().click({ button: 'right' });
+      await page.locator('.tether-go-docs .wm-turn-button:visible').first().click({ button: 'right' });
       assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
       await page.keyboard.press('Escape');
+      const dot = page.locator('.tether-go-docs .wm-turn-button:visible').first();
+      await dot.dblclick({delay:100});
+      assert.equal(await page.locator('.wm-agent-menu').count(), 0);
+      assert.equal(await page.evaluate(() => (window as any).fixture.calls.filter((c: any) => c.input.action === 'go').length), 1);
+      await page.evaluate(() => (window as any).fixture.reset());
+      await page.locator('.tether-go-docs [data-state=ready]').waitFor();
       await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
       await page.mouse.move(850, 550);
       for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
@@ -99,25 +113,36 @@ try {
         if (process.env.TETHER_AGENT_MENU_SCREENSHOTS) {
           await mkdir(process.env.TETHER_AGENT_MENU_SCREENSHOTS, { recursive: true });
           await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-go-docs-${theme}.png`) });
+          await page.locator('.tether-go-docs .file').first().hover();
+          assert.notEqual(await page.locator('.tether-go-docs .file-row').first().evaluate(node => getComputedStyle(node).boxShadow), 'none');
+          await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-folio-row-hover-${theme}.png`) });
+          await page.locator('.tether-go-docs .wm-turn-button:visible').first().hover();
+          await page.waitForTimeout(250);
+          await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-folio-dot-hover-${theme}.png`) });
           await pill.click({ button: 'right' });
           await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-pill-menu-${theme}.png`) });
           await page.keyboard.press('Escape');
-          await page.locator('.tether-go-docs-state .tether-go-docs-badge').first().click({ button: 'right' });
+          await page.locator('.tether-go-docs .wm-turn-button:visible').first().click({ button: 'right' });
           await page.screenshot({ path: join(process.env.TETHER_AGENT_MENU_SCREENSHOTS, `${name}-document-menu-${theme}.png`) });
           await page.keyboard.press('Escape');
           await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
           await page.mouse.move(850, 550);
         }
       }
+      await page.locator('.tether-go-docs .folio-threads').last().click();
+      await page.waitForFunction(() => (window as any).fixture.calls.some((c: any) => c.input.openThreads));
+      assert.equal(await page.evaluate(() => (window as any).fixture.calls.find((c: any) => c.input.openThreads).input.documentId), '00000000-0000-4000-8000-000000000002');
+      await pill.click();
       await page.locator('.tether-go-docs .file').first().click();
       await page.waitForFunction(() => (window as any).fixture.calls.some((c: any) => c.name === 'tether.open'));
       const calls = await page.evaluate(() => (window as any).fixture.calls);
-      assert.deepEqual(calls.find((c: any) => c.name === 'tether.open').input, { generation: 'generation', workspaceId: 'workspace', documentId: '00000000-0000-4000-8000-000000000001' });
+      assert.deepEqual(calls.find((c: any) => c.name === 'tether.open' && !c.input.openThreads).input, { generation: 'generation', workspaceId: 'workspace', documentId: '00000000-0000-4000-8000-000000000001' });
       assert.equal(calls.some((c: any) => c.name.includes('turn') || c.input.action === 'send'), false);
+      assert.equal(calls.filter((c: any) => c.input.action === 'go').length, 1);
       await pill.click();
-      await page.locator('.tether-go-docs-state .tether-go-docs-badge').first().click({ button: 'right' });
+      await page.locator('.tether-go-docs .wm-turn-button:visible').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Go', exact: true }).click();
-      await page.waitForFunction(() => (window as any).fixture.calls.some((c: any) => c.name === 'tether.agent-menu' && c.input.action === 'go'));
+      await page.waitForFunction(() => (window as any).fixture.calls.filter((c: any) => c.name === 'tether.agent-menu' && c.input.action === 'go').length === 2);
       const goCall = await page.evaluate(() => (window as any).fixture.calls.find((c: any) => c.input.action === 'go'));
       assert.equal(goCall.input.documentId, '00000000-0000-4000-8000-000000000001');
       assert.equal(goCall.input.agentId, 'role');
@@ -129,8 +154,8 @@ try {
       await page.getByRole('textbox', { name: 'Agent name' }).press('Enter');
       await page.locator('.host-popover header').filter({hasText:'Reviewer'}).waitFor();
       await page.evaluate(() => (window as any).fixture.update());
-      await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 1); await page.getByText('queued', { exact: true }).waitFor();
-      const badge = page.locator('.tether-go-docs-badge').last(); await badge.focus(); await badge.press('Shift+F10');
+      await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 1); await page.locator('.tether-go-docs [data-state=queued]').waitFor();
+      const badge = page.locator('.tether-go-docs .wm-turn-button:visible').last(); await badge.focus(); await badge.press('Shift+F10');
       await page.getByRole('menuitem', { name: 'Copy role takeover prompt' }).waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(() => (window as any).fixture.remove()); await pill.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);

@@ -117,7 +117,7 @@ try {
         assert.equal(variants.filter, variants.selected, `${name}: active filter`);
         await page.evaluate(() => (window as any).fixture.menu());
         await page.getByRole('menuitem', { name: 'Go', exact: true }).waitFor();
-        assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Add another agent', 'Rename agent…', 'Copy role takeover prompt']);
+        assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
         assert.equal(await page.locator(':focus').textContent(), 'Go');
         await page.keyboard.press('ArrowDown');
         assert.equal(await page.locator(':focus').textContent(), 'Add another agent');

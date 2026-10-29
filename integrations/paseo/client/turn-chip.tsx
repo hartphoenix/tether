@@ -85,7 +85,7 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
       void paseo.agents.ref(agentId).refresh().then(snapshot => {
         const workspaceId = snapshot?.agent.workspaceId;
         if (!expectedGeneration || getState().connection?.generation !== expectedGeneration || !workspaceId) throw new Error('Tether connection changed. Reopen the agent menu.');
-        openGoAgentMenu({ role, row, rows: [row], x, y,
+        openGoAgentMenu({ role, row, rows: [row], x, y, ownChat: true,
           action: input => {
             if (getState().connection?.generation !== expectedGeneration) return Promise.reject(new Error('Tether connection changed. Reopen the agent menu.'));
             return action({ ...input, generation: expectedGeneration, workspaceId });

@@ -62,12 +62,13 @@ try {
       await page.mouse.move(880, 480);
       const background = (id: string) => page.getByTestId(id).evaluate(node => getComputedStyle(node).backgroundColor);
       const idleBackground = await background('unrelated');
-      assert.equal(await background('annotations'), idleBackground, 'Annotations uses the host idle pill background');
+      assert.equal(await background('annotations'), 'rgba(0, 0, 0, 0)', 'Annotations is transparent');
       await page.getByTestId('unrelated').hover();
       const activeBackground = await background('unrelated');
       assert.notEqual(activeBackground, idleBackground, 'Host active and idle tokens differ');
       await pill.hover();
-      assert.equal(await background('annotations'), activeBackground, 'Annotations uses the host active pill background');
+      assert.equal(await background('annotations'), 'rgba(0, 0, 0, 0)', 'Annotations stays transparent on hover');
+      assert.equal(await pill.evaluate(node => getComputedStyle(node).borderTopColor), 'rgba(0, 0, 0, 0)');
       console.log(`${engine.name()} ${colorScheme}: idle=${idleBackground}, active=${activeBackground}`);
       // Re-enter focus after mounting, as the live plugin does.
       await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');

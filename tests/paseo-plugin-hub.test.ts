@@ -421,3 +421,11 @@ test('agent documents include archived registrations, follow receivers, and inva
     expect(tether.calls.some(args => args[0] === 'open' || args[0] === 'turn')).toBe(false);
   } finally { hub.stop(); }
 });
+
+
+test('threads badge keeps workspace routing and requests the reader threads target', async () => {
+  const calls: string[][] = [];
+  const transport = localTransport(async args => { calls.push(args); }, async () => 'host');
+  await transport.open('id:document', 'workspace', true);
+  expect(calls).toEqual([['open', 'id:document', '--host', 'paseo', '--open-threads']]);
+});

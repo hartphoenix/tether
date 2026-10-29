@@ -246,16 +246,17 @@ export function createAgentMenu(options: {
   };
   return {
     copyAssignment,
-    open(id: string, x: number, y: number, documentId?: string) {
+    open(id: string, x: number, y: number, documentId?: string, context: 'document' | 'author' = 'document') {
       const identity = options.identity(id);
       if (identity?.kind !== 'agent') return;
       const documentContext = options.documentContext !== false;
+      const manageDocument = documentContext && context === 'document';
       openAgentMenu({ x, y,
         go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint } : undefined,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
-        remove: documentContext && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
-        takeover: documentContext && options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
-        add: documentContext ? async () => {
+        remove: manageDocument && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
+        takeover: manageDocument && options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
+        add: manageDocument ? async () => {
           if (!options.reach) return copyAssignment({ documentId, additional: true });
           const choices = await options.reach.list(documentId);
           const send = async (agentId?: string) => {

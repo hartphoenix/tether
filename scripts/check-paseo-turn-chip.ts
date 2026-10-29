@@ -106,6 +106,7 @@ try {
    assert(await page.evaluate(()=>(window as any).fixture.calls.some((call: {name:string;input:Record<string,unknown>})=>call.name==='tether.open'&&call.input.documentId==='00000000-0000-4000-8000-000000000001'&&call.input.workspaceId==='workspace')));
    await chip.click({button:'right'});
    await page.getByRole('menuitem',{name:'Rename agent…'}).waitFor();
+   assert.equal(await page.getByRole('menuitem', {name:'Go to agent chat'}).count(),0);
    await page.keyboard.press('Escape');
    await page.evaluate(()=>(window as any).fixture.role());
    await chip.locator('[aria-label="Reviewer"]').waitFor();
