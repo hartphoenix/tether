@@ -1,3 +1,4 @@
+import { configureFolioDocumentMenu } from "./folio-menu";
 import { createFolioFileButton, bindFolioRow, createFolioAgentControls, appendFolioThreads } from "./folio-row";
 import { interfaceScaleFactor } from '../shared/interface-scale';
 import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-button";
@@ -618,25 +619,7 @@ export function mountFolio(
       const showMenu = (x: number, y: number) => {
         closeMenus();
         selectedPath = fileKey(file);
-        const pin = rowMenu.querySelector<HTMLElement>("[data-pin]")!;
-        pin.innerHTML = file.pinned
-          ? iconSvg("pin-off") + '<span class="menu-label">Unpin</span>'
-          : iconSvg("pin") + '<span class="menu-label">Pin</span>';
-        pin.dataset.action = file.pinned ? "unpin" : "pin";
-        rowMenu.querySelector<HTMLElement>('[data-action="archive"]')!.hidden =
-          file.view !== "active";
-        rowMenu.querySelector<HTMLElement>('[data-action="restore"]')!.hidden =
-          file.view !== "archive";
-        rowMenu.querySelector<HTMLElement>('[data-action="locate"]')!.hidden =
-          (!caps.shared && !file.missing) || !caps.locateFiles;
-        rowMenu.querySelector<HTMLElement>('[data-action="export"]')!.hidden =
-          !caps.exportPackages;
-        rowMenu.querySelector<HTMLElement>(
-          '[data-action="remove-entry"]',
-        )!.hidden = Boolean(file.hasConversation);
-        rowMenu.querySelector<HTMLElement>(
-          '[data-action="delete-conversation"]',
-        )!.hidden = !file.hasConversation;
+        configureFolioDocumentMenu(rowMenu, file, caps);
         position(rowMenu, x, y);
         rowMenu
           .querySelector<HTMLButtonElement>("button:not([hidden])")

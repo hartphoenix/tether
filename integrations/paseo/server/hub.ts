@@ -60,7 +60,7 @@ function folioEntries(files: Array<Record<string, unknown>>): FolioEntry[] {
     repository: typeof file.repository === "string" ? file.repository : null,
     pinned: file.pinned === true,
     missing: file.missing === true,
-    ...folioEntrySchema.pick({ agents: true, seen: true, unread: true }).parse(file),
+    ...folioEntrySchema.pick({ agents: true, seen: true, unread: true, view: true, hasConversation: true }).parse(file),
     attentionCount: typeof file.attentionCount === "number" ? file.attentionCount : 0,
     openedAt: typeof file.openedAt === "number" ? file.openedAt : 0,
   }));
@@ -296,8 +296,7 @@ export class Hub {
       const cached = this.agentFolio = { revision: this.folioRevision, rows };
       void rows.catch(() => { if (this.agentFolio === cached) this.agentFolio = undefined; });
     }
-    return (await this.agentFolio.rows).filter(row => row.agents?.some(agent => agent.receiverId === `paseo:${agentId}`))
-      .map(row => ({ ...row, agents: row.agents!.filter(agent => agent.receiverId === `paseo:${agentId}`) }));
+    return (await this.agentFolio.rows).filter(row => row.agents?.some(agent => agent.receiverId === `paseo:${agentId}`));
   }
 
   async ack(ids: string[]): Promise<number> {

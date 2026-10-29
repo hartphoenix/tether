@@ -6,7 +6,7 @@ import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { ProcessPool } from "./server/process-pool";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
-import { agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, turnBehaviorRpc, ackRpc, folioViewRpc, openRpc, openNoticeRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, turnBehaviorRpc, ackRpc, folioViewRpc, openRpc, openNoticeRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(tetherSettings);
@@ -87,6 +87,13 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
   server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId) })));
+  server.handle(documentMenuRpc, async raw => {
+    const input = documentMenuRpc.input.parse(raw);
+    return operate(input, async ({ turns, connection }) => {
+      if (connection.shared) throw new Error("Document menus require this machine's profile.");
+      return documentMenuRpc.output.parse(await turns.documentMenu(input));
+    });
+  });
   server.handle(agentMenuRpc, input => operate(input, ({ turns }) => turns.menu(input)));
   server.handle(turnStatusRpc, async () => { await loaded; return current?.turns.status() ?? { connected: false }; });
   server.handle(turnBehaviorRpc, input => operate(input, ({ turns }) => turns.behavior(input.hostId, input.agentId, input.behavior)));

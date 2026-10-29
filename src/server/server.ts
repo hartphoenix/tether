@@ -1,3 +1,5 @@
+import { goDocumentActions } from "../shared/folio-document-actions";
+import { formatMachinePath } from "../shared/machine-path";
 import { validTableLayouts } from '../shared/table-layout';
 import { agentChoices } from "./agent-reach";
 import type { ReachInventory } from "../../integrations/paseo/shared/turns";
@@ -954,6 +956,28 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           turns.unregister(legacy.path, legacy.agentId);
         }
         return lease;
+      }
+      if (body.action === "document-menu") {
+        if (owner !== "local") throw invalidRequest("Document menus require this machine's profile.");
+        const input = body.input as Record<string, unknown>;
+        if (!input || !goDocumentActions.some(action => action === input.action)) throw invalidRequest("Unknown document menu action.");
+        if (typeof input.documentId !== "string" || !/^[a-f0-9-]{36}$/i.test(input.documentId)) throw invalidRequest("A document ID is required.");
+        const document = await folioRecord({ documentId: input.documentId });
+        const target = { host: PASEO_HOST, hostId, workspaceId: turnIdentifier(input.workspaceId, "workspace") };
+        const action = String(input.action);
+        if (action === "copy-path") return { copiedPath: formatMachinePath(document.path, privateStore.machines.get(document.machine_id)) };
+        if (action === "reveal" || action === "default") {
+          const path = await folioFile({ documentId: document.id });
+          if (action === "reveal") {
+            if (!hostAdapter.revealFile) throw invalidRequest("Reveal is unavailable.");
+            await hostAdapter.revealFile(path);
+          } else await hostAdapter.openExternal(path);
+          return {};
+        }
+        if (action === "archive" && (await recents.getRetention()).mode === "immediate" && input.confirmed !== true) return { confirmationRequired: true };
+        // Construct the payload: client paths, targets, batches and unrelated options never cross this boundary.
+        await folioOperation(action, { documentId: document.id, ...(input.confirmed === true ? { confirmed: true } : {}) }, target, true);
+        return {};
       }
       if (body.action === "agent-menu") {
         if (owner !== "local") throw invalidRequest("Agent menus require this machine's profile.");

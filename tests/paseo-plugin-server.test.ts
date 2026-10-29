@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import contribute from "../integrations/paseo/index.server";
 import { Hub } from "../integrations/paseo/server/hub";
-import { tetherSettings } from "../integrations/paseo/shared/contracts";
+import { documentMenuRpc, tetherSettings } from "../integrations/paseo/shared/contracts";
 
 const values = { tetherPath: "", profile: "preview", buttons: true };
 const launch = { url: "http://127.0.0.1:1/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
@@ -126,4 +126,16 @@ test("a pending launch cannot deliver an old-profile ticket after switching", as
   server.update({ status: "ready", values: { ...values, profile: "other" } });
   resolve(launch);
   await expect(pending).rejects.toThrow("may already have completed");
+});
+
+
+test("document menu RPC accepts only the retained Folio actions with UUID scope", async () => {
+  const input = { generation: 'generation', workspaceId: 'workspace', documentId: crypto.randomUUID() };
+  for (const action of ['copy-path', 'reveal', 'default', 'locate', 'archive', 'restore', 'remove-entry'] as const) expect(documentMenuRpc.input.parse({ ...input, action }).action).toBe(action);
+  for (const action of ['pin', 'export', 'delete-conversation', 'trash', 'delete', '__proto__']) expect(documentMenuRpc.input.safeParse({ ...input, action }).success).toBe(false);
+  expect(documentMenuRpc.input.safeParse({ ...input, action: 'locate', target: '/unregistered.md' }).success).toBe(false);
+  expect(documentMenuRpc.input.safeParse({ ...input, action: 'archive', documentId: undefined, path: '/unregistered.md' }).success).toBe(false);
+  const server = setup();
+  await expect(server.call('document-menu', { ...input, action: 'trash' })).rejects.toThrow();
+  await expect(server.call('document-menu', { ...input, action: 'archive' })).rejects.toThrow('settings changed');
 });
