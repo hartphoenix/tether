@@ -101,7 +101,7 @@ export function createTurnControls(options: {
     button.disabled = false;
     button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && (agent.state !== 'ready' || entry.pending)));
     const description = `${name}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
-    button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
+    if (!options.compact) button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
     caption.textContent = `${name}${agent.state === 'queued' ? ' · queued' : agent.state === 'unavailable' ? ` · ${agent.reason ?? 'unavailable'}` : ''}`;
   };
