@@ -56,7 +56,7 @@ export const themePresets = {
   "tether-dark": {
     "base": "tether-dark",
     "colors": {
-      "background": "#20252b",
+      "background": "#1a1e23",
       "on-background": "#a7bdd3",
       "surface": "#292f36",
       "surface-low": "#242a31",

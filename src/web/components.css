@@ -15,8 +15,8 @@
   --tether-error: var(--wm-color-error, var(--colors-destructive, Mark));
   --tether-annotation: var(--wm-color-annotation, var(--tc-annotation, var(--colors-accent, Mark)));
   --tether-annotation-ink: var(--wm-annotation-ink, var(--tc-on-annotation, var(--tether-text)));
-  --tether-line: color-mix(in srgb, var(--tether-outline) 26%, transparent);
-  --tether-card-line: color-mix(in srgb, var(--tether-outline) 30%, transparent);
+  --tether-line: var(--wm-border, color-mix(in srgb, var(--tether-outline) 26%, transparent));
+  --tether-card-line: var(--wm-border, color-mix(in srgb, var(--tether-outline) 30%, transparent));
   --tether-shadow: 0 18px 44px color-mix(in srgb, var(--tether-text) 18%, transparent);
   --tether-highlight-mix: 42%;
   --tether-highlight: color-mix(in srgb, var(--tether-annotation) var(--tether-highlight-mix), transparent);

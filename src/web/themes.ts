@@ -1,5 +1,5 @@
 import { createMenu } from './menus';
-import { contrastRatio, chipRing, builtInThemes, colorKeys, fontSlots, metrics, preferencesFrom, updatePreferences, builtInDesign, type BuiltInTheme, type CustomTheme, type Metric, type PaseoThemeMode, type ThemeDesign, type ThemeId, type ThemeMutation, type ThemePreferences } from '../shared/themes';
+import { contrastRatio, chipRing, builtInThemes, colorKeys, fontSlots, metrics, preferencesFrom, updatePreferences, builtInDesign, builtInBorders, type BuiltInTheme, type CustomTheme, type Metric, type PaseoThemeMode, type ThemeDesign, type ThemeId, type ThemeMutation, type ThemePreferences } from '../shared/themes';
 import { paseoHost, paseoThemeRequest, sendPaseoTheme, type PaseoHost, type PaseoThemeRequest } from './paseo-theme';
 import { createThemeMaker } from './theme-maker';
 import { iconSvg } from './icons';
@@ -7,7 +7,7 @@ import { createFontLoader } from './theme-fonts';
 import type { mountReaderLayout, ReaderMode } from './reader-layout';
 export type CrepeTheme = ThemeId;
 
-export function applyDesign(editorRoot: HTMLElement, base: BuiltInTheme, design?: ThemeDesign): void {
+export function applyDesign(editorRoot: HTMLElement, base: BuiltInTheme, design?: ThemeDesign, border?: string): void {
   const html = document.documentElement;
   html.dataset.wmTheme = editorRoot.dataset.wmTheme = base;
   for (const node of [html, editorRoot]) node.toggleAttribute('data-wm-designed', Boolean(design));
@@ -16,8 +16,9 @@ export function applyDesign(editorRoot: HTMLElement, base: BuiltInTheme, design?
   for (const key of Object.keys(metrics)) html.style.removeProperty(`--wm-${key}`);
   html.style.removeProperty('--wm-page-background'); html.style.removeProperty('--wm-page-color');
   html.style.colorScheme = html.dataset.wmScheme = base.endsWith('-dark') ? 'dark' : 'light';
-  html.style.removeProperty('--wm-annotation-ink');
+  html.style.removeProperty('--wm-annotation-ink'); html.style.removeProperty('--wm-border');
   if (!design) return;
+  if (border) html.style.setProperty('--wm-border', border);
   html.style.setProperty('--wm-annotation-ink', contrastRatio(design.colors.annotation, '#18212b') >= contrastRatio(design.colors.annotation, '#ffffff') ? '#18212b' : '#ffffff');
   for (const key of ['annotation', 'selected'] as const) html.style.setProperty(`--wm-${key}-ring`, chipRing(design.colors, design.colors[key]));
   for (const key of colorKeys) html.style.setProperty(`--wm-color-${key}`, design.colors[key]);
@@ -58,7 +59,7 @@ export function createThemePicker(
   const dropdown = createMenu(button, menu);
   const close = dropdown.close;
   const preview = (design: ThemeDesign) => {
-    applyDesign(editorRoot, design.base, design);
+    applyDesign(editorRoot, design.base, design, builtInBorders[selected as keyof typeof builtInBorders]);
     for (const font of Object.values(design.fonts)) void fonts.load(font).catch(error => options.onError?.((error as Error).message));
     const signature = JSON.stringify([design.base, design.colors, design.fonts.code, design.metrics.codeSize]);
     if (signature === diagramTheme) return;

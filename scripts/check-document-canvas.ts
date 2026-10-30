@@ -188,7 +188,7 @@ try {
         await deselected('drawer Save');
         await page.locator('#comment').click();
         // Both received canvas targets must open the drawer and expand their thread.
-        await highlight.click(); await selectedInDrawer();
+        await highlight.click(); await selectedInDrawer(); await screenshot('drawer-open');
         await rail.locator('.wm-thread-card.is-active .wm-annotation-reply-form textarea').fill('Reply from the drawer.');
         await rail.locator('.wm-thread-card.is-active').getByRole('button', { name: 'Reply', exact: true }).click();
         await deselected('Reply completion');
