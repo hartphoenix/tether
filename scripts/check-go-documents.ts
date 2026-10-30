@@ -1,3 +1,4 @@
+import { installedPaseo } from './fixtures/installed-paseo';
 /** Desktop composer host boundary: real pill, row renderer, menus and live invalidations. */
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -6,10 +7,7 @@ import { chromium, webkit } from 'playwright';
 import { builtInDesign } from '../src/shared/themes';
 
 // Validate contributions with the installed host: SDK types do not reject empty labels.
-const bundlePath = process.argv[2] ?? '/Applications/Paseo.app/Contents/Resources/app-dist/_expo/static/js/web/index-0984fceda5b699fc1e01227ab559194b.js';
-const installed = await Bun.file(bundlePath).text();
-assert(installed.endsWith('__r(0);'));
-const host = installed.slice(0, -'__r(0);'.length);
+const { source: host, ids } = await installedPaseo(process.argv[2]);
 const directory = await mkdtemp('/tmp/tether-go-documents-');
 const entry = join(directory, 'fixture.tsx');
 await writeFile(entry, `
@@ -25,7 +23,7 @@ const row = (id, name, state) => ({ documentId:id, path:'/Users/hart/Documents/G
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','working')];
 const registrations = [], calls = [], registrationErrors = [];
 const validate = button => {
-  try { return window.__r(3661).validateButton(button, {parseIcon: icon => icon}, text => text); }
+  try { return window.__r(${ids.validator}).validateButton(button, {parseIcon: icon => icon}, text => text); }
   catch (error) { registrationErrors.push(error.message); throw error; }
 };
 let observer, opened = null, revision = 1;
