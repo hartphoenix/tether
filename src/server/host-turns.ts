@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { deliveryOf } from "./local-turns";
 
 import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
@@ -160,7 +161,7 @@ export class HostTurns {
       const signal = s.signalId ? this.signal(s.signalId) : undefined;
       const state = s.availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
         : signal.state === "accepted" ? "working" : "unavailable";
-      return { agentId: s.agentId, label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
+      return { agentId: s.agentId, delivery: deliveryOf(s.hostId), label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
         reason: s.availability ?? signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined) };
     });
   }
@@ -191,7 +192,7 @@ export class HostTurns {
       return signal && !["completed", "failed"].includes(signal.state) ? [signal] : [];
     })] };
   }
-  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "accepted" | "completed" | "failed" | "uncertain", input: { position?: unknown; reason?: string } = {}): HostSignal {
+  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "requeue" | "accepted" | "completed" | "failed" | "uncertain", input: { position?: unknown; reason?: string } = {}): HostSignal {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
     if (!signal || signal.owner !== owner || signal.hostId !== hostId) throw fail("Signal does not belong to this host connection.", 403);
@@ -202,6 +203,10 @@ export class HostTurns {
       // Different documents must not dispatch concurrent turns to the same agent.
       if (this.snapshot(owner, hostId).signals.some(s => s.signalId !== signalId && recipient(s) === recipient(signal) && s.state !== "pending")) throw fail("Another document has an active delivery to this agent.");
       signal.state = "dispatching"; signal.position = input.position;
+    } else if (action === "requeue") {
+      // Only for a send known not to have reached the agent: it may be delivered again.
+      if (signal.state !== "dispatching") throw fail("Only an unsent claim can be requeued.");
+      signal.state = "pending"; delete signal.position; signal.reason = input.reason?.slice(0, 400);
     } else if (action === "accepted") {
       if (!["dispatching", "uncertain", "accepted"].includes(signal.state)) throw fail("Signal is not awaiting acceptance.");
       signal.state = "accepted"; signal.acceptedAt ??= new Date(this.now()).toISOString(); delete signal.reason;
@@ -213,6 +218,14 @@ export class HostTurns {
       signal.state = action; signal.reason = input.reason?.slice(0, 400) ?? "The host could not establish the turn outcome.";
     }
     this.saveSignal(signal); this.changed(); return signal;
+  }
+  /** Explain a pending press without changing its state. */
+  note(owner: string, hostId: string, token: string, signalId: string, reason: string): void {
+    this.checkLease(owner, hostId, token);
+    const signal = this.signal(signalId);
+    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "pending" || signal.reason === reason) return;
+    signal.reason = reason.slice(0, 400);
+    this.saveSignal(signal); this.changed();
   }
   availability(owner: string, hostId: string, token: string, agentId: string, reason?: string): void {
     this.checkLease(owner, hostId, token);

@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
+import { isSessionIdentity, sessionHost } from "../server/local-turns";
 import { readRemoteBinding } from "../remote/binding";
 import { remoteSetup, remoteAddress, remoteControl } from "./remote";
 import { readSharedCredential, sharedRequest } from "../remote/shared-client";
@@ -57,6 +58,13 @@ export function agentSignature(agentId: string | undefined, env: Record<string, 
   if (paseo) return { agentId: `paseo:${paseo}` };
   if (claude) return { agentId: `claude:${claude}` };
   return { issueAgentId: true };
+}
+
+/** The session a handoff binds: Paseo or Claude Code by signature, or the running Codex thread. */
+function handoffSession(signature: AgentSignature, env: Record<string, string | undefined>): { agentId: string } | undefined {
+  if ("agentId" in signature) return isSessionIdentity(signature.agentId) ? { agentId: signature.agentId } : undefined;
+  const codex = env.CODEX_THREAD_ID?.trim();
+  return codex && isSessionIdentity(`codex:${codex}`) ? { agentId: `codex:${codex}` } : undefined;
 }
 
 /** The local Paseo daemon's ID, which scopes Go registrations to this host. */
@@ -148,7 +156,7 @@ type IssuedAgent = { agent?: { id: string; issued?: boolean } };
 type TurnWaitResult = IssuedAgent & { annotations?: string; annotationWarning?: string } & ({ turn: { signalId?: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string } } | { turn: null; cursor: string } | { turn: null; stopped: true });
 
 /** Chain bounded daemon long-polls until the human presses this agent's Go or the overall timeout elapses. */
-async function waitForTurn(config: TetherConfig, path: string, actor: string, signature: AgentSignature, label: string | undefined, after: string | undefined, timeoutMs: number): Promise<TurnWaitResult> {
+async function waitForTurn(config: TetherConfig, path: string, actor: string, signature: AgentSignature, label: string | undefined, after: string | undefined, timeoutMs: number, session?: string): Promise<TurnWaitResult> {
   const deadline = Date.now() + timeoutMs;
   let cursor = after, failures = 0, note: TurnWaitResult["agent"];
   const finish = (result: TurnWaitResult): TurnWaitResult => note && !result.agent ? { ...result, agent: note } : result;
@@ -156,7 +164,7 @@ async function waitForTurn(config: TetherConfig, path: string, actor: string, si
     const pollMs = Math.max(0, Math.min(25_000, deadline - Date.now()));
     let result: TurnWaitResult;
     try {
-      result = await controlRequest<TurnWaitResult>(config, "/control/turn/wait", { path, actor, ...signature, ...(label ? { label } : {}), ...(cursor === undefined ? {} : { after: cursor }), timeoutMs: pollMs }, { timeoutMs: pollMs + 10_000 });
+      result = await controlRequest<TurnWaitResult>(config, "/control/turn/wait", { path, actor, ...signature, ...(session && !("agentId" in signature) ? { session } : {}), ...(label ? { label } : {}), ...(cursor === undefined ? {} : { after: cursor }), timeoutMs: pollMs }, { timeoutMs: pollMs + 10_000 });
       failures = 0;
       // Later polls sign with the ID the daemon issued on the first.
       if (result.agent) { note = result.agent; if (result.agent.issued) signature = { agentId: result.agent.id }; }
@@ -247,8 +255,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     // Codex is recognized here only, so an outside-Paseo Codex session hears why it got no button.
     const caller = async (): Promise<{ agentId?: string; hostId?: string; receiver?: string }> => {
       const env = dependencies.env ?? process.env;
-      if (!("agentId" in signature)) return env.CODEX_THREAD_ID?.trim() ? { agentId: `codex:${env.CODEX_THREAD_ID.trim()}` } : {};
-      const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : undefined;
+      if (!("agentId" in signature)) return env.CODEX_THREAD_ID?.trim() ? { agentId: `codex:${env.CODEX_THREAD_ID.trim()}`, hostId: sessionHost(env) } : {};
+      const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : sessionHost(env);
       const receiver = connection ? optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver : undefined;
       return { agentId: signature.agentId, ...(hostId ? { hostId } : {}), ...(receiver ? { receiver } : {}) };
     };
@@ -528,13 +536,16 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (["turn.assign", "turn.resume"].includes(command) && !handoff) usage("Use the handoff reference from a copied Go prompt.");
       if (command === "turn.takeover" && !handoff && (!optionalFlag(parsed, "--role-id") || !optionalFlag(parsed, "--expected-recipient"))) usage("Explicit takeover requires --role-id and --expected-recipient.");
       if (handoff && (optionalFlag(parsed, "--role-id") || optionalFlag(parsed, "--expected-recipient"))) usage("A handoff already records the role and expected recipient.");
-      let hostId = optionalFlag(parsed, "--host-id") ?? (dependencies.env ?? process.env).TETHER_PASEO_HOST_ID;
+      const env = dependencies.env ?? process.env;
+      // A handoff accepts any agent session; its own host, never Paseo by default, delivers Go.
+      const session = handoff ? handoffSession(signature, env) : undefined;
+      if (handoff && !session) usage("Run this command from your own agent session (Paseo, Claude Code or Codex).");
+      let hostId = session && !session.agentId.startsWith("paseo:") ? sessionHost(env) : optionalFlag(parsed, "--host-id") ?? env.TETHER_PASEO_HOST_ID;
       if (["turn.register", "turn.takeover", "turn.assign", "turn.resume"].includes(command) && !hostId) hostId = await paseoHostId(dependencies.env);
-      if (handoff && !("agentId" in signature && signature.agentId.startsWith("paseo:"))) usage("Run this command from your own Paseo agent session.");
       const input = {
         ...(hostId ? { hostId } : {}), ...((optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver) ? { receiver: optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver } : {}), ...(optionalFlag(parsed, "--operation-id") ? { operationId: optionalFlag(parsed, "--operation-id") } : {}),
         ...(handoff ? { handoff: reference } : localDocumentId(reference) ? { documentId: localDocumentId(reference) } : { path: resolve(reference) }),
-        ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor") } : {}), ...signature,
+        ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor") } : {}), ...(session ?? signature),
         ...(optionalFlag(parsed, "--name") ? { name: optionalFlag(parsed, "--name") } : {}),
         ...(optionalFlag(parsed, "--icon") ? { icon: optionalFlag(parsed, "--icon") } : {}),
         ...(parsed.flags.has("--if-empty") ? { ifEmpty: true } : {}),
@@ -558,7 +569,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const timeout = optionalFlag(parsed, "--timeout");
       const seconds = timeout === undefined ? Infinity : Number(timeout);
       if (Number.isNaN(seconds) || seconds < 0) usage("--timeout must be a nonnegative number of seconds.");
-      return { response: success(command, await waitForTurn(config, resolve(parsed.positionals[0]!), requiredFlag(parsed, "--actor"), signature, optionalFlag(parsed, "--label")?.trim(), optionalFlag(parsed, "--after"), seconds * 1000)), exitCode: 0 };
+      return { response: success(command, await waitForTurn(config, resolve(parsed.positionals[0]!), requiredFlag(parsed, "--actor"), signature, optionalFlag(parsed, "--label")?.trim(), optionalFlag(parsed, "--after"), seconds * 1000, handoffSession(signature, dependencies.env ?? process.env)?.agentId)), exitCode: 0 };
     }
     if (command === "paseo.ack") {
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/ack`, { ids: parsed.positionals })), exitCode: 0 };
@@ -628,6 +639,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
       let hostId = optionalFlag(parsed, "--host-id") ?? (dependencies.env ?? process.env).TETHER_PASEO_HOST_ID;
       if ("agentId" in signature && signature.agentId.startsWith("paseo:") && !hostId) hostId = await paseoHostId(dependencies.env);
+      else if ("agentId" in signature && isSessionIdentity(signature.agentId) && !signature.agentId.startsWith("paseo:")) hostId = sessionHost(dependencies.env ?? process.env);
       return { response: success(command, await requestControl(config, "/control/document/create", {
         path: resolve(parsed.positionals[0]!), body, ...signature, ...(hostId ? { hostId } : {}),
         ...(optionalFlag(parsed, "--name") ? { name: optionalFlag(parsed, "--name") } : {}),

@@ -160,6 +160,12 @@ export class WaveHostAdapter implements HostAdapter {
     return { launchConsumed: true };
   }
 
+  /** A desktop notification; Wave has no command that types into an existing block. */
+  async notify(title: string, body: string): Promise<void> {
+    const result = await this.run([this.wshPath, "notify", body.slice(0, 200), "-t", title.slice(0, 80)], commandEnvironment(this.env));
+    if (result.exitCode !== 0) throw Object.assign(new Error(diagnosticText(result.stderr || result.stdout || `wsh exited with status ${result.exitCode}`)), { code: "host_command_failed" });
+  }
+
   async openExternal(pathOrUrl: string): Promise<void> {
     const result = await this.run(["open", pathOrUrl], commandEnvironment(this.env));
     if (result.exitCode !== 0) throw Object.assign(new Error(diagnosticText(result.stderr || result.stdout || `open exited with status ${result.exitCode}`)), { code: "host_command_failed", exitCode: result.exitCode });

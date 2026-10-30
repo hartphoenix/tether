@@ -3,7 +3,7 @@ import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
 
-export type TurnAgent = { agentId: string; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
+export type TurnAgent = { agentId: string; /** How Go reaches a durable role; absent for a turn-wait watcher without one. */ delivery?: 'paseo' | 'cmux' | 'pull'; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
 export type TurnPress = { signalId: string; cursor: string; sequence: number; agentId: string; state?: TurnAgent['state']; reason?: string };
 
 type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean };

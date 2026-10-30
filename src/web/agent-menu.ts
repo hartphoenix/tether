@@ -35,6 +35,8 @@ function mountAgentOverlay(overlay: HTMLElement, origin: HTMLElement | null, dis
 /** Go-button actions, including keyboard context-menu access. */
 export function openAgentMenu(options: {
   x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>; remove?: () => Promise<void>;
+  /** Shown disabled, with this reason, when the role exists but cannot be taken over. */
+  takeoverUnavailable?: string;
   go?: { send(): Promise<void>; identity: NonNullable<ReturnType<IdentityLookup>>; disabled?: boolean; doubleClickHint?: boolean };
   choices?: { label: string; action?: () => void | Promise<void>; disabled?: boolean }[]; notice(message: string): void;
   chat?: { available(): Promise<boolean>; open(): Promise<void> };
@@ -75,7 +77,7 @@ export function openAgentMenu(options: {
     ['Rename agent…', options.rename],
     ['Remove agent', options.remove],
     ['Copy role takeover prompt', options.takeover],
-  ] as const).filter(([, action]) => action).map(([label, action]) => ({ label, action, disabled: label === 'Go' && options.go?.disabled === true }))) {
+  ] as const).filter(([label, action]) => action || (label === 'Copy role takeover prompt' && options.takeoverUnavailable)).map(([label, action]) => ({ label, action: action ?? (() => {}), disabled: (label === 'Go' && options.go?.disabled === true) || (label === 'Copy role takeover prompt' && !action) }))) {
     if (!action) {
       const heading = document.createElement('div'); heading.className = 'tether-menu-heading'; heading.textContent = label; menu.append(heading); continue;
     }
@@ -84,6 +86,7 @@ export function openAgentMenu(options: {
     button.disabled = disabled === true;
     button.setAttribute('role', 'menuitem');
     button.textContent = label;
+    if (!options.choices && label === 'Copy role takeover prompt' && options.takeoverUnavailable && disabled) button.title = options.takeoverUnavailable;
     if (!options.choices && label === 'Go') {
       button.setAttribute('aria-label', 'Go');
       const badge = document.createElement('span');
@@ -217,6 +220,8 @@ export function bindAgentMenu(element: HTMLElement, open: (x: number, y: number)
   return () => { element.removeEventListener('contextmenu', contextmenu); element.removeEventListener('keydown', keydown); };
 }
 
+export const TAKEOVER_UNAVAILABLE = 'This agent waits through turn wait without a Go role. Have it join through a copied Go prompt; then its role can be taken over.';
+
 export type AgentPromptRequest = { documentId?: string; agentId?: string; additional?: boolean };
 
 /** Start clipboard access in the user gesture, before awaiting the daemon (WebKit/webviews). */
@@ -232,6 +237,8 @@ export function createAgentMenu(options: {
   /** False for an agent itself, with no selected document. */
   documentContext?: boolean;
   hasGo: (agentId: string, documentId?: string) => boolean;
+  /** A role with a durable Go registration; turn-wait watchers without one cannot be taken over. */
+  hasRole?: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string, documentId?: string) => Promise<void>;
   go?: { send(id: string, documentId?: string): Promise<void>; ready(id: string, documentId?: string): boolean; doubleClickHint?: boolean };
   remove?: (id: string, documentId?: string) => Promise<void>;
@@ -255,7 +262,8 @@ export function createAgentMenu(options: {
         go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint } : undefined,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
         remove: manageDocument && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
-        takeover: manageDocument && options.hasGo(id, documentId) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
+        takeover: manageDocument && options.hasGo(id, documentId) && (options.hasRole?.(id, documentId) ?? true) ? () => copyAssignment({ documentId, agentId: id }) : undefined,
+        takeoverUnavailable: manageDocument && options.hasGo(id, documentId) && options.hasRole?.(id, documentId) === false ? TAKEOVER_UNAVAILABLE : undefined,
         add: manageDocument ? async () => {
           if (!options.reach) return copyAssignment({ documentId, additional: true });
           const choices = await options.reach.list(documentId);

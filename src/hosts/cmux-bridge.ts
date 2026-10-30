@@ -7,6 +7,7 @@ import { delimiter, join, resolve } from "node:path";
 import { readControlToken, readDiscovery, type TetherConfig } from "../server/config";
 import { runtimeEntry } from "../runtime-paths";
 import type { OpenLocalFileRequest, OpenViewRequest, OpenViewResult } from "./host-adapter";
+import { DeliveryError } from "../server/local-turns";
 import {
   createCmuxHost,
   isSupportedCmuxVersion,
@@ -245,6 +246,18 @@ export async function openLocalFileThroughCmuxBridge(config: TetherConfig, reque
   if (!response.ok) throw await bridgeIssue(response, RELAUNCH);
   const payload = await response.json() as { opened?: unknown };
   if (payload.opened !== true) throw new CmuxBridgeError("invalid_response", "The cmux bridge returned an invalid file-open result.", 502);
+}
+
+/** Hand the bridge a daemon-issued ticket for one Go press; it redeems the text and surface itself. */
+export async function sendThroughCmuxBridge(config: TetherConfig, ticket: string): Promise<void> {
+  const response = await bridgeRequest(config, "/send", { ticket });
+  if (!response.ok) {
+    let payload: { error?: { message?: unknown; typingStarted?: unknown } } = {};
+    try { payload = await response.json() as typeof payload; } catch { /* reported below */ }
+    throw new DeliveryError(typeof payload.error?.message === "string" ? payload.error.message : "The cmux bridge did not deliver the press.", payload.error?.typingStarted === true);
+  }
+  const payload = await response.json() as { sent?: unknown };
+  if (payload.sent !== true) throw new DeliveryError("The cmux bridge returned an invalid send result.", true);
 }
 
 export async function stopCmuxBridge(config: TetherConfig): Promise<void> {

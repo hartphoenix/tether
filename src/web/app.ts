@@ -240,6 +240,7 @@ const agentMenu = createAgentMenu({
     send: async input => { await api('api/agent-reach', { method: 'POST', body: JSON.stringify(input) }); },
   },
   hasGo: id => turnAgents.some(agent => agent.agentId === id),
+  hasRole: id => turnAgents.some(agent => agent.agentId === id && agent.delivery !== undefined),
   chat: {
     available: async roleId => (await api<{ available: boolean }>(`api/agent-chat?${new URLSearchParams({ roleId })}`)).available,
     open: async roleId => { await api('api/agent-chat', { method: 'POST', body: JSON.stringify({ roleId }) }); },
