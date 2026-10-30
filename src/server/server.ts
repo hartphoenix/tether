@@ -74,6 +74,8 @@ const DEFAULT_IDLE_MS = 5_000;
 
 export type Clock = () => number;
 export type Ticket = { ticket: string; url: string; expiresAt: number };
+/** Outcome of giving an adding agent its Go button on a document. */
+export type AgentGo = { registered: boolean; changed?: boolean; identity?: unknown; reason?: string; message?: string };
 export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; leases: Map<string, number>; target?: HostTarget; shared?: boolean };
 type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt: number; lastSeen: number; leaseUntil: number; target?: HostTarget };
 
@@ -124,6 +126,7 @@ export type TetherDaemon = {
   library: ReturnType<typeof createSharedLibrary>;
   hostTurns: HostTurns;
   turnOperation: (operation: string, body: Record<string, unknown>, owner?: string, canSend?: boolean) => Promise<unknown>;
+  agentGo: (reference: { path?: string; documentId?: string }, caller: Record<string, unknown>, owner?: string) => Promise<AgentGo | undefined>;
   shared?: { localControl: (action: string, body: Record<string, unknown>) => Promise<unknown>; stop: () => Promise<void> };
 };
 
@@ -581,13 +584,20 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const selected = folioReferences(body);
     if (action === "list") return { ...await recents.folioSnapshot(body as ListFolioOptions), instanceId };
     if (action === "sync") return recents.retryHostSync(target);
-    if (action === "add") { if (!paths.length) throw invalidRequest("At least one Markdown path is required."); return recents.recordMany(paths, target); }
+    if (action === "add") {
+      if (!paths.length) throw invalidRequest("At least one Markdown path is required.");
+      const result = await recents.recordMany(paths, target), go = await agentGoEach(paths, body);
+      return go ? { ...result, go } : result;
+    }
     if (browser) for (const reference of selected) await folioRecord(reference);
     if (action === "archive" || action === "clear-unpinned") {
       if ((await recents.getRetention()).mode === "immediate" && body.confirmed !== true) throw Object.assign(new Error("Confirm deleting the selected archived data."), { code: "confirmation_required" });
       return action === "archive" ? recents.archive(selected, target) : recents.clearUnpinned(target);
     }
-    if (action === "restore") return recents.restore(selected, target);
+    if (action === "restore") {
+      const result = await recents.restore(selected, target), go = await agentGoEach(selected, body);
+      return go ? { ...result, go } : result;
+    }
     if (action === "pin" || action === "unpin") { return { updated: true, ...await recents.setPinned(selected, action === "pin" && body.pinned !== false) }; }
     if (action === "settings") {
       if (body.retention === undefined) return { retention: await recents.getRetention() };
@@ -853,6 +863,56 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return hostTurns.request(documentId, agentId, operationId, signal =>
       captureTurnAnnotations(chatStore, { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) }, signal.signalId, signal.text).text);
   };
+  /** Name a new role after its document; explicit names fail on collision, generated ones get a deterministic suffix. */
+  function claimDocumentRole(roleId: string, title: string, name?: string, icon?: string): void {
+    const cleanTitle = title.replace(/[\p{Cc}]/gu, "").trim().slice(0, 44);
+    const base = !cleanTitle || isHumanId(cleanTitle) ? "Document agent" : cleanTitle;
+    for (let suffix = 1; ; suffix++) {
+      try { privateStore.identities.claim(roleId, name ?? (suffix === 1 ? base : `${base} ${suffix}`), now(), icon); return; }
+      catch (cause) { if (name !== undefined || (cause as { code?: string }).code !== "agent_name_taken" || suffix >= 1000) throw cause; }
+    }
+  }
+  /**
+   * Give an agent session that adds a document to Folio its Go button there. The session's
+   * existing role (name, icon, color) is kept; a new role is named like an assigned creator's.
+   * Other agents' buttons stay as they are; this one is added alongside. A button its host
+   * cannot deliver is never registered; the result reports why. Human callers get no result.
+   */
+  async function agentGo(reference: { path?: string; documentId?: string }, caller: Record<string, unknown>, owner = "local"): Promise<AgentGo | undefined> {
+    if (caller.agentId === undefined) return undefined;
+    const refuse = (reason: string, message: string): AgentGo => ({ registered: false, reason, message });
+    try {
+      const recipientId = validAgentId(caller.agentId);
+      if (!recipientId.startsWith("paseo:")) return refuse("paseo_session_required", "Automatic Go delivery requires a Paseo agent session.");
+      if (typeof caller.hostId !== "string") return refuse("turn_host_unknown", "The agent's Paseo host could not be identified.");
+      const hostId = turnIdentifier(caller.hostId, "Paseo daemon ID");
+      if (!hostTurns.connected(owner, hostId)) return refuse("turn_host_unavailable", "The Paseo turn adapter is not connected; add the document again after restoring the Tether plugin connection.");
+      return await withControlDocument(reference, async grant => {
+        const roleId = privateStore.identities.signingId(recipientId);
+        let title = basename(grant.path, extname(grant.path));
+        if (!privateStore.identities.find(roleId)) title = /^#\s+(.+)$/m.exec((await service.read(grant)).body)?.[1]?.trim() || title;
+        const changed = privateStore.db.transaction((): boolean => {
+          if (allTurnAgents(grant.path, grant.documentId!).some(agent => agent.agentId === roleId)) { privateStore.identities.touch(roleId, now()); return false; }
+          if (privateStore.identities.find(roleId)) privateStore.identities.touch(roleId, now());
+          else claimDocumentRole(roleId, title);
+          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner, behavior: "steer" });
+          return true;
+        }).immediate();
+        if (changed) await bodyAttribution.sync();
+        return { registered: true, changed, identity: privateStore.identities.resolve([roleId], now())[0] };
+      });
+    } catch (cause) {
+      return refuse((cause as { code?: string }).code ?? "go_registration_failed", diagnosticText(cause instanceof Error ? cause.message : String(cause)));
+    }
+  }
+  /** Go results for each added document, in selection order. */
+  async function agentGoEach(references: Array<string | { documentId: string }>, caller: Record<string, unknown>, owner = "local") {
+    if (caller.agentId === undefined) return undefined;
+    const results = [];
+    for (const reference of references) results.push({ ...(typeof reference === "string" ? { path: reference } : reference), ...await agentGo(typeof reference === "string" ? { path: reference } : reference, caller, owner) });
+    return results;
+  }
+
   async function handoffOperation(operation: string, body: Record<string, unknown>, owner: string) {
     const handoff = turnHandoffs.read(body.handoff);
     if (operation !== "resume" && operation !== handoff.kind) throw handoffFailure("handoff_kind", `Use turn ${handoff.kind} for this handoff.`);
@@ -894,15 +954,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (body.name !== undefined && typeof body.name !== "string") throw invalidRequest("The role name must be text.");
           if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("The icon must be a name.");
           if (existing) privateStore.identities.touch(roleId, now());
-          else {
-            const cleanTitle = title.replace(/[\p{Cc}]/gu, "").trim().slice(0, 44);
-            const base = !cleanTitle || isHumanId(cleanTitle) ? "Document agent" : cleanTitle;
-            // Explicit names fail on collision; generated names get a deterministic suffix.
-            for (let suffix = 1; ; suffix++) {
-              try { privateStore.identities.claim(roleId, typeof body.name === "string" ? body.name : suffix === 1 ? base : `${base} ${suffix}`, now(), body.icon as string | undefined); break; }
-              catch (cause) { if (body.name !== undefined || (cause as { code?: string }).code !== "agent_name_taken" || suffix >= 1000) throw cause; }
-            }
-          }
+          else claimDocumentRole(roleId, title, body.name as string | undefined, body.icon as string | undefined);
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner, behavior: "steer" });
         }
         const applied = { roleId, recipientId, hostId, owner };
@@ -1111,7 +1163,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return { documentId: grant.documentId, path, bodyRevision: doc.bodyRevision };
         });
         const registration = await recents.record(path);
-        if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "Automatic Go delivery requires a Paseo agent session. Use the document's assignment prompt to add one." }, hostSynchronized: registration.hostSynchronized };
+        if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "paseo_session_required", message: "Automatic Go delivery requires a Paseo agent session. Use the document's assignment prompt to add one." }, hostSynchronized: registration.hostSynchronized };
         const assigned = await handoffOperation("assign", { ...body, handoff }, "local");
         return { ...document, ...assigned, created: true, go: { registered: true }, hostSynchronized: registration.hostSynchronized };
       } catch (cause) {
@@ -1874,7 +1926,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const target = hostTarget(body.target);
           maintenanceEnabled = true;
           const ticket = mintTicket(grant, target, body.resumeId as string | undefined);
-          return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: true });
+          const go = await agentGo({ documentId: grant.documentId! }, body);
+          return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: true, ...(go ? { go } : {}) });
         }
         if (pathname.startsWith("/control/folio/") && request.method === "POST") {
           const body = await requestJson(request);
@@ -1889,8 +1942,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           try {
             const body = await requestJson(request);
             if (typeof body.path !== "string" || !body.path.trim()) throw invalidRequest("A recent Markdown path is required.");
-            const result = await recents.record(body.path, hostTarget(body.target));
-            return json({ path: result.entry.path, recentCount: result.entries.length, hostSynchronized: result.hostSynchronized });
+            const result = await recents.record(body.path, hostTarget(body.target)), go = await agentGo({ path: result.entry.path }, body);
+            return json({ path: result.entry.path, recentCount: result.entries.length, hostSynchronized: result.hostSynchronized, ...(go ? { go } : {}) });
           } catch (cause) {
             return error("command_failed", cause instanceof Error ? cause.message : String(cause), 500);
           }
@@ -2074,7 +2127,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     instanceId,
     config,
     service,
-    hostTurns, turnOperation,
+    hostTurns, turnOperation, agentGo,
     library: createSharedLibrary({
       service, recents, instanceId, documentOperation,
       preferences: async client => displayPreferences(await hostThemes.preferences(client, await preferences())),
