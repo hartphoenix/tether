@@ -328,6 +328,12 @@ try {
         for (const [index, row] of rows.entries()) {
           const lineBox = (await hunkLine(index).boundingBox())!;
           const rowBox = (await reader.locator(label === 'earlier row' ? '.tether-review-before tr' : '.ProseMirror table.children tr').nth(row).boundingBox())!;
+          const gap = await hunkLine(index).evaluate(el => {
+            const rect = el.getBoundingClientRect(), style = getComputedStyle(el), scale = rect.width / parseFloat(style.width);
+            const table = document.querySelector(el.classList.contains('is-before') ? '.tether-review-before table' : '.ProseMirror table.children')!;
+            return table.getBoundingClientRect().left - (rect.x + rect.width / 2 + parseFloat(style.backgroundSize) * scale / 2);
+          });
+          check(Math.abs(gap - 3) < .6, `${label}: table marker gap is ${gap}`);
           check(Math.abs(lineBox.y - rowBox.y) < 2 && Math.abs(lineBox.height - rowBox.height) < 2, `${label}: marker extends beyond changed row ${row}`);
         }
         for (let remaining = rows.length; remaining > 0; remaining--) {
@@ -338,6 +344,57 @@ try {
         if (label === 'earlier row') {
           await reader.waitForFunction(() => !document.querySelector('.ProseMirror')?.textContent?.includes('Changed'));
         } else check(await readFile(path, 'utf8') === updated, `${label}: marking seen rewrote the table`);
+      }
+      phase = 'table margin geometry';
+      const wrappedTable = '| Name | Description |\n| --- | --- |\n| Alpha | A long description with enough words to expand beyond the reading column and wrap when the table is resized. Additional words keep this row wrapping at smaller desktop widths. |\n| Beta | Stable |\n';
+      for (const wholeTable of [false, true]) {
+        const prose = 'Original nearby paragraph.\n\nStable separator.\n\n';
+        const base = prose + (wholeTable ? '' : wrappedTable) + '\nStable ending.\n';
+        const next = prose.replace('Original', 'Updated') + (wholeTable ? wrappedTable : wrappedTable.replace('Additional words', 'Changed words')) + '\nStable ending.\n';
+        await writeFile(path, base); await reader.reload(); await reader.locator('.ProseMirror').waitFor();
+        await reader.waitForTimeout(200);
+        await writeFile(path, next); await reader.evaluate(() => dispatchEvent(new Event('online')));
+        await reader.locator('#save-review').waitFor({ state: 'visible' });
+        await reader.waitForFunction(() => document.querySelectorAll('.tether-review-line').length === 2);
+        const geometry = async (label: string) => {
+          console.log(`${name}: table geometry ${wholeTable ? 'whole' : 'cell'} ${label}`);
+          await reader.waitForFunction(() => {
+            const table = document.querySelector('.ProseMirror table.children')!, line = document.querySelectorAll('.tether-review-line')[1]!;
+            const rect = line.getBoundingClientRect(), style = getComputedStyle(line);
+            const scale = rect.width / parseFloat(style.width);
+            const inset = Number(style.backgroundPositionX.match(/- ([\d.]+)px/)?.[1]);
+            const right = rect.right - inset * scale;
+            return Math.abs(table.getBoundingClientRect().left - right - 3) < .6;
+          });
+          const tableBox = (await reader.locator('table.children').boundingBox())!;
+          const rowBox = (await reader.locator('table.children tr').nth(1).boundingBox())!;
+          const lineBox = (await hunkLine(1).boundingBox())!;
+          const target = wholeTable ? tableBox : rowBox;
+          check(Math.abs(lineBox.y - target.y) < 2 && Math.abs(lineBox.height - target.height) < 2, `${label}: changed range moved`);
+          const proseLeft = await hunkLine(0).evaluate(el => el.getBoundingClientRect().left);
+          const expected = await reader.locator('.ProseMirror').evaluate(el => {
+            const parent = el.parentElement!, rect = parent.getBoundingClientRect(), scale = rect.width / parent.offsetWidth;
+            return rect.left + ((el as HTMLElement).offsetLeft + parseFloat(getComputedStyle(el).paddingLeft) - 22) * scale;
+          });
+          check(Math.abs(proseLeft - expected) < 1, `${label}: nearby prose marker moved`);
+        };
+        await geometry('expanded');
+        await hunkLine(1).hover(); await geometry('hover');
+        await reader.mouse.move(0, 0);
+        const initialWidth = (await reader.locator('table.children').boundingBox())!.width;
+        const edge = (await reader.locator('table.children th').last().boundingBox())!;
+        await reader.mouse.move(edge.x + edge.width - 1, edge.y + edge.height / 2); await reader.mouse.down();
+        await reader.mouse.move(edge.x + edge.width - 131, edge.y + edge.height / 2, { steps: 8 });
+        await geometry('during resize');
+        await reader.mouse.up(); await geometry('custom width');
+        check((await reader.locator('table.children').boundingBox())!.width < initialWidth - 100, 'Geometry fixture did not resize the table');
+        await reader.setViewportSize({ width: 900, height: 800 }); await geometry('narrower desktop');
+        await reader.setViewportSize({ width: 1500, height: 900 }); await geometry('wider desktop');
+        await reader.locator('#zoom-slider').evaluate((input: HTMLInputElement) => { input.value = '125'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+        await reader.waitForTimeout(200); await geometry('zoom');
+        await reader.locator('#zoom-slider').evaluate((input: HTMLInputElement) => { input.value = '100'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+        await reader.setViewportSize({ width: 1200, height: 800 });
+        await reader.locator('#save-review').click(); await reader.locator('#conflict').waitFor({ state: 'hidden' });
       }
       phase = 'combined table edits';
       const combinedBase = '# Table review test\n\nBaseline for testing row markers and accepting table changes.\n\n| Item | Status | Notes |\n| --- | --- | --- |\n| Alpha | Planned | First unchanged row |\n| Beta | In progress | Candidate for a single-cell edit |\n| Gamma | Planned | Candidate for edits in two cells |\n| Delta | Planned | Unchanged separator row |\n| Epsilon | Planned | Candidate for a separate edit |\n| Zeta | Planned | Last unchanged row |\n\nThis paragraph should stay unchanged.\n';
