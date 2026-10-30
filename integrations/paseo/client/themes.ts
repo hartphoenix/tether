@@ -24,7 +24,7 @@ export const tetherThemes = [
     "name": "Tether Dark",
     "appearance": "dark",
     "colors": {
-      "background": "#20252b",
+      "background": "#1a1e23",
       "foreground": "#a7bdd3",
       "raised": "#292f36",
       "control": "#26343a",

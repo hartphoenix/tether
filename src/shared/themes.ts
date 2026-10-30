@@ -179,6 +179,8 @@ export function updatePreferences(current: ThemePreferences, value: unknown): Th
   if (!isBuiltInTheme(theme) && !customThemes.some(t => t.id === theme)) throw new Error('Theme not found.');
   return { fontSizingVersion: 1, interfaceScaleVersion: interfaceScale.version, theme: theme as ThemeId, customThemes, ...appearancePreferences(current, false), ...appearancePreferences(raw, true) };
 }
+// Solid border color for built-ins whose borders should not derive from outline (matches Paseo's border for the theme).
+export const builtInBorders = { 'tether-dark': '#154651' } as const;
 export function builtInDesign(id: ThemeId): ThemeDesign | undefined {
   if (!Object.hasOwn(themePresets, id)) return undefined;
   return structuredClone(themePresets[id as keyof typeof themePresets]);
