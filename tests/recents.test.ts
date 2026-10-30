@@ -253,8 +253,8 @@ test("configures the macOS picker for multiple Markdown files and validates its 
   });
   expect(paths).toEqual(["/tmp/one.md", "/tmp/two.markdown"]);
   expect(commands[0]?.slice(0, 4)).toEqual(["/usr/bin/osascript", "-l", "JavaScript", "-e"]);
-  expect(commands[0]?.at(-1)).toContain('panel.prompt = "Add Files"');
-  expect(commands[0]?.at(-1)).toContain('panel.allowedFileTypes = ["md", "markdown"]');
+  expect(commands[0]?.at(-1)).toContain("multipleSelectionsAllowed: true");
+  expect(commands[0]?.at(-1)).toContain('ofType: ["md", "markdown", "net.daringfireball.markdown"]');
   await expect(pickMarkdownFiles(async () => "not-json")).rejects.toThrow("invalid response");
   await expect(pickMarkdownFiles(async () => JSON.stringify([""]))).rejects.toThrow("invalid paths");
 });
