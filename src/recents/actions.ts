@@ -22,23 +22,17 @@ async function runForOutput(command: string[]): Promise<string> {
   return stdout.trim();
 }
 
+// Standard Additions run the dialog with its own event loop; a hand-driven NSOpenPanel in osascript lags and drops clicks.
 const PICK_MARKDOWN_SCRIPT = `function run() {
-ObjC.import("AppKit");
-const app = $.NSApplication.sharedApplication;
-app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-app.activateIgnoringOtherApps(true);
-const panel = $.NSOpenPanel.openPanel;
-panel.title = "Add Markdown Files";
-panel.prompt = "Add Files";
-panel.canChooseFiles = true;
-panel.canChooseDirectories = false;
-panel.allowsMultipleSelection = true;
-panel.resolvesAliases = true;
-panel.allowedFileTypes = ["md", "markdown"];
-if (panel.runModal !== $.NSModalResponseOK) {
-  return JSON.stringify([]);
-} else {
-  return JSON.stringify(panel.URLs.js.map((url) => url.path.js));
+const app = Application.currentApplication();
+app.includeStandardAdditions = true;
+app.activate();
+try {
+  const picked = app.chooseFile({ withPrompt: "Add Markdown files", ofType: ["md", "markdown", "net.daringfireball.markdown"], multipleSelectionsAllowed: true });
+  return JSON.stringify([].concat(picked).map(String));
+} catch (error) {
+  if (error.errorNumber === -128) return JSON.stringify([]);
+  throw error;
 }
 }`;
 

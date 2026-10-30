@@ -279,13 +279,25 @@ test("filter bank saves, combines, sorts, toggles and deletes while preserving i
   dom.window.close();
 });
 
-test("keeps workspace filter activation across daemon snapshots and retains text when saving fails", async () => {
+test("a new workspace does not inherit another view's active filters", async () => {
+  const snapshot = { sequence: 1, filters: [{ text: "red", active: true }], files: [
+    { path: "/red.md", name: "Red", view: "active" }, { path: "/blue.md", name: "Blue", view: "active" },
+  ] };
+  const { dom } = runPage(snapshot, JSON.stringify({ activeFilters: ["red"] }), false, undefined, { stateKey: "tether.folio.view.v1:workspace" });
+  await Bun.sleep(0);
+  expect(dom.window.document.querySelectorAll(".file")).toHaveLength(2);
+  dom.window.close();
+});
+
+test("starts a new workspace with no filters active, keeps its activation across daemon snapshots and retains text when saving fails", async () => {
   const snapshot = { instanceId: "new", sequence: 1, filters: [{ text: "red", active: true }, { text: "notes", active: false }], files: [
     { path: "/red.md", name: "Red", view: "active" }, { path: "/blue.md", name: "Blue", view: "active" },
   ] };
   const { dom, refresh } = runPage(snapshot);
   await Bun.sleep(0);
   const doc = dom.window.document;
+  expect(doc.querySelectorAll(".file")).toHaveLength(2);
+  doc.querySelector<HTMLButtonElement>('.filter-pill[data-text="red"] button')!.click();
   expect(doc.querySelectorAll(".file")).toHaveLength(1);
   await refresh({ ...snapshot, sequence: 2, filters: [{ text: "red", active: false }] });
   expect(doc.querySelectorAll(".file")).toHaveLength(1);

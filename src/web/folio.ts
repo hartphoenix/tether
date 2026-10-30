@@ -280,7 +280,12 @@ export function mountFolio(
       $("#attention").setAttribute("aria-pressed", String(saved.attention === true));
     } catch { /* Storage is optional. */ }
   };
-  try { restoreView(localStorage.getItem(viewStateKey) ?? localStorage.getItem("tether.folio.view.v1")); } catch {}
+  try {
+    const own = localStorage.getItem(viewStateKey);
+    restoreView(own ?? localStorage.getItem("tether.folio.view.v1"));
+    // A new workspace starts with no filters active.
+    if (own === null) activeFilters = [];
+  } catch {}
   const updateFilterStyle = () => {
     if (lifecycle.signal.aborted) return;
     filter.classList.toggle("has-filter", filter.value.length > 0);
@@ -745,7 +750,7 @@ export function mountFolio(
     lastSnapshotContent = content;
     files = snapshot.files;
     if (Array.isArray(snapshot.filters)) {
-      activeFilters ??= snapshot.filters.filter(item => item.active).map(item => item.text);
+      activeFilters ??= [];
       savedFilters = snapshot.filters.map(item => ({ ...item, active: activeFilters!.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) }));
       renderFilterBank();
     }
