@@ -13,9 +13,11 @@ export function folioTheme(
     options.design ??
     builtInDesign(theme) ??
     tetherDesign(theme.endsWith("-dark"));
+  const border = options.design ? undefined : builtInBorders[theme as keyof typeof builtInBorders];
   return {
     palette: design.colors,
-    border: options.design ? undefined : builtInBorders[theme as keyof typeof builtInBorders],
+    // Omitted rather than undefined so the object equals its JSON round trip.
+    ...(border ? { border } : {}),
     colorScheme: design.base.endsWith("-dark") ? "dark" : "light",
   };
 }
