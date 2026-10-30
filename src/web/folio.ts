@@ -223,6 +223,7 @@ export function mountFolio(
     appliedTheme = serialized;
     const {
       palette,
+      border,
       colorScheme,
       uiScale,
       committedUiScale,
@@ -251,6 +252,8 @@ export function mountFolio(
       style.setProperty("--" + name, palette[key as keyof typeof palette]);
     for (const [key, value] of Object.entries(palette))
       style.setProperty("--wm-color-" + key, value);
+    // "initial" overrides the page's initial :root value, so var() falls back to the outline mix.
+    style.setProperty("--wm-border", border ?? "initial");
     style.setProperty(
       "--wm-annotation-ink",
       contrastRatio(palette.annotation, "#18212b") >=

@@ -1,5 +1,5 @@
 import { interfaceScaleFactor } from '../shared/interface-scale';
-import { contrastRatio, builtInDesign, tetherDesign } from "../shared/themes";
+import { contrastRatio, builtInDesign, builtInBorders, tetherDesign } from "../shared/themes";
 import { settingsStyles } from "./settings-styles";
 import type { FolioPageOptions } from "./folio-options";
 export type { FolioPageOptions } from "./folio-options";
@@ -15,14 +15,15 @@ export function folioTheme(
     tetherDesign(theme.endsWith("-dark"));
   return {
     palette: design.colors,
+    border: options.design ? undefined : builtInBorders[theme as keyof typeof builtInBorders],
     colorScheme: design.base.endsWith("-dark") ? "dark" : "light",
   };
 }
 
 /** The URL and scoped API stay unchanged; the browser module owns the page. */
 export function folioHtml(options: FolioPageOptions = {}): string {
-  const { palette, colorScheme } = folioTheme(options);
-  const colors = Object.entries(palette).map(([key, value]) => `--wm-color-${key}:${value}`).join(";");
+  const { palette, colorScheme, border } = folioTheme(options);
+  const colors = Object.entries(palette).map(([key, value]) => `--wm-color-${key}:${value}`).join(";") + (border ? `;--wm-border:${border}` : "");
   const config = JSON.stringify(options).replaceAll("<", "\\u003c");
   return `<!doctype html><html data-tether-folio data-wm-scheme="${colorScheme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Tether Folio</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="/assets/folio.css"><style>
   :root{--wm-annotation-ink:${contrastRatio(palette.annotation, "#18212b") >= contrastRatio(palette.annotation, "#ffffff") ? "#18212b" : "#ffffff"};${colors};--wm-ui-scale:${interfaceScaleFactor(options.uiScale)};color-scheme:${colorScheme};--bg:${palette.background};--panel:${palette.surface};--panel2:${palette["surface-low"]};--line:${palette.outline};--text:${palette["on-background"]};--muted:${palette["on-surface-variant"]};--accent:${palette.primary};--danger:${palette.error};--hover:${palette.hover};--selected:${palette.selected}}

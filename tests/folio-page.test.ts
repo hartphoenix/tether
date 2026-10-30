@@ -514,3 +514,10 @@ test("hidden Folio waits for visibility, coalesces host invalidations and retain
     expect(reads.filter(x => x === "snapshot")).toHaveLength(3);
   } finally { dom.window.close(); }
 });
+
+test("only the built-in Tether Dark carries the scoped border token", () => {
+  expect(folioTheme({ theme: "tether-dark" }).border).toBe("#154651");
+  expect(folioHtml({ theme: "tether-dark" })).toContain("--wm-border:#154651");
+  expect(folioTheme({ theme: "tether" }).border).toBeUndefined();
+  expect(folioHtml({ theme: "tether" })).not.toContain("--wm-border");
+});
