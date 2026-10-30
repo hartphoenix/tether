@@ -1,9 +1,8 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { waveInstallationDetected, type WaveLauncherOptions } from "../hosts/wave-launchers";
 
-export type HostInventory = { id: "paseo" | "cmux" | "wave"; installed: boolean; cli: string | null; version: string | null; active: boolean; connected: boolean | null };
+export type HostInventory = { id: "paseo" | "cmux"; installed: boolean; cli: string | null; version: string | null; active: boolean; connected: boolean | null };
 export async function exists(path: string): Promise<boolean> { return stat(path).then(() => true, () => false); }
 
 /** Bounded subprocesses without a shell; output is never forwarded from host tools. */
@@ -23,7 +22,7 @@ export async function hostCommand(executable: string, args: string[]): Promise<s
   } finally { clearTimeout(timer); }
 }
 
-export async function discoverHosts(options: { home?: string; applicationRoots?: string[]; which?: (name: string) => string | null; run?: typeof hostCommand; wave?: WaveLauncherOptions; paseoConnected?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<HostInventory[]> {
+export async function discoverHosts(options: { home?: string; applicationRoots?: string[]; which?: (name: string) => string | null; run?: typeof hostCommand; paseoConnected?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<HostInventory[]> {
   const home = options.home ?? homedir(), env = options.env ?? process.env;
   const roots = options.applicationRoots ?? ["/Applications", join(home, "Applications")];
   const which = options.which ?? (name => Bun.which(name));
@@ -31,7 +30,6 @@ export async function discoverHosts(options: { home?: string; applicationRoots?:
   const specs = [
     { id: "paseo" as const, app: "Paseo.app", command: "paseo", bundled: "Contents/Resources/bin/paseo", active: Boolean(env.TETHER_PASEO_WORKSPACE_ID), connected: options.paseoConnected ?? false },
     { id: "cmux" as const, app: "cmux.app", command: "cmux", bundled: "Contents/Resources/bin/cmux", active: Boolean(env.CMUX_WORKSPACE_ID), connected: null },
-    { id: "wave" as const, app: "Wave.app", command: "wsh", bundled: "Contents/Resources/app/bin/wsh", active: env.WAVETERM === "1" || env.TERM_PROGRAM === "waveterm", connected: null },
   ];
   return Promise.all(specs.map(async spec => {
     let cli = which(spec.command), app: string | undefined;
@@ -42,7 +40,7 @@ export async function discoverHosts(options: { home?: string; applicationRoots?:
       const output = app ? await run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", join(app, "Contents/Info.plist")]) : cli ? await run(cli, ["--version"]) : "";
       version = output.match(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/)?.[0] ?? null;
     } catch { /* Installed and callable are separate facts. */ }
-    const installed = Boolean(app || cli || spec.active || (spec.id === "wave" && await waveInstallationDetected(options.wave)));
+    const installed = Boolean(app || cli || spec.active);
     return { id: spec.id, installed, cli, version, active: spec.active, connected: spec.connected };
   }));
 }

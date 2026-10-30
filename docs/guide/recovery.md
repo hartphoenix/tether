@@ -9,7 +9,7 @@ Agent runbook. Run commands under the user's macOS account and `TETHER_PROFILE`.
 - `tether doctor`: installation and service problems.
 - `tether daemon status`: whether the service is running.
 - `tether startup status`: login job, service and cmux attachment. Starts nothing.
-- `tether paseo status`, `tether cmux status`, `tether wave status`: host connection.
+- `tether paseo status`, `tether cmux status`: host connection.
 
 ## Fix
 
@@ -19,7 +19,6 @@ Agent runbook. Run commands under the user's macOS account and `TETHER_PROFILE`.
 | Saved tab fails: port changed or cookie lost | `tether open /absolute/path/doc.md --resume VIEW_ID --host HOST`, with `VIEW_ID` from the tab's `/s/<view-id>/` URL. The user then closes the old tab. |
 | cmux panes show error pages | `tether resume --inspect` lists them without starting anything; `tether resume` reloads them. If cookies were lost, use `--resume`. |
 | cmux action reports a lost connection | `tether cmux attach` in a cmux terminal. If that fails: `tether daemon stop`, then `tether folio`. |
-| Wave can't reach Tether | The user clicks the **Tether Folio** widget. |
 | Paseo plugin not connected | Check `tether paseo status` and Paseo **Settings → Plugins → Tether → ⋯ → Settings**. |
 
 `--resume` keeps the view's draft and conflict base. `tether resume` never creates, focuses, closes or rearranges panes, and skips mounted readers and unidentified pages.
@@ -29,7 +28,7 @@ Agent runbook. Run commands under the user's macOS account and `TETHER_PROFILE`.
 - `tether` or `tether folio` starts the service, and from a cmux terminal it also attaches cmux; only cmux terminals carry cmux's authority.
 - `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until the next `tether` command, shell hook or login.
 - **Restart service** in Folio keeps a working cmux bridge and stops a broken one.
-- The cmux bridge exits when cmux quits or relaunches, or after about 30 seconds unreachable, and logs why in `cmux-bridge.log` in the runtime directory. The Wave bridge exits when Wave stops responding.
+- The cmux bridge exits when cmux quits or relaunches, or after about 30 seconds unreachable, and logs why in `cmux-bridge.log` in the runtime directory.
 
 ## Login startup
 

@@ -58,12 +58,10 @@ import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy } from "../hosts/cmux-bridge";
-import { notifyThroughWaveBridge } from "../hosts/wave-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
 import { homedir } from "node:os";
 import { codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
 import { isSupportedCmuxVersion } from "../hosts/cmux";
-import { isSupportedWaveVersion } from "../hosts/wave";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
 import { chooseImportDirectory, chooseMoveDirectory } from "./directory-picker";
 import { requireFolioFile } from "../recents/file-availability";
@@ -115,8 +113,8 @@ export type DaemonOptions = {
   pickMoveDirectory?: () => Promise<string | null>;
   /** cmux agent-hook state (`~/.cmuxterm`), which maps agent sessions to terminal surfaces. */
   cmuxHookDir?: string;
-  /** Host delivery for agents outside Paseo; defaults use the cmux and Wave bridges. */
-  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "notify" | "alive" | "pollMs" | "codexQueue" | "codexReady">>;
+  /** Host delivery for agents outside Paseo; defaults use the cmux bridge. */
+  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "alive" | "pollMs" | "codexQueue" | "codexReady">>;
 };
 
 export type TetherDaemon = {
@@ -339,10 +337,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     hookDir: cmuxHookDir,
     send: ticket => sendThroughCmuxBridge(config, ticket),
     sendReady: () => cmuxBridgeHealthy(config),
-    notify: ticket => notifyThroughWaveBridge(config, ticket),
     codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
     codexReady,
-    name: roleId => privateStore.identities.resolve([roleId], now())[0]?.name ?? roleId,
     ...options.localTurns,
   });
   localTurns.start();
@@ -558,10 +554,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
 
   /** The reader's embedding host, explicit when stale or unrecognized; never assumed to be Paseo. */
-  const readerHost = (target?: HostTarget): "paseo" | "cmux" | "wave" | "browser" | "unknown" =>
+  const readerHost = (target?: HostTarget): "paseo" | "cmux" | "browser" | "unknown" =>
     !target ? "browser" : target.host === PASEO_HOST ? "paseo"
-      : target.host === "cmux" ? (isSupportedCmuxVersion(target.version) ? "cmux" : "unknown")
-      : target.host === "wave" ? (isSupportedWaveVersion(target.version) ? "wave" : "unknown") : "unknown";
+      : target.host === "cmux" ? (isSupportedCmuxVersion(target.version) ? "cmux" : "unknown") : "unknown";
   /**
    * Handoffs are host-neutral: any signed agent session (Paseo, Claude Code, Codex) can run the
    * copied command, and its own host decides delivery. The reader's host is reported, not guessed.
@@ -952,7 +947,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   /**
    * The host that delivers to a signed agent session: its Paseo daemon, or one Tether drives
-   * itself (cmux push, Wave or terminal pull). Never inferred as Paseo for another runtime.
+   * itself (cmux push or terminal pull). Never inferred as Paseo for another runtime.
    */
   function recipientHost(recipientId: string, hostId: unknown, owner: string): string {
     if (!isSessionIdentity(recipientId)) throw invalidRequest("Go assignment requires your own agent session: Paseo, Claude Code or Codex.");
@@ -2018,7 +2013,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         // Bridges redeem single-use tickets; they never choose what to type or where.
         if (pathname === "/control/delivery/redeem" && request.method === "POST") {
           const body = await requestJson(request);
-          if (body.kind !== "cmux-send" && body.kind !== "wave-notify") throw invalidRequest("Unknown delivery kind.");
+          if (body.kind !== "cmux-send") throw invalidRequest("Unknown delivery kind.");
           return json(localTurns.redeem(body.ticket, body.kind));
         }
         if (pathname.startsWith("/control/hosts/") && request.method === "POST") {
@@ -2124,7 +2119,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             return { path };
           }) as { path: string; agent?: unknown };
           if (isHumanId(agentId)) throw invalidRequest("The human reader cannot register an agent turn.");
-          // A role Tether delivers itself (cmux, Wave, terminal) waits on its durable registration.
+          // A role Tether delivers itself (cmux, terminal) waits on its durable registration.
           if (pathname === "/control/turn/wait" && session && hostTurns.subscriptions().some(s => s.documentId === documentId && s.agentId === agentId && (s.recipientId ?? s.agentId) === session && isLocalHost(s.hostId))) {
             const waited = await localTurns.pull({ documentId, roleId: agentId, recipientId: session, after: body.after as string | undefined, timeoutMs, abort: AbortSignal.any([request.signal, turnLifetime.signal]) });
             await bodyAttribution.sync();

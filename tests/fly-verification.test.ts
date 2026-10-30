@@ -35,7 +35,7 @@ test("setup completion requires a verified browser and observed file access, not
     const ownerStatus = await (await post("/folio/api/fly/status", {})).json();
     expect(ownerStatus.hubMachineId).toBe(daemon.service.store.localMachineId);
     expect(ownerStatus.viewerMachineId).toBeNull(); // A signed-in browser does not identify its computer.
-    for (const access of ["cmux", "wave"]) {
+    for (const access of ["cmux"]) {
       const hostAttempt = await shared.localControl("attempt", { answers: { hub: "Mac", machine: "Mac", machineId: daemon.service.store.localMachineId, access, qualifyPaths: false, internet: false } }) as {id:string};
       const hostInput = { id: hostAttempt.id, documentId: document.documentId, machineId: daemon.service.store.localMachineId };
       expect((await post("/folio/api/fly/verify-attempt", hostInput)).status).not.toBe(200);

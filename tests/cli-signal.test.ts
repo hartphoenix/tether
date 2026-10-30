@@ -136,7 +136,7 @@ test("launch cleanup failure is secondary to the original placement error", asyn
   try {
     const result = await runCli(["open", path], { config, host: {
       id: "browser", detect: async () => true,
-      capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: false }),
+      capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: false }),
       openExternal: async () => {},
       openView: async () => { await writeFile(config.discoveryPath, "invalid"); throw Object.assign(new Error("placement failed"), { code: "placement_failed" }); },
     } });

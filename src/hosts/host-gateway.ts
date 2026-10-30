@@ -1,16 +1,11 @@
 import type { HostCapabilities } from "../shared/contracts";
-import type { RecentEntry } from "../recents/registry";
 import type { TetherConfig } from "../server/config";
 import type { HostAdapter, HostTarget, OpenLocalFileRequest, OpenViewRequest, OpenViewResult } from "./host-adapter";
 import { isSupportedCmuxVersion } from "./cmux";
 import { openThroughCmuxBridge, openLocalFileThroughCmuxBridge } from "./cmux-bridge";
-import { openThroughWaveBridge, updateWaveRecentsThroughBridge } from "./wave-bridge";
-import { isSupportedWaveVersion } from "./wave";
 
 const unavailable: HostCapabilities = {
   embeddedBrowser: false,
-  hiddenNavigation: false,
-  widgetInstallation: false,
   fileNavigatorHook: false,
   revealFile: true,
 };
@@ -24,13 +19,6 @@ export class HostGateway implements HostAdapter {
   async detect(): Promise<boolean> { return true; }
 
   capabilities(target?: HostTarget): HostCapabilities {
-    if (target?.host === "wave") return {
-      embeddedBrowser: isSupportedWaveVersion(target.version),
-      hiddenNavigation: isSupportedWaveVersion(target.version),
-      widgetInstallation: isSupportedWaveVersion(target.version),
-      fileNavigatorHook: false,
-      revealFile: true,
-    };
     if (target?.host === "cmux") return {
       ...unavailable,
       embeddedBrowser: isSupportedCmuxVersion(target.version),
@@ -40,10 +28,6 @@ export class HostGateway implements HostAdapter {
   }
 
   async openView(request: OpenViewRequest): Promise<OpenViewResult> {
-    if (request.target?.host === "wave") {
-      await openThroughWaveBridge(this.config, request);
-      return { launchConsumed: true };
-    }
     if (request.target?.host === "cmux") {
       return openThroughCmuxBridge(this.config, request);
     }
@@ -58,14 +42,6 @@ export class HostGateway implements HostAdapter {
     return this.fallback.openLocalFile(request);
   }
 
-  async recentsChanged(entries: RecentEntry[], target?: HostTarget): Promise<boolean> {
-    if (target?.host !== "wave") return false;
-    await updateWaveRecentsThroughBridge(this.config, entries);
-    return true;
-  }
-
   openExternal(pathOrUrl: string): Promise<void> { return this.fallback.openExternal(pathOrUrl); }
   revealFile(path: string): Promise<void> { return this.fallback.revealFile?.(path) ?? Promise.resolve(); }
 }
-
-export function waveCapabilitiesUnavailable(): HostCapabilities { return { ...unavailable }; }

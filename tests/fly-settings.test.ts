@@ -54,7 +54,7 @@ test("first setup uses this computer and postpones hub and machine selection", a
   try {
     await Bun.sleep(0); f.click('Set up Tether Fly');
     const select = f.dom.window.document.querySelector('select')!;
-    expect([...select.options].map(option => option.textContent)).toEqual(['Paseo','cmux','Wave','Browser']);
+    expect([...select.options].map(option => option.textContent)).toEqual(['Paseo','cmux','Browser']);
     expect(f.dom.window.document.querySelector('h4')?.textContent).toBe('Where will you primarily use Tether?');
     f.click('Next'); f.click('Next'); f.click('Prepare setup'); await Bun.sleep(0);
     expect(f.calls.find(call => call.action === 'attempt')?.body.answers).toMatchObject({ initialSetup: true, hub: 'Mac', machine: 'Mac', machineId: 'local' });

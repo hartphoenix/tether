@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [Host setup](hosts.md)
 
-Folio is Tether's document organizer. It keeps active projects together and shows which documents have open conversations. Run `tether folio` to open it, or use your host's shortcut: the Tether button in Paseo, the Dock in cmux (`⌘-⌥-B`), or the **Tether Folio** widget in Wave. [Host setup](hosts.md) describes each one.
+Folio is Tether's document organizer. It keeps active projects together and shows which documents have open conversations. Run `tether folio` to open it, or use your host's shortcut: the Tether button in Paseo, the Dock in cmux (`⌘-⌥-B`). [Host setup](hosts.md) describes each one.
 
 ## Mobile Folio
 

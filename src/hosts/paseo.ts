@@ -49,7 +49,7 @@ export class PaseoHostAdapter implements HostAdapter {
     // A plugin panel's requests go nowhere; its reader opens documents through Tether's queue and
     // web links in the default browser. Windows' `start` would reinterpret a URL, so it gets neither.
     const panel = target?.surface === "panel";
-    return { embeddedBrowser: true, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: process.platform === "darwin", pageOpensLinks: !panel, pageFind: true, hostOpensWebLinks: panel && process.platform !== "win32" };
+    return { embeddedBrowser: true, fileNavigatorHook: false, revealFile: process.platform === "darwin", pageOpensLinks: !panel, pageFind: true, hostOpensWebLinks: panel && process.platform !== "win32" };
   }
 
   private origin(): PullOrigin {

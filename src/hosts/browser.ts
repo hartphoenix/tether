@@ -26,8 +26,6 @@ export async function runOpenCommand(command: string[], env = browserEnvironment
 
 const capabilities: HostCapabilities = {
   embeddedBrowser: false,
-  hiddenNavigation: false,
-  widgetInstallation: false,
   fileNavigatorHook: false,
   revealFile: process.platform === "darwin",
 };

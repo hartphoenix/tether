@@ -6,7 +6,6 @@ import { createDaemon } from '../../src/server/server';
 import { resolveConfig } from '../../src/server/config';
 import { controlRecentsAdd, controlRecentsLaunch, controlRequest } from '../../src/server/lifecycle';
 import { startCmuxBridge, stopCmuxBridge } from '../../src/hosts/cmux-bridge';
-import { startWaveBridge, stopWaveBridge } from '../../src/hosts/wave-bridge';
 import { MINIMUM_CMUX_VERSION, SUPPORTED_CMUX_BUILD, SUPPORTED_CMUX_COMMIT } from '../../src/hosts/cmux';
 import type { WebResponder } from '../../src/web/bundle';
 
@@ -17,10 +16,9 @@ export async function checkFolioHostOpen(browser: Browser, web: WebResponder): P
   const daemon = createDaemon({ config, web, startupGraceMs: 600_000, opener: async () => { throw Error('Host open fell back to a browser'); } });
   const ids = Array.from({ length: 6 }, (_, index) => `${index + 1}`.repeat(8) + '-1111-4111-8111-111111111111');
   const [windowId, workspaceId, surfaceId, paneId, createdId, focusedWorkspace] = ids as [string, string, string, string, string, string];
-  const cmuxLog = join(directory, 'cmux.jsonl'), waveLog = join(directory, 'wave.jsonl');
-  const cmux = join(directory, 'cmux'), wsh = join(directory, 'wsh');
+  const cmuxLog = join(directory, 'cmux.jsonl');
+  const cmux = join(directory, 'cmux');
   const cmuxTarget = { host: 'cmux', version: MINIMUM_CMUX_VERSION, build: String(SUPPORTED_CMUX_BUILD), commit: SUPPORTED_CMUX_COMMIT, windowId, workspaceId, surfaceId };
-  const waveTarget = { host: 'wave', version: '0.15.0', workspaceId, tabId: surfaceId };
   const paseoTarget = { host: 'paseo', hostId: 'paseo-host', workspaceId };
   try {
     await daemon.ready;
@@ -45,17 +43,9 @@ if (command.includes('tree')) result = ${JSON.stringify(tree)};
 if (command.includes('rpc browser.open_split')) result = { window_id: '${windowId}', workspace_id: '${focusedWorkspace}', source_pane_id: '${paneId}', target_pane_id: '${paneId}', surface_id: '${createdId}', created_split: true, placement_strategy: 'split_right', show_omnibar: false };
 console.log(JSON.stringify(result));
 `);
-    await writeFile(wsh, `#!${process.execPath}
-import { appendFileSync } from 'node:fs';
-const args = process.argv.slice(2);
-if (args[0] === 'version') console.log('wsh v0.15.0');
-else if (args[0] === 'blocks') console.log('[]');
-else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace: process.env.WAVETERM_WORKSPACEID, tab: process.env.WAVETERM_TABID }) + String.fromCharCode(10));
-`);
-    await chmod(cmux, 0o700); await chmod(wsh, 0o700);
+    await chmod(cmux, 0o700);
     await startCmuxBridge(config, { PATH: `${directory}:/usr/bin:/bin`, CMUX_SOCKET_PATH: join(directory, 'test.sock'), CMUX_SOCKET_CAPABILITY: 'test-only', CMUX_WORKSPACE_ID: workspaceId, CMUX_SURFACE_ID: surfaceId });
-    await startWaveBridge(config, { PATH: `${directory}:/usr/bin:/bin`, WAVETERM: '1', WAVETERM_JWT: 'test-only', WAVETERM_WSHBINARY: wsh });
-    for (const target of [cmuxTarget, waveTarget, paseoTarget]) for (const surface of ["standalone", "drawer"]) {
+    for (const target of [cmuxTarget, paseoTarget]) for (const surface of ["standalone", "drawer"]) {
       if (target.host === 'paseo') await controlRequest(config, '/control/hosts/paseo/wait', { timeoutMs: 0 });
       const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
       try {
@@ -81,9 +71,6 @@ else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace
     assert.equal(splits.length, 6);
     for (const split of splits) { assert.equal(split.workspace_id, focusedWorkspace); assert.equal(split.focus, false); assert.equal(split.show_omnibar, false); }
     assert.equal(cmuxCommands.filter(args => args.includes('focus-panel')).length, 6);
-    const waves = (await readFile(waveLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(call => call.args[0] === 'createblock');
-    assert.equal(waves.length, 6);
-    for (const call of waves) { assert.equal(call.workspace, workspaceId); assert.equal(call.tab, surfaceId); assert(call.args.includes('web:hidenav=true')); }
     const batch = await controlRequest<{ intents: Array<{ kind: string; origin: string; path: string; documentId: string; target: object; url: string }> }>(config, '/control/hosts/paseo/wait', { after: 0, folio: -1, timeoutMs: 0 });
     assert.equal(batch.intents.length, 6);
     for (const intent of batch.intents) {
@@ -101,9 +88,9 @@ else appendFileSync(${JSON.stringify(waveLog)}, JSON.stringify({ args, workspace
     await reader.evaluate(() => { location.hash = 'tether-threads'; });
     await reader.locator('.wm-annotation-rail[data-open="true"]').waitFor();
     await reader.close();
-    console.log(`PASS ${browser.browserType().name()}: real Folio click/keyboard opens through cmux/Wave bridge validation and Paseo queue; host placement preserved`);
+    console.log(`PASS ${browser.browserType().name()}: real Folio click/keyboard opens through cmux bridge validation and Paseo queue; host placement preserved`);
   } finally {
-    await stopCmuxBridge(config).catch(() => {}); await stopWaveBridge(config).catch(() => {});
+    await stopCmuxBridge(config).catch(() => {});
     await daemon.stop(); await rm(directory, { recursive: true, force: true });
   }
 }

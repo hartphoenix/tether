@@ -7,8 +7,6 @@ test("reports honest system-browser capabilities and uses an injectable opener",
   expect(await adapter.detect()).toBe(true);
   expect(adapter.capabilities()).toEqual({
     embeddedBrowser: false,
-    hiddenNavigation: false,
-    widgetInstallation: false,
     fileNavigatorHook: false,
     revealFile: process.platform === "darwin",
   });

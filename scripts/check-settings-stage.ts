@@ -53,7 +53,7 @@ try {
       assert.equal(context.pages().length, 1);
       assert(!await page.locator("#general-settings").isVisible(), "Setup must replace the Settings view");
       assert(!await page.locator("#settings-title").isVisible());
-      assert.equal(await page.getByLabel(primary).locator("option").allTextContents() + "", "Paseo,cmux,Wave,Browser");
+      assert.equal(await page.getByLabel(primary).locator("option").allTextContents() + "", "Paseo,cmux,Browser");
       assert.equal(await page.locator(".setup-help").evaluate(element => getComputedStyle(element).borderTopWidth), "0px");
       assert(await page.locator(".setup-help").evaluate(element => element.previousElementSibling?.textContent?.includes("Start with this computer")));
       await annotate(page, "#fly-settings h4", "App question feedback", false);
@@ -129,14 +129,14 @@ try {
       await page.waitForURL("**/fresh/settings/");
       await page.getByRole("button", { name: "Set up Tether Fly", exact: true }).waitFor();
       assert.deepEqual(Object.keys(JSON.parse(await readFile(feedbackFile, "utf8"))), Object.keys(feedback));
-      // Wave and browser setup both complete without requiring a Paseo client.
-      for (const access of ["wave", "browser"]) {
+      // cmux and browser setup both complete without requiring a Paseo client.
+      for (const access of ["cmux", "browser"]) {
         await page.getByRole("button", { name: "Set up Tether Fly", exact: true }).click();
         await page.getByLabel(primary).selectOption(access);
         await page.getByRole("button", { name: "Next", exact: true }).click();
-        if (access === "wave") await page.getByRole("button", { name: "Next", exact: true }).click();
+        if (access === "cmux") await page.getByRole("button", { name: "Next", exact: true }).click();
         await page.getByRole("button", { name: "Prepare setup", exact: true }).click();
-        await install(page); await verify(page, access === "wave");
+        await install(page); await verify(page, access === "cmux");
         await page.getByRole("button", { name: "Reset to fresh install" }).click();
         await page.waitForURL("**/fresh/settings/");
       }
@@ -214,5 +214,5 @@ try {
       } finally { await browser.close(); }
     }
   } finally { await resetStage.close(); }
-  console.log(`Settings staging passed: Chromium/WebKit, full-page setup, all four app choices, multiple computers then hub selection, drafts/history, cross-page feedback, reset, machine editing ${process.argv.includes("--desktop") ? "on desktop" : "and narrow scrolling"}.`);
+  console.log(`Settings staging passed: Chromium/WebKit, full-page setup, all three app choices, multiple computers then hub selection, drafts/history, cross-page feedback, reset, machine editing ${process.argv.includes("--desktop") ? "on desktop" : "and narrow scrolling"}.`);
 } finally { await stage.close(); await rm(directory, { recursive: true, force: true }); }

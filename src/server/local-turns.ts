@@ -6,10 +6,12 @@ import type { HostSignal, HostTurns } from "./host-turns";
  * Hosts whose Go presses the daemon delivers itself. Paseo sessions keep the plugin's push;
  * these IDs never reach the Paseo adapter, whose snapshots are scoped to its own daemon ID.
  */
-export const LOCAL_HOSTS = { cmux: "tether:cmux", wave: "tether:wave", terminal: "tether:terminal" } as const;
-export type LocalHostId = typeof LOCAL_HOSTS[keyof typeof LOCAL_HOSTS];
+export const LOCAL_HOSTS = { cmux: "tether:cmux", terminal: "tether:terminal" } as const;
+// Preserve existing registrations as ordinary pull-only terminal sessions.
+const LOCAL_HOST_IDS = [...Object.values(LOCAL_HOSTS), "tether:wave"] as const;
+export type LocalHostId = typeof LOCAL_HOST_IDS[number];
 export type Delivery = "paseo" | "cmux" | "pull";
-export const isLocalHost = (hostId: unknown): hostId is LocalHostId => Object.values(LOCAL_HOSTS).includes(hostId as LocalHostId);
+export const isLocalHost = (hostId: unknown): hostId is LocalHostId => LOCAL_HOST_IDS.includes(hostId as LocalHostId);
 export const deliveryOf = (hostId: string): Delivery => hostId === LOCAL_HOSTS.cmux ? "cmux" : isLocalHost(hostId) ? "pull" : "paseo";
 /** Agent sessions that can receive a handoff: a signed identity from a known agent runtime. */
 export const isSessionIdentity = (id: unknown): id is string => typeof id === "string" && /^(?:paseo|claude|codex):[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/.test(id);
@@ -17,7 +19,6 @@ export const isSessionIdentity = (id: unknown): id is string => typeof id === "s
 /** The host a non-Paseo agent session runs in, read from that session's own environment. */
 export function sessionHost(env: Record<string, string | undefined>): LocalHostId {
   if (env.CMUX_SURFACE_ID?.trim() && env.CMUX_WORKSPACE_ID?.trim()) return LOCAL_HOSTS.cmux;
-  if (env.WAVETERM === "1") return LOCAL_HOSTS.wave;
   return LOCAL_HOSTS.terminal;
 }
 
@@ -64,8 +65,7 @@ export const SAFE_TYPED_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
 
 /** What a bridge may do with a redeemed ticket; the bridge never chooses text or target. */
 export type DeliveryTicket =
-  | { kind: "cmux-send"; workspaceId: string; surfaceId: string; agent: "claude" | "codex"; text: string; via: "message" | "type" }
-  | { kind: "wave-notify"; title: string; body: string };
+  | { kind: "cmux-send"; workspaceId: string; surfaceId: string; agent: "claude" | "codex"; text: string; via: "message" | "type" };
 /** A bridge reports whether delivery could have started; only then is the outcome uncertain. */
 export class DeliveryError extends Error {
   constructor(message: string, readonly typingStarted: boolean) { super(message); }
@@ -77,15 +77,12 @@ export type LocalTurnOptions = {
   send(ticket: string): Promise<void>;
   /** Whether the cmux bridge can send now; a press waits for pull otherwise. */
   sendReady(): Promise<boolean>;
-  /** Asks the Wave bridge to redeem a notification ticket; best effort. */
-  notify(ticket: string): Promise<void>;
   /** Queues a Go line on a Codex thread (`codex queue`). Throws DeliveryError on refusal or failure. */
   codexQueue?(threadId: string, text: string): Promise<void>;
   /** Whether the Codex process is a client of Codex's shared daemon, so a queued line reaches its loaded thread. */
   codexReady?(pid: number): Promise<boolean>;
   /** Whether the hook-recorded agent process still runs. */
   alive?(pid: number, startedAt: number): Promise<boolean>;
-  name(roleId: string): string;
   pollMs?: number;
 };
 const TICKET_MS = 15_000, RETRY_MS = 10_000;
@@ -110,7 +107,6 @@ export class LocalTurnDelivery {
   private off?: () => void;
   private driving?: Promise<void>;
   private again = false;
-  private readonly notified = new Set<string>();
   private readonly tickets = new Map<string, { value: DeliveryTicket; expiresAt: number; redeemed: boolean }>();
   private readonly retryAt = new Map<string, number>();
   private stopped = false;
@@ -125,10 +121,10 @@ export class LocalTurnDelivery {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer); this.off?.();
-    for (const hostId of Object.values(LOCAL_HOSTS)) { const lease = this.turns.lease("local", hostId, this.instance); this.turns.release("local", hostId, lease.token); }
+    for (const hostId of LOCAL_HOST_IDS) { const lease = this.turns.lease("local", hostId, this.instance); this.turns.release("local", hostId, lease.token); }
   }
   private renew(): void {
-    for (const hostId of Object.values(LOCAL_HOSTS)) this.turns.lease("local", hostId, this.instance);
+    for (const hostId of LOCAL_HOST_IDS) this.turns.lease("local", hostId, this.instance);
     for (const [id, ticket] of this.tickets) if (ticket.expiresAt <= Date.now()) this.tickets.delete(id);
   }
   private issue(value: DeliveryTicket): string {
@@ -156,18 +152,11 @@ export class LocalTurnDelivery {
   }
 
   private async pass(): Promise<void> {
-    for (const hostId of Object.values(LOCAL_HOSTS)) {
+    for (const hostId of LOCAL_HOST_IDS) {
       for (const signal of this.turns.snapshot("local", hostId).signals) {
         if (signal.handoff || this.stopped) continue;
         if (hostId === LOCAL_HOSTS.cmux) await this.cmux(signal);
-        else if (signal.state === "pending") {
-          this.note(signal, PULL_REASON);
-          if (hostId === LOCAL_HOSTS.wave && !this.notified.has(signal.signalId)) {
-            this.notified.add(signal.signalId);
-            const name = this.options.name(signal.agentId).replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 80);
-            await this.options.notify(this.issue({ kind: "wave-notify", title: "Tether", body: `Go: ${name}` })).catch(() => {});
-          }
-        }
+        else if (signal.state === "pending") this.note(signal, PULL_REASON);
       }
     }
   }

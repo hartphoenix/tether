@@ -4,13 +4,17 @@ export { installAgentSkill } from "./agent-skills";
 import type { TetherConfig } from "../server/config";
 export { releaseNotesDocument, seedReleaseNotes, seedWelcome } from "../onboarding";
 
-export type HostPreference = "auto" | "browser" | "wave" | "cmux" | "paseo";
+export type HostPreference = "auto" | "browser" | "cmux" | "paseo";
 export function hostPreference(value: string): HostPreference {
-  if (!["auto", "browser", "wave", "cmux", "paseo"].includes(value)) throw new Error("Host must be auto, browser, wave, cmux, or paseo.");
+  if (!["auto", "browser", "cmux", "paseo"].includes(value)) throw new Error("Host must be auto, browser, cmux, or paseo.");
   return value as HostPreference;
 }
 export async function readHostPreference(config: TetherConfig): Promise<HostPreference> {
-  try { return hostPreference(JSON.parse(await readFile(join(config.configDir, "launch.json"), "utf8")).host); }
+  try {
+    const host = JSON.parse(await readFile(join(config.configDir, "launch.json"), "utf8")).host;
+    // Wave support was dropped; a saved Wave preference falls back to automatic selection.
+    return host === "wave" ? "auto" : hostPreference(host);
+  }
   catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return "auto"; throw cause; }
 }
 export async function saveHostPreference(config: TetherConfig, host: HostPreference): Promise<void> {

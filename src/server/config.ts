@@ -16,7 +16,6 @@ export type TetherConfig = {
   controlPath: string;
   recentsPath: string;
   preferencesPath: string;
-  waveBridgePath: string;
   cmuxBridgePath: string;
 };
 
@@ -59,7 +58,6 @@ export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "run
     controlPath: join(runtimeDir, "control.token"),
     recentsPath: join(configDir, "recent-files.json"),
     preferencesPath: join(configDir, "preferences.json"),
-    waveBridgePath: join(runtimeDir, "wave-bridge.json"),
     cmuxBridgePath: join(runtimeDir, "cmux-bridge.json"),
   };
 }

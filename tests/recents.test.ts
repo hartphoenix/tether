@@ -86,15 +86,15 @@ test("records a recent document and synchronizes the active host", async () => {
   const registry = new RecentsRegistry(join(directory, "recent-files.json"));
   const synchronized: string[][] = [];
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
     recentsChanged: async (entries) => { synchronized.push(entries.map((entry) => entry.path)); },
   };
 
-  const result = await recordRecent(registry, host, path, { host: "wave" });
+  const result = await recordRecent(registry, host, path, { host: "browser" });
   expect(result).toMatchObject({ entry: { path: await realpath(path) }, hostSynchronized: true });
   expect(synchronized).toEqual([[await realpath(path)]]);
 });
@@ -110,15 +110,15 @@ test("records several recent documents with one host synchronization", async () 
   const registry = new RecentsRegistry(join(directory, "recent-files.json"));
   const synchronized: string[][] = [];
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
     recentsChanged: async (entries) => { synchronized.push(entries.map((entry) => entry.path)); },
   };
 
-  const result = await recordRecents(registry, host, paths, { host: "wave" });
+  const result = await recordRecents(registry, host, paths, { host: "browser" });
   const canonicalPaths = await Promise.all(paths.map((path) => realpath(path)));
   expect(result.added.map((entry) => entry.path)).toEqual(canonicalPaths);
   expect(synchronized).toEqual([canonicalPaths]);
@@ -131,17 +131,17 @@ test("reports host synchronization failures after preserving the registry update
   await writeFile(path, "Review\n");
   const registry = new RecentsRegistry(join(directory, "recent-files.json"));
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
-    recentsChanged: async () => { throw new Error("Wave update failed"); },
+    recentsChanged: async () => { throw new Error("Host update failed"); },
   };
 
-  expect(await recordRecent(registry, host, path, { host: "wave" })).toMatchObject({
+  expect(await recordRecent(registry, host, path, { host: "browser" })).toMatchObject({
     hostSynchronized: false,
-    hostIssue: { code: "host_sync_failed", message: "Wave update failed" },
+    hostIssue: { code: "host_sync_failed", message: "Host update failed" },
   });
   expect(await registry.paths()).toEqual([await realpath(path)]);
 });
@@ -158,15 +158,15 @@ test("removes a recent document and synchronizes the remaining launchers", async
   await registry.add(second);
   const synchronized: string[][] = [];
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
     recentsChanged: async (entries) => { synchronized.push(entries.map((entry) => entry.path)); },
   };
 
-  await removeRecent(registry, host, second, { host: "wave" });
+  await removeRecent(registry, host, second, { host: "browser" });
   expect(await registry.paths()).toEqual([await realpath(first)]);
   expect(synchronized).toEqual([[await realpath(first)]]);
 });
@@ -180,23 +180,23 @@ test("publishes ordered snapshots and continues after host synchronization fails
   await writeFile(second, "Second\n");
   let syncCalls = 0;
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
-    recentsChanged: async () => { if (syncCalls++ === 0) throw new Error("Wave update failed"); },
+    recentsChanged: async () => { if (syncCalls++ === 0) throw new Error("Host update failed"); },
   };
   const service = new RecentsService(new RecentsRegistry(join(directory, "recent-files.json")), host);
   const received: Array<{ sequence: number; paths: string[] }> = [];
   const unsubscribe = service.subscribe((snapshot) => received.push({ sequence: snapshot.sequence, paths: snapshot.files.map((file) => file.path) }));
   service.subscribe(() => { throw new Error("closed view"); });
 
-  const firstResult = await service.record(first, { host: "wave" });
-  const secondResult = await service.record(second, { host: "wave" });
+  const firstResult = await service.record(first, { host: "browser" });
+  const secondResult = await service.record(second, { host: "browser" });
   const final = await service.snapshot();
 
-  expect(firstResult).toMatchObject({ hostSynchronized: false, hostIssue: { message: "Wave update failed" } });
+  expect(firstResult).toMatchObject({ hostSynchronized: false, hostIssue: { message: "Host update failed" } });
   expect(secondResult.hostSynchronized).toBe(true);
   expect(received.map(({ sequence }) => sequence)).toEqual([1, 2]);
   expect(received[0]?.paths).toEqual([await realpath(first)]);
@@ -205,7 +205,7 @@ test("publishes ordered snapshots and continues after host synchronization fails
   expect(final.files.map((file) => file.path)).toEqual([await realpath(second), await realpath(first)]);
 
   unsubscribe();
-  await service.remove(first, { host: "wave" });
+  await service.remove(first, { host: "browser" });
   expect(received).toHaveLength(2);
 });
 
@@ -221,7 +221,7 @@ test("serializes concurrent service mutations and reports a real host synchroniz
   const host: HostAdapter = {
     id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
     recentsChanged: async () => false,
@@ -448,8 +448,8 @@ test("does not synchronize host launchers during an unchanged expiry check", asy
   const store = new PrivateStore(join(directory, "tether.sqlite"));
   let syncCalls = 0;
   const host: HostAdapter = {
-    id: "wave", detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    id: "browser", detect: async () => true,
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {}, openExternal: async () => {}, recentsChanged: async () => { syncCalls++; },
   };
   const service = new RecentsService(new RecentsRegistry({ path: join(directory, "recent-files.json"), database: store.db }), host);
@@ -471,8 +471,8 @@ test("slow host synchronization does not block registry mutations or reads and r
   const running = new Promise<void>((resolve) => { started = resolve; });
   const received: string[][] = [];
   const host: HostAdapter = {
-    id: "wave", detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    id: "browser", detect: async () => true,
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {}, openExternal: async () => {},
     recentsChanged: async (entries) => {
       received.push(entries.map(({ path }) => path));
@@ -500,7 +500,7 @@ test("host retries use current state and distinguish unsupported, skipped, faile
   await writeFile(path, "Review");
   const host: HostAdapter = {
     id: "browser", detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {}, openExternal: async () => {},
   };
   const service = new RecentsService(new RecentsRegistry(join(directory, "recent-files.json")), host);

@@ -69,9 +69,9 @@ test("host inventory distinguishes installed applications from active connection
   const base = await temporary();
   await mkdir(join(base, "Paseo.app"));
   const calls: string[][] = [];
-  const inventory = await discoverHosts({ home: base, applicationRoots: [base], which: () => null, env: {}, wave: { widgetsPath: join(base, "absent/widgets.json") }, run: async (exe, args) => { calls.push([exe, ...args]); return "0.11.2"; } });
+  const inventory = await discoverHosts({ home: base, applicationRoots: [base], which: () => null, env: {}, run: async (exe, args) => { calls.push([exe, ...args]); return "0.11.2"; } });
   expect(inventory.find(host => host.id === "paseo")).toMatchObject({ installed: true, active: false, connected: false, version: "0.11.2" });
-  expect(inventory.filter(host => !host.installed).map(host => host.id)).toEqual(["cmux", "wave"]);
+  expect(inventory.filter(host => !host.installed).map(host => host.id)).toEqual(["cmux"]);
   expect(calls).toHaveLength(1); expect(calls[0]![0]).toBe("/usr/bin/plutil");
 });
 

@@ -4,7 +4,7 @@ Try your first comment exchange with the [getting-started guide](getting-started
 
 ## Using Tether
 
-- [Host setup](guide/hosts.md): use Tether in Paseo, cmux, Wave or a separate browser.
+- [Host setup](guide/hosts.md): use Tether in Paseo, cmux or a separate browser.
 - [Tether in Paseo](guide/paseo.md): install the Paseo plugin, use Folio and panels, and annotate agent chats.
 - [Folio and sharing](guide/folio.md): organize documents, keep conversations and share reviews.
 - [Writing and formatting](guide/markdown-support.md): editing tools, supported Markdown, links, images and diagrams.

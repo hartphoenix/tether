@@ -13,7 +13,7 @@ async function fixture() {
   const doc = async (name: string, title = name) => { const path = join(directory, `${name}.md`); await writeFile(path, `# ${title}\n`); return path; };
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") }); await daemon.ready;
-  const host: HostAdapter = { id: "browser", detect: async () => true, capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: false }), openView: async () => {}, openExternal: async () => {} };
+  const host: HostAdapter = { id: "browser", detect: async () => true, capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: false }), openView: async () => {}, openExternal: async () => {} };
   const env = (session: string | null) => session === null ? {} : session.startsWith("claude:") ? { CLAUDE_CODE_SESSION_ID: session.slice(7) } : { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: "host" };
   const cli = async (args: string[], session: string | null = "writer") => (await runCli(args, { config, host, env: env(session) })).response as any;
   const subscriptions = () => daemon.hostTurns.subscriptions();

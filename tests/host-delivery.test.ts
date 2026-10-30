@@ -18,13 +18,13 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 3000) => {
   while (!await check()) { if (Date.now() > deadline) throw new Error("condition not reached"); await Bun.sleep(10); }
 };
 
-/** Disposable profile; agents are fixtures. Nothing reaches a real cmux, Wave or Paseo. */
+/** Disposable profile; agents are fixtures. Nothing reaches a real cmux or Paseo. */
 async function fixture() {
   const directory = await mkdtemp("/tmp/tether-host-delivery-"), path = join(directory, "doc.md"), hooks = join(directory, "cmuxterm");
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   await mkdir(hooks);
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string }[] = [], notes: string[] = [], tickets: string[] = [];
+  const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string }[] = [], tickets: string[] = [];
   const queued: { threadId: string; text: string }[] = [];
   let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
@@ -41,7 +41,6 @@ async function fixture() {
       if (refuse) throw refuse;
       sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text, via: value.via, agent: value.agent });
     },
-    notify: async ticket => { notes.push((await redeem(ticket, "wave-notify")).body); },
     codexReady: async (pid: number) => pid === 4242 && codexDaemon,
     codexQueue: async (threadId, text) => { if (refuse) throw refuse; queued.push({ threadId, text }); },
   } });
@@ -50,7 +49,7 @@ async function fixture() {
   const agents = {
     paseo: (session: string) => (args: string[]) => run(args, { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: "host" }),
     cmux: (session: string) => (args: string[]) => run(args, { CLAUDE_CODE_SESSION_ID: session, CMUX_WORKSPACE_ID: "workspace:1", CMUX_SURFACE_ID: "surface:2" }),
-    wave: (session: string) => (args: string[]) => run(args, { CLAUDE_CODE_SESSION_ID: session, WAVETERM: "1" }),
+    terminal: (session: string) => (args: string[]) => run(args, { CLAUDE_CODE_SESSION_ID: session }),
     codex: (thread: string) => (args: string[]) => run(args, { CODEX_THREAD_ID: thread }),
     cmuxCodex: (thread: string) => (args: string[]) => run(args, { CODEX_THREAD_ID: thread, CMUX_WORKSPACE_ID: "workspace:1", CMUX_SURFACE_ID: "surface:2" }),
   };
@@ -72,7 +71,7 @@ async function fixture() {
       press: async (agentId: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID() }); expect(response.ok).toBe(true); return await response.json() as any; },
     };
   }
-  return { directory, path, config, daemon, agents, hook, reader, sent, notes, tickets, redeem, grant, queued,
+  return { directory, path, config, daemon, agents, hook, reader, sent, tickets, redeem, grant, queued,
     setCodexDaemon: (value: boolean) => { codexDaemon = value; },
     setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
@@ -179,32 +178,55 @@ test("cmux without a mapped surface or bridge falls back to turn wait and says s
   } finally { await f.close(); }
 });
 
-test("Wave and plain terminals pull through turn wait, Wave is notified, and rearming never replays", async () => {
+test("retained tether:wave registrations persist and complete Go through the local pull loop", async () => {
   const f = await fixture();
   try {
-    const r = await f.reader({ host: "wave", version: "0.14.5" });
+    const r = await f.reader();
+    const joined = await f.agents.terminal("legacy")(["turn", "assign", handoffOf((await r.prompt()).prompt), "--name", "Legacy"]);
+    expect(joined.ok).toBe(true);
+    const subscription = f.subscriptions()[0]!;
+    f.daemon.hostTurns.unregister(subscription.documentId, subscription.agentId);
+    f.daemon.hostTurns.register({ ...subscription, hostId: "tether:wave" });
+    const stored = f.daemon.service.store.db.query("SELECT payload FROM host_turn_subscriptions").get() as { payload: string };
+    expect(JSON.parse(stored.payload).hostId).toBe("tether:wave");
+    await r.press("claude:legacy");
+    // This reason is written by the lease/snapshot loop, before turn wait claims the press.
+    await until(async () => (await r.turns())[0]?.reason === "Waiting for the agent's turn wait");
+    const received = await f.agents.terminal("legacy")(["turn", "wait", f.path, "--actor", "Legacy", "--timeout", "0"]);
+    expect(received.data.turn.agentId).toBe("claude:legacy");
+    expect((await r.turns())[0]).toMatchObject({ state: "working", delivery: "pull" });
+    await f.agents.terminal("legacy")(["turn", "wait", f.path, "--actor", "Legacy", "--after", received.data.turn.cursor, "--timeout", "0"]);
+    expect((await r.turns())[0]).toMatchObject({ state: "ready", delivery: "pull" });
+    expect(f.sent).toEqual([]);
+    expect(f.queued).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test("plain terminals pull through turn wait, and rearming never replays", async () => {
+  const f = await fixture();
+  try {
+    const r = await f.reader();
     const prompt = await r.prompt();
-    expect(prompt.host).toBe("wave");
-    const joined = await f.agents.wave("wave")(["turn", "assign", handoffOf(prompt.prompt), "--name", "Waver"]);
+    expect(prompt.host).toBe("browser");
+    const joined = await f.agents.terminal("plain")(["turn", "assign", handoffOf(prompt.prompt), "--name", "Plain"]);
     expect(joined.data.delivery.mode).toBe("pull");
     expect(joined.data.instructions.join(" ")).toContain("turn wait");
-    expect(f.subscriptions()[0]!.hostId).toBe("tether:wave");
-    const waiting = f.agents.wave("wave")(["turn", "wait", f.path, "--actor", "Waver", "--timeout", "3"]);
+    expect(f.subscriptions()[0]!.hostId).toBe("tether:terminal");
+    const waiting = f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--timeout", "3"]);
     await Bun.sleep(50);
-    await r.press("claude:wave");
+    await r.press("claude:plain");
     const got = await waiting;
     const cursor = got.data.turn.cursor;
     expect(cursor).toMatch(/^pull:/);
-    expect(got.data.turn.agentId).toBe("claude:wave");
+    expect(got.data.turn.agentId).toBe("claude:plain");
     expect((await r.turns())[0]).toMatchObject({ state: "working" });
     // A wait without the cursor returns the same unconfirmed turn to the same session; another session gets nothing.
-    expect((await f.agents.wave("wave")(["turn", "wait", f.path, "--actor", "Waver", "--timeout", "0"])).data.turn.signalId).toBe(got.data.turn.signalId);
-    const rearmed = await f.agents.wave("wave")(["turn", "wait", f.path, "--actor", "Waver", "--after", cursor, "--timeout", "0"]);
+    expect((await f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--timeout", "0"])).data.turn.signalId).toBe(got.data.turn.signalId);
+    const rearmed = await f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--after", cursor, "--timeout", "0"]);
     expect(rearmed.data.turn).toBeNull();
     expect((await r.turns())[0]).toMatchObject({ state: "ready", delivery: "pull" });
-    await r.press("claude:wave");
-    await until(() => f.notes.length === 2);
-    expect(f.notes).toEqual(["Go: Waver", "Go: Waver"]);
+    await r.press("claude:plain");
+    await until(async () => (await r.turns())[0]?.state === "queued");
     expect((await r.turns())[0]).toMatchObject({ state: "queued", reason: "Waiting for the agent's turn wait" });
     const terminal = await f.agents.codex("thread")(["turn", "assign", handoffOf((await r.prompt("?add=1")).prompt)]);
     expect(terminal.data).toMatchObject({ identity: { id: "codex:thread" }, delivery: { mode: "pull" } });
@@ -247,7 +269,7 @@ test("takeover rebinds a role across Paseo, Claude Code in cmux and Codex, keepi
 test("mixed hosts on one daemon: prompts are host-neutral, readers report their host explicitly, and nothing falls back to Paseo", async () => {
   const f = await fixture();
   try {
-    const targets: [Record<string, string> | undefined, string][] = [[undefined, "browser"], [CMUX, "cmux"], [{ ...CMUX, version: "0.1.0" }, "unknown"], [{ host: "mystery" }, "unknown"], [{ host: "wave", version: "0.1.0" }, "unknown"], [PASEO, "paseo"]];
+    const targets: [Record<string, string> | undefined, string][] = [[undefined, "browser"], [CMUX, "cmux"], [{ ...CMUX, version: "0.1.0" }, "unknown"], [{ host: "mystery" }, "unknown"], [PASEO, "paseo"]];
     const shapes = new Set<string>();
     for (const [target, host] of targets) {
       const prompt = await (await f.reader(target)).prompt();
@@ -387,7 +409,6 @@ test("delivery tickets are single use, kind-bound, and the bridge routes accept 
     await until(() => f.sent.length === 1);
     // A token holder replaying the redeemed ticket, or using it for another kind, gets nothing.
     await expect(f.redeem(f.tickets[0]!, "cmux-send")).rejects.toThrow("ticket refused");
-    await expect(f.redeem(f.tickets[0]!, "wave-notify")).rejects.toThrow("ticket refused");
     const token = await readControlToken(f.config);
     const forged = await fetch(`${f.daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ ticket: "x", kind: "cmux-send" }) });
     expect(forged.status).toBe(403);

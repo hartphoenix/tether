@@ -189,7 +189,7 @@ test("routes cmux targets through the bridge without browser fallback", async ()
     workspaceId: "22222222-2222-4222-8222-222222222222",
     surfaceId: "33333333-3333-4333-8333-333333333333",
   };
-  expect(gateway.capabilities(target)).toMatchObject({ embeddedBrowser: true, widgetInstallation: false, fileNavigatorHook: false });
+  expect(gateway.capabilities(target)).toMatchObject({ embeddedBrowser: true, fileNavigatorHook: false });
   expect(gateway.capabilities({ ...target, version: "0.64.24", build: "104", commit: "f5da007dd" })).toMatchObject({ embeddedBrowser: true });
   expect(gateway.capabilities({ ...target, version: "0.64.21" })).toMatchObject({ embeddedBrowser: false });
   await expect(gateway.openView({ url: "http://127.0.0.1:8420/launch?ticket=x", kind: "document", focus: true, target })).rejects.toMatchObject({ code: "bridge_relaunch_required" });

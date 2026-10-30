@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 
-export type SetupAnswers = { hub: string; machine: string; access: "paseo" | "cmux" | "wave" | "browser"; qualifyPaths: boolean; internet: boolean; relocate?: boolean; machineId?: string; initialSetup?: boolean };
+export type SetupAnswers = { hub: string; machine: string; access: "paseo" | "cmux" | "browser"; qualifyPaths: boolean; internet: boolean; relocate?: boolean; machineId?: string; initialSetup?: boolean };
 type Contact = { name: string; hash: string; code: string; approved: boolean; expiresAt: number };
 export type SetupAttempt = { id: string; answers: SetupAnswers; createdAt: number; expiresAt: number; phase: string; report?: string; verification?: Record<string, unknown>; contact?: Omit<Contact, "hash"> };
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -30,7 +30,7 @@ export class SetupAttempts {
   list(): SetupAttempt[] { return (this.db.query("SELECT id FROM setup_attempts ORDER BY created_at DESC LIMIT 20").all() as {id:string}[]).map(row => this.get(row.id)); }
   save(input: unknown, id?: string): SetupAttempt {
     const value = input as SetupAnswers;
-    if (!value || !["paseo", "cmux", "wave", "browser"].includes(value.access) || typeof value.internet !== "boolean" || typeof value.qualifyPaths !== "boolean"
+    if (!value || !["paseo", "cmux", "browser"].includes(value.access) || typeof value.internet !== "boolean" || typeof value.qualifyPaths !== "boolean"
       || [value.hub, value.machine].some(name => typeof name !== "string" || name.length > 100 || /[\p{Cc}]/u.test(name))) throw fail("Complete the setup questions.");
     if (value.machineId !== undefined && (typeof value.machineId !== "string" || !/^[a-f0-9-]{36}$/i.test(value.machineId))) throw fail("Select a retained file machine.");
     const answers: SetupAnswers = { hub: value.hub.trim(), machine: value.machine.trim(), access: value.access, qualifyPaths: value.qualifyPaths, internet: value.internet, ...(value.relocate === true ? { relocate: true } : {}), ...(value.machineId ? { machineId: value.machineId } : {}), ...(value.initialSetup === true ? { initialSetup: true } : {}) };

@@ -6,7 +6,7 @@ The preview renders the real Settings interface against a disposable simulation.
 
 ## Try the flow
 
-1. Choose **Fresh install**, then **Set up Tether Fly**. Setup fills the same tab and starts with this computer; choose Paseo, cmux, Wave or Browser. Use **← Settings** to return without losing answers.
+1. Choose **Fresh install**, then **Set up Tether Fly**. Setup fills the same tab and starts with this computer; choose Paseo, cmux or Browser. Use **← Settings** to return without losing answers.
 2. Prepare setup, allow the simulated agent’s progress reports, then select **Run simulated installation** above the panel.
 3. Select **Simulate passkey sign-in**, confirm the simulated checks, and verify setup.
 4. Use **Connect a machine or browser** to add more computers, then **All my computers are connected** to choose the hub. The current hub is bold and initially selected; the viewing computer is labeled **(this machine)**. Moving the simulated hub preserves both computers and their documents.
