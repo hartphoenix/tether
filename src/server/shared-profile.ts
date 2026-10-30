@@ -102,6 +102,18 @@ export async function startSharedProfile(daemon: TetherDaemon, config: SharedPro
       if (input.host === "paseo" && !input.workspaceId) return { delivered: false, reason: "workspace_required", url: `${config.origin}/reader/d/${input.documentId}/` };
       return { delivered: true, ...delivery.enqueue(input.clientId, input.documentId, input.host as string | undefined, input.workspaceId as string | undefined) };
     }
+    if (["document.register", "folio.add", "folio.restore"].includes(operation)) {
+      // An enrolled agent that adds documents gets its Go button, delivered through its Paseo receiver.
+      const { agentId, hostId, receiver: receiverId, ...body } = input;
+      const result = await daemon.library.dispatch(operation, body) as Record<string, unknown>;
+      if (client.kind !== "agent" || agentId === undefined) return result;
+      const receiver = typeof receiverId === "string" ? auth.client(receiverId) : undefined;
+      const owner = receiver?.kind === "agent" ? receiver.id : client.id;
+      const ids = operation === "folio.restore" ? (Array.isArray(body.documentIds) ? body.documentIds : [body.documentId]) as string[] : [result.documentId as string];
+      const go = [];
+      for (const documentId of ids) go.push({ documentId, ...await daemon.agentGo({ documentId }, { agentId, hostId }, owner) });
+      return { ...result, go: operation === "folio.restore" ? go : go[0] };
+    }
     if (operation === "reader.receive") return { announcements: delivery.read(client.id) };
     if (operation === "reader.acknowledge") {
       if (!Array.isArray(input.ids) || input.ids.length > 100 || input.ids.some(id => typeof id !== "string")) throw Object.assign(new Error("Announcement IDs are required."), { code: "invalid_request", status: 400 });

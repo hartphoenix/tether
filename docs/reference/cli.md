@@ -111,7 +111,7 @@ tether document create /path/to/new.md --body-file /tmp/draft.md
 
 In a local Paseo agent session, this also registers its Go button and adds the document to Folio without opening a view or sending a turn. It reuses the creator’s stable role, including after takeover. A new role gets a title-derived name, an available icon and the next color; optional `--name` and `--icon` override defaults only for a new identity. The response includes the identity to use for `--actor`, registration and review context, just like `turn assign`. No separate registration command is needed.
 
-Creation refuses existing files, symlinks and retained Tether records, including missing files with an existing record. A disconnected Paseo adapter fails before file creation. If later setup fails, `created: true`, `outcome: partially_applied`, warnings and `resume` arguments explain what remains; preserve the created file and finish assignment with the same CLI/profile. After a lost response, inspect `document read` and `turn status` before doing anything else; repeating creation never overwrites a file. Outside Paseo, creation succeeds with explicit unassigned Go status. Shared connections are not supported for creation; use a local profile on the file machine. Opening, importing or adding an existing file to Folio never claims its creator role.
+Creation refuses existing files, symlinks and retained Tether records, including missing files with an existing record. A disconnected Paseo adapter fails before file creation. If later setup fails, `created: true`, `outcome: partially_applied`, warnings and `resume` arguments explain what remains; preserve the created file and finish assignment with the same CLI/profile. After a lost response, inspect `document read` and `turn status` before doing anything else; repeating creation never overwrites a file. Outside Paseo, creation succeeds with `go: {registered: false, reason: "paseo_session_required"}`. Shared connections are not supported for creation; use a local profile on the file machine. Adding an existing file gives an agent its Go button as described under [Register finished documents](#register-finished-documents); importing never does.
 
 Use `document context`, `outline`, or `diff` to read just what you need. When you need the full body and its revision, use `tether document read /path/to/doc.md`. Save a replacement body with:
 
@@ -151,6 +151,14 @@ tether recents add /path/to/doc.md
 ```
 
 This adds the document to Folio and synchronizes the applicable host without opening a view. Running `tether recents` alone opens Folio. Use `tether folio list` to check which documents are registered.
+
+When an agent session runs `recents add`, `folio add`, `folio restore` or `open`, Tether also registers that session's Go button on each document. Detection uses the session's own environment, so a human caller gets no registration and no `go` field. The session keeps its existing role, including its name, icon, color and any takeover; a new role gets a title-derived name and the next icon and color. The command itself always succeeds, and its result reports `go`: a single object for `recents add` and `open`, and a list with each `path` or `documentId` for `folio add` and `folio restore`.
+
+- `registered: true, changed: true`: the button was added; `identity` gives the role.
+- `registered: true, changed: false`: the role already had this document's button, so nothing changed.
+- `registered: false, reason`: nothing was registered. `turn_slot_filled` means another agent already holds the document; Tether never replaces or joins it. `paseo_session_required` means the session isn't a Paseo agent, and `turn_host_unavailable` means the Paseo plugin isn't connected. Add the document again once the cause is fixed.
+
+Over a shared connection, registering a document through the hub follows the same rule and delivers through the enrolled `--receiver`. `folio import`, `folio locate` and `document move` never register Go.
 
 For local embedding, `tether folio --url` (also `tether recents --url`) returns `{url, expiresAt}` in the usual result envelope without opening a view or starting a host bridge. `--host` selects the target for subsequent document opens; focus flags have no placement effect with `--url`. The URL contains a one-use launch ticket, valid for 30 seconds: consume it immediately and do not log or persist it. Its redirect establishes a scoped browser cookie; the final Folio URL requires that cookie to work.
 

@@ -59,6 +59,12 @@ export function agentSignature(agentId: string | undefined, env: Record<string, 
   return { issueAgentId: true };
 }
 
+/** The local Paseo daemon's ID, which scopes Go registrations to this host. */
+async function paseoHostId(env: Record<string, string | undefined> = process.env): Promise<string> {
+  const raw = env.PASEO_HOME ?? join(homedir(), ".paseo");
+  return (await readFile(join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id"), "utf8")).trim();
+}
+
 function createPaseoHost(config: TetherConfig, connectionPath?: string): PaseoHostAdapter {
   return new PaseoHostAdapter({ enqueue: intent => intent.sharedReader
     ? controlRequest(config, `/control/hosts/${PASEO_HOST}/reader`, { connectionPath, reader: intent.sharedReader, target: intent.target })
@@ -236,6 +242,15 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (setup !== undefined) return { response: success(command, setup), exitCode: 0 };
     const connectionPath = optionalFlag(parsed, "--connection") ?? process.env.TETHER_CONNECTION ?? binding?.connection;
     const connection = connectionPath ? await readSharedCredential(resolve(connectionPath)) : undefined;
+    // The adding agent's own session, so the daemon can give it a Go button; humans send nothing.
+    // A shared hub delivers that Go button through the agent's enrolled Paseo receiver.
+    const caller = async (): Promise<{ agentId?: string; hostId?: string; receiver?: string }> => {
+      if (!("agentId" in signature)) return {};
+      const env = dependencies.env ?? process.env;
+      const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : undefined;
+      const receiver = connection ? optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver : undefined;
+      return { agentId: signature.agentId, ...(hostId ? { hostId } : {}), ...(receiver ? { receiver } : {}) };
+    };
     const requestControl: typeof controlRequest = async (localConfig, route, input = {}, options) => connection
       ? remoteControl(connection, parsed, route, input as Record<string, unknown>)
       : controlRequest(localConfig, route, input, options);
@@ -244,7 +259,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (command === "folio" || command === "recents") return { response: success(command, { url: `${connection.origin}/folio/`, opened: false }), exitCode: 0 };
       const address = remoteAddress(parsed.positionals[0]!, optionalFlag(parsed, "--machine") ?? connection.machineId ?? undefined);
       const result = address.documentId ? { documentId: address.documentId, url: `/reader/d/${address.documentId}/` }
-        : await sharedRequest<{documentId:string;url:string}>(connection, "document.register", { ...address, restoreArchived: parsed.flags.has("--restore") });
+        : await sharedRequest<{documentId:string;url:string;go?:unknown}>(connection, "document.register", { ...address, restoreArchived: parsed.flags.has("--restore"), ...await caller() });
       const receiver = optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver;
       const workspaceId = optionalFlag(parsed, "--workspace") ?? process.env.TETHER_PASEO_WORKSPACE_ID;
       const host = optionalFlag(parsed, "--host") ?? (workspaceId || binding?.receiver ? "paseo" : undefined);
@@ -423,8 +438,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const host = await launchHost(dependencies, selectedHost, config);
       const target = host.launchTarget?.();
       const resumeId = optionalFlag(parsed, "--resume");
-      const launch = await requestControl<{ url: string; expiresAt: number; path: string; documentId: string }>(config, "/control/launch", {
+      const launch = await requestControl<{ url: string; expiresAt: number; path: string; documentId: string; go?: unknown }>(config, "/control/launch", {
         ...(documentId ? { documentId } : { path: canonicalPath }), ...(target ? { target } : {}), ...(resumeId ? { resumeId } : {}), ...(parsed.flags.has("--restore") ? { restoreArchived: true } : {}),
+        ...(argv[0] === "open" ? await caller() : {}),
       });
       completed.push({ step: "registered", path: launch.path });
       if (host.id === "wave" && !dependencies.host) {
@@ -444,15 +460,18 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         }
         catch (cause) { throw await launchFailure(config, launch.url, cause); }
       }
-      return { response: success(argv[0], { path: launch.path, expiresAt: launch.expiresAt, opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}) }), exitCode: 0 };
+      return { response: success(argv[0], { path: launch.path, expiresAt: launch.expiresAt, opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
     }
     if (argv[0] === "recents" && argv[1] === "add") {
-      const added = await requestControl<Record<string, unknown>>(config, "/control/folio/add", { paths: [resolve(parsed.positionals[0]!)] });
+      const added = await requestControl<Record<string, unknown>>(config, "/control/folio/add", { paths: [resolve(parsed.positionals[0]!)], ...await caller() });
       completed.push({ step: "registered", path: resolve(parsed.positionals[0]!) });
       // Inside Paseo, an agent's addition names the document on its workspace's Tether button.
       const announced = !dependencies.host && paseoLaunchTarget() !== undefined && await paseoConnected(config)
         && await createPaseoHost(config).announce(await realpath(resolve(parsed.positionals[0]!)));
-      return { response: success(command, { ...added, ...(announced ? { announced: true } : {}) }), exitCode: 0 };
+      // One document added, so report its Go result directly rather than as a list.
+      const { go: [go] = [], ...result } = added as { go?: Array<Record<string, unknown>> };
+      if (go) delete go.path;
+      return { response: success(command, { ...result, ...(announced ? { announced: true } : {}), ...(go ? { go } : {}) }), exitCode: 0 };
     }
     if (command === "recents" || command === "folio") {
       const focus = focusPreference(parsed);
@@ -509,10 +528,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (command === "turn.takeover" && !handoff && (!optionalFlag(parsed, "--role-id") || !optionalFlag(parsed, "--expected-recipient"))) usage("Explicit takeover requires --role-id and --expected-recipient.");
       if (handoff && (optionalFlag(parsed, "--role-id") || optionalFlag(parsed, "--expected-recipient"))) usage("A handoff already records the role and expected recipient.");
       let hostId = optionalFlag(parsed, "--host-id") ?? (dependencies.env ?? process.env).TETHER_PASEO_HOST_ID;
-      if (["turn.register", "turn.takeover", "turn.assign", "turn.resume"].includes(command) && !hostId) {
-        const raw = (dependencies.env ?? process.env).PASEO_HOME ?? join(homedir(), ".paseo");
-        hostId = (await readFile(join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id"), "utf8")).trim();
-      }
+      if (["turn.register", "turn.takeover", "turn.assign", "turn.resume"].includes(command) && !hostId) hostId = await paseoHostId(dependencies.env);
       if (handoff && !("agentId" in signature && signature.agentId.startsWith("paseo:"))) usage("Run this command from your own Paseo agent session.");
       const input = {
         ...(hostId ? { hostId } : {}), ...((optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver) ? { receiver: optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver } : {}), ...(optionalFlag(parsed, "--operation-id") ? { operationId: optionalFlag(parsed, "--operation-id") } : {}),
@@ -610,10 +626,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (connection) usage("Document creation currently requires a local Tether profile on the file machine; no file was created.");
       const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
       let hostId = optionalFlag(parsed, "--host-id") ?? (dependencies.env ?? process.env).TETHER_PASEO_HOST_ID;
-      if ("agentId" in signature && signature.agentId.startsWith("paseo:") && !hostId) {
-        const raw = (dependencies.env ?? process.env).PASEO_HOME ?? join(homedir(), ".paseo");
-        hostId = (await readFile(join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id"), "utf8")).trim();
-      }
+      if ("agentId" in signature && signature.agentId.startsWith("paseo:") && !hostId) hostId = await paseoHostId(dependencies.env);
       return { response: success(command, await requestControl(config, "/control/document/create", {
         path: resolve(parsed.positionals[0]!), body, ...signature, ...(hostId ? { hostId } : {}),
         ...(optionalFlag(parsed, "--name") ? { name: optionalFlag(parsed, "--name") } : {}),
@@ -700,7 +713,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         })), exitCode: 0 };
       }
       if (["add", "archive", "restore"].includes(action)) {
-        return { response: success(command, await requestControl(config, `/control/folio/${action}`, { ...localFolioSelection(parsed.positionals), ...(parsed.flags.has("--confirm") ? { confirmed: true } : {}) })), exitCode: 0 };
+        return { response: success(command, await requestControl(config, `/control/folio/${action}`, { ...localFolioSelection(parsed.positionals), ...(parsed.flags.has("--confirm") ? { confirmed: true } : {}), ...(action === "archive" ? {} : await caller()) })), exitCode: 0 };
       }
       if (action === "pin") {
         return { response: success(command, await requestControl(config, "/control/folio/pin", { ...localFolioSelection(parsed.positionals), pinned: !parsed.flags.has("--off") })), exitCode: 0 };

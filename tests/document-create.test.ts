@@ -76,7 +76,7 @@ test("existing files, symlinks and retained Tether records are never claimed as 
     await unlink(f.path); await symlink(f.source, f.path);
     expect((await f.create()).error.code).toBe("document_exists");
     await unlink(f.path); await writeFile(f.path, "registered\n");
-    await f.cli(["recents", "add", f.path]);
+    await f.cli(["recents", "add", f.path], null);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
     await unlink(f.path);
     expect((await f.create()).error.code).toBe("document_exists");
@@ -115,7 +115,7 @@ test("a non-Paseo creator gets a document with explicit unassigned Go status", a
   try {
     const result = await f.create([], null);
     expect(result.ok).toBe(true); expect(result.data.go.registered).toBe(false);
-    expect(result.data.go.reason).toContain("Paseo");
+    expect(result.data.go).toMatchObject({ reason: "paseo_session_required", message: expect.stringContaining("Paseo") });
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
     await expect(f.daemon.library.dispatch("document.create", { path: join(f.directory, "remote.md"), body: "no" })).rejects.toThrow("local profile");
     expect(await Bun.file(join(f.directory, "remote.md")).exists()).toBe(false);
