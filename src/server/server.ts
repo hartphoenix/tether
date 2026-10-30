@@ -965,10 +965,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const mode = deliveryOf(hostId);
     if (mode === "paseo") return { mode, instruction: "A <tether-turn> requests your next turn." };
     const surface = mode === "cmux" ? await cmuxSession(cmuxHookDir, recipientId) : undefined;
-    if (surface) return { mode: "cmux" as const, instruction: "Go presses are typed into this cmux terminal while you are idle, as the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
+    if (surface && recipientId.startsWith("claude:")) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a cmux agent message (a system reminder, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
     const wait = ["turn", "wait", reference, "--actor", name];
     return { mode: "pull" as const, wait,
-      ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
+      ...(mode === "cmux" ? { reason: surface ? "cmux agent messages can't wake an idle Codex session." : "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
       instruction: `Go presses arrive through turn wait: keep \`tether ${wait.map(arg => /^[\w:./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}\` running in the background with the same CLI and profile. Each returned turn requests your next turn; afterwards rerun it with --after and the returned cursor.` };
   }
 

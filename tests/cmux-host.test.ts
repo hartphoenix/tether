@@ -902,37 +902,29 @@ test("malformed JSON names the cmux operation without leaking its capability", a
   expect(JSON.stringify(failure.details)).not.toContain(capability);
 });
 
-test("reads live input state and types one Tether line, refusing anything shell- or terminal-meaningful", async () => {
+test("sends one Tether line as a cmux agent message, refusing anything shell- or terminal-meaningful", async () => {
   const calls: string[][] = [];
+  let reply: Record<string, unknown> = {};
   const host = await detected(async command => {
     calls.push(command);
     if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
     if (command.includes("identify")) return ok(identity);
-    if (command.includes("rpc")) return ok({ agent: "claude", draft_length: 0 });
-    return { exitCode: 0, stdout: "OK", stderr: "" };
+    if (command.includes("agent.message.send")) return ok(reply);
+    return ok({});
   });
   calls.length = 0;
   const target = { workspaceId: ids.workspace, surfaceId: ids.source };
-  expect(await host.inputState(target)).toEqual({ agent: "claude", draft_length: 0 });
+  const messageId = "653f3a75-ee33-476b-bc84-e932e66f3491";
+  reply = { id: messageId, state: "queued", recipient_surface_id: ids.source.toUpperCase(), recipient_has_agent: true };
   const line = `tether-turn: take your next turn on document id:${ids.workspace} signal ${ids.source}`;
-  await host.sendText(target, line);
-  expect(calls).toEqual([
-    ["cmux", "rpc", "surface.input_state", JSON.stringify({ workspace_id: ids.workspace, surface_id: ids.source })],
-    ["cmux", "send", "--workspace", ids.workspace, "--surface", ids.source, "--", line],
-    ["cmux", "send-key", "--workspace", ids.workspace, "--surface", ids.source, "enter"],
-  ]);
-  for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "<tether-turn path=\"/x\" />", "-flag", "a; b"]) await expect(host.sendText(target, text)).rejects.toMatchObject({ code: "invalid_target" });
-  await expect(host.sendText({ workspaceId: "w", surfaceId: ids.source }, "x")).rejects.toMatchObject({ code: "invalid_target" });
-  expect(calls).toHaveLength(3);
-});
-
-test("a failed send reports whether typing could have started", async () => {
-  const failing = (step: string) => detected(async command => {
-    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
-    if (command.includes("identify")) return ok(identity);
-    return command.includes(step) ? { exitCode: 1, stdout: "", stderr: "refused" } : { exitCode: 0, stdout: "OK", stderr: "" };
-  });
-  const target = { workspaceId: ids.workspace, surfaceId: ids.source };
-  await expect((await failing("send")).sendText(target, "tether-turn: x")).rejects.toMatchObject({ typed: false });
-  await expect((await failing("send-key")).sendText(target, "tether-turn: x")).rejects.toMatchObject({ typed: true });
+  expect(await host.sendAgentMessage(target, line)).toEqual({ id: messageId });
+  expect(calls).toEqual([["cmux", "rpc", "agent.message.send", JSON.stringify({ target: ids.source, body: line, from: "Tether" })]]);
+  for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "<tether-turn path=\"/x\" />", "-flag", "a; b"]) await expect(host.sendAgentMessage(target, text)).rejects.toMatchObject({ code: "invalid_target" });
+  await expect(host.sendAgentMessage({ workspaceId: "w", surfaceId: ids.source }, "x")).rejects.toMatchObject({ code: "invalid_target" });
+  expect(calls).toHaveLength(1);
+  // A message queued for a surface without an agent is withdrawn rather than left to arrive later.
+  calls.length = 0;
+  reply = { id: messageId, state: "queued", recipient_surface_id: ids.source, recipient_has_agent: false };
+  await expect(host.sendAgentMessage(target, line)).rejects.toMatchObject({ code: "invalid_response" });
+  expect(calls[1]).toEqual(["cmux", "rpc", "agent.message.mark_read", JSON.stringify({ id: messageId })]);
 });

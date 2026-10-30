@@ -6,7 +6,6 @@ import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { cmuxSession, DeliveryError, processAlive, SAFE_TYPED_LINE } from "../src/server/local-turns";
-import { agentAcceptsInput } from "../src/hosts/cmux";
 import { createAgentMenu } from "../src/web/agent-menu";
 
 const WORKSPACE = "11111111-1111-4111-8111-111111111111", SURFACE = "22222222-2222-4222-8222-222222222222";
@@ -50,6 +49,7 @@ async function fixture() {
     cmux: (session: string) => (args: string[]) => run(args, { CLAUDE_CODE_SESSION_ID: session, CMUX_WORKSPACE_ID: "workspace:1", CMUX_SURFACE_ID: "surface:2" }),
     wave: (session: string) => (args: string[]) => run(args, { CLAUDE_CODE_SESSION_ID: session, WAVETERM: "1" }),
     codex: (thread: string) => (args: string[]) => run(args, { CODEX_THREAD_ID: thread }),
+    cmuxCodex: (thread: string) => (args: string[]) => run(args, { CODEX_THREAD_ID: thread, CMUX_WORKSPACE_ID: "workspace:1", CMUX_SURFACE_ID: "surface:2" }),
   };
   /** cmux's own hook record for a Claude session. */
   const hook = (sessionId: string, lifecycle: string | null, updatedAt = Date.now() / 1000) => writeFile(join(hooks, "claude-hook-sessions.json"), JSON.stringify(lifecycle === null ? { sessions: {} } : {
@@ -75,7 +75,7 @@ async function fixture() {
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 
-test("cmux reader empty slot: a Claude session in cmux joins and Go is typed into its surface only while idle", async () => {
+test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to its surface as a cmux agent message only while idle", async () => {
   const f = await fixture();
   try {
     await f.hook("alpha", "running");
@@ -88,12 +88,12 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is typed int
     expect(joined.data.identity).toMatchObject({ id: "claude:alpha", name: "cmux" });
     expect(joined.data.delivery.mode).toBe("cmux");
     expect(f.subscriptions()).toMatchObject([{ agentId: "claude:alpha", recipientId: "claude:alpha", hostId: "tether:cmux" }]);
-    // Busy: held, never typed over the agent's work.
+    // Busy: held, never sent into the agent's work.
     await r.press("claude:alpha");
     await until(async () => (await r.turns())[0]?.reason === "Held until the cmux agent is idle");
     expect((await r.turns())[0]).toMatchObject({ state: "queued", delivery: "cmux" });
     expect(f.sent).toHaveLength(0);
-    // Idle: typed once, as one line, into the mapped surface.
+    // Idle: sent once, as one line, to the mapped surface.
     await f.hook("alpha", "idle", Date.now() / 1000 - 5);
     await until(() => f.sent.length === 1);
     expect(f.sent[0]!.target).toEqual({ workspaceId: WORKSPACE, surfaceId: SURFACE });
@@ -105,6 +105,22 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is typed int
     await until(async () => (await r.turns())[0]?.state === "ready");
     await Bun.sleep(100);
     expect(f.sent).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+test("Codex in cmux pulls through turn wait, because cmux messages can't wake an idle Codex session", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
+      sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: "idle", updatedAt: Date.now() / 1000, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+    const r = await f.reader(CMUX);
+    const joined = await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    expect(joined.data.delivery).toMatchObject({ mode: "pull", reason: "cmux agent messages can't wake an idle Codex session." });
+    await r.press("codex:thread");
+    await until(async () => /can't wake an idle Codex session/.test((await r.turns())[0]?.reason ?? ""));
+    expect(f.sent).toHaveLength(0);
+    const pulled = await f.agents.cmuxCodex("thread")(["turn", "wait", f.path, "--actor", joined.data.identity.name, "--timeout", "1"]);
+    expect(pulled.data.turn.agentId).toBe("codex:thread");
   } finally { await f.close(); }
 });
 
@@ -271,7 +287,7 @@ test("agent menu withholds takeover for a turn-wait watcher without a role, with
   } finally { keys.forEach((key, index) => previous[index] ? Object.defineProperty(globalThis, key, previous[index]!) : delete (globalThis as any)[key]); }
 });
 
-test("hostile filenames never reach the terminal: the typed line is built from IDs and is shell-inert", async () => {
+test("hostile filenames never reach the agent: the sent line is built from IDs and is shell-inert", async () => {
   const f = await fixture();
   try {
     for (const name of ["$(touch pwned)", "`id`", "esc\x1b[2Jx", "ctl\x03\x15c", "tab\tname", "quote'\"; rm -rf ~ #"]) {
@@ -297,7 +313,7 @@ test("hostile filenames never reach the terminal: the typed line is built from I
   } finally { await f.close(); }
 });
 
-test("an agent that exited to its shell, a refusal before typing, and a failure mid-typing are handled distinctly", async () => {
+test("an agent that exited to its shell, a refused message, and a failure after queueing are handled distinctly", async () => {
   const f = await fixture();
   try {
     await f.hook("alpha", "idle");
@@ -311,19 +327,19 @@ test("an agent that exited to its shell, a refusal before typing, and a failure 
     const pulled = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
     expect(pulled.data.turn.agentId).toBe("claude:alpha");
     await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", pulled.data.turn.cursor, "--timeout", "0"]);
-    // Refused before typing (draft, dialog, wrong agent in the surface): back to pull, never uncertain.
+    // cmux refused the message (older cmux, messages off): back to pull, never uncertain.
     f.setAlive(true);
-    f.setRefusal(new DeliveryError("Not typed: cmux does not show claude running in this surface.", false));
+    f.setRefusal(new DeliveryError("Recipient has messages disabled.", false));
     await r.press("claude:alpha");
-    await until(async () => /Not typed into cmux/.test((await r.turns())[0]?.reason ?? ""));
+    await until(async () => /Not sent through cmux/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("queued");
     const requeued = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
     expect(requeued.data.turn.agentId).toBe("claude:alpha");
     await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", requeued.data.turn.cursor, "--timeout", "0"]);
-    // Typing may have started: uncertain, and never resent.
-    f.setRefusal(new DeliveryError("send-key failed", true));
+    // The message may have been queued: uncertain, and never resent.
+    f.setRefusal(new DeliveryError("bridge connection lost", true));
     await r.press("claude:alpha");
-    await until(async () => /may have started/.test((await r.turns())[0]?.reason ?? ""));
+    await until(async () => /may have been queued/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("unavailable");
     expect(f.daemon.hostTurns.signal((await r.turns())[0]!.signalId!)!.state).toBe("uncertain");
   } finally { await f.close(); }
@@ -348,16 +364,6 @@ test("delivery tickets are single use, kind-bound, and the bridge routes accept 
     const lease = await fetch(`${f.daemon.origin}/control/turn/adapter`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ action: "lease", hostId: "tether:cmux", instance: "intruder" }) });
     expect(lease.ok).toBe(false);
   } finally { await f.close(); }
-});
-
-test("cmux's live input state must show the recipient's agent at an empty prompt", async () => {
-  expect(agentAcceptsInput({ agent: "claude", blocks_typing: false, draft_length: 0 }, "claude")).toEqual({ ok: true });
-  expect(agentAcceptsInput({ agent: { name: "Claude Code" }, draft_length: 0 }, "claude")).toEqual({ ok: true });
-  expect(agentAcceptsInput({ agent: null, draft_length: 0 }, "claude").ok).toBe(false); // exited to a shell
-  expect(agentAcceptsInput({ agent: "codex", draft_length: 0 }, "claude").ok).toBe(false);
-  expect(agentAcceptsInput({ agent: "claude", draft_length: 3 }, "claude").ok).toBe(false);
-  expect(agentAcceptsInput({ agent: "claude", blocks_typing: true, draft_length: 0 }, "claude").ok).toBe(false);
-  expect(agentAcceptsInput({ agent: "claude" }, "claude").ok).toBe(false);
 });
 
 test("process liveness rejects a dead PID and a reused PID with a different start time", async () => {

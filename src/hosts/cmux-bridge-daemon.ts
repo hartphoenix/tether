@@ -1,7 +1,7 @@
 import { registerMacIdentity } from "../server/macos-identity";
 import { diagnosticText, errorDetails } from "../shared/diagnostics";
 import { PROTOCOL_VERSION, SERVICE_ID } from "../shared/contracts";
-import { agentAcceptsInput, createCmuxHost, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "./cmux";
+import { createCmuxHost, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "./cmux";
 import { fingerprintCmuxSocket, removeCmuxBridge, writeCmuxBridge } from "./cmux-bridge";
 import { prepareConfig, readControlToken, readDiscovery, resolveConfig } from "../server/config";
 import { existsSync } from "node:fs";
@@ -270,7 +270,6 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   }
   // Takes only a daemon-issued ticket; the daemon decides the text and the surface.
   if (request.method === "POST" && url.pathname === "/send") {
-    let typed = false;
     try {
       if (!await currentDaemon()) throw new BridgeServiceError("bridge_relaunch_required", "The Tether daemon instance changed.", 503);
       const body = object(await request.json());
@@ -284,17 +283,12 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
       }
       const target = { workspaceId: String(ticket.workspaceId), surfaceId: String(ticket.surfaceId) };
       await requireSupportedCmux();
-      await serialized(target.workspaceId, async () => {
-        // Live check immediately before typing: the persisted hook state can be stale.
-        const ready = agentAcceptsInput(await host.inputState(target), ticket.agent as "claude" | "codex");
-        if (!ready.ok) throw new BridgeServiceError("not_typed", `Not typed: ${ready.reason}.`, 409);
-        try { await host.sendText(target, ticket.text as string); }
-        catch (cause) { typed = (cause as { typed?: unknown }).typed === true; throw cause; }
-      });
+      // An agent message reaches the agent through its hooks; nothing is typed into the terminal.
+      await serialized(target.workspaceId, () => host.sendAgentMessage(target, ticket.text as string));
       return json({ sent: true });
     } catch (cause) {
       const error = issue(cause);
-      return json({ error: { code: error.code, message: diagnosticText(error.message), typingStarted: typed } }, error.status);
+      return json({ error: { code: error.code, message: diagnosticText(error.message), typingStarted: false } }, error.status);
     }
   }
   if (request.method === "POST" && url.pathname === "/open") {

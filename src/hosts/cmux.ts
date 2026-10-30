@@ -431,26 +431,23 @@ export class CmuxHostAdapter implements HostAdapter {
     return { placement: "opened" };
   }
 
-  /** cmux's live input state for a surface: which agent owns it and whether typing is safe. */
-  async inputState(target: { workspaceId: string; surfaceId: string }): Promise<Record<string, unknown>> {
-    if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
-    if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
-    return this.runJson(["rpc", "surface.input_state", JSON.stringify({ workspace_id: target.workspaceId, surface_id: target.surfaceId })], target);
-  }
-
   /**
-   * Type one Tether-built line into an agent's surface and submit it. `cmux send` refuses to type
-   * over an agent's prompt draft or an open dialog. `typed` reports whether any input may have landed.
+   * Hand one Tether-built line to the agent in a surface as a cmux agent message (cmux ≥ 0.65.2).
+   * cmux delivers it through the agent's own hooks and never types into the terminal, so it cannot
+   * land in a draft. A refused send stores nothing; a send to a surface with no agent is withdrawn.
    */
-  async sendText(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
+  async sendAgentMessage(target: { workspaceId: string; surfaceId: string }, text: string): Promise<{ id: string }> {
     if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
     if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
-    if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be typed.");
-    const scope = ["--workspace", target.workspaceId, "--surface", target.surfaceId];
-    try { await this.runVoid(["send", ...scope, "--", text], target); }
-    catch (cause) { throw Object.assign(cause as Error, { typed: false }); }
-    try { await this.runVoid(["send-key", ...scope, "enter"], target); }
-    catch (cause) { throw Object.assign(cause as Error, { typed: true }); }
+    if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be sent.");
+    const message = await this.runJson(["rpc", "agent.message.send", JSON.stringify({ target: target.surfaceId, body: text, from: "Tether" })], target);
+    const id = typeof message.id === "string" ? message.id : "";
+    const surface = typeof message.recipient_surface_id === "string" ? message.recipient_surface_id.toLowerCase() : "";
+    if (!UUID_PATTERN.test(id) || surface !== target.surfaceId.toLowerCase() || message.recipient_has_agent !== true) {
+      if (UUID_PATTERN.test(id)) await this.runVoid(["rpc", "agent.message.mark_read", JSON.stringify({ id })], target).catch(() => {});
+      throw new CmuxHostError("invalid_response", "cmux did not queue the message for this surface's agent.");
+    }
+    return { id };
   }
 
   async openLocalFile(request: OpenLocalFileRequest): Promise<void> {
@@ -879,17 +876,5 @@ export const createCmuxHost = (options: CmuxHostOptions = {}): CmuxHostAdapter =
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Shell-inert: no quoting, expansion, redirection, globbing, escapes or control characters. */
 const SAFE_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
-
-/**
- * Whether cmux's live state shows the expected agent at its own prompt with nothing typed.
- * Anything unrecognized refuses, so an unexpected shape falls back to pull rather than typing.
- */
-export function agentAcceptsInput(state: Record<string, unknown>, agent: "claude" | "codex"): { ok: true } | { ok: false; reason: string } {
-  const name = typeof state.agent === "string" ? state.agent : state.agent && typeof state.agent === "object" ? String((state.agent as Record<string, unknown>).name ?? (state.agent as Record<string, unknown>).kind ?? (state.agent as Record<string, unknown>).id ?? "") : "";
-  if (!name.toLowerCase().includes(agent)) return { ok: false, reason: `cmux does not show ${agent} running in this surface` };
-  if (state.blocks_typing === true || state.waiting_on_human === true) return { ok: false, reason: "the surface is waiting on a dialog" };
-  if (typeof state.draft_length !== "number" || state.draft_length !== 0) return { ok: false, reason: "the agent's prompt has a draft or its state is unknown" };
-  return { ok: true };
-}
 
 export default CmuxHostAdapter;
