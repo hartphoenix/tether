@@ -76,7 +76,11 @@ export function createThemePicker(
     selected = id;
     const design = designFor(id);
     if (design) preview(design); else applyDesign(editorRoot, id as BuiltInTheme);
-    const inherited = mode === 'inherit';
+    markSelection();
+  };
+  // Menu and button state only; never repaints, so it cannot replace an open theme maker's preview.
+  const markSelection = () => {
+    const id = selected, inherited = mode === 'inherit';
     button.title = `Theme · ${inherited ? "Inherit Paseo theme · " : ""}${themeName(id)}`; button.setAttribute('aria-label', button.title);
     menu.querySelectorAll<HTMLButtonElement>('button[data-theme]').forEach(item => {
       item.classList.toggle('is-active', (!inherited && item.dataset.theme === id));
@@ -223,7 +227,7 @@ export function createThemePicker(
   button.addEventListener('click', toggle);
   const closeForMaker = () => close();
   options.makerButton?.addEventListener('click', closeForMaker);
-  const hostChanged = () => { if (!destroyed) { renderMenu(); apply(selected); } };
+  const hostChanged = () => { if (!destroyed) { renderMenu(); markSelection(); } };
   const view = editorRoot.ownerDocument.defaultView;
   view?.addEventListener('tether-host-state', hostChanged);
   renderMenu(); apply(selected);
