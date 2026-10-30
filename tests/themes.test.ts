@@ -95,6 +95,43 @@ test("offers the built-in themes in order and applies each selection", async () 
   }
 });
 
+test('an open theme maker keeps its preview through host-state and preference updates; Set pushes only on save', async () => {
+  const dom = new JSDOM('<!doctype html><button id="picker"></button><div id="menu"></div><button id="maker"></button><main><div class="milkdown"></div></main>', { url: 'http://localhost' });
+  const previousDocument = globalThis.document, previousNode = globalThis.Node;
+  globalThis.document = dom.window.document; globalThis.Node = dom.window.Node;
+  const { updatePreferences } = await import('../src/shared/themes');
+  let state = { ...preferencesFrom({ theme: 'tether-dark' }), paseoTheme: 'set' as const };
+  const sent: string[] = [];
+  const host: PaseoHost = { channel: `tether:paseo-theme:${crypto.randomUUID()}:`, writer: 'direct' };
+  try {
+    const picker = createThemePicker(document.querySelector('#picker')!, document.querySelector('#menu')!, document.querySelector('main')!, {
+      initialTheme: 'tether-dark', paseoTheme: 'set', makerButton: document.querySelector<HTMLButtonElement>('#maker')!,
+      paseo: { host: () => host, send: (_, request) => { sent.push(request.id); } },
+      persist: async mutation => (state = { ...updatePreferences(state, mutation), paseoTheme: 'set' }),
+    });
+    const background = () => document.documentElement.style.getPropertyValue('--wm-color-background');
+    document.querySelector<HTMLButtonElement>('#maker')!.click();
+    const panel = document.querySelector<HTMLElement>('.wm-theme-maker')!;
+    const basedOn = panel.querySelector('select')!;
+    basedOn.value = 'light-treason'; basedOn.dispatchEvent(new dom.window.Event('change'));
+    const previewed = builtInDesign('light-treason')!.colors.background;
+    expect(background()).toBe(previewed);
+    // The plugin pushes host state, and the lease or poll delivers preferences, while the maker stays open.
+    for (let i = 0; i < 3; i++) {
+      dom.window.dispatchEvent(new dom.window.Event('tether-host-state'));
+      picker.update(structuredClone(state));
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
+    expect(background()).toBe(previewed);
+    expect(sent).toEqual([]);
+    [...panel.querySelectorAll('button')].find(b => b.textContent === 'Save theme')!.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sent).toEqual([state.theme]);
+    expect(state.theme.startsWith('custom-')).toBe(true);
+    picker.destroy();
+  } finally { globalThis.document = previousDocument; globalThis.Node = previousNode; dom.window.close(); }
+});
+
 test('maker previews, cancels, saves, and retains draft on failed persistence', async () => {
   const dom = new JSDOM('<!doctype html><button id="picker"></button><div id="menu"></div><button id="maker"></button><main><div class="milkdown"></div></main>', { url: 'http://localhost' });
   const previousDocument = globalThis.document, previousNode = globalThis.Node;
