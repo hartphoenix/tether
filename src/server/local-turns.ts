@@ -21,8 +21,8 @@ export function sessionHost(env: Record<string, string | undefined>): LocalHostI
   return LOCAL_HOSTS.terminal;
 }
 
-export type CmuxSession = { workspaceId: string; surfaceId: string; idle: boolean; updatedAt: number };
-type HookSession = { sessionId?: unknown; surfaceId?: unknown; workspaceId?: unknown; agentLifecycle?: unknown; updatedAt?: unknown };
+export type CmuxSession = { workspaceId: string; surfaceId: string; idle: boolean; updatedAt: number; pid?: number; startedAt?: number };
+type HookSession = { sessionId?: unknown; surfaceId?: unknown; workspaceId?: unknown; agentLifecycle?: unknown; updatedAt?: unknown; pid?: unknown; pidStartSeconds?: unknown };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
@@ -41,20 +41,50 @@ export async function cmuxSession(hookDir: string, recipientId: string): Promise
   const surface = session.surfaceId.toLowerCase(), updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : 0;
   const active = Object.entries(state.activeSessionsBySurface ?? {}).find(([key]) => key.toLowerCase() === surface)?.[1]?.sessionId;
   if (active !== undefined ? active !== id : sessions.some(s => s !== session && typeof s?.surfaceId === "string" && s.surfaceId.toLowerCase() === surface && Number(s.updatedAt ?? 0) > updatedAt)) return undefined;
-  return { workspaceId: session.workspaceId, surfaceId: session.surfaceId, idle: session.agentLifecycle === "idle", updatedAt };
+  return { workspaceId: session.workspaceId, surfaceId: session.surfaceId, idle: session.agentLifecycle === "idle", updatedAt,
+    ...(Number.isSafeInteger(session.pid) && (session.pid as number) > 1 ? { pid: session.pid as number } : {}),
+    ...(typeof session.pidStartSeconds === "number" ? { startedAt: session.pidStartSeconds } : {}) };
+}
+
+/** The agent process the hook recorded is still running: same PID, same start time (no PID reuse). */
+export async function processAlive(pid: number, startedAt: number): Promise<boolean> {
+  try { process.kill(pid, 0); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EPERM") return false; }
+  const child = Bun.spawn(["/bin/ps", "-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", PATH: "/bin:/usr/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const [code, out] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  const started = Date.parse(out.trim());
+  return code === 0 && Number.isFinite(started) && Math.abs(started / 1000 - startedAt) < 2;
+}
+
+/**
+ * The only line Tether types into a terminal: built from IDs, never paths or names, and inert if
+ * it lands in a shell (no quoting, expansion, redirection, globbing or control characters).
+ */
+export const cmuxTurnLine = (documentId: string, signalId: string) => `tether-turn: take your next turn on document id:${documentId} signal ${signalId}`;
+export const SAFE_TYPED_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
+
+/** What a bridge may do with a redeemed ticket; the bridge never chooses text or target. */
+export type DeliveryTicket =
+  | { kind: "cmux-send"; workspaceId: string; surfaceId: string; agent: "claude" | "codex"; text: string }
+  | { kind: "wave-notify"; title: string; body: string };
+/** A bridge reports whether typing could have started; only then is the outcome uncertain. */
+export class DeliveryError extends Error {
+  constructor(message: string, readonly typingStarted: boolean) { super(message); }
 }
 
 export type LocalTurnOptions = {
   hookDir: string;
-  /** Types one line into a cmux surface and submits it, through the cmux bridge. */
-  send(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void>;
+  /** Asks the cmux bridge to redeem a send ticket. Throws DeliveryError on refusal or failure. */
+  send(ticket: string): Promise<void>;
   /** Whether the cmux bridge can send now; a press waits for pull otherwise. */
   sendReady(): Promise<boolean>;
-  /** A desktop notification in Wave; best effort. */
-  notify(title: string, body: string): Promise<void>;
+  /** Asks the Wave bridge to redeem a notification ticket; best effort. */
+  notify(ticket: string): Promise<void>;
+  /** Whether the hook-recorded agent process still runs. */
+  alive?(pid: number, startedAt: number): Promise<boolean>;
   name(roleId: string): string;
   pollMs?: number;
 };
+const TICKET_MS = 15_000, RETRY_MS = 10_000;
 type Wait = { turn: { signalId: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string } } | { turn: null; cursor: string };
 
 const PULL_REASON = "Waiting for the agent's turn wait";
@@ -75,6 +105,8 @@ export class LocalTurnDelivery {
   private driving?: Promise<void>;
   private again = false;
   private readonly notified = new Set<string>();
+  private readonly tickets = new Map<string, { value: DeliveryTicket; expiresAt: number; redeemed: boolean }>();
+  private readonly retryAt = new Map<string, number>();
   private stopped = false;
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {}
 
@@ -89,7 +121,22 @@ export class LocalTurnDelivery {
     clearInterval(this.timer); this.off?.();
     for (const hostId of Object.values(LOCAL_HOSTS)) { const lease = this.turns.lease("local", hostId, this.instance); this.turns.release("local", hostId, lease.token); }
   }
-  private renew(): void { for (const hostId of Object.values(LOCAL_HOSTS)) this.turns.lease("local", hostId, this.instance); }
+  private renew(): void {
+    for (const hostId of Object.values(LOCAL_HOSTS)) this.turns.lease("local", hostId, this.instance);
+    for (const [id, ticket] of this.tickets) if (ticket.expiresAt <= Date.now()) this.tickets.delete(id);
+  }
+  private issue(value: DeliveryTicket): string {
+    const id = crypto.randomUUID();
+    this.tickets.set(id, { value, expiresAt: Date.now() + TICKET_MS, redeemed: false });
+    return id;
+  }
+  /** Single use and short-lived. A bridge acts only on what the daemon put in the ticket. */
+  redeem(id: unknown, kind: DeliveryTicket["kind"]): DeliveryTicket {
+    const ticket = typeof id === "string" ? this.tickets.get(id) : undefined;
+    if (!ticket || ticket.redeemed || ticket.expiresAt <= Date.now() || ticket.value.kind !== kind) throw Object.assign(new Error("The delivery ticket is invalid or used."), { code: "ticket_invalid", status: 403 });
+    ticket.redeemed = true;
+    return ticket.value;
+  }
   private token(hostId: LocalHostId): string { return this.turns.lease("local", hostId, this.instance).token; }
 
   /** One pass at a time; a change during a pass schedules another. */
@@ -111,7 +158,8 @@ export class LocalTurnDelivery {
           this.note(signal, PULL_REASON);
           if (hostId === LOCAL_HOSTS.wave && !this.notified.has(signal.signalId)) {
             this.notified.add(signal.signalId);
-            await this.options.notify("Tether", `Go: ${this.options.name(signal.agentId)}`).catch(() => {});
+            const name = this.options.name(signal.agentId).replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 80);
+            await this.options.notify(this.issue({ kind: "wave-notify", title: "Tether", body: `Go: ${name}` })).catch(() => {});
           }
         }
       }
@@ -132,22 +180,31 @@ export class LocalTurnDelivery {
       else if (!session) this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: "The cmux session ended or moved; completion is unknown. No resend attempted." });
       return;
     }
-    if (signal.state !== "pending") return;
-    if (!session) return this.note(signal, `No cmux surface runs this agent; ${PULL_REASON.toLowerCase()}`);
+    if (signal.state !== "pending" || (this.retryAt.get(signal.signalId) ?? 0) > Date.now()) return;
+    const pull = PULL_REASON.toLowerCase();
+    if (!session) return this.note(signal, `No cmux surface runs this agent; ${pull}`);
+    if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return this.note(signal, `The agent's cmux process is not running; ${pull}`);
     if (!session.idle) return this.note(signal, "Held until the cmux agent is idle");
-    // cmux reads \n and \r as Enter; never type a line it would split.
-    const line = signal.text.replace(/\s*\n\s*/g, " ");
-    if (/[\\\r]/.test(line)) return this.note(signal, `This press can't be typed into cmux; ${PULL_REASON.toLowerCase()}`);
-    if (!await this.options.sendReady()) return this.note(signal, `The cmux bridge is unavailable; ${PULL_REASON.toLowerCase()}`);
+    if (!await this.options.sendReady()) return this.note(signal, `The cmux bridge is unavailable; ${pull}`);
     const current = this.turns.signal(signal.signalId);
     if (current?.state !== "pending") return;
     try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId } }); }
     catch { return; }
-    try { await this.options.send({ workspaceId: session.workspaceId, surfaceId: session.surfaceId }, line); }
+    const agent = recipient(signal).startsWith("codex:") ? "codex" : "claude";
+    const id = this.issue({ kind: "cmux-send", workspaceId: session.workspaceId, surfaceId: session.surfaceId, agent, text: cmuxTurnLine(signal.documentId, signal.signalId) });
+    try { await this.options.send(id); }
     catch (cause) {
-      this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: `cmux delivery failed; it may have been typed. No resend attempted. ${cause instanceof Error ? cause.message : String(cause)}` });
+      const message = cause instanceof Error ? cause.message : String(cause);
+      // Nothing reached the terminal if the bridge never redeemed the ticket or refused before typing.
+      const typed = this.tickets.get(id)?.redeemed === true && !(cause instanceof DeliveryError && !cause.typingStarted);
+      this.tickets.delete(id);
+      if (!typed) {
+        this.retryAt.set(signal.signalId, Date.now() + RETRY_MS);
+        this.turns.update("local", signal.hostId, token(), signal.signalId, "requeue", { reason: `Not typed into cmux (${message.slice(0, 200)}); ${pull}` });
+      } else this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: `cmux typing may have started, then failed; no resend attempted. ${message.slice(0, 200)}` });
       return;
     }
+    this.tickets.delete(id);
     this.turns.update("local", signal.hostId, token(), signal.signalId, "accepted");
   }
 

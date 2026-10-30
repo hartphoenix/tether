@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { createDaemon } from "../src/server/server";
-import { resolveConfig } from "../src/server/config";
+import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
-import { cmuxSession } from "../src/server/local-turns";
+import { cmuxSession, DeliveryError, processAlive, SAFE_TYPED_LINE } from "../src/server/local-turns";
+import { agentAcceptsInput } from "../src/hosts/cmux";
 import { createAgentMenu } from "../src/web/agent-menu";
 
 const WORKSPACE = "11111111-1111-4111-8111-111111111111", SURFACE = "22222222-2222-4222-8222-222222222222";
@@ -24,10 +25,23 @@ async function fixture() {
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   await mkdir(hooks);
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const sent: { target: { workspaceId: string; surfaceId: string }; text: string }[] = [], notes: string[] = [];
-  let bridge = true;
+  const sent: { target: { workspaceId: string; surfaceId: string }; text: string }[] = [], notes: string[] = [], tickets: string[] = [];
+  let bridge = true, alive = true, refuse: DeliveryError | undefined;
+  /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
+  const redeem = async (ticket: string, kind: string) => {
+    const response = await fetch(`${daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" }, body: JSON.stringify({ ticket, kind }) });
+    if (!response.ok) throw new DeliveryError("ticket refused", false);
+    return await response.json() as any;
+  };
   const daemon = createDaemon({ config, startupGraceMs: 600_000, cmuxHookDir: hooks, localTurns: {
-    pollMs: 20, sendReady: async () => bridge, send: async (target, text) => { sent.push({ target, text }); }, notify: async (_title, body) => { notes.push(body); },
+    pollMs: 20, sendReady: async () => bridge, alive: async () => alive,
+    send: async ticket => {
+      tickets.push(ticket);
+      const value = await redeem(ticket, "cmux-send");
+      if (refuse) throw refuse;
+      sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text });
+    },
+    notify: async ticket => { notes.push((await redeem(ticket, "wave-notify")).body); },
   } });
   await daemon.ready;
   const run = async (args: string[], env: Record<string, string>) => (await runCli(args, { config, env })).response as any;
@@ -40,7 +54,7 @@ async function fixture() {
   /** cmux's own hook record for a Claude session. */
   const hook = (sessionId: string, lifecycle: string | null, updatedAt = Date.now() / 1000) => writeFile(join(hooks, "claude-hook-sessions.json"), JSON.stringify(lifecycle === null ? { sessions: {} } : {
     activeSessionsBySurface: { [SURFACE]: { sessionId } },
-    sessions: { [sessionId]: { sessionId, surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt } },
+    sessions: { [sessionId]: { sessionId, surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt, pid: 4242, pidStartSeconds: 1_700_000_000 } },
   }));
   const grant = await daemon.service.open(path);
   async function reader(target?: Record<string, string>) {
@@ -55,7 +69,8 @@ async function fixture() {
       press: async (agentId: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID() }); expect(response.ok).toBe(true); return await response.json() as any; },
     };
   }
-  return { directory, path, daemon, agents, hook, reader, sent, notes, setBridge: (value: boolean) => { bridge = value; },
+  return { directory, path, config, daemon, agents, hook, reader, sent, notes, tickets, redeem, grant,
+    setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
@@ -82,7 +97,7 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is typed int
     await f.hook("alpha", "idle", Date.now() / 1000 - 5);
     await until(() => f.sent.length === 1);
     expect(f.sent[0]!.target).toEqual({ workspaceId: WORKSPACE, surfaceId: SURFACE });
-    expect(f.sent[0]!.text).toMatch(/^<tether-turn [^\n]*\/>$/);
+    expect(f.sent[0]!.text).toBe(`tether-turn: take your next turn on document id:${f.grant.documentId} signal ${(await r.turns())[0]?.signalId}`);
     await until(async () => (await r.turns())[0]?.state === "working");
     // Completed once cmux records the agent idle again after the press.
     await Bun.sleep(30);
@@ -254,4 +269,104 @@ test("agent menu withholds takeover for a turn-wait watcher without a role, with
     menu.open("role", 0, 0, "doc");
     expect(takeover().disabled).toBe(false);
   } finally { keys.forEach((key, index) => previous[index] ? Object.defineProperty(globalThis, key, previous[index]!) : delete (globalThis as any)[key]); }
+});
+
+test("hostile filenames never reach the terminal: the typed line is built from IDs and is shell-inert", async () => {
+  const f = await fixture();
+  try {
+    for (const name of ["$(touch pwned)", "`id`", "esc\x1b[2Jx", "ctl\x03\x15c", "tab\tname", "quote'\"; rm -rf ~ #"]) {
+      const path = join(f.directory, `${name}.md`);
+      await writeFile(path, `# ${name}\n`);
+      const grant = await f.daemon.service.open(path);
+      await f.hook("hostile", "idle");
+      const assigned = await f.agents.cmux("hostile")(["recents", "add", path]);
+      expect(assigned.data.go).toMatchObject({ registered: true, delivery: { mode: "cmux" } });
+      const before = f.sent.length;
+      const launch = await fetch(f.daemon.mintTicket(grant, CMUX).url, { redirect: "manual" });
+      const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
+      const response = await fetch(new URL("api/turn", `${f.daemon.origin}${launch.headers.get("location")!}`), { method: "POST", headers: { cookie, origin: f.daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ agentId: "claude:hostile", operationId: crypto.randomUUID() }) });
+      expect(response.ok).toBe(true);
+      await until(() => f.sent.length === before + 1);
+      const line = f.sent.at(-1)!.text;
+      expect(line).toMatch(SAFE_TYPED_LINE);
+      expect(line).not.toMatch(/[\p{Cc}$`'"<>|;&(){}\[\]*?~#\\]/u);
+      expect(line).toContain(`id:${grant.documentId}`);
+      await Bun.sleep(30); await f.hook("hostile", "idle");
+      await until(async () => (await (await fetch(new URL("api/turns", `${f.daemon.origin}${launch.headers.get("location")!}`), { headers: { cookie } })).json() as any).agents[0]?.state === "ready");
+    }
+  } finally { await f.close(); }
+});
+
+test("an agent that exited to its shell, a refusal before typing, and a failure mid-typing are handled distinctly", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("alpha", "idle");
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    // Exited to the shell: the stale hook record still says idle, but the process is gone.
+    f.setAlive(false);
+    await r.press("claude:alpha");
+    await until(async () => /cmux process is not running/.test((await r.turns())[0]?.reason ?? ""));
+    expect(f.sent).toHaveLength(0);
+    const pulled = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
+    expect(pulled.data.turn.agentId).toBe("claude:alpha");
+    await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", pulled.data.turn.cursor, "--timeout", "0"]);
+    // Refused before typing (draft, dialog, wrong agent in the surface): back to pull, never uncertain.
+    f.setAlive(true);
+    f.setRefusal(new DeliveryError("Not typed: cmux does not show claude running in this surface.", false));
+    await r.press("claude:alpha");
+    await until(async () => /Not typed into cmux/.test((await r.turns())[0]?.reason ?? ""));
+    expect((await r.turns())[0]?.state).toBe("queued");
+    const requeued = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
+    expect(requeued.data.turn.agentId).toBe("claude:alpha");
+    await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", requeued.data.turn.cursor, "--timeout", "0"]);
+    // Typing may have started: uncertain, and never resent.
+    f.setRefusal(new DeliveryError("send-key failed", true));
+    await r.press("claude:alpha");
+    await until(async () => /may have started/.test((await r.turns())[0]?.reason ?? ""));
+    expect((await r.turns())[0]?.state).toBe("unavailable");
+    expect(f.daemon.hostTurns.signal((await r.turns())[0]!.signalId!)!.state).toBe("uncertain");
+  } finally { await f.close(); }
+});
+
+test("delivery tickets are single use, kind-bound, and the bridge routes accept nothing else", async () => {
+  const f = await fixture();
+  try {
+    await expect(f.redeem(crypto.randomUUID(), "cmux-send")).rejects.toThrow("ticket refused");
+    await f.hook("alpha", "idle");
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await r.press("claude:alpha");
+    await until(() => f.sent.length === 1);
+    // A token holder replaying the redeemed ticket, or using it for another kind, gets nothing.
+    await expect(f.redeem(f.tickets[0]!, "cmux-send")).rejects.toThrow("ticket refused");
+    await expect(f.redeem(f.tickets[0]!, "wave-notify")).rejects.toThrow("ticket refused");
+    const token = await readControlToken(f.config);
+    const forged = await fetch(`${f.daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ ticket: "x", kind: "cmux-send" }) });
+    expect(forged.status).toBe(403);
+    // Local hosts can't be leased by an outside adapter.
+    const lease = await fetch(`${f.daemon.origin}/control/turn/adapter`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ action: "lease", hostId: "tether:cmux", instance: "intruder" }) });
+    expect(lease.ok).toBe(false);
+  } finally { await f.close(); }
+});
+
+test("cmux's live input state must show the recipient's agent at an empty prompt", async () => {
+  expect(agentAcceptsInput({ agent: "claude", blocks_typing: false, draft_length: 0 }, "claude")).toEqual({ ok: true });
+  expect(agentAcceptsInput({ agent: { name: "Claude Code" }, draft_length: 0 }, "claude")).toEqual({ ok: true });
+  expect(agentAcceptsInput({ agent: null, draft_length: 0 }, "claude").ok).toBe(false); // exited to a shell
+  expect(agentAcceptsInput({ agent: "codex", draft_length: 0 }, "claude").ok).toBe(false);
+  expect(agentAcceptsInput({ agent: "claude", draft_length: 3 }, "claude").ok).toBe(false);
+  expect(agentAcceptsInput({ agent: "claude", blocks_typing: true, draft_length: 0 }, "claude").ok).toBe(false);
+  expect(agentAcceptsInput({ agent: "claude" }, "claude").ok).toBe(false);
+});
+
+test("process liveness rejects a dead PID and a reused PID with a different start time", async () => {
+  const child = Bun.spawn(["/bin/sleep", "5"]);
+  try {
+    const out = await new Response(Bun.spawn(["/bin/ps", "-o", "lstart=", "-p", String(child.pid)], { env: { LC_ALL: "C", PATH: "/bin:/usr/bin" } }).stdout).text();
+    const started = Date.parse(out.trim()) / 1000;
+    expect(await processAlive(child.pid, started)).toBe(true);
+    expect(await processAlive(child.pid, started - 3600)).toBe(false);
+  } finally { child.kill(); await child.exited; }
+  expect(await processAlive(child.pid, 0)).toBe(false);
 });

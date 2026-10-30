@@ -192,7 +192,7 @@ export class HostTurns {
       return signal && !["completed", "failed"].includes(signal.state) ? [signal] : [];
     })] };
   }
-  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "accepted" | "completed" | "failed" | "uncertain", input: { position?: unknown; reason?: string } = {}): HostSignal {
+  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "requeue" | "accepted" | "completed" | "failed" | "uncertain", input: { position?: unknown; reason?: string } = {}): HostSignal {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
     if (!signal || signal.owner !== owner || signal.hostId !== hostId) throw fail("Signal does not belong to this host connection.", 403);
@@ -203,6 +203,10 @@ export class HostTurns {
       // Different documents must not dispatch concurrent turns to the same agent.
       if (this.snapshot(owner, hostId).signals.some(s => s.signalId !== signalId && recipient(s) === recipient(signal) && s.state !== "pending")) throw fail("Another document has an active delivery to this agent.");
       signal.state = "dispatching"; signal.position = input.position;
+    } else if (action === "requeue") {
+      // Only for a send known not to have reached the agent: it may be delivered again.
+      if (signal.state !== "dispatching") throw fail("Only an unsent claim can be requeued.");
+      signal.state = "pending"; delete signal.position; signal.reason = input.reason?.slice(0, 400);
     } else if (action === "accepted") {
       if (!["dispatching", "uncertain", "accepted"].includes(signal.state)) throw fail("Signal is not awaiting acceptance.");
       signal.state = "accepted"; signal.acceptedAt ??= new Date(this.now()).toISOString(); delete signal.reason;

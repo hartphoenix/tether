@@ -1,7 +1,7 @@
 import { registerMacIdentity } from "../server/macos-identity";
 import { diagnosticText, errorDetails } from "../shared/diagnostics";
 import { PROTOCOL_VERSION, SERVICE_ID } from "../shared/contracts";
-import { createCmuxHost, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "./cmux";
+import { agentAcceptsInput, createCmuxHost, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "./cmux";
 import { fingerprintCmuxSocket, removeCmuxBridge, writeCmuxBridge } from "./cmux-bridge";
 import { prepareConfig, readControlToken, readDiscovery, resolveConfig } from "../server/config";
 import { existsSync } from "node:fs";
@@ -268,20 +268,33 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
       return json({ error: { code: error.code, message: diagnosticText(error.message), details: errorDetails(cause) } }, error.status);
     }
   }
+  // Takes only a daemon-issued ticket; the daemon decides the text and the surface.
   if (request.method === "POST" && url.pathname === "/send") {
+    let typed = false;
     try {
       if (!await currentDaemon()) throw new BridgeServiceError("bridge_relaunch_required", "The Tether daemon instance changed.", 503);
       const body = object(await request.json());
-      if (!body || Object.keys(body).some((key) => !["workspaceId", "surfaceId", "text"].includes(key)) ||
-          !UUID.test(String(body.workspaceId ?? "")) || !UUID.test(String(body.surfaceId ?? "")) || typeof body.text !== "string") {
-        throw new BridgeServiceError("invalid_request", "A cmux workspace, surface and line of text are required.", 400);
+      if (!body || Object.keys(body).some((key) => key !== "ticket") || typeof body.ticket !== "string") throw new BridgeServiceError("invalid_request", "A delivery ticket is required.", 400);
+      const redeemed = await fetch(`${discovery.origin}/control/delivery/redeem`, { method: "POST", signal: AbortSignal.timeout(2000),
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ ticket: body.ticket, kind: "cmux-send" }) });
+      if (!redeemed.ok) throw new BridgeServiceError("ticket_invalid", "The daemon refused the delivery ticket.", 403);
+      const ticket = object(await redeemed.json());
+      if (!ticket || !UUID.test(String(ticket.workspaceId ?? "")) || !UUID.test(String(ticket.surfaceId ?? "")) || typeof ticket.text !== "string" || (ticket.agent !== "claude" && ticket.agent !== "codex")) {
+        throw new BridgeServiceError("invalid_response", "The daemon returned an invalid delivery ticket.", 502);
       }
+      const target = { workspaceId: String(ticket.workspaceId), surfaceId: String(ticket.surfaceId) };
       await requireSupportedCmux();
-      await serialized(String(body.workspaceId), () => host.sendText({ workspaceId: String(body.workspaceId), surfaceId: String(body.surfaceId) }, body.text as string));
+      await serialized(target.workspaceId, async () => {
+        // Live check immediately before typing: the persisted hook state can be stale.
+        const ready = agentAcceptsInput(await host.inputState(target), ticket.agent as "claude" | "codex");
+        if (!ready.ok) throw new BridgeServiceError("not_typed", `Not typed: ${ready.reason}.`, 409);
+        try { await host.sendText(target, ticket.text as string); }
+        catch (cause) { typed = (cause as { typed?: unknown }).typed === true; throw cause; }
+      });
       return json({ sent: true });
     } catch (cause) {
       const error = issue(cause);
-      return json({ error: { code: error.code, message: diagnosticText(error.message), details: errorDetails(cause) } }, error.status);
+      return json({ error: { code: error.code, message: diagnosticText(error.message), typingStarted: typed } }, error.status);
     }
   }
   if (request.method === "POST" && url.pathname === "/open") {

@@ -431,14 +431,26 @@ export class CmuxHostAdapter implements HostAdapter {
     return { placement: "opened" };
   }
 
-  /** Type one line into an agent's terminal surface and submit it. cmux reads \n and \r as Enter. */
+  /** cmux's live input state for a surface: which agent owns it and whether typing is safe. */
+  async inputState(target: { workspaceId: string; surfaceId: string }): Promise<Record<string, unknown>> {
+    if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
+    if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
+    return this.runJson(["rpc", "surface.input_state", JSON.stringify({ workspace_id: target.workspaceId, surface_id: target.surfaceId })], target);
+  }
+
+  /**
+   * Type one Tether-built line into an agent's surface and submit it. `cmux send` refuses to type
+   * over an agent's prompt draft or an open dialog. `typed` reports whether any input may have landed.
+   */
   async sendText(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
     if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
-    if (![target.workspaceId, target.surfaceId].every(id => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
-    if (!text || /[\\\r\n]/.test(text) || text.length > 4000) throw new CmuxHostError("invalid_target", "Only a single line without backslashes can be typed.");
+    if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
+    if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be typed.");
     const scope = ["--workspace", target.workspaceId, "--surface", target.surfaceId];
-    await this.runVoid(["send", ...scope, "--", text], target);
-    await this.runVoid(["send-key", ...scope, "enter"], target);
+    try { await this.runVoid(["send", ...scope, "--", text], target); }
+    catch (cause) { throw Object.assign(cause as Error, { typed: false }); }
+    try { await this.runVoid(["send-key", ...scope, "enter"], target); }
+    catch (cause) { throw Object.assign(cause as Error, { typed: true }); }
   }
 
   async openLocalFile(request: OpenLocalFileRequest): Promise<void> {
@@ -863,5 +875,21 @@ export class CmuxHostAdapter implements HostAdapter {
 }
 
 export const createCmuxHost = (options: CmuxHostOptions = {}): CmuxHostAdapter => new CmuxHostAdapter(options);
+
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Shell-inert: no quoting, expansion, redirection, globbing, escapes or control characters. */
+const SAFE_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
+
+/**
+ * Whether cmux's live state shows the expected agent at its own prompt with nothing typed.
+ * Anything unrecognized refuses, so an unexpected shape falls back to pull rather than typing.
+ */
+export function agentAcceptsInput(state: Record<string, unknown>, agent: "claude" | "codex"): { ok: true } | { ok: false; reason: string } {
+  const name = typeof state.agent === "string" ? state.agent : state.agent && typeof state.agent === "object" ? String((state.agent as Record<string, unknown>).name ?? (state.agent as Record<string, unknown>).kind ?? (state.agent as Record<string, unknown>).id ?? "") : "";
+  if (!name.toLowerCase().includes(agent)) return { ok: false, reason: `cmux does not show ${agent} running in this surface` };
+  if (state.blocks_typing === true || state.waiting_on_human === true) return { ok: false, reason: "the surface is waiting on a dialog" };
+  if (typeof state.draft_length !== "number" || state.draft_length !== 0) return { ok: false, reason: "the agent's prompt has a draft or its state is unknown" };
+  return { ok: true };
+}
 
 export default CmuxHostAdapter;

@@ -69,9 +69,17 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 1
   }
   if (request.method === "POST" && url.pathname === "/notify") {
     try {
-      const body = await request.json() as { title?: unknown; body?: unknown };
-      if (typeof body.title !== "string" || typeof body.body !== "string" || Object.keys(body).some(key => key !== "title" && key !== "body")) throw new Error("A notification title and body are required.");
-      await host.notify(body.title, body.body);
+      const body = await request.json() as { ticket?: unknown };
+      if (typeof body.ticket !== "string" || Object.keys(body).some(key => key !== "ticket")) throw new Error("A delivery ticket is required.");
+      // The daemon decides the notification text; the bridge accepts none from callers.
+      const discovery = await readDiscovery(config);
+      if (!discovery) throw new Error("Tether is not running.");
+      const redeemed = await fetch(`${discovery.origin}/control/delivery/redeem`, { method: "POST", signal: AbortSignal.timeout(2000),
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ ticket: body.ticket, kind: "wave-notify" }) });
+      if (!redeemed.ok) throw new Error("The daemon refused the notification ticket.");
+      const ticket = await redeemed.json() as { title?: unknown; body?: unknown };
+      if (typeof ticket.title !== "string" || typeof ticket.body !== "string") throw new Error("The daemon returned an invalid notification ticket.");
+      await host.notify(ticket.title, ticket.body);
       return json({ notified: true });
     } catch (cause) {
       return json({ error: { code: "notify_failed", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) } }, 502);

@@ -115,7 +115,7 @@ export type DaemonOptions = {
   /** cmux agent-hook state (`~/.cmuxterm`), which maps agent sessions to terminal surfaces. */
   cmuxHookDir?: string;
   /** Host delivery for agents outside Paseo; defaults use the cmux and Wave bridges. */
-  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "notify" | "pollMs">>;
+  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "notify" | "alive" | "pollMs">>;
 };
 
 export type TetherDaemon = {
@@ -335,9 +335,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const cmuxHookDir = options.cmuxHookDir ?? join(homedir(), ".cmuxterm");
   const localTurns = new LocalTurnDelivery(hostTurns, {
     hookDir: cmuxHookDir,
-    send: (target, text) => sendThroughCmuxBridge(config, target, text),
+    send: ticket => sendThroughCmuxBridge(config, ticket),
     sendReady: () => cmuxBridgeHealthy(config),
-    notify: (title, body) => notifyThroughWaveBridge(config, title, body),
+    notify: ticket => notifyThroughWaveBridge(config, ticket),
     name: roleId => privateStore.identities.resolve([roleId], now())[0]?.name ?? roleId,
     ...options.localTurns,
   });
@@ -965,7 +965,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const mode = deliveryOf(hostId);
     if (mode === "paseo") return { mode, instruction: "A <tether-turn> requests your next turn." };
     const surface = mode === "cmux" ? await cmuxSession(cmuxHookDir, recipientId) : undefined;
-    if (surface) return { mode: "cmux" as const, instruction: "Go presses are typed into this cmux terminal as a <tether-turn> while you are idle; each requests your next turn." };
+    if (surface) return { mode: "cmux" as const, instruction: "Go presses are typed into this cmux terminal while you are idle, as the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
     const wait = ["turn", "wait", reference, "--actor", name];
     return { mode: "pull" as const, wait,
       ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
@@ -1055,6 +1055,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (body.handoff !== undefined || operation === "assign" || operation === "resume") return handoffOperation(operation, body, owner);
     if (operation === "adapter") {
       const hostId = turnIdentifier(body.hostId, "host ID");
+      if (isLocalHost(hostId)) throw invalidRequest("Tether delivers to this host itself.");
       if (body.action === "lease") {
         const lease = hostTurns.lease(owner, hostId, turnIdentifier(body.instance, "adapter instance"));
         if (owner === "local") for (const legacy of turnStore.restore()) {
@@ -2006,6 +2007,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           } catch (cause) {
             return error("command_failed", cause instanceof Error ? cause.message : String(cause), 500);
           }
+        }
+        // Bridges redeem single-use tickets; they never choose what to type or where.
+        if (pathname === "/control/delivery/redeem" && request.method === "POST") {
+          const body = await requestJson(request);
+          if (body.kind !== "cmux-send" && body.kind !== "wave-notify") throw invalidRequest("Unknown delivery kind.");
+          return json(localTurns.redeem(body.ticket, body.kind));
         }
         if (pathname.startsWith("/control/hosts/") && request.method === "POST") {
           const [host, operation] = pathname.slice("/control/hosts/".length).split("/");
