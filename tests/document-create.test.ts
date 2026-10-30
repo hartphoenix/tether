@@ -110,12 +110,12 @@ test("partial setup preserves the file and returns a resumable assignment comman
   } finally { await f.close(); }
 });
 
-test("a non-Paseo creator gets a document with explicit unassigned Go status", async () => {
+test("a creator without an agent session gets a document with explicit unassigned Go status", async () => {
   const f = await fixture();
   try {
     const result = await f.create([], null);
     expect(result.ok).toBe(true); expect(result.data.go.registered).toBe(false);
-    expect(result.data.go).toMatchObject({ reason: "paseo_session_required", message: expect.stringContaining("Paseo") });
+    expect(result.data.go).toMatchObject({ reason: "agent_session_required", message: expect.stringContaining("agent session") });
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
     await expect(f.daemon.library.dispatch("document.create", { path: join(f.directory, "remote.md"), body: "no" })).rejects.toThrow("local profile");
     expect(await Bun.file(join(f.directory, "remote.md")).exists()).toBe(false);

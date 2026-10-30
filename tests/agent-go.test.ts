@@ -76,17 +76,18 @@ test("an agent joins another agent's document alongside it, keeping both roles",
   } finally { await f.close(); }
 });
 
-test("hosts that cannot deliver Go report why instead of registering", async () => {
+test("hosts that cannot deliver Go report why; terminal sessions get pull delivery", async () => {
   const f = await fixture();
   try {
     const path = await f.doc("limits");
     expect((await f.cli(["recents", "add", path])).data.go).toMatchObject({ registered: false, reason: "turn_host_unavailable" });
+    expect((await runCli(["recents", "add", path], { config: f.config, env: {} })).response).not.toHaveProperty("data.go.registered");
     f.lease();
     const claude = await f.cli(["recents", "add", path], "claude:session");
-    expect(claude.data.go).toMatchObject({ registered: false, reason: "paseo_session_required" });
+    expect(claude.data.go).toMatchObject({ registered: true, delivery: { mode: "pull", wait: ["turn", "wait", expect.stringMatching(/\/limits\.md$/), "--actor", "limits"] } });
     const codex = (await runCli(["recents", "add", path], { config: f.config, env: { CODEX_THREAD_ID: "thread" } })).response as any;
-    expect(codex.data.go).toMatchObject({ registered: false, reason: "paseo_session_required" });
-    expect(f.subscriptions()).toHaveLength(0);
+    expect(codex.data.go).toMatchObject({ registered: true, delivery: { mode: "pull" } });
+    expect(f.subscriptions().map(s => [s.recipientId, s.hostId]).sort()).toEqual([["claude:session", "tether:terminal"], ["codex:thread", "tether:terminal"]]);
   } finally { await f.close(); }
 });
 
@@ -138,13 +139,16 @@ test("an agent's open registers its Go button", async () => {
   }
 });
 
-test("document create reports a non-Paseo agent's Go limit with a reason code", async () => {
+test("document create gives a terminal agent pull Go, and reports a missing session with a reason code", async () => {
   const f = await fixture();
   try {
     const source = join(f.directory, "body.txt"); await writeFile(source, "# Created\n");
     const created = await f.cli(["document", "create", join(f.directory, "created.md"), "--body-file", source], "claude:session");
     expect(created.ok).toBe(true);
-    expect(created.data.go).toMatchObject({ registered: false, reason: "paseo_session_required" });
+    expect(created.data.go).toMatchObject({ registered: true });
+    expect(created.data.delivery).toMatchObject({ mode: "pull" });
+    const anonymous = (await runCli(["document", "create", join(f.directory, "anonymous.md"), "--body-file", source], { config: f.config, env: {} })).response as any;
+    expect(anonymous.data.go).toMatchObject({ registered: false, reason: "agent_session_required" });
   } finally { await f.close(); }
 });
 

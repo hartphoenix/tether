@@ -67,6 +67,16 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 1
       return json({ error: { code: "open_failed", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)), details: errorDetails(cause) } }, 502);
     }
   }
+  if (request.method === "POST" && url.pathname === "/notify") {
+    try {
+      const body = await request.json() as { title?: unknown; body?: unknown };
+      if (typeof body.title !== "string" || typeof body.body !== "string" || Object.keys(body).some(key => key !== "title" && key !== "body")) throw new Error("A notification title and body are required.");
+      await host.notify(body.title, body.body);
+      return json({ notified: true });
+    } catch (cause) {
+      return json({ error: { code: "notify_failed", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) } }, 502);
+    }
+  }
   if (request.method === "POST" && url.pathname === "/recents") {
     try {
       const body = await request.json() as { entries?: unknown };

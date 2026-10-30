@@ -268,6 +268,22 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
       return json({ error: { code: error.code, message: diagnosticText(error.message), details: errorDetails(cause) } }, error.status);
     }
   }
+  if (request.method === "POST" && url.pathname === "/send") {
+    try {
+      if (!await currentDaemon()) throw new BridgeServiceError("bridge_relaunch_required", "The Tether daemon instance changed.", 503);
+      const body = object(await request.json());
+      if (!body || Object.keys(body).some((key) => !["workspaceId", "surfaceId", "text"].includes(key)) ||
+          !UUID.test(String(body.workspaceId ?? "")) || !UUID.test(String(body.surfaceId ?? "")) || typeof body.text !== "string") {
+        throw new BridgeServiceError("invalid_request", "A cmux workspace, surface and line of text are required.", 400);
+      }
+      await requireSupportedCmux();
+      await serialized(String(body.workspaceId), () => host.sendText({ workspaceId: String(body.workspaceId), surfaceId: String(body.surfaceId) }, body.text as string));
+      return json({ sent: true });
+    } catch (cause) {
+      const error = issue(cause);
+      return json({ error: { code: error.code, message: diagnosticText(error.message), details: errorDetails(cause) } }, error.status);
+    }
+  }
   if (request.method === "POST" && url.pathname === "/open") {
     try {
       if (!await currentDaemon()) throw new BridgeServiceError("bridge_relaunch_required", "The Tether daemon instance changed.", 503);

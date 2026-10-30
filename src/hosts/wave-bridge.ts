@@ -74,6 +74,12 @@ export async function updateWaveRecentsThroughBridge(config: TetherConfig, entri
   await requireBridgeSuccess(await bridgeRequest(config, "/recents", { entries }), "Wave bridge could not update recent launchers.");
 }
 
+/** Best effort: no running bridge means no Wave session to notify. */
+export async function notifyThroughWaveBridge(config: TetherConfig, title: string, body: string): Promise<void> {
+  if (!await readWaveBridge(config)) return;
+  await requireBridgeSuccess(await bridgeRequest(config, "/notify", { title, body }), "Wave bridge could not notify.");
+}
+
 export async function waveBridgeHealthy(config: TetherConfig): Promise<boolean> {
   try {
     const record = await readWaveBridge(config);

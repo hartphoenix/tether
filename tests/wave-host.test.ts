@@ -124,3 +124,12 @@ test.each(["0.14.4", "0.9.99", "unknown"])("rejects unsupported Wave %s without 
   await expect(adapter.openView({ url: "http://127.0.0.1:8420/", kind: "document", focus: true })).rejects.toMatchObject({ code: "unsupported_version" });
   expect(commands).toEqual([["wsh", "version"]]);
 });
+
+test("notifies through wsh with a sanitized environment", async () => {
+  const calls: Array<{ command: string[]; env: NodeJS.ProcessEnv }> = [];
+  const adapter = new WaveHostAdapter({ wshPath: "wsh", env: { WAVETERM: "1", WAVETERM_JWT: "in-memory-only", UNRELATED_SECRET: "must-not-pass" },
+    run: async (command, env) => { calls.push({ command, env }); return { exitCode: 0, stdout: "", stderr: "" }; } });
+  await adapter.notify("Tether", "Go: Waver");
+  expect(calls[0]!.command).toEqual(["wsh", "notify", "Go: Waver", "-t", "Tether"]);
+  expect(calls[0]!.env.UNRELATED_SECRET).toBeUndefined();
+});

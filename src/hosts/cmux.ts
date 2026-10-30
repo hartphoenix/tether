@@ -431,6 +431,16 @@ export class CmuxHostAdapter implements HostAdapter {
     return { placement: "opened" };
   }
 
+  /** Type one line into an agent's terminal surface and submit it. cmux reads \n and \r as Enter. */
+  async sendText(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
+    if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
+    if (![target.workspaceId, target.surfaceId].every(id => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
+    if (!text || /[\\\r\n]/.test(text) || text.length > 4000) throw new CmuxHostError("invalid_target", "Only a single line without backslashes can be typed.");
+    const scope = ["--workspace", target.workspaceId, "--surface", target.surfaceId];
+    await this.runVoid(["send", ...scope, "--", text], target);
+    await this.runVoid(["send-key", ...scope, "enter"], target);
+  }
+
   async openLocalFile(request: OpenLocalFileRequest): Promise<void> {
     const source = await this.resolveReaderTarget(request.sourceUrl);
     // Let cmux choose its file viewer, focus policy, and file-type behavior.

@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { deliveryOf } from "./local-turns";
 
 import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
@@ -160,7 +161,7 @@ export class HostTurns {
       const signal = s.signalId ? this.signal(s.signalId) : undefined;
       const state = s.availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
         : signal.state === "accepted" ? "working" : "unavailable";
-      return { agentId: s.agentId, label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
+      return { agentId: s.agentId, delivery: deliveryOf(s.hostId), label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
         reason: s.availability ?? signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined) };
     });
   }
@@ -213,6 +214,14 @@ export class HostTurns {
       signal.state = action; signal.reason = input.reason?.slice(0, 400) ?? "The host could not establish the turn outcome.";
     }
     this.saveSignal(signal); this.changed(); return signal;
+  }
+  /** Explain a pending press without changing its state. */
+  note(owner: string, hostId: string, token: string, signalId: string, reason: string): void {
+    this.checkLease(owner, hostId, token);
+    const signal = this.signal(signalId);
+    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "pending" || signal.reason === reason) return;
+    signal.reason = reason.slice(0, 400);
+    this.saveSignal(signal); this.changed();
   }
   availability(owner: string, hostId: string, token: string, agentId: string, reason?: string): void {
     this.checkLease(owner, hostId, token);

@@ -247,6 +247,14 @@ export async function openLocalFileThroughCmuxBridge(config: TetherConfig, reque
   if (payload.opened !== true) throw new CmuxBridgeError("invalid_response", "The cmux bridge returned an invalid file-open result.", 502);
 }
 
+/** Type a Go press into an agent's cmux surface. Only the bridge holds cmux socket authority. */
+export async function sendThroughCmuxBridge(config: TetherConfig, target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
+  const response = await bridgeRequest(config, "/send", { ...target, text });
+  if (!response.ok) throw await bridgeIssue(response, RELAUNCH);
+  const payload = await response.json() as { sent?: unknown };
+  if (payload.sent !== true) throw new CmuxBridgeError("invalid_response", "The cmux bridge returned an invalid send result.", 502);
+}
+
 export async function stopCmuxBridge(config: TetherConfig): Promise<void> {
   const current = await readCmuxBridge(config);
   if (!current) return;
