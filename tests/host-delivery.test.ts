@@ -24,7 +24,7 @@ async function fixture() {
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   await mkdir(hooks);
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const sent: { target: { workspaceId: string; surfaceId: string }; text: string }[] = [], notes: string[] = [], tickets: string[] = [];
+  const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string }[] = [], notes: string[] = [], tickets: string[] = [];
   const queued: { threadId: string; text: string }[] = [];
   let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
@@ -39,7 +39,7 @@ async function fixture() {
       tickets.push(ticket);
       const value = await redeem(ticket, "cmux-send");
       if (refuse) throw refuse;
-      sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text });
+      sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text, via: value.via, agent: value.agent });
     },
     notify: async ticket => { notes.push((await redeem(ticket, "wave-notify")).body); },
     codexReady: async (pid: number) => pid === 4242 && codexDaemon,
@@ -112,41 +112,45 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to i
   } finally { await f.close(); }
 });
 
-test("Codex in cmux: Go is queued on its thread through codex queue while idle, and pulls without Codex's shared daemon", async () => {
+test("Codex in cmux: queued through codex queue on Codex's shared daemon, otherwise typed only at an empty idle prompt", async () => {
   const f = await fixture();
   const codexHook = (lifecycle: string, updatedAt = Date.now() / 1000) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
     sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+  const line = async (r: Awaited<ReturnType<typeof f.reader>>) => `tether-turn: take your next turn on document id:${f.grant.documentId} signal ${(await r.turns())[0]?.signalId}`;
   try {
     await codexHook("idle");
     const r = await f.reader(CMUX);
     const joined = await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
     expect(joined.data.delivery.mode).toBe("cmux");
     expect(joined.data.instructions.join(" ")).toContain("codex queue");
-    // Not a daemon client (embedded): the line would be stored for a later resume, so the press waits for pull.
-    f.setCodexDaemon(false);
-    const embedded = await f.agents.cmuxCodex("thread")(["turn", "takeover", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(joined.data.identity.id)}`)).prompt)]);
-    expect(embedded.data.delivery).toMatchObject({ mode: "pull", reason: expect.stringContaining("cmux hooks codex install") });
-    await r.press("codex:thread");
-    await until(async () => /runs without its shared app-server/.test((await r.turns())[0]?.reason ?? ""));
-    expect(f.queued).toHaveLength(0);
-    const pulled = await f.agents.cmuxCodex("thread")(["turn", "wait", f.path, "--actor", joined.data.identity.name, "--timeout", "1"]);
-    expect(pulled.data.turn.agentId).toBe("codex:thread");
-    await f.agents.cmuxCodex("thread")(["turn", "wait", f.path, "--actor", joined.data.identity.name, "--after", pulled.data.turn.cursor, "--timeout", "0"]);
-    // Daemon running, agent idle: queued once on the session's own thread, then completed when idle again.
-    f.setCodexDaemon(true);
+    // On the shared daemon: queued once on the session's own thread, nothing typed; completed when idle again.
     await codexHook("idle", Date.now() / 1000 - 5);
     await r.press("codex:thread");
     await until(() => f.queued.length === 1);
-    expect(f.queued[0]).toEqual({ threadId: "thread", text: `tether-turn: take your next turn on document id:${f.grant.documentId} signal ${(await r.turns())[0]?.signalId}` });
+    expect(f.queued[0]).toEqual({ threadId: "thread", text: await line(r) });
     expect(f.sent).toHaveLength(0);
     await until(async () => (await r.turns())[0]?.state === "working");
     await Bun.sleep(30);
     await codexHook("idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
-    // A failed queue stored nothing: back to pull, never uncertain.
-    f.setRefusal(new DeliveryError("codex queue failed: does not support thread/queue/add", false));
+    // Embedded (launch flags keep it off the daemon): told it is typed, and the bridge gets a typing ticket.
+    f.setCodexDaemon(false);
+    const embedded = await f.agents.cmuxCodex("thread")(["turn", "takeover", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(joined.data.identity.id)}`)).prompt)]);
+    expect(embedded.data.delivery.mode).toBe("cmux");
+    expect(embedded.data.instructions.join(" ")).toContain("cmux reads your prompt as empty");
+    await codexHook("idle", Date.now() / 1000 - 5);
     await r.press("codex:thread");
-    await until(async () => /Not sent through codex queue/.test((await r.turns())[0]?.reason ?? ""));
+    await until(() => f.sent.length === 1);
+    expect(f.sent[0]).toMatchObject({ target: { workspaceId: WORKSPACE, surfaceId: SURFACE }, via: "type", agent: "codex", text: await line(r) });
+    expect(f.queued).toHaveLength(1);
+    await until(async () => (await r.turns())[0]?.state === "working");
+    await Bun.sleep(30);
+    await codexHook("idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    // The bridge refused before typing (a draft): back to pull, never uncertain.
+    f.setRefusal(new DeliveryError("Not typed: the agent's prompt holds a draft.", false));
+    await r.press("codex:thread");
+    await until(async () => /Not sent through cmux typing/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("queued");
   } finally { await f.close(); }
 });
@@ -358,7 +362,7 @@ test("an agent that exited to its shell, a refused message, and a failure after 
     f.setAlive(true);
     f.setRefusal(new DeliveryError("Recipient has messages disabled.", false));
     await r.press("claude:alpha");
-    await until(async () => /Not sent through cmux/.test((await r.turns())[0]?.reason ?? ""));
+    await until(async () => /Not sent through a cmux message/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("queued");
     const requeued = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
     expect(requeued.data.turn.agentId).toBe("claude:alpha");
@@ -366,7 +370,7 @@ test("an agent that exited to its shell, a refused message, and a failure after 
     // The message may have been queued: uncertain, and never resent.
     f.setRefusal(new DeliveryError("bridge connection lost", true));
     await r.press("claude:alpha");
-    await until(async () => /may have been queued/.test((await r.turns())[0]?.reason ?? ""));
+    await until(async () => /may have started, then failed/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("unavailable");
     expect(f.daemon.hostTurns.signal((await r.turns())[0]!.signalId!)!.state).toBe("uncertain");
   } finally { await f.close(); }

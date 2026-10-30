@@ -11,6 +11,7 @@ import {
   TETHER_RECENTS_TAB_TITLE,
   TETHER_REVIEW_TAB_TITLE,
   type CmuxCommandResult,
+  promptAcceptsTyping,
 } from "../src/hosts/cmux";
 
 const versionOutput = `cmux ${MINIMUM_CMUX_VERSION} (${SUPPORTED_CMUX_BUILD}) [${SUPPORTED_CMUX_COMMIT}]`;
@@ -900,6 +901,49 @@ test("malformed JSON names the cmux operation without leaking its capability", a
   expect(failure).toMatchObject({ code: "invalid_response", details: { operation: "identify", exitCode: 0, stdoutShape: "text" } });
   expect(failure.message).toContain("identify");
   expect(JSON.stringify(failure.details)).not.toContain(capability);
+});
+
+test("reads cmux's prompt state and types one Tether line without --force, refusing anything shell- or terminal-meaningful", async () => {
+  const calls: string[][] = [];
+  const host = await detected(async command => {
+    calls.push(command);
+    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
+    if (command.includes("identify")) return ok(identity);
+    if (command.includes("rpc")) return ok({ agent: true, terminal: true, state: "empty", lifecycle: "idle", blocks_typing: false, waiting_on_human: false });
+    return { exitCode: 0, stdout: "OK", stderr: "" };
+  });
+  calls.length = 0;
+  const target = { workspaceId: ids.workspace, surfaceId: ids.source };
+  expect(promptAcceptsTyping(await host.inputState(target))).toEqual({ ok: true });
+  const line = `tether-turn: take your next turn on document id:${ids.workspace} signal ${ids.source}`;
+  await host.typeLine(target, line);
+  expect(calls).toEqual([
+    ["cmux", "rpc", "surface.input_state", JSON.stringify({ workspace_id: ids.workspace, surface_id: ids.source })],
+    ["cmux", "send", "--workspace", ids.workspace, "--surface", ids.source, "--", line],
+    ["cmux", "send-key", "--workspace", ids.workspace, "--surface", ids.source, "enter"],
+  ]);
+  for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "-flag", "a; b"]) await expect(host.typeLine(target, text)).rejects.toMatchObject({ code: "invalid_target" });
+  expect(calls).toHaveLength(3);
+});
+
+test("a failed type reports whether input could have landed", async () => {
+  const failing = (step: string) => detected(async command => {
+    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
+    if (command.includes("identify")) return ok(identity);
+    return command.includes(step) ? { exitCode: 1, stdout: "", stderr: "refused" } : { exitCode: 0, stdout: "OK", stderr: "" };
+  });
+  const target = { workspaceId: ids.workspace, surfaceId: ids.source };
+  await expect((await failing("send")).typeLine(target, "tether-turn: x")).rejects.toMatchObject({ typed: false });
+  await expect((await failing("send-key")).typeLine(target, "tether-turn: x")).rejects.toMatchObject({ typed: true });
+});
+
+test("typing is allowed only for an idle agent at an empty prompt with nothing open", () => {
+  const ready = { agent: true, terminal: true, state: "empty", lifecycle: "idle", blocks_typing: false, waiting_on_human: false };
+  expect(promptAcceptsTyping(ready)).toEqual({ ok: true });
+  for (const change of [{ agent: false }, { terminal: false }, { state: "draft", draft_length: 3, blocks_typing: true }, { state: "draft", draft_length: 3 }, { state: "dialog" },
+    { state: "unknown" }, { lifecycle: "running" }, { lifecycle: "needsInput", waiting_on_human: true }, { blocks_typing: true }, { blocks_typing: undefined }, { waiting_on_human: undefined }]) {
+    expect(promptAcceptsTyping({ ...ready, ...change }).ok).toBe(false);
+  }
 });
 
 test("sends one Tether line as a cmux agent message, refusing anything shell- or terminal-meaningful", async () => {

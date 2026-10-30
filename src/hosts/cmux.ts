@@ -450,6 +450,28 @@ export class CmuxHostAdapter implements HostAdapter {
     return { id };
   }
 
+  /** cmux's screen-read state of an agent's prompt area (cmux ≥ 0.65.2): whether typing could disturb input. */
+  async inputState(target: { workspaceId: string; surfaceId: string }): Promise<Record<string, unknown>> {
+    if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
+    if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
+    return this.runJson(["rpc", "surface.input_state", JSON.stringify({ workspace_id: target.workspaceId, surface_id: target.surfaceId })], target);
+  }
+
+  /**
+   * Type one Tether-built line into an agent's prompt and submit it. Without `--force`, `cmux send`
+   * refuses to type over a draft or into an open dialog. `typed` reports whether input may have landed.
+   */
+  async typeLine(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
+    if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
+    if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
+    if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be typed.");
+    const scope = ["--workspace", target.workspaceId, "--surface", target.surfaceId];
+    try { await this.runVoid(["send", ...scope, "--", text], target); }
+    catch (cause) { throw Object.assign(cause as Error, { typed: false }); }
+    try { await this.runVoid(["send-key", ...scope, "enter"], target); }
+    catch (cause) { throw Object.assign(cause as Error, { typed: true }); }
+  }
+
   async openLocalFile(request: OpenLocalFileRequest): Promise<void> {
     const source = await this.resolveReaderTarget(request.sourceUrl);
     // Let cmux choose its file viewer, focus policy, and file-type behavior.
@@ -876,5 +898,17 @@ export const createCmuxHost = (options: CmuxHostOptions = {}): CmuxHostAdapter =
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Shell-inert: no quoting, expansion, redirection, globbing, escapes or control characters. */
 const SAFE_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
+
+/**
+ * Whether cmux's input state shows an idle agent at an empty prompt with nothing open. Anything
+ * else, including an unrecognized prompt, refuses, so the press waits for pull instead of typing.
+ */
+export function promptAcceptsTyping(state: Record<string, unknown>): { ok: true } | { ok: false; reason: string } {
+  if (state.agent !== true || state.terminal !== true) return { ok: false, reason: "cmux does not show an agent in this terminal" };
+  if (state.waiting_on_human !== false || state.blocks_typing !== false || state.state === "dialog") return { ok: false, reason: "the agent is waiting on a dialog" };
+  if (state.state !== "empty") return { ok: false, reason: state.state === "draft" ? "the agent's prompt holds a draft" : "cmux does not recognize the agent's prompt" };
+  if (state.lifecycle !== "idle") return { ok: false, reason: "the agent is not idle" };
+  return { ok: true };
+}
 
 export default CmuxHostAdapter;
