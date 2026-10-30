@@ -92,7 +92,9 @@ try {
         assert.equal(state.badge, state.chat, `${name}: chat badge drift`);
         assert.notEqual(state.glow, 'none', name);
         assert.equal(state.motion.duration, 200);
-        const variants = await page.evaluate(() => {
+        const variants = await page.evaluate(async () => {
+          // Sample settled colors: the selected pending badge transitions background-color.
+          await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {})));
           const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
           const close = style('.review-close'), pending = style('.wm-pending-badge');
           return {
