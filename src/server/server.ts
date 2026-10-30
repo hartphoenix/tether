@@ -875,8 +875,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /**
    * Give an agent session that adds a document to Folio its Go button there. The session's
    * existing role (name, icon, color) is kept; a new role is named like an assigned creator's.
-   * Never displaces or joins another agent, and never registers a button its host cannot
-   * deliver: those cases report why. Human callers (no agent ID) get no result.
+   * Other agents' buttons stay as they are; this one is added alongside. A button its host
+   * cannot deliver is never registered; the result reports why. Human callers get no result.
    */
   async function agentGo(reference: { path?: string; documentId?: string }, caller: Record<string, unknown>, owner = "local"): Promise<AgentGo | undefined> {
     if (caller.agentId === undefined) return undefined;
@@ -891,16 +891,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const roleId = privateStore.identities.signingId(recipientId);
         let title = basename(grant.path, extname(grant.path));
         if (!privateStore.identities.find(roleId)) title = /^#\s+(.+)$/m.exec((await service.read(grant)).body)?.[1]?.trim() || title;
-        const changed = privateStore.db.transaction((): boolean | AgentGo => {
-          const agents = allTurnAgents(grant.path, grant.documentId!);
-          if (agents.some(agent => agent.agentId === roleId)) return false;
-          if (agents.length) return refuse("turn_slot_filled", "Another agent already has this document's Go button.");
+        const changed = privateStore.db.transaction((): boolean => {
+          if (allTurnAgents(grant.path, grant.documentId!).some(agent => agent.agentId === roleId)) { privateStore.identities.touch(roleId, now()); return false; }
           if (privateStore.identities.find(roleId)) privateStore.identities.touch(roleId, now());
           else claimDocumentRole(roleId, title);
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner, behavior: "steer" });
           return true;
         }).immediate();
-        if (typeof changed === "object") return changed;
         if (changed) await bodyAttribution.sync();
         return { registered: true, changed, identity: privateStore.identities.resolve([roleId], now())[0] };
       });

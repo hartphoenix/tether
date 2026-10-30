@@ -53,9 +53,10 @@ type AgentSignature = { agentId: string } | { issueAgentId: true };
  */
 export function agentSignature(agentId: string | undefined, env: Record<string, string | undefined> = process.env): AgentSignature {
   if (agentId) return { agentId };
-  const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim();
+  const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim(), codex = env.CODEX_THREAD_ID?.trim();
   if (paseo) return { agentId: `paseo:${paseo}` };
   if (claude) return { agentId: `claude:${claude}` };
+  if (codex) return { agentId: `codex:${codex}` };
   return { issueAgentId: true };
 }
 

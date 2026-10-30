@@ -68,6 +68,7 @@ test("the CLI signs with --agent-id, then Paseo's ID, then Claude Code's, else a
   expect(agentSignature("given", env)).toEqual({ agentId: "given" });
   expect(agentSignature(undefined, env)).toEqual({ agentId: "paseo:p1" });
   expect(agentSignature(undefined, { CLAUDE_CODE_SESSION_ID: "c1" })).toEqual({ agentId: "claude:c1" });
+  expect(agentSignature(undefined, { CODEX_THREAD_ID: "x1" })).toEqual({ agentId: "codex:x1" });
   expect(agentSignature(undefined, { PASEO_AGENT_ID: " ", CLAUDE_CODE_SESSION_ID: "" })).toEqual({ issueAgentId: true });
 });
 

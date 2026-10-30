@@ -152,11 +152,11 @@ tether recents add /path/to/doc.md
 
 This adds the document to Folio and synchronizes the applicable host without opening a view. Running `tether recents` alone opens Folio. Use `tether folio list` to check which documents are registered.
 
-When an agent session runs `recents add`, `folio add`, `folio restore` or `open`, Tether also registers that session's Go button on each document. Detection uses the session's own environment, so a human caller gets no registration and no `go` field. The session keeps its existing role, including its name, icon, color and any takeover; a new role gets a title-derived name and the next icon and color. The command itself always succeeds, and its result reports `go`: a single object for `recents add` and `open`, and a list with each `path` or `documentId` for `folio add` and `folio restore`.
+When an agent session runs `recents add`, `folio add`, `folio restore` or `open`, Tether also registers that session's Go button on each document. Detection uses the session's own Paseo, Claude Code or Codex environment, so a human caller gets no registration and no `go` field. The session keeps its existing role, including its name, icon, color and any takeover; a new role gets a title-derived name and the next icon and color. The command itself always succeeds, and its result reports `go`: a single object for `recents add` and `open`, and a list with each `path` or `documentId` for `folio add` and `folio restore`.
 
-- `registered: true, changed: true`: the button was added; `identity` gives the role.
+- `registered: true, changed: true`: the button was added alongside any other agents' buttons; `identity` gives the role.
 - `registered: true, changed: false`: the role already had this document's button, so nothing changed.
-- `registered: false, reason`: nothing was registered. `turn_slot_filled` means another agent already holds the document; Tether never replaces or joins it. `paseo_session_required` means the session isn't a Paseo agent, and `turn_host_unavailable` means the Paseo plugin isn't connected. Add the document again once the cause is fixed.
+- `registered: false, reason`: nothing was registered. `paseo_session_required` means the session isn't a Paseo agent, and `turn_host_unavailable` means the Paseo plugin isn't connected. Add the document again once the cause is fixed.
 
 Over a shared connection, registering a document through the hub follows the same rule and delivers through the enrolled `--receiver`. `folio import`, `folio locate` and `document move` never register Go.
 

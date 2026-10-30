@@ -61,17 +61,18 @@ test("a human caller adds without any Go registration", async () => {
   } finally { await f.close(); }
 });
 
-test("another agent's Go button is never replaced or joined", async () => {
+test("an agent joins another agent's document alongside it, keeping both roles", async () => {
   const f = await fixture();
   try {
     f.lease();
     const path = await f.doc("shared");
     expect((await f.cli(["recents", "add", path], "owner")).data.go.registered).toBe(true);
+    const owner = f.daemon.service.store.identities.find("paseo:owner");
     const other = await f.cli(["recents", "add", path], "visitor");
     expect(other.ok).toBe(true);
-    expect(other.data.go).toMatchObject({ registered: false, reason: "turn_slot_filled" });
-    expect(f.subscriptions()).toMatchObject([{ agentId: "paseo:owner" }]);
-    expect(f.daemon.service.store.identities.find("paseo:visitor")).toBeUndefined();
+    expect(other.data.go).toMatchObject({ registered: true, changed: true, identity: { id: "paseo:visitor" } });
+    expect(f.subscriptions().map(s => s.agentId).sort()).toEqual(["paseo:owner", "paseo:visitor"]);
+    expect(f.daemon.service.store.identities.find("paseo:owner")).toEqual(owner);
   } finally { await f.close(); }
 });
 
@@ -83,6 +84,8 @@ test("hosts that cannot deliver Go report why instead of registering", async () 
     f.lease();
     const claude = await f.cli(["recents", "add", path], "claude:session");
     expect(claude.data.go).toMatchObject({ registered: false, reason: "paseo_session_required" });
+    const codex = (await runCli(["recents", "add", path], { config: f.config, env: { CODEX_THREAD_ID: "thread" } })).response as any;
+    expect(codex.data.go).toMatchObject({ registered: false, reason: "paseo_session_required" });
     expect(f.subscriptions()).toHaveLength(0);
   } finally { await f.close(); }
 });
