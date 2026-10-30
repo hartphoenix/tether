@@ -115,14 +115,14 @@ async function receiverFixture() {
   const credential: SharedCredential = { origin, token: "b".repeat(43), clientId: crypto.randomUUID(), machineId: null, expiresAt: Date.now() + 86_400_000 };
   await writeSharedCredential(connection, credential);
   const documentId = crypto.randomUUID();
-  const announcement = { id: crypto.randomUUID(), documentId, url: `${origin}/reader/d/${documentId}/`, origin: "agent", host: "wave", expiresAt: Date.now() + 300_000 };
+  const announcement = { id: crypto.randomUUID(), documentId, url: `${origin}/reader/d/${documentId}/`, origin: "agent", host: "browser", expiresAt: Date.now() + 300_000 };
   return { connection, credential, announcement, config: resolveConfig({ profile: "test", configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") }) };
 }
 
 test("receiver emits a credential-free public link before acknowledging and never invokes a native host", async () => {
   const f = await receiverFixture(), steps: string[] = [], outputs: string[] = [];
   let nativeCalls = 0;
-  const host: HostAdapter = { id: "wave", detect: async () => { nativeCalls++; return true; }, capabilities: () => { nativeCalls++; return { embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: false }; }, openView: async () => { nativeCalls++; }, openExternal: async () => { nativeCalls++; } };
+  const host: HostAdapter = { id: "browser", detect: async () => { nativeCalls++; return true; }, capabilities: () => { nativeCalls++; return { embeddedBrowser: false, fileNavigatorHook: false, revealFile: false }; }, openView: async () => { nativeCalls++; }, openExternal: async () => { nativeCalls++; } };
   const write = spyOn(process.stdout, "write").mockImplementation(((chunk: string | Uint8Array, callback: (error?: Error | null) => void) => {
     outputs.push(String(chunk)); steps.push("output"); callback(); return true;
   }) as typeof process.stdout.write);
@@ -135,10 +135,10 @@ test("receiver emits a credential-free public link before acknowledging and neve
     steps.push("acknowledge"); return Response.json({ acknowledged: true });
   }) as typeof fetch);
   try {
-    const result = await runCli(["remote", "receive", "--connection", f.connection, "--host", "wave", "--once"], { config: f.config, host });
+    const result = await runCli(["remote", "receive", "--connection", f.connection, "--host", "browser", "--once"], { config: f.config, host });
     expect(result).toMatchObject({ exitCode: 0, response: { data: { delivered: 1 } } });
     expect(steps).toEqual(["output", "acknowledge"]); expect(nativeCalls).toBe(0);
-    expect(JSON.parse(outputs[0]!)).toMatchObject({ command: "reader.announcement", data: { url: f.announcement.url, placement: "link_available", nativePlacement: "unsupported", requestedHost: "wave" } });
+    expect(JSON.parse(outputs[0]!)).toMatchObject({ command: "reader.announcement", data: { url: f.announcement.url, placement: "link_available", nativePlacement: "unsupported", requestedHost: "browser" } });
     expect(outputs.join("")).not.toContain(f.credential.token); expect(outputs.join("")).not.toContain("ticket=");
   } finally { request.mockRestore(); write.mockRestore(); }
 });
@@ -187,7 +187,7 @@ test("receiving authority captures the local target and rejects sender-supplied 
   const target = { host: "paseo", workspaceId: "local-workspace" };
   const received: unknown[] = [];
   const host: HostAdapter = {
-    id: "paseo", detect: async () => true, capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: false }),
+    id: "paseo", detect: async () => true, capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: false }),
     launchTarget: () => target, openView: async () => { throw new Error("Ordinary opens must not receive announcements."); }, openExternal: async () => {},
     receiveReader: async request => { assertSharedReaderLink(request.reader); received.push(request.target); return { placement: "announced" }; },
   };

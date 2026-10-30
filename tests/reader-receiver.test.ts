@@ -33,8 +33,8 @@ test("Paseo reception captures the local workspace once and queues only an agent
 
 test("unsupported or unavailable hosts retain the public link without invoking a focus-changing fallback", async () => {
   let opened = 0;
-  const host: HostAdapter = { id: "wave", detect: async () => true, launchTarget: () => ({ host: "wave", tabId: "scratch" }),
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: false }),
+  const host: HostAdapter = { id: "browser", detect: async () => true, launchTarget: () => ({ host: "browser", tabId: "scratch" }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: false }),
     openView: async () => { opened++; }, openExternal: async () => { opened++; } };
   expect(await createReaderReceiver({ origin, host, now: () => 1000 }).deliver(item)).toMatchObject({ placement: "link_available", nativePlacement: "unsupported" });
   host.receiveReader = async () => { throw Object.assign(new Error("private host detail"), { code: "host_not_connected" }); };

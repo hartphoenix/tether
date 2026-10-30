@@ -158,9 +158,9 @@ describe("browser launch authorization", () => {
     const trashed: string[] = [];
     const synchronized: string[][] = [];
     const host: HostAdapter = {
-      id: "wave",
+      id: "browser",
       detect: async () => true,
-      capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+      capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
       openView: async () => {},
       openExternal: async (path) => { opened.push(path); },
       revealFile: async (path) => { revealed.push(path); },
@@ -178,7 +178,7 @@ describe("browser launch authorization", () => {
     });
     daemons.push(daemon);
     await daemon.ready;
-    const launch = await controlRecentsLaunch(file.config, { host: "wave" });
+    const launch = await controlRecentsLaunch(file.config, { host: "browser" });
     const exchanged = await fetch(launch.url, { redirect: "manual" });
     const location = exchanged.headers.get("location")!;
     const cookie = exchanged.headers.get("set-cookie")!.split(";", 1)[0];
@@ -234,9 +234,9 @@ describe("browser launch authorization", () => {
     const synchronized: string[][] = [];
     let pickerCalls = 0;
     const host: HostAdapter = {
-      id: "wave",
+      id: "browser",
       detect: async () => true,
-      capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+      capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
       openView: async () => {},
       openExternal: async () => {},
       recentsChanged: async (entries) => { synchronized.push(entries.map((entry) => entry.path)); },
@@ -252,7 +252,7 @@ describe("browser launch authorization", () => {
     });
     daemons.push(daemon);
     await daemon.ready;
-    const launch = await controlRecentsLaunch(file.config, { host: "wave" });
+    const launch = await controlRecentsLaunch(file.config, { host: "browser" });
     const exchanged = await fetch(launch.url, { redirect: "manual" });
     const location = exchanged.headers.get("location")!;
     const cookie = exchanged.headers.get("set-cookie")!.split(";", 1)[0];
@@ -300,18 +300,18 @@ describe("browser launch authorization", () => {
   test("awaits host recents synchronization and surfaces its failures", async () => {
     const file = await fixture();
     const host: HostAdapter = {
-      id: "wave",
+      id: "browser",
       detect: async () => true,
-      capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+      capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
       openView: async () => {},
       openExternal: async () => {},
-      recentsChanged: async () => { throw new Error("Wave update failed"); },
+      recentsChanged: async () => { throw new Error("Host update failed"); },
     };
     const daemon = createDaemon({ config: file.config, hostAdapter: host, startupGraceMs: 600_000, web: () => new Response("web") });
     daemons.push(daemon);
     await daemon.ready;
     const grant = await daemon.service.open(file.path);
-    const launch = daemon.mintTicket(grant, { host: "wave" });
+    const launch = daemon.mintTicket(grant, { host: "browser" });
 
     const response = await fetch(launch.url, { redirect: "manual" });
     expect(response.status).toBe(302);
@@ -353,7 +353,7 @@ describe("browser launch authorization", () => {
     const host = {
       id: "cmux" as const,
       detect: async () => true,
-      capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+      capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
       openView: async (request: OpenViewRequest) => { requests.push(request); },
       openExternal: async () => {},
       openLocalFile: async (request: OpenLocalFileRequest) => { nativeFiles.push(request); },
@@ -451,12 +451,12 @@ describe("browser launch authorization", () => {
   test("publishes a control add before reporting host synchronization failure", async () => {
     const file = await fixture();
     const host: HostAdapter = {
-      id: "wave",
+      id: "browser",
       detect: async () => true,
-      capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+      capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
       openView: async () => {},
       openExternal: async () => {},
-      recentsChanged: async () => { throw new Error("Wave update failed"); },
+      recentsChanged: async () => { throw new Error("Host update failed"); },
     };
     const daemon = createDaemon({ config: file.config, hostAdapter: host, startupGraceMs: 600_000, web: () => new Response("web") });
     daemons.push(daemon);
@@ -466,7 +466,7 @@ describe("browser launch authorization", () => {
     const events = sseSnapshots(response);
     await events.next();
 
-    expect(await controlRecentsAdd(file.config, file.path, { host: "wave" })).toMatchObject({ hostSynchronized: false });
+    expect(await controlRecentsAdd(file.config, file.path, { host: "browser" })).toMatchObject({ hostSynchronized: false });
     expect((await events.next()).files.map((entry) => entry.path)).toEqual([file.path]);
     await events.cancel();
   });
@@ -732,7 +732,7 @@ test("local links reveal non-Markdown files without creating document sessions",
   let revealAvailable = true;
   const host: HostAdapter = {
     id: "browser", detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: revealAvailable }),
+    capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: revealAvailable }),
     openView: async ({ url }) => { opened.push(url); },
     openExternal: async () => { throw new Error("Unexpected external open"); },
     revealFile: async (path) => { revealed.push(path); },
@@ -766,7 +766,7 @@ test('reader file actions remain scoped to its document and moves preserve the l
   const revealed: string[] = [];
   const host: HostAdapter = {
     id: 'browser', detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {}, openExternal: async () => {}, revealFile: async path => { revealed.push(path); },
   };
   let selectedDirectory: string | null = null;

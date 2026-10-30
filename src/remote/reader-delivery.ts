@@ -10,7 +10,7 @@ export class ReaderDelivery {
   constructor(private readonly origin: string, private readonly client: (id: string) => SharedClient | null, private readonly now = Date.now) {}
   enqueue(clientId: string, documentId: string, host?: string, workspaceId?: string): ReaderAnnouncement {
     if (!this.client(clientId)) throw Object.assign(new Error("The receiving client is unavailable or revoked."), { code: "receiver_unavailable", status: 404 });
-    if (host !== undefined && !["browser", "paseo", "cmux", "wave"].includes(host)) throw Object.assign(new Error("Unknown receiving host."), { code: "invalid_request", status: 400 });
+    if (host !== undefined && !["browser", "paseo", "cmux"].includes(host)) throw Object.assign(new Error("Unknown receiving host."), { code: "invalid_request", status: 400 });
     if (workspaceId !== undefined && (typeof workspaceId !== "string" || !workspaceId || workspaceId.length > 256)) throw Object.assign(new Error("An explicit workspace ID is required."), { code: "invalid_workspace", status: 400 });
     const queue = this.read(clientId);
     if (queue.length >= 100 || !this.queues.has(clientId) && this.queues.size >= 256) throw Object.assign(new Error("The reader announcement queue is full."), { code: "delivery_full", status: 429 });

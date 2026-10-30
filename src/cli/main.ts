@@ -15,15 +15,12 @@ import { homedir } from "node:os";
 import { resolveConfig, type TetherConfig } from "../server/config";
 import { cancelLaunch, controlRecentsLaunch, controlRequest, ControlRequestError, ensureDaemon, statusDaemon, stopDaemon } from "../server/lifecycle";
 import { createBrowserHost } from "../hosts/browser";
-import { createWaveHost } from "../hosts/wave";
-import { startWaveBridge } from "../hosts/wave-bridge";
 import { createCmuxHost, CmuxHostAdapter, CmuxHostError, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "../hosts/cmux";
 import { cmuxBridgeStatus, startCmuxBridge, stopCmuxBridge, type CmuxBridgeStatus } from "../hosts/cmux-bridge";
 import type { HostAdapter } from "../hosts/host-adapter";
 import { PASEO_HOST, PaseoHostAdapter, paseoLaunchTarget } from "../hosts/paseo";
 import type { ProtocolResponse } from "../shared/contracts";
-import { RecentsRegistry } from "../recents/registry";
-import { installWaveLaunchers, uninstallWaveLaunchers, waveLauncherStatus, waveInstallationDetected, type WaveLauncherOptions } from "../hosts/wave-launchers";
+import { removeWaveWidgets, uninstallWave, type WaveCleanupOptions } from "../hosts/wave-cleanup";
 import { agentSetupGuidance, hostPreference, readHostPreference, releaseNotesDocument, saveHostPreference, seedReleaseNotes, seedWelcome, type HostPreference } from "./setup";
 import { backupState, restoreState } from "./backup";
 import { installVerifiedRelease } from "../releases/verified-update";
@@ -35,7 +32,7 @@ import type { RecoveryView } from "../hosts/recovery";
 import { enableStartup, disableStartup, refreshCmuxHook, startupStatus } from "./startup";
 
 export type CliDependencies = {
-  waveLaunchers?: WaveLauncherOptions;
+  waveCleanup?: WaveCleanupOptions;
   config?: TetherConfig;
   open?: (url: string) => Promise<void>;
   readBody?: (path: string) => Promise<string>;
@@ -91,17 +88,15 @@ async function launchHost(dependencies: CliDependencies, preference: HostPrefere
     if (!config) throw new Error("Paseo launches require daemon configuration.");
     return createPaseoHost(config, connectionPath);
   }
-  if (preference === "wave" || preference === "cmux") {
-    const host = preference === "wave" ? createWaveHost() : dependencies.cmuxHost ?? createCmuxHost();
-    if (!await host.detect()) throw new Error(`Launch from ${preference}, or explicitly select --host browser.`);
+  if (preference === "cmux") {
+    const host = dependencies.cmuxHost ?? createCmuxHost();
+    if (!await host.detect()) throw new Error("Launch from cmux, or explicitly select --host browser.");
     return host;
   }
   if (!dependencies.open) {
     // Paseo is checked first: a Paseo daemon started from another host's
     // terminal inherits that host's environment, and the innermost host wins.
     if (config && paseoLaunchTarget() && await paseoConnected(config)) return createPaseoHost(config, connectionPath);
-    const wave = createWaveHost();
-    if (await wave.detect()) return wave;
     const cmux = dependencies.cmuxHost ?? createCmuxHost();
     if (await cmux.detect()) return cmux;
   }
@@ -291,7 +286,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "remote.receive") {
       if (!connection) usage("This command requires --connection.");
       const hostName = optionalFlag(parsed, "--host");
-      if (hostName && !["browser", "cmux", "wave", "paseo"].includes(hostName)) usage("Unknown receiving host.");
+      if (hostName && !["browser", "cmux", "paseo"].includes(hostName)) usage("Unknown receiving host.");
       const { createReaderReceiver } = await import("../remote/reader-receiver");
       const receivers = new Map<string, ReturnType<typeof createReaderReceiver>>();
       const stop = new AbortController(), cancel = () => stop.abort();
@@ -302,7 +297,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           const batch = await sharedRequest<{announcements: ReaderAnnouncement[]}>(connection, "reader.receive", {}, { signal: stop.signal });
           for (const item of batch.announcements) {
             const requestedHost = hostName ?? item.host ?? "auto";
-            if (!["auto", "browser", "cmux", "wave", "paseo"].includes(requestedHost)) throw new Error("Invalid receiving host.");
+            if (!["auto", "browser", "cmux", "paseo"].includes(requestedHost)) throw new Error("Invalid receiving host.");
             let receiver = receivers.get(requestedHost);
             if (!receiver) {
               const host = await launchHost(dependencies, requestedHost as HostPreference, config, resolve(connectionPath!)).catch(() => undefined);
@@ -360,10 +355,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         const target = await readlink(command.path).catch(() => null);
         if (target === null || await realpath(resolve(dirname(command.path), target)) !== await realpath(command.target)) throw new Error(`Command has changed; preserved: ${command.path}`);
       }
-      const wave = await waveLauncherStatus();
       const hosts = await discoverHosts();
       if (await removeManagedPaseo(hosts.find(host => host.id === "paseo")!)) completed.push({ step: "paseo_plugin_removed" });
-      if (wave.installed.length) { await uninstallWaveLaunchers(); completed.push({ step: "wave_launchers_removed" }); }
+      if ((await removeWaveWidgets(dependencies.waveCleanup)).length) completed.push({ step: "wave_launchers_removed" });
       for (const command of commands) { await unlink(command.path); completed.push({ step: "command_removed", path: command.path }); }
       const retained = resolve(root, `uninstalled-${Date.now()}`);
       await rename(resolve(root, "current"), retained);
@@ -390,7 +384,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
         agentSkillReviews: await pendingAgentSkillReviews(config),
         configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon: await statusDaemon(config),
-        wave: await waveLauncherStatus(), cmux: (await runCli(["cmux", "status"], dependencies)).response,
+        cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };
     }
     if (command === "setup") {
@@ -398,7 +392,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const skillDirectory = optionalFlag(parsed, "--agent-directory");
       const agents = skillDirectory ? await installSelectedAgentSkills(skillDirectory, config, optionalFlag(parsed, "--skills"), runtimeRoot(), path => completed.push({ step: "agent_skill_installed", path })) : [];
       const agent = agents.find(item => item.skill === "tether-review");
-      const hosts = await discoverHosts({ wave: dependencies.waveLaunchers, paseoConnected: await paseoConnected(config) });
+      const hosts = await discoverHosts({ paseoConnected: await paseoConnected(config) });
       const warnings: string[] = [];
       let paseo;
       if (parsed.flags.has("--paseo")) {
@@ -409,8 +403,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const trusted = Boolean(process.env.TETHER_INSTALL_ROOT) && await Promise.all(["update-root.json", "update-trust.json"].map(name => readFile(resolve(runtimeRoot(), name), "utf8").then(JSON.parse))).then(() => true, () => false);
       const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? "Signed update channel configured. Run tether update --check to verify current service availability." : "This source checkout or local package has no configured signed update channel." };
 
-      const wave = (parsed.flags.has("--wave") || await waveInstallationDetected(dependencies.waveLaunchers)) ? await installWaveLaunchers(dependencies.waveLaunchers) : undefined;
-      if (wave) completed.push({ step: "wave_launchers_installed" });
       const path = await seedWelcome(config);
       completed.push({ step: "welcome_document_ready", path });
       await requestControl(config, "/control/folio/add", { paths: [path] });
@@ -430,8 +422,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           if (!opened.response.ok) throw Object.assign(new Error(opened.response.error.message), { code: opened.response.error.code, details: opened.response.error.details });
         }
       }
-      return { response: success(command, { path, ...(releaseNotes ? { releaseNotes } : {}), hostPreference: selectedHost, agent, agents, hosts, wave, paseo, warnings, updates, opened: !parsed.flags.has("--no-open") && process.env.TETHER_SUPPRESS_BROWSER !== "1",
-        next: "Use tether to open Folio. Setup adds the Wave widget when detected. Offer tether setup --paseo --no-open for the optional bundled Paseo plugin and themes; it leaves global plugin enablement unchanged.",
+      return { response: success(command, { path, ...(releaseNotes ? { releaseNotes } : {}), hostPreference: selectedHost, agent, agents, hosts, paseo, warnings, updates, opened: !parsed.flags.has("--no-open") && process.env.TETHER_SUPPRESS_BROWSER !== "1",
+        next: "Use tether to open Folio. Offer tether setup --paseo --no-open for the optional bundled Paseo plugin and themes; it leaves global plugin enablement unchanged.",
         ...(!agent ? { agentSetup: agentSetupGuidance } : {}),
       }), exitCode: 0 };
     }
@@ -457,10 +449,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         ...(argv[0] === "open" ? await caller() : {}),
       });
       completed.push({ step: "registered", path: launch.path });
-      if (host.id === "wave" && !dependencies.host) {
-        try { await startWaveBridge(config, process.env, { wait: false }); }
-        catch (cause) { throw await launchFailure(config, launch.url, cause); }
-      }
       if (host.id === "cmux" && !dependencies.host) {
         try { await startCmuxBridge(config, process.env, cmuxBridgeOptions(host)); }
         catch (cause) { throw await launchFailure(config, launch.url, cause); }
@@ -496,7 +484,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (parsed.flags.has("--url")) return { response: success(command, { url: launch.url, expiresAt: launch.expiresAt }), exitCode: 0 };
       let notified = false;
       try {
-        if (host.id === "wave" && !dependencies.host) await startWaveBridge(config, process.env, { wait: false });
         if (host.id === "cmux" && !dependencies.host) await startCmuxBridge(config, process.env, cmuxBridgeOptions(host));
         if (process.env.TETHER_SUPPRESS_BROWSER !== "1") {
           const result = await host.openView({ url: launch.url, kind: "recents", focus, allowFocusedFallback: focus, target });
@@ -621,9 +608,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         exitCode: 0,
       };
     }
-    if (argv[0] === "wave" && argv[1] === "status") return { response: success(command, await waveLauncherStatus()), exitCode: 0 };
-    if (argv[0] === "wave" && argv[1] === "install") return { response: success(command, await installWaveLaunchers({ recents: await new RecentsRegistry(config.recentsPath).list() })), exitCode: 0 };
-    if (argv[0] === "wave" && argv[1] === "uninstall") return { response: success(command, await uninstallWaveLaunchers()), exitCode: 0 };
+    if (command === "wave.uninstall") return { response: success(command, await uninstallWave(config, dependencies.waveCleanup)), exitCode: 0 };
 
     if (["document.move", "document.outline", "document.context", "document.diff", "quote-candidates", "operation", "event"].includes(command)) {
       const action = command.startsWith("document.") ? command.replace(".", "/") : `review/${command}`;

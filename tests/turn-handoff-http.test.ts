@@ -315,7 +315,7 @@ test('Go-docs document bridge allowlists actions and ignores client paths and ta
   const revealed: string[] = [], opened: string[] = []; let picks = 0;
   const f = await fixture({ pickFiles: async () => { picks++; return []; }, hostAdapter: {
     id: 'paseo', detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {}, revealFile: async path => { revealed.push(path); }, openExternal: async path => { opened.push(path); },
   } });
   try {

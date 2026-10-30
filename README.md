@@ -17,7 +17,7 @@ You might start a list of changes in the chat, losing your flow as you bounce be
 
 Click **Resolve** on any thread you're done with to hide it. Quit the session and resume later with a different agent; anything unfinished will be there when you come back. A file organizer with custom filters keeps multi-draft projects moving.
 
-**Tether works in macOS with any coding agent** with access to your local files and Tether's CLI. It integrates with [Paseo](https://paseo.sh/), [cmux](https://cmux.com/), and [Wave](https://www.waveterm.dev/), and also works in a separate browser.
+**Tether works in macOS with any coding agent** with access to your local files and Tether's CLI. It integrates with [Paseo](https://paseo.sh/) and [cmux](https://cmux.com/), and also works in a separate browser.
 
 The macOS package includes everything Tether needs to run.
 

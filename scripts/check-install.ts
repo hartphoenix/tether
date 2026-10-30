@@ -27,11 +27,11 @@ try {
   await run(["/bin/bash", join(dirname(archive), "install.sh"), "--no-open"], true, { PATH: `${mockBin}:${env.PATH}`, TETHER_TEST_ARCHIVE: archive });
   await run(install);
   await mkdir(env.WAVETERM_CONFIG_DIR);
-  await writeFile(join(env.WAVETERM_CONFIG_DIR, "widgets.json"), JSON.stringify({ unrelated: { label: "Keep me" } }));
+  await writeFile(join(env.WAVETERM_CONFIG_DIR, "widgets.json"), JSON.stringify({ unrelated: { label: "Keep me" }, "tether-recents": { label: "Legacy Folio" } }));
   const plain = JSON.parse(await cli("setup", "--no-open", "--host", "browser"));
   if (!plain.data.agentSetup?.includes("After consent")) throw new Error("Setup omitted the agent-led skill opt-in guidance.");
   if (await lstat(join(env.TETHER_CONFIG_DIR, "agent-skills.json")).catch(() => null)) throw new Error("Plain setup installed an agent skill.");
-  const optedIn = JSON.parse(await cli("setup", "--no-open", "--host", "browser", "--wave", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball"));
+  const optedIn = JSON.parse(await cli("setup", "--no-open", "--host", "browser", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball"));
   if (!optedIn.data.agent?.installed || optedIn.data.agentSetup) throw new Error("Opt-in setup did not install the skill or repeated its consent guidance.");
   await cli("daemon", "stop");
   await waitForDaemonStop([join(bin, "tether")], { env });
@@ -42,7 +42,7 @@ try {
   if (!widgets.unrelated || Object.keys(widgets).some(key => key.startsWith("tether-"))) throw new Error("Uninstall did not preserve unrelated widgets.");
   await lstat(join(scratch, "skills/tether-review/SKILL.md"));
   await lstat(join(scratch, "skills/tetherball/SKILL.md"));
-  console.log(`Checksum rejection, generated bootstrap, repeat install, spaced paths, skill opt-in guidance, Wave setup and recoverable uninstall passed. Evidence: ${scratch}`);
+  console.log(`Checksum rejection, generated bootstrap, repeat install, spaced paths, skill opt-in guidance, legacy widget cleanup and recoverable uninstall passed. Evidence: ${scratch}`);
 } finally {
   if (await lstat(join(bin, "tether")).catch(() => null)) await cli("daemon", "stop").catch(() => {});
 }

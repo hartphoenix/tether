@@ -104,7 +104,7 @@ test("detects the supported build, captures immutable IDs, and sanitizes command
     if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
     return ok(identity);
   });
-  expect(host.capabilities()).toEqual({ embeddedBrowser: true, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true });
+  expect(host.capabilities()).toEqual({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true });
   expect([host.detectedVersion(), host.detectedBuild(), host.detectedCommit()]).toEqual([MINIMUM_CMUX_VERSION, SUPPORTED_CMUX_BUILD, SUPPORTED_CMUX_COMMIT]);
   expect(host.launchTarget()).toEqual({ host: "cmux", version: MINIMUM_CMUX_VERSION, build: String(SUPPORTED_CMUX_BUILD), commit: SUPPORTED_CMUX_COMMIT, windowId: ids.window, workspaceId: ids.workspace, surfaceId: ids.source });
   expect(calls[1]?.command).toEqual(["cmux", "--json", "--id-format", "uuids", "identify", "--workspace", ids.workspace, "--surface", ids.source]);

@@ -22,7 +22,7 @@ const entries = {
   "update-agent-skills": "scripts/update-agent-skills.ts",
   login: "src/server/login.ts",
   cli: "src/cli/main.ts", public: "src/cli/public.ts", daemon: "src/server/daemon.ts",
-  "wave-bridge": "src/hosts/wave-bridge-daemon.ts", "cmux-bridge": "src/hosts/cmux-bridge-daemon.ts",
+  "cmux-bridge": "src/hosts/cmux-bridge-daemon.ts",
 };
 for (const [name, entry] of Object.entries(entries)) {
   const result = await Bun.build({ entrypoints: [entry], target: "bun", external: ["playwright"], outdir: join(destination, "lib"), naming: `${name}.js` });

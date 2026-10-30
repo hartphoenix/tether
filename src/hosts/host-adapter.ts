@@ -4,7 +4,6 @@ import type { RecoveryReport, RecoveryView } from "./recovery";
 import type { ReceiveReaderRequest, ReceiveReaderResult } from "../remote/reader-receiver";
 
 export type HostTarget = Record<string, string>;
-export type InstallResult = { installed: boolean; message?: string };
 export type OpenViewRequest = {
   url: string;
   /** Canonical document path, when the view is a document. */
@@ -35,7 +34,7 @@ export interface HostTurnDelivery {
 
 export interface HostAdapter {
   readonly turnDelivery?: HostTurnDelivery;
-  readonly id: "wave" | "cmux" | "calyx" | "obsidian" | "browser" | "paseo";
+  readonly id: "cmux" | "calyx" | "obsidian" | "browser" | "paseo";
   detect(): Promise<boolean>;
   capabilities(target?: HostTarget): HostCapabilities;
   launchTarget?(): HostTarget | undefined;
@@ -48,6 +47,5 @@ export interface HostAdapter {
   recentsChanged?(entries: RecentEntry[], target?: HostTarget): Promise<boolean | void>;
   /** Tell the user about a document without opening it; true when the host took the announcement. */
   announce?(path: string, target?: HostTarget): Promise<boolean>;
-  installLaunchers?(): Promise<InstallResult>;
   recoverViews?(views: RecoveryView[], inspect?: boolean): Promise<RecoveryReport>;
 }

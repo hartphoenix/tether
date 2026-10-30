@@ -74,7 +74,7 @@ test("captures one host target per launch and propagates view kind and focus", a
   const host: HostAdapter = {
     id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: false, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: true }),
     launchTarget: () => ({ host: "browser", capture: String(++captures) }),
     openView: async (request) => { requests.push(request); },
     openExternal: async () => {},
@@ -236,10 +236,10 @@ test("adds a recent file quietly while still synchronizing the host", async () =
   const config = resolveConfig({ profile: "recents-add", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const synchronized: string[][] = [];
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
-    launchTarget: () => ({ host: "wave" }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
+    launchTarget: () => ({ host: "browser" }),
     openView: async () => {},
     openExternal: async () => {},
     recentsChanged: async (entries) => { synchronized.push(entries.map((entry) => entry.path)); },
@@ -263,12 +263,12 @@ test("returns registration success with an actionable warning when host synchron
   await writeFile(path, "Review\n");
   const config = resolveConfig({ profile: "recents-add-failure", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const host: HostAdapter = {
-    id: "wave",
+    id: "browser",
     detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: true, widgetInstallation: true, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     openView: async () => {},
     openExternal: async () => {},
-    recentsChanged: async () => { throw new Error("Wave update failed"); },
+    recentsChanged: async () => { throw new Error("Host update failed"); },
   };
   const daemon = createDaemon({ config, hostAdapter: host, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
@@ -282,7 +282,7 @@ test("returns registration success with an actionable warning when host synchron
       command: "recents.add",
       data: {
         added: [{ path: await realpath(path) }],
-        warnings: [{ code: "host_sync_failed", details: { code: "host_sync_failed", message: "Wave update failed" } }],
+        warnings: [{ code: "host_sync_failed", details: { code: "host_sync_failed", message: "Host update failed" } }],
       },
     },
   });
@@ -494,7 +494,7 @@ test("folio and recents --url return one-use launches without placing a view", a
   let opens = 0;
   const host: HostAdapter = {
     id: "paseo", detect: async () => true,
-    capabilities: () => ({ embeddedBrowser: true, hiddenNavigation: false, widgetInstallation: false, fileNavigatorHook: false, revealFile: true }),
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: true }),
     launchTarget: () => { captures++; return { host: "paseo", workspaceId: "ws-embed" }; },
     openView: async () => { opens++; }, openExternal: async () => {},
   };

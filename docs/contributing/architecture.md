@@ -2,7 +2,7 @@
 
 [Contributor setup](../../CONTRIBUTING.md)
 
-Each OS user and Tether profile gets one local daemon. The CLI and the browser clients share its document and review services, and host adapters place views in Paseo, cmux, Wave or a browser.
+Each OS user and Tether profile gets one local daemon. The CLI and the browser clients share its document and review services, and host adapters place views in Paseo, cmux or a browser.
 
 | Area | Source | Responsibility |
 | --- | --- | --- |

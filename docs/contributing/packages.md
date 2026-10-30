@@ -46,7 +46,7 @@ See Apple's [helper migration requirements](https://developer.apple.com/document
 
 `check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly and a later start recovers from a crash. Its disable check verifies removal of the service bundle, embedded plist and shell hook. It does not switch release versions or remove a real launchd job.
 
-`check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, Wave widget setup and uninstall. It verifies that uninstall preserves private data and unrelated widgets.
+`check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, legacy widget cleanup and uninstall. It verifies that uninstall preserves private data and unrelated widgets.
 
 [The macOS CI workflow](../../.github/workflows/check.yml) runs `bun run check`, builds a candidate, then runs `check-release.ts` and `check-install.ts`. It also installs the Paseo plugin's dependencies and checks its types. The standalone startup, native service, Paseo package and update-rehearsal checks require separate runs.
 
@@ -100,9 +100,8 @@ Record the macOS version, architecture and host versions. In the disposable acco
 | Enable startup, source the hook, then log out or reboot twice | Each profile has a daemon and a cmux bridge. Old bridges exit, Folio links work and restored panes recover cookies and saved state without duplication. Repeat with delayed cmux launch. For browser-only restoration, opening a terminal reconnects the bridge. |
 | Switch users and exercise two profiles | Accounts and profiles remain isolated. Switching back creates no duplicate processes. |
 | Occupy the port, remove cookies or delete a session | Recovery reports skipped views or required authorization. Enumerating saved routes grants no new access. |
-| Stop or quit, then restart | Stop/Quit stops the daemon and both bridges. The next CLI, hook or login starts cleanly. Menu restart preserves a working bridge and replaces a broken bridge. |
+| Stop or quit, then restart | Stop/Quit stops the daemon and cmux bridge. The next CLI, hook or login starts cleanly. Menu restart preserves a working bridge and replaces a broken bridge. |
 | Quit or relaunch cmux | Its bridge exits. The next cmux terminal attaches a new bridge. |
-| Quit Wave or log out | Its bridge exits within about a minute. A widget click reconnects. |
 | Crash the daemon or remove its runtime | Packaged login startup does not retry in a loop. After repair, the next login, hook or CLI call starts normally. |
 | Shut down during initialization | No daemon, bridge or successor starts afterward. |
 | Update, disable and uninstall | Login starts the new release without re-enabling startup. Disable and uninstall remove the job and hook while preserving private data. |

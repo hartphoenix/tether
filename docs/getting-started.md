@@ -35,7 +35,6 @@ Tether comes with an organizer called the **folio**. It keeps your active work i
 
 * in **cmux**, use `⌘-⌥-B` to hide/show the folio. The first time, you may need to enable the **dock** in **settings > beta features > dock**, then choose **dock > Tether Folio**. If the folio tab closes or quits, type `tether folio` in a cmux terminal to reopen it.
 * in **Paseo**, launch the folio into any workspace using the Tether logo button at the top right, then use `⌘-E` to show/hide it.
-* in **Wave Terminal**, click the **Tether Folio** sidebar widget that installation added. The folio opens in the current workspace; press `⌘-W` while it's focused to close it.
 
 The folio has these tools:
 

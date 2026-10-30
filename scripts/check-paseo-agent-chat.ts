@@ -92,7 +92,7 @@ try {
       connectedHost = host;
       await hub.pump(-1, true, true); await hub.pullOnce();
       await openMenu(true); await page.keyboard.press('Escape');
-      for (const outside of ['browser', 'cmux', 'wave']) {
+      for (const outside of ['browser', 'cmux']) {
         await launch(outside); await openMenu(false); await page.keyboard.press('Escape');
       }
       await launch('paseo', 'unrelated-host'); await openMenu(false); await page.keyboard.press('Escape');

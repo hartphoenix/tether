@@ -13,8 +13,6 @@ export type DiscoveryRecord = {
 
 export type HostCapabilities = {
   embeddedBrowser: boolean;
-  hiddenNavigation: boolean;
-  widgetInstallation: boolean;
   fileNavigatorHook: boolean;
   revealFile: boolean;
   /** The reader opens local Markdown links itself, as new tabs through `api/link`, instead of asking the host. */

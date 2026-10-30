@@ -49,7 +49,7 @@ test("uninstall reports the first removed launcher if removing the second fails"
     process.env.TETHER_INSTALL_ROOT=release;
     const realUnlink=fs.unlink;
     mock.module("node:fs/promises",()=>({...fs,unlink:async path=>{if(path===join(bin,"mdreview")) throw Object.assign(new Error("unlink denied"),{code:"EACCES",path,syscall:"unlink"});return realUnlink(path);}}));
-    mock.module(modulePath("src/hosts/wave-launchers.ts"),()=>({waveInstallationDetected:async()=>false,syncWaveRecentLaunchers:async()=>{},waveLauncherStatus:async()=>({installed:[]}),installWaveLaunchers:async()=>{},uninstallWaveLaunchers:async()=>{throw new Error("Must not touch Wave");}}));
+    mock.module(modulePath("src/hosts/wave-cleanup.ts"),()=>({uninstallWave:async()=>{throw new Error("Must not uninstall legacy widgets");},removeWaveWidgets:async()=>[]}));
     const startup = await import(modulePath("src/cli/startup.ts"));
     mock.module(modulePath("src/cli/startup.ts"), () => ({ ...startup, disableStartup: async () => ({ enabled: false, unloaded: true }) }));
     const {runCli}=await import(modulePath("src/cli/main.ts"));

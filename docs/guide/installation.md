@@ -12,7 +12,7 @@ The installer puts versioned releases in `~/.local/share/tether` and the `tether
 
 When it finishes, the installer runs `tether setup`, which opens the getting-started guide and then this release's notes. To install without opening anything, save the official release's `install.sh` and run `bash install.sh --no-open`; afterward, run `tether setup` to choose a [host](hosts.md) and open the guide.
 
-Setup reports whether Paseo, cmux and Wave are installed, and which version, separately from whether they're connected. It adds the Wave Folio widget automatically. The Paseo plugin and the agent skills install only when you accept them: the plugin through `tether setup --paseo --no-open`, the skills as described in [agent setup](agent-setup.md). Agents handling setup should offer the skills once and install them only if the user agrees. Updates need no account or mailing-list registration.
+Setup reports whether Paseo and cmux are installed, and which version, separately from whether they're connected. The Paseo plugin and the agent skills install only when you accept them: the plugin through `tether setup --paseo --no-open`, the skills as described in [agent setup](agent-setup.md). Agents handling setup should offer the skills once and install them only if the user agrees. Updates need no account or mailing-list registration.
 
 ## Updates
 
@@ -36,7 +36,7 @@ After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** whe
 
 ## Uninstall
 
-`tether uninstall --confirm` removes the `tether` command links, Tether's Wave widgets and the packaged Paseo plugin registration that Tether manages, and moves the current-release pointer aside. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, agent skills, Markdown files and private data stay in place, and reinstalling restores the launchers.
+`tether uninstall --confirm` removes the `tether` command links, Tether's Wave widgets and the packaged Paseo plugin registration that Tether manages, and moves the current-release pointer aside. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, agent skills, Markdown files and private data stay in place, and reinstalling restores the command launchers.
 
 ## Verify an archive independently
 
