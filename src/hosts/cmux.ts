@@ -457,19 +457,21 @@ export class CmuxHostAdapter implements HostAdapter {
     return this.runJson(["rpc", "surface.input_state", JSON.stringify({ workspace_id: target.workspaceId, surface_id: target.surfaceId })], target);
   }
 
-  /**
-   * Type one Tether-built line into an agent's prompt and submit it. Without `--force`, `cmux send`
-   * refuses to type over a draft or into an open dialog. `typed` reports whether input may have landed.
-   */
+  /** Paste and submit one Tether-built line. A stranded draft is uncertain, never resent. */
   async typeLine(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
     if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
     if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
     if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be typed.");
     const scope = ["--workspace", target.workspaceId, "--surface", target.surfaceId];
-    try { await this.runVoid(["send", ...scope, "--", text], target); }
-    catch (cause) { throw Object.assign(cause as Error, { typed: false }); }
-    try { await this.runVoid(["send-key", ...scope, "enter"], target); }
+    // One agent-aware paste avoids Codex treating a rapid stream of keystrokes and Enter as
+    // a paste burst. The bridge already checked for an empty idle prompt; cmux checks again.
+    try { await this.runVoid(["paste", ...scope, "--submit", "--", text], target); }
     catch (cause) { throw Object.assign(cause as Error, { typed: true }); }
+    await Bun.sleep(300);
+    try {
+      const state = await this.inputState(target);
+      if (state.state === "draft" && state.lifecycle === "idle") throw new CmuxHostError("command_failed", "cmux left the Tether turn line in the agent's prompt.");
+    } catch (cause) { throw Object.assign(cause as Error, { typed: true }); }
   }
 
   async openLocalFile(request: OpenLocalFileRequest): Promise<void> {
@@ -909,6 +911,14 @@ export function promptAcceptsTyping(state: Record<string, unknown>): { ok: true 
   if (state.state !== "empty") return { ok: false, reason: state.state === "draft" ? "the agent's prompt holds a draft" : "cmux does not recognize the agent's prompt" };
   if (state.lifecycle !== "idle") return { ok: false, reason: "the agent is not idle" };
   return { ok: true };
+}
+
+/** Only a known draft or dialog is reported to readers; raw prompt text never leaves cmux. */
+export function observedInputBlocker(state: Record<string, unknown>): "draft" | "dialog" | undefined {
+  if (state.agent !== true || state.terminal !== true) return undefined;
+  if (state.state === "dialog" || state.waiting_on_human === true) return "dialog";
+  if (state.state === "draft" && typeof state.draft_length === "number" && state.draft_length > 0) return "draft";
+  return undefined;
 }
 
 export default CmuxHostAdapter;

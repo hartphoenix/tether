@@ -260,6 +260,16 @@ export async function sendThroughCmuxBridge(config: TetherConfig, ticket: string
   if (payload.sent !== true) throw new DeliveryError("The cmux bridge returned an invalid send result.", true);
 }
 
+/** A bounded observation, returning only a blocker category. Draft content stays in cmux. */
+export async function cmuxInputBlocker(config: TetherConfig, target: { workspaceId: string; surfaceId: string }): Promise<"draft" | "dialog" | undefined> {
+  const response = await bridgeRequest(config, "/input-state", target);
+  if (!response.ok) throw await bridgeIssue(response, "Could not inspect the agent input.");
+  const payload = await response.json() as { blocker?: unknown };
+  if (payload.blocker === "draft" || payload.blocker === "dialog") return payload.blocker;
+  if (payload.blocker === null) return undefined;
+  throw new CmuxBridgeError("invalid_response", "The cmux bridge returned an invalid input state.", 502);
+}
+
 export async function stopCmuxBridge(config: TetherConfig): Promise<void> {
   const current = await readCmuxBridge(config);
   if (!current) return;

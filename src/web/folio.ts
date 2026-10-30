@@ -663,7 +663,14 @@ export function mountFolio(
     renderControls();
   };
   const agentMenu = createAgentMenu({
-    go: { send: async (id, documentId) => { await agentControls.get(documentId!)?.send(id); }, ready: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id && agent.state === 'ready'), doubleClickHint: true },
+    go: {
+      send: async (id, documentId) => { await agentControls.get(documentId!)?.send(id); },
+      ready: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id && agent.state === 'ready'),
+      queuedSignal: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id && agent.state === 'queued' && agent.delivery)?.signalId,
+      status: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id) as TurnAgent | undefined,
+      cancel: async (id, signalId, documentId) => { await jsonPost('turn-cancel', { agentId: id, signalId, documentId }); await revalidate(); },
+      doubleClickHint: true,
+    },
     identity,
     remove: async (agentId, documentId) => { await jsonPost("agent-remove", { agentId, documentId }); await revalidate(); },
     reach: {

@@ -3,8 +3,17 @@ import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
 
-export type TurnAgent = { agentId: string; /** How Go reaches a durable role; absent for a turn-wait watcher without one. */ delivery?: 'paseo' | 'cmux' | 'pull'; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
+export type TurnAgent = { agentId: string; /** How Go reaches a durable role; absent for a turn-wait watcher without one. */ delivery?: 'paseo' | 'cmux' | 'pull'; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
 export type TurnPress = { signalId: string; cursor: string; sequence: number; agentId: string; state?: TurnAgent['state']; reason?: string };
+
+export function turnWaitStatus(agent: TurnAgent): string {
+  if (agent.state !== 'queued') return '';
+  const parts = [];
+  if (agent.wait?.agentWorking) parts.push('The agent is working.');
+  if (agent.wait?.input === 'draft') parts.push("Text is in the agent's input; send or clear it.");
+  if (agent.wait?.input === 'dialog') parts.push("Agent's window is waiting for your response.");
+  return parts.join(' ') || 'Waiting for the agent to be ready.';
+}
 
 type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean };
 
@@ -83,7 +92,7 @@ export function createTurnControls(options: {
     }
     const identity = options.identity?.(agent.agentId);
     const name = identityName(options.identity, agent.agentId);
-    const status = agent.state === 'working' ? 'taking its turn' : agent.state === 'queued' ? (agent.behavior === 'queue' ? 'queued until idle' : 'waiting for host') : agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
+    const status = agent.state === 'working' ? 'taking its turn' : agent.state === 'queued' ? turnWaitStatus(agent) : agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
     item.dataset.state = agent.state;
     const color = identityColor(identity);
     if (color) item.style.setProperty('--wm-agent-color', color); else item.style.removeProperty('--wm-agent-color');
@@ -92,7 +101,7 @@ export function createTurnControls(options: {
     button.disabled = false;
     button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && (agent.state !== 'ready' || entry.pending)));
     const description = `${name}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
-    if (!options.compact) button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
+    button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
     caption.textContent = `${name}${agent.state === 'queued' ? ' · queued' : agent.state === 'unavailable' ? ` · ${agent.reason ?? 'unavailable'}` : ''}`;
   };

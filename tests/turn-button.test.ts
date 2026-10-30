@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { openAgentMenu } from "../src/web/agent-menu";
-import { createTurnControls } from "../src/web/turn-button";
+import { createAgentMenu, openAgentMenu } from "../src/web/agent-menu";
+import { createTurnControls, turnWaitStatus } from "../src/web/turn-button";
+
+test("queued wait text uses observed blockers and stays neutral without them", () => {
+  const queued = { agentId: "codex:sol", state: "queued" as const };
+  expect(turnWaitStatus(queued)).toBe("Waiting for the agent to be ready.");
+  expect(turnWaitStatus({ ...queued, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. Text is in the agent's input; send or clear it.");
+  expect(turnWaitStatus({ ...queued, wait: { input: "dialog" } })).toBe("Agent's window is waiting for your response.");
+});
 
 test("empty Go copies assignment; context menu offers rename and takeover without sending a turn", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
@@ -99,6 +106,43 @@ test('compact dots open menus immediately, double-click sends once, and names st
     await Promise.resolve();
     button.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, detail: 2 }));
     expect(sends).toBe(1);
+  } finally {
+    keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+    dom.window.close();
+  }
+});
+
+test('a queued Go button offers cancellation in its context menu', async () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
+  const keys = ['document', 'Event', 'innerWidth', 'innerHeight'] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+  try {
+    const identity = (id: string) => ({ id, name: 'Sol', kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
+    let cancelled = '', sends = 0;
+    const menu = createAgentMenu({
+      identity, hasGo: () => true, saveName: async () => {}, prompt: async () => '', notice() {},
+      go: {
+        send: async () => { sends++; }, ready: () => false, queuedSignal: () => 'queued-signal',
+        status: () => ({ agentId: 'codex:sol', state: 'queued', wait: { agentWorking: true, input: 'draft' } }),
+        cancel: async (_id, signalId) => { cancelled = signalId; },
+      },
+    });
+    const controls = createTurnControls({ identity, notice() {}, request: async () => { sends++; throw Error('Unexpected send'); }, agentMenu: menu.open });
+    document.body.append(controls.root);
+    controls.update([{ agentId: 'codex:sol', state: 'queued', delivery: 'cmux', signalId: 'queued-signal', wait: { agentWorking: true, input: 'draft' } }]);
+    const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-label')).toContain("Text is in the agent's input");
+    expect(button.title).toContain('The agent is working.');
+    button.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true }));
+    expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain("Text is in the agent's input");
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Cancel queued turn');
+    expect(cancel?.disabled).toBe(false);
+    cancel!.click();
+    await Promise.resolve();
+    expect(cancelled).toBe('queued-signal');
+    expect(sends).toBe(0);
   } finally {
     keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
     dom.window.close();

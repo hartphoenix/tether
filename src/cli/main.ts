@@ -219,6 +219,11 @@ function localDocumentId(value: string): string | undefined {
   return id;
 }
 
+function documentReference(value: string): { documentId: string } | { path: string } {
+  const documentId = localDocumentId(value);
+  return documentId ? { documentId } : { path: resolve(value) };
+}
+
 function localFolioSelection(values: string[]): { documentIds: string[] } | { paths: string[] } {
   const ids = values.map(localDocumentId);
   if (ids.some(Boolean)) {
@@ -530,7 +535,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         : { origin: discovery!.origin, credentialPath: config.controlPath, owner: "local", shared: false }), exitCode: 0 };
     }
     if (command === "turn.send" && ((dependencies.env ?? process.env).PASEO_AGENT_ID || (dependencies.env ?? process.env).CLAUDE_CODE_SESSION_ID || (dependencies.env ?? process.env).CODEX_THREAD_ID)) usage("Agent sessions may register or inspect turns; sends require the human's CLI.");
-    if (["turn.register", "turn.unregister", "turn.status", "turn.send", "turn.takeover", "turn.assign", "turn.resume"].includes(command)) {
+    if (["turn.register", "turn.unregister", "turn.status", "turn.send", "turn.cancel", "turn.takeover", "turn.assign", "turn.resume"].includes(command)) {
       const reference = parsed.positionals[0]!;
       const handoff = reference.startsWith("handoff:");
       if (["turn.assign", "turn.resume"].includes(command) && !handoff) usage("Use the handoff reference from a copied Go prompt.");
@@ -544,6 +549,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (["turn.register", "turn.takeover", "turn.assign", "turn.resume"].includes(command) && !hostId) hostId = await paseoHostId(dependencies.env);
       const input = {
         ...(hostId ? { hostId } : {}), ...((optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver) ? { receiver: optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver } : {}), ...(optionalFlag(parsed, "--operation-id") ? { operationId: optionalFlag(parsed, "--operation-id") } : {}),
+        ...(optionalFlag(parsed, "--signal-id") ? { signalId: optionalFlag(parsed, "--signal-id") } : {}),
         ...(handoff ? { handoff: reference } : localDocumentId(reference) ? { documentId: localDocumentId(reference) } : { path: resolve(reference) }),
         ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor") } : {}), ...(session ?? signature),
         ...(optionalFlag(parsed, "--name") ? { name: optionalFlag(parsed, "--name") } : {}),
@@ -622,7 +628,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (["document.move", "document.outline", "document.context", "document.diff", "quote-candidates", "operation", "event"].includes(command)) {
       const action = command.startsWith("document.") ? command.replace(".", "/") : `review/${command}`;
       return { response: success(command, await requestControl(config, `/control/${action}`, {
-        path: resolve(parsed.positionals[0]!), ...readOptions(parsed),
+        ...(command === "document.move" ? { path: resolve(parsed.positionals[0]!) } : documentReference(parsed.positionals[0]!)), ...readOptions(parsed),
         ...(command === "document.move" ? { target: resolve(parsed.positionals[1]!) } : {}),
         ...(command === "document.context" ? { threadId: parsed.positionals[1]! } : {}),
         ...(command === "document.diff" ? { fromRevision: requiredFlag(parsed, "--from-revision") } : {}),
@@ -632,7 +638,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       })), exitCode: 0 };
     }
     if (command === "document.read") {
-      return { response: success(command, await requestControl(config, "/control/document/read", { path: resolve(parsed.positionals[0]!) })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, "/control/document/read", documentReference(parsed.positionals[0]!))), exitCode: 0 };
     }
     if (command === "document.create") {
       if (connection) usage("Document creation currently requires a local Tether profile on the file machine; no file was created.");
@@ -649,22 +655,22 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "document.save") {
       const expectedBodyRevision = requiredFlag(parsed, "--expected-body-revision");
       const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
-      return { response: success(command, await requestControl(config, "/control/document/save", { path: resolve(parsed.positionals[0]!), body, expectedBodyRevision,
+      return { response: success(command, await requestControl(config, "/control/document/save", { ...documentReference(parsed.positionals[0]!), body, expectedBodyRevision,
         ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor"), ...signature } : "agentId" in signature ? { agentId: signature.agentId } : {}) })), exitCode: 0 };
     }
 
     if (command === "visual") {
-      return { response: success(command, await requestControl(config, "/control/review/visual", { path: resolve(parsed.positionals[0]!), threadId: parsed.positionals[1], mode: optionalFlag(parsed, "--mode") ?? "overview", ...(optionalFlag(parsed, "--history") ? { history: Number(optionalFlag(parsed, "--history")) } : {}), offset: Number(optionalFlag(parsed, "--offset") ?? 0) })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, "/control/review/visual", { ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1], mode: optionalFlag(parsed, "--mode") ?? "overview", ...(optionalFlag(parsed, "--history") ? { history: Number(optionalFlag(parsed, "--history")) } : {}), offset: Number(optionalFlag(parsed, "--offset") ?? 0) })), exitCode: 0 };
     }
     if (command === "pending") {
       const actor = requiredFlag(parsed, "--actor");
-      return { response: success(command, await requestControl(config, "/control/review/pending", { path: resolve(parsed.positionals[0]!), actor, ...signature, ...readOptions(parsed), ...(optionalFlag(parsed, "--consumer") ? { consumer: optionalFlag(parsed, "--consumer") } : {}) })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, "/control/review/pending", { ...documentReference(parsed.positionals[0]!), actor, ...signature, ...readOptions(parsed), ...(optionalFlag(parsed, "--consumer") ? { consumer: optionalFlag(parsed, "--consumer") } : {}) })), exitCode: 0 };
     }
     if (command === "thread" || command === "threads") {
       const beforeSequence = optionalFlag(parsed, "--before-sequence");
       const limit = optionalFlag(parsed, "--limit");
       const request = {
-        path: resolve(parsed.positionals[0]!), ...readOptions(parsed),
+        ...documentReference(parsed.positionals[0]!), ...readOptions(parsed),
         ...(command === "thread" ? { threadId: parsed.positionals[1]! } : {}),
         ...(command === "threads" && optionalFlag(parsed, "--status") ? { status: optionalFlag(parsed, "--status") } : {}),
         ...(beforeSequence ? { beforeSequence: positiveInteger(beforeSequence, "--before-sequence") } : {}),
@@ -678,7 +684,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const body = (command === "reply" || command === "edit") ? await bodyFile(requiredFlag(parsed, "--body-file"), dependencies) : undefined;
       return {
         response: success(command, await requestControl(config, `/control/review/${command}`, {
-          path: resolve(parsed.positionals[0]!), threadId: parsed.positionals[1]!, actor, ...signature,
+          ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1]!, actor, ...signature,
           ...(["edit", "delete"].includes(command) ? { targetId: parsed.positionals[2]! } : {}),
           operationId: requiredFlag(parsed, "--operation-id"),
           ...(body === undefined ? {} : { body }),
@@ -691,7 +697,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const actor = requiredFlag(parsed, "--actor");
       return {
         response: success(command, await requestControl(config, "/control/review/acknowledge", {
-          path: resolve(parsed.positionals[0]!), actor, ...signature, cursor: requiredFlag(parsed, "--cursor"), operationId: requiredFlag(parsed, "--operation-id"),
+          ...documentReference(parsed.positionals[0]!), actor, ...signature, cursor: requiredFlag(parsed, "--cursor"), operationId: requiredFlag(parsed, "--operation-id"),
           ...(optionalFlag(parsed, "--consumer") ? { consumer: optionalFlag(parsed, "--consumer") } : {}),
         })),
         exitCode: 0,
@@ -701,7 +707,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies);
       return {
         response: success(command, await requestControl(config, "/control/review/comment", {
-          path: resolve(parsed.positionals[0]!), actor: requiredFlag(parsed, "--actor"), ...signature, quote: requiredFlag(parsed, "--quote"), body,
+          ...documentReference(parsed.positionals[0]!), actor: requiredFlag(parsed, "--actor"), ...signature, quote: requiredFlag(parsed, "--quote"), body,
           operationId: requiredFlag(parsed, "--operation-id"),
           ...(optionalFlag(parsed, "--candidate-id") ? { candidateId: optionalFlag(parsed, "--candidate-id") } : {}),
           ...(optionalFlag(parsed, "--expected-body-revision") ? { expectedBodyRevision: optionalFlag(parsed, "--expected-body-revision") } : {}),

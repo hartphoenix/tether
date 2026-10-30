@@ -32,6 +32,7 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
       if (input.action === "created") return service.created("owner", "host", lease.token, input.signalId as string, input.agentId as string);
       if (input.action === "verify") return service.verify("owner", "host", lease.token, input.signalId as string);
       if (input.action === "availability") return service.availability("owner", "host", lease.token, input.agentId as string, input.reason as string | undefined);
+      if (input.action === "note") return service.note("owner", "host", lease.token, input.signalId as string, input.reason as string, input.wait as { agentWorking: true });
       return service.update("owner", "host", lease.token, input.signalId as string, input.action as any, input);
     }, events: async () => {},
   };
@@ -50,6 +51,24 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
     close: () => { lifetime.abort(); dispatcher.stop(); off(); db.close(); },
   };
 }
+
+test("a reader can cancel only the current queued signal before delivery is claimed", () => {
+  const db = new Database(":memory:"), turns = new HostTurns(db);
+  try {
+    turns.register({ documentId: "doc", path: "/document.md", machineId: "machine", hostId: "host", owner: "local", agentId: "codex:agent", behavior: "steer" });
+    const first = turns.request("doc", "codex:agent", "first");
+    expect(turns.agents("doc")[0]?.state).toBe("queued");
+    expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("failed");
+    expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("failed");
+    expect(turns.agents("doc")[0]).toMatchObject({ state: "ready" });
+    const second = turns.request("doc", "codex:agent", "second");
+    expect(() => turns.cancel("doc", "codex:agent", first.signalId)).toThrow("no longer current");
+    const lease = turns.lease("local", "host", "worker");
+    turns.update("local", "host", lease.token, second.signalId, "claim");
+    expect(() => turns.cancel("doc", "codex:agent", second.signalId)).toThrow("already started delivery");
+    expect(turns.signal(second.signalId)?.state).toBe("dispatching");
+  } finally { db.close(); }
+});
 
 test("a role's Go press and lifecycle watcher follow its replacement session", async () => {
   const f = fixture();
@@ -90,7 +109,10 @@ test("busy agents preserve steer, interrupt and queue; permissions stay visible"
     try {
       f.set({ status: "running" }); f.press(); await f.settle();
       expect(f.sends).toHaveLength(behavior === "queue" ? 0 : 1);
-      if (behavior === "queue") { f.set({ status: "idle" }); await f.settle(); }
+      if (behavior === "queue") {
+        expect(f.service.agents("doc")[0]).toMatchObject({ state: "queued", wait: { agentWorking: true } });
+        f.set({ status: "idle" }); await f.settle();
+      }
       expect(f.sends[0]!.options.activeTurnBehavior).toBe(behavior === "queue" ? "steer" : behavior);
       f.set({ permissions: [{}] }); await f.settle();
       expect(f.service.agents("doc")[0]!.reason).toContain("permission");

@@ -77,6 +77,8 @@ export type LocalTurnOptions = {
   send(ticket: string): Promise<void>;
   /** Whether the cmux bridge can send now; a press waits for pull otherwise. */
   sendReady(): Promise<boolean>;
+  /** cmux bridge reports only a known input blocker, never draft contents. */
+  inputBlocker?(target: { workspaceId: string; surfaceId: string }): Promise<"draft" | "dialog" | undefined>;
   /** Asks the Wave bridge to redeem a notification ticket; best effort. */
   notify(ticket: string): Promise<void>;
   /** Queues a Go line on a Codex thread (`codex queue`). Throws DeliveryError on refusal or failure. */
@@ -113,6 +115,7 @@ export class LocalTurnDelivery {
   private readonly notified = new Set<string>();
   private readonly tickets = new Map<string, { value: DeliveryTicket; expiresAt: number; redeemed: boolean }>();
   private readonly retryAt = new Map<string, number>();
+  private readonly observedInput = new Map<string, { at: number; blocker?: "draft" | "dialog" }>();
   private stopped = false;
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {}
 
@@ -172,8 +175,17 @@ export class LocalTurnDelivery {
     }
   }
 
-  private note(signal: HostSignal, reason: string): void {
-    if (signal.reason !== reason) this.turns.note("local", signal.hostId, this.token(signal.hostId as LocalHostId), signal.signalId, reason);
+  private note(signal: HostSignal, reason: string, wait?: HostSignal["wait"]): void {
+    this.turns.note("local", signal.hostId, this.token(signal.hostId as LocalHostId), signal.signalId, reason, wait);
+  }
+
+  private async inputBlocker(session: CmuxSession): Promise<"draft" | "dialog" | undefined> {
+    if (!this.options.inputBlocker) return undefined;
+    const previous = this.observedInput.get(session.surfaceId);
+    if (previous && Date.now() - previous.at < 2000) return previous.blocker;
+    const blocker = await this.options.inputBlocker({ workspaceId: session.workspaceId, surfaceId: session.surfaceId }).catch(() => undefined);
+    this.observedInput.set(session.surfaceId, { at: Date.now(), blocker });
+    return blocker;
   }
 
   private async cmux(signal: HostSignal): Promise<void> {
@@ -186,13 +198,17 @@ export class LocalTurnDelivery {
       else if (!session) this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: "The cmux session ended or moved; completion is unknown. No resend attempted." });
       return;
     }
-    if (signal.state !== "pending" || (this.retryAt.get(signal.signalId) ?? 0) > Date.now()) return;
+    if (signal.state !== "pending") return;
     const pull = PULL_REASON.toLowerCase();
     if (!session) return this.note(signal, `No cmux surface runs this agent; ${pull}`);
     if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return this.note(signal, `The agent's cmux process is not running; ${pull}`);
-    if (!session.idle) return this.note(signal, "Held until the cmux agent is idle");
     const codex = recipient(signal).startsWith("codex:");
     const queue = codex && !!this.options.codexQueue && await (this.options.codexReady?.(session.pid) ?? Promise.resolve(false));
+    const blocker = await this.inputBlocker(session);
+    const input = blocker === "dialog" || (codex && !queue && blocker === "draft") ? blocker : undefined;
+    const wait = { ...(!session.idle && blocker !== "dialog" ? { agentWorking: true } : {}), ...(input ? { input } : {}) };
+    if (!session.idle || input) return this.note(signal, !session.idle ? "Held until the cmux agent is idle" : "Held until the agent input is clear", wait);
+    if ((this.retryAt.get(signal.signalId) ?? 0) > Date.now()) return this.note(signal, signal.reason ?? "Waiting for the agent to be ready");
     if (!queue && !await this.options.sendReady()) return this.note(signal, `The cmux bridge is unavailable; ${pull}`);
     const current = this.turns.signal(signal.signalId);
     if (current?.state !== "pending") return;

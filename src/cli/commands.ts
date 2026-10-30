@@ -86,6 +86,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "paseo.turn-connection": { name: "paseo.turn-connection", usage: "tether paseo turn-connection [--connection <file>]", min: 0, max: 0, flags: { "--connection": { value: true } } },
   "turn.status": { name: "turn.status", usage: "tether turn status <file>", min: 1, max: 1 },
   "turn.send": { name: "turn.send", usage: "tether turn send <file> --agent-id <id> --operation-id <id>", min: 1, max: 1, flags: { "--agent-id": { value: true }, "--operation-id": { value: true } }, required: ["--agent-id", "--operation-id"] },
+  "turn.cancel": { name: "turn.cancel", usage: "tether turn cancel <file> --agent-id <id> --signal-id <id>", min: 1, max: 1, flags: { "--agent-id": { value: true }, "--signal-id": { value: true } }, required: ["--agent-id", "--signal-id"] },
   "turn.register": { name: "turn.register", usage: "tether turn register <file> --actor <name> [--agent-id <id>] [--label <text>] [--icon <name>] [--if-empty]", min: 1, max: 1, flags: { ...mutationActorFlags, "--label": { value: true }, "--host-id": { value: true }, "--icon": { value: true }, "--if-empty": {} }, required: ["--actor"] },
   "turn.assign": { name: "turn.assign", usage: "tether turn assign <handoff> [--name <name>] [--icon <name>]", min: 1, max: 1, flags: { "--name": { value: true }, "--icon": { value: true }, "--host-id": { value: true } } },
   "turn.resume": { name: "turn.resume", usage: "tether turn resume <handoff>", min: 1, max: 1, flags: { "--host-id": { value: true } } },

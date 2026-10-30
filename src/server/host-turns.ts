@@ -156,13 +156,27 @@ export class HostTurns {
     this.changed();
     return signal;
   }
+  /** A reader may withdraw a held press, but never one whose delivery has begun. */
+  cancel(documentId: string, agentId: string, signalId: string): HostSignal {
+    const subscription = this.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
+    if (!subscription || subscription.signalId !== signalId) throw fail("This queued turn is no longer current.");
+    const signal = this.signal(signalId);
+    if (signal?.state === "failed" && signal.reason === "Cancelled by the reader before delivery.") return signal;
+    if (!signal || signal.state !== "pending") throw fail("This turn has already started delivery and cannot be cancelled.");
+    signal.state = "failed";
+    signal.reason = "Cancelled by the reader before delivery.";
+    this.saveSignal(signal);
+    this.changed();
+    return signal;
+  }
   agents(documentId: string) {
     return this.subscriptions().filter(s => s.documentId === documentId).map(s => {
       const signal = s.signalId ? this.signal(s.signalId) : undefined;
       const state = s.availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
         : signal.state === "accepted" ? "working" : "unavailable";
       return { agentId: s.agentId, delivery: deliveryOf(s.hostId), label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
-        reason: s.availability ?? signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined) };
+        ...(state === "queued" && signal?.wait ? { wait: signal.wait } : {}),
+        reason: s.availability ?? (state === "ready" ? undefined : signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined)) };
     });
   }
   lease(owner: string, hostId: string, instance: string): { token: string; until: number } {
@@ -202,11 +216,11 @@ export class HostTurns {
       if (signal.state !== "pending") throw fail("Signal was already claimed; inspect acceptance instead of sending again.");
       // Different documents must not dispatch concurrent turns to the same agent.
       if (this.snapshot(owner, hostId).signals.some(s => s.signalId !== signalId && recipient(s) === recipient(signal) && s.state !== "pending")) throw fail("Another document has an active delivery to this agent.");
-      signal.state = "dispatching"; signal.position = input.position;
+      signal.state = "dispatching"; signal.position = input.position; delete signal.wait;
     } else if (action === "requeue") {
       // Only for a send known not to have reached the agent: it may be delivered again.
       if (signal.state !== "dispatching") throw fail("Only an unsent claim can be requeued.");
-      signal.state = "pending"; delete signal.position; signal.reason = input.reason?.slice(0, 400);
+      signal.state = "pending"; delete signal.position; delete signal.wait; signal.reason = input.reason?.slice(0, 400);
     } else if (action === "accepted") {
       if (!["dispatching", "uncertain", "accepted"].includes(signal.state)) throw fail("Signal is not awaiting acceptance.");
       signal.state = "accepted"; signal.acceptedAt ??= new Date(this.now()).toISOString(); delete signal.reason;
@@ -220,11 +234,12 @@ export class HostTurns {
     this.saveSignal(signal); this.changed(); return signal;
   }
   /** Explain a pending press without changing its state. */
-  note(owner: string, hostId: string, token: string, signalId: string, reason: string): void {
+  note(owner: string, hostId: string, token: string, signalId: string, reason: string, wait?: HostSignal["wait"]): void {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
-    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "pending" || signal.reason === reason) return;
+    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "pending" || (signal.reason === reason && JSON.stringify(signal.wait) === JSON.stringify(wait))) return;
     signal.reason = reason.slice(0, 400);
+    if (wait) signal.wait = wait; else delete signal.wait;
     this.saveSignal(signal); this.changed();
   }
   availability(owner: string, hostId: string, token: string, agentId: string, reason?: string): void {

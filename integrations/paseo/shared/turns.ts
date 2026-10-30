@@ -9,6 +9,8 @@ export type HostSignal = HostSubscription & {
   signalId: string; operationId: string; requestedAt: string; text: string;
   state: "pending" | "dispatching" | "accepted" | "completed" | "failed" | "uncertain";
   acceptedAt?: string; reason?: string; position?: unknown;
+  /** Optional observed blockers for a pending press. Hosts may omit this. */
+  wait?: { agentWorking?: boolean; input?: "draft" | "dialog" };
   /** A handoff sends a prompt without granting a Go registration. */
   handoff?: boolean;
   create?: { workspaceId: string; templateId?: string };

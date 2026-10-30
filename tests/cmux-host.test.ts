@@ -12,10 +12,20 @@ import {
   TETHER_REVIEW_TAB_TITLE,
   type CmuxCommandResult,
   promptAcceptsTyping,
+  observedInputBlocker,
 } from "../src/hosts/cmux";
 
 const versionOutput = `cmux ${MINIMUM_CMUX_VERSION} (${SUPPORTED_CMUX_BUILD}) [${SUPPORTED_CMUX_COMMIT}]`;
 const daemonInstanceId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+test("input observation exposes only known blockers", () => {
+  const base = { agent: true, terminal: true, waiting_on_human: false };
+  expect(observedInputBlocker({ ...base, state: "draft", draft_length: 3 })).toBe("draft");
+  expect(observedInputBlocker({ ...base, state: "dialog" })).toBe("dialog");
+  expect(observedInputBlocker({ ...base, state: "empty", waiting_on_human: true })).toBe("dialog");
+  expect(observedInputBlocker({ ...base, state: "draft" })).toBeUndefined();
+  expect(observedInputBlocker({ ...base, state: "draft", draft_length: 3, agent: false })).toBeUndefined();
+});
 
 const ids = {
   window: "11111111-1111-4111-8111-111111111111",
@@ -903,7 +913,7 @@ test("malformed JSON names the cmux operation without leaking its capability", a
   expect(JSON.stringify(failure.details)).not.toContain(capability);
 });
 
-test("reads cmux's prompt state and types one Tether line without --force, refusing anything shell- or terminal-meaningful", async () => {
+test("reads cmux's prompt state and pastes one submitted Tether line without --force", async () => {
   const calls: string[][] = [];
   const host = await detected(async command => {
     calls.push(command);
@@ -919,22 +929,32 @@ test("reads cmux's prompt state and types one Tether line without --force, refus
   await host.typeLine(target, line);
   expect(calls).toEqual([
     ["cmux", "rpc", "surface.input_state", JSON.stringify({ workspace_id: ids.workspace, surface_id: ids.source })],
-    ["cmux", "send", "--workspace", ids.workspace, "--surface", ids.source, "--", line],
-    ["cmux", "send-key", "--workspace", ids.workspace, "--surface", ids.source, "enter"],
+    ["cmux", "paste", "--workspace", ids.workspace, "--surface", ids.source, "--submit", "--", line],
+    ["cmux", "rpc", "surface.input_state", JSON.stringify({ workspace_id: ids.workspace, surface_id: ids.source })],
   ]);
   for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "-flag", "a; b"]) await expect(host.typeLine(target, text)).rejects.toMatchObject({ code: "invalid_target" });
   expect(calls).toHaveLength(3);
 });
 
-test("a failed type reports whether input could have landed", async () => {
-  const failing = (step: string) => detected(async command => {
+test("a failed paste or stranded draft reports uncertain delivery without a second submit", async () => {
+  const failing = () => detected(async command => {
     if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
     if (command.includes("identify")) return ok(identity);
-    return command.includes(step) ? { exitCode: 1, stdout: "", stderr: "refused" } : { exitCode: 0, stdout: "OK", stderr: "" };
+    return command.includes("paste") ? { exitCode: 1, stdout: "", stderr: "refused" } : { exitCode: 0, stdout: "OK", stderr: "" };
   });
   const target = { workspaceId: ids.workspace, surfaceId: ids.source };
-  await expect((await failing("send")).typeLine(target, "tether-turn: x")).rejects.toMatchObject({ typed: false });
-  await expect((await failing("send-key")).typeLine(target, "tether-turn: x")).rejects.toMatchObject({ typed: true });
+  await expect((await failing()).typeLine(target, "tether-turn: x")).rejects.toMatchObject({ typed: true });
+  const calls: string[][] = [];
+  const host = await detected(async command => {
+    calls.push(command);
+    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
+    if (command.includes("identify")) return ok(identity);
+    if (command.includes("rpc")) return ok({ state: "draft", lifecycle: "idle" });
+    return { exitCode: 0, stdout: "OK", stderr: "" };
+  });
+  calls.length = 0;
+  await expect(host.typeLine(target, "tether-turn: x")).rejects.toMatchObject({ typed: true, code: "command_failed" });
+  expect(calls.filter(command => command.includes("paste"))).toHaveLength(1);
 });
 
 test("typing is allowed only for an idle agent at an empty prompt with nothing open", () => {

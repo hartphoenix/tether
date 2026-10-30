@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   CmuxBridgeError,
   cmuxBridgeHealthy,
+  cmuxInputBlocker,
   cmuxBridgeStatus,
   fingerprintCmuxSocket,
   openThroughCmuxBridge,
@@ -85,6 +86,7 @@ test("authenticates bridge calls and preserves the complete open operation", asy
       cmuxReady: true,
     });
     received.push({ authorization: request.headers.get("authorization"), body: await request.json() });
+    if (new URL(request.url).pathname === "/input-state") return Response.json({ blocker: "draft" });
     return Response.json({ opened: true, launchConsumed: false });
   } });
   servers.push(server);
@@ -125,6 +127,8 @@ test("authenticates bridge calls and preserves the complete open operation", asy
     { authorization: `Bearer ${token}`, body: request },
     { authorization: `Bearer ${token}`, body: request },
   ]);
+  expect(await cmuxInputBlocker(config, { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId })).toBe("draft");
+  expect(received.at(-1)).toEqual({ authorization: `Bearer ${token}`, body: { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId } });
   expect(await cmuxBridgeHealthy(config, "daemon-one")).toBe(true);
   expect(await cmuxBridgeStatus(config)).toMatchObject({ running: true, callbackPlacementReady: true, cmuxVersion: "0.64.22" });
   await writeDiscovery(config, { protocol: 1, instanceId: "daemon-two", pid: process.pid, origin: "http://127.0.0.1:8421", startedAt: new Date().toISOString() });

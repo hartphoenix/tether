@@ -27,6 +27,8 @@ async function fixture() {
   const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string }[] = [], notes: string[] = [], tickets: string[] = [];
   const queued: { threadId: string; text: string }[] = [];
   let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
+  let blocker: "draft" | "dialog" | undefined;
+  let observations = 0;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
   const redeem = async (ticket: string, kind: string) => {
     const response = await fetch(`${daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" }, body: JSON.stringify({ ticket, kind }) });
@@ -35,6 +37,7 @@ async function fixture() {
   };
   const daemon = createDaemon({ config, startupGraceMs: 600_000, cmuxHookDir: hooks, localTurns: {
     pollMs: 20, sendReady: async () => bridge, alive: async () => alive,
+    inputBlocker: async () => { observations++; return blocker; },
     send: async ticket => {
       tickets.push(ticket);
       const value = await redeem(ticket, "cmux-send");
@@ -74,6 +77,8 @@ async function fixture() {
   }
   return { directory, path, config, daemon, agents, hook, reader, sent, notes, tickets, redeem, grant, queued,
     setCodexDaemon: (value: boolean) => { codexDaemon = value; },
+    setInputBlocker: (value?: "draft" | "dialog") => { blocker = value; },
+    observations: () => observations,
     setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
@@ -109,6 +114,46 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to i
     await until(async () => (await r.turns())[0]?.state === "ready");
     await Bun.sleep(100);
     expect(f.sent).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+test("embedded Codex reports busy and draft together, waits for input clearance, and never reads draft text", async () => {
+  const f = await fixture();
+  const codexHook = (lifecycle: string) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
+    sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt: Date.now() / 1000 - 5, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+  try {
+    f.setCodexDaemon(false);
+    f.setInputBlocker("draft");
+    await codexHook("running");
+    const r = await f.reader(CMUX);
+    await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await r.press("codex:thread");
+    await until(async () => (await r.turns())[0]?.wait?.input === "draft");
+    expect((await r.turns())[0]).toMatchObject({ state: "queued", wait: { agentWorking: true, input: "draft" } });
+    await codexHook("idle");
+    await until(async () => (await r.turns())[0]?.wait?.agentWorking !== true);
+    expect(f.sent).toHaveLength(0);
+    f.setInputBlocker();
+    await until(() => f.sent.length === 1, 4000);
+    expect(f.observations()).toBeLessThan(8);
+  } finally { await f.close(); }
+});
+
+test("a cmux dialog holds Go until the agent answers it and becomes idle", async () => {
+  const f = await fixture();
+  try {
+    f.setInputBlocker("dialog");
+    await f.hook("alpha", "needsInput");
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await r.press("claude:alpha");
+    await until(async () => (await r.turns())[0]?.wait?.input === "dialog");
+    expect((await r.turns())[0]?.wait).toEqual({ input: "dialog" });
+    await f.hook("alpha", "idle");
+    await Bun.sleep(100);
+    expect(f.sent).toHaveLength(0);
+    f.setInputBlocker();
+    await until(() => f.sent.length === 1, 4000);
   } finally { await f.close(); }
 });
 

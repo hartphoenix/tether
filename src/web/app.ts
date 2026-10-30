@@ -232,7 +232,13 @@ const reviewMenu = createChangeReviewMenu({
 });
 let turnAgents: readonly TurnAgent[] = [];
 const agentMenu = createAgentMenu({
-  go: { send: id => turnControls.send(id), ready: id => turnAgents.some(agent => agent.agentId === id && agent.state === 'ready') },
+  go: {
+    send: id => turnControls.send(id),
+    ready: id => turnAgents.some(agent => agent.agentId === id && agent.state === 'ready'),
+    queuedSignal: id => turnAgents.find(agent => agent.agentId === id && agent.state === 'queued' && agent.delivery)?.signalId,
+    status: id => turnAgents.find(agent => agent.agentId === id),
+    cancel: async (id, signalId) => { await api('api/turn-cancel', { method: 'POST', body: JSON.stringify({ agentId: id, signalId }) }); },
+  },
   remove: async agentId => { await api("api/agent-remove", { method: "POST", body: JSON.stringify({ agentId }) }); },
   identity: identities.get,
   reach: {

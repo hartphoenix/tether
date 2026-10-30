@@ -1,4 +1,6 @@
 import type { AgentChoices } from "../server/agent-reach";
+import type { TurnAgent } from "./turn-button";
+import { turnWaitStatus } from "./turn-button";
 import { identityColor, type IdentityLookup } from './identities';
 import { turnIcon } from './turn-icons';
 import { agentChatSvg, iconSvg } from './icons';
@@ -37,7 +39,7 @@ export function openAgentMenu(options: {
   x: number; y: number; rename?: () => void; takeover?: () => Promise<void>; add?: () => Promise<void>; remove?: () => Promise<void>;
   /** Shown disabled, with this reason, when the role exists but cannot be taken over. */
   takeoverUnavailable?: string;
-  go?: { send(): Promise<void>; identity: NonNullable<ReturnType<IdentityLookup>>; disabled?: boolean; doubleClickHint?: boolean };
+  go?: { send(): Promise<void>; cancel?: () => Promise<void>; identity: NonNullable<ReturnType<IdentityLookup>>; disabled?: boolean; doubleClickHint?: boolean; status?: string };
   choices?: { label: string; action?: () => void | Promise<void>; disabled?: boolean }[]; notice(message: string): void;
   chat?: { available(): Promise<boolean>; open(): Promise<void> };
 }): void {
@@ -47,6 +49,12 @@ export function openAgentMenu(options: {
   const menu = document.createElement('div');
   menu.className = 'wm-agent-menu tether-menu tether-menu--list' + (options.choices ? ' wm-agent-menu--choices' : '');
   menu.setAttribute('role', 'menu');
+  if (options.go?.status) {
+    const heading = document.createElement('div');
+    heading.className = 'tether-menu-heading';
+    heading.textContent = options.go.status;
+    menu.append(heading);
+  }
   let closed = false;
   const close = (restoreFocus = true) => {
     if (closed) return;
@@ -71,7 +79,7 @@ export function openAgentMenu(options: {
     }
   };
   for (const { label, action, disabled } of options.choices ?? ([
-    ['Go', options.go?.send],
+    [options.go?.cancel ? 'Cancel queued turn' : 'Go', options.go?.cancel ?? options.go?.send],
     ['Go to agent chat', options.chat?.open],
     ['Add another agent', options.add],
     ['Rename agent…', options.rename],
@@ -240,7 +248,7 @@ export function createAgentMenu(options: {
   /** A role with a durable Go registration; turn-wait watchers without one cannot be taken over. */
   hasRole?: (agentId: string, documentId?: string) => boolean;
   saveName: (id: string, name: string, documentId?: string) => Promise<void>;
-  go?: { send(id: string, documentId?: string): Promise<void>; ready(id: string, documentId?: string): boolean; doubleClickHint?: boolean };
+  go?: { send(id: string, documentId?: string): Promise<void>; ready(id: string, documentId?: string): boolean; queuedSignal?: (id: string, documentId?: string) => string | undefined; status?: (id: string, documentId?: string) => TurnAgent | undefined; cancel?: (id: string, signalId: string, documentId?: string) => Promise<void>; doubleClickHint?: boolean };
   remove?: (id: string, documentId?: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
   reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
@@ -258,8 +266,10 @@ export function createAgentMenu(options: {
       if (identity?.kind !== 'agent') return;
       const documentContext = options.documentContext !== false;
       const manageDocument = documentContext && context === 'document';
+      const queuedSignal = options.go?.queuedSignal?.(id, documentId);
       openAgentMenu({ x, y,
-        go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint } : undefined,
+        go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), ...(queuedSignal && options.go.cancel ? { cancel: () => options.go!.cancel!(id, queuedSignal, documentId) } : {}), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint,
+          status: turnWaitStatus(options.go.status?.(id, documentId) ?? { agentId: id, state: 'ready' }) } : undefined,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
         remove: manageDocument && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
         takeover: manageDocument && options.hasGo(id, documentId) && (options.hasRole?.(id, documentId) ?? true) ? () => copyAssignment({ documentId, agentId: id }) : undefined,

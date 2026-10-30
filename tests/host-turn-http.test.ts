@@ -80,6 +80,18 @@ test("CLI registration, reader events, idempotent sends and adapter receipts use
     expect(state.agents[0].agentId).toBe("paseo:agent");
     const lease = await call("adapter", { action: "lease", hostId: "host", instance: "worker" });
     expect(typeof lease.token).toBe("string");
+    const cliHeld = await call("send", { path, agentId: "paseo:agent", operationId: "cli-cancel-operation" });
+    expect((await runCli(["turn", "cancel", path, "--agent-id", "paseo:agent", "--signal-id", cliHeld.signalId], { config })).response).toMatchObject({ ok: true, data: { cancelled: true, signalId: cliHeld.signalId } });
+    expect((await call("status", { path })).agents[0].state).toBe("ready");
+    const grant = await daemon.service.open(path), ticket = daemon.mintTicket(grant);
+    const launched = await fetch(ticket.url, { redirect: "manual" });
+    const cookie = launched.headers.get("set-cookie")!.split(";", 1)[0]!;
+    const readerBase = `${daemon.origin}${launched.headers.get("location")!}`;
+    const readerHeld = await call("send", { path, agentId: "paseo:agent", operationId: "reader-cancel-operation" });
+    const cancelled = await fetch(new URL("api/turn-cancel", readerBase), { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ agentId: "paseo:agent", signalId: readerHeld.signalId }) });
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toEqual({ cancelled: true, signalId: readerHeld.signalId });
+    expect((await call("status", { path })).agents[0].state).toBe("ready");
     const sent = await call("send", { path, agentId: "paseo:agent", operationId: "human-operation" });
     expect(sent.state).toBe("pending");
     expect((await call("send", { path, agentId: "paseo:agent", operationId: "human-operation" })).signalId).toBe(sent.signalId);

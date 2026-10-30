@@ -115,7 +115,11 @@ export class TurnDispatcher {
       }
       if (snapshot.pendingPermissions?.length) continue;
       if (signal.state === "pending") {
-        if (!canDeliver(snapshot, signal)) return;
+        if (!canDeliver(snapshot, signal)) {
+          if (signal.behavior === "queue" && snapshot.status === "running") await this.transport.command({ hostId: this.host.hostId, token: this.token(), signalId: signal.signalId,
+            action: "note", reason: "Waiting for the agent's current turn", wait: { agentWorking: true } });
+          return;
+        }
         let page;
         try {
           // This restores a closed provider only for a durable human invitation.

@@ -57,7 +57,7 @@ import { createBrowserHost } from "../hosts/browser";
 import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
-import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy } from "../hosts/cmux-bridge";
+import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../hosts/cmux-bridge";
 import { notifyThroughWaveBridge } from "../hosts/wave-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
 import { homedir } from "node:os";
@@ -116,7 +116,7 @@ export type DaemonOptions = {
   /** cmux agent-hook state (`~/.cmuxterm`), which maps agent sessions to terminal surfaces. */
   cmuxHookDir?: string;
   /** Host delivery for agents outside Paseo; defaults use the cmux and Wave bridges. */
-  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "notify" | "alive" | "pollMs" | "codexQueue" | "codexReady">>;
+  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "inputBlocker" | "notify" | "alive" | "pollMs" | "codexQueue" | "codexReady">>;
 };
 
 export type TetherDaemon = {
@@ -339,6 +339,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     hookDir: cmuxHookDir,
     send: ticket => sendThroughCmuxBridge(config, ticket),
     sendReady: () => cmuxBridgeHealthy(config),
+    inputBlocker: target => cmuxInputBlocker(config, target),
     notify: ticket => notifyThroughWaveBridge(config, ticket),
     codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
     codexReady,
@@ -1136,6 +1137,15 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         hostTurns.availability(owner, hostId, turnIdentifier(body.token, "lease token"), validAgentId(body.agentId), typeof body.reason === "string" ? body.reason.slice(0, 400) : undefined);
         return { updated: true };
       }
+      if (body.action === "note") {
+        const wait = body.wait;
+        if (typeof body.reason !== "string" || body.reason.length > 400 || (wait !== undefined &&
+          (!wait || typeof wait !== "object" || Array.isArray(wait) || Object.keys(wait).some(key => key !== "agentWorking") || (wait as { agentWorking?: unknown }).agentWorking !== true))) {
+          throw invalidRequest("Invalid host wait explanation.");
+        }
+        hostTurns.note(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), body.reason, wait as { agentWorking: true } | undefined);
+        return { updated: true };
+      }
       if (body.action === "verify") {
         hostTurns.verify(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"));
         return { verified: true };
@@ -1198,6 +1208,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (operation === "send") {
         if (!canSend) throw Object.assign(new Error("Only a human reader or explicitly authorized CLI may start a turn."), { status: 403, code: "human_action_required" });
         return hostPress(grant.documentId!, agentId, turnIdentifier(body.operationId, "operation ID"));
+      }
+      if (operation === "cancel") {
+        if (!canSend) throw Object.assign(new Error("Cancelling a queued turn requires the reader or an authorized CLI."), { status: 403, code: "human_action_required" });
+        const signal = hostTurns.cancel(grant.documentId!, agentId, turnIdentifier(body.signalId, "signal ID"));
+        return { cancelled: true, signalId: signal.signalId };
       }
       throw invalidRequest("Unknown turn operation.");
     });
@@ -1406,6 +1421,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (press === "unavailable") return error("agent_unavailable", turns.agents(document.path).find(agent => agent.agentId === agentId)?.reason ?? `${name()} is not waiting on this document.`, 409);
       if (press === "working") return error("agent_working", `${name()} is still taking its turn.`, 409);
       return json(press);
+    }
+    if (apiPath === "/turn-cancel" && request.method === "POST") {
+      const body = await requestJson(request);
+      const signal = hostTurns.cancel(document.id, validAgentId(body.agentId), turnIdentifier(body.signalId, "signal ID"));
+      return json({ cancelled: true, signalId: signal.signalId });
     }
     if (apiPath === "/identities/rename" && request.method === "POST") {
       const body = await requestJson(request);
@@ -1848,7 +1868,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return agentPrompt(url.searchParams, record.id, record.path, session.target);
         } catch (cause) { return controlError(cause); }
       }
-      if (["/api/agent-remove", "/api/agent-reach", "/api/agent-chat", "/api/turn", "/api/identities/rename"].includes(suffix)) {
+      if (["/api/agent-remove", "/api/agent-reach", "/api/agent-chat", "/api/turn", "/api/turn-cancel", "/api/identities/rename"].includes(suffix)) {
         if (request.method !== "GET" && !sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         try {
           const body = request.method === "GET" ? Object.fromEntries(url.searchParams) : await requestJson(request.clone());
@@ -2088,7 +2108,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
           return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => hostTurns.subscribe(fn), () => hostTurns.snapshot("local", hostId));
         }
-        if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/takeover", "/control/turn/assign", "/control/turn/resume"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), "local", true));
+        if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel", "/control/turn/takeover", "/control/turn/assign", "/control/turn/resume"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), "local", true));
         if (["/control/turn/wait", "/control/turn/register", "/control/turn/unregister", "/control/turn/received"].includes(pathname) && request.method === "POST") {
           const body = await requestJson(request);
           if (pathname === "/control/turn/register" && body.hostId) return json(await turnOperation("register", body));

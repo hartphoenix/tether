@@ -227,7 +227,7 @@ export class PhoneGateway {
     }
     const asset = isApplicationAsset(`/${resource}`) || /^(?:[A-Za-z0-9_-]+\.(?:js|css|woff2?|png)|(?:docs\/)?assets\/tether-banner(?:-tagline)?\.png)$/.test(resource);
     const allowedGet = ["", "api/bootstrap", "api/file", "api/machine", "api/image", "api/visual-source", "api/annotations/evidence", "api/annotations", "api/annotations/pending", "api/annotations/thread", "api/preferences", "api/identities", "api/turns", "api/turn-events", "api/turn-prompt", "api/revisions"];
-    const allowedPost = ["api/changes", "api/lease", "api/release", "api/position", "api/annotations", "api/annotations/reply", "api/annotations/reanchor", "api/annotations/acknowledge", "api/identities/rename", "api/turn", "api/reviewed"];
+    const allowedPost = ["api/changes", "api/lease", "api/release", "api/position", "api/annotations", "api/annotations/reply", "api/annotations/reanchor", "api/annotations/acknowledge", "api/identities/rename", "api/turn", "api/turn-cancel", "api/reviewed"];
     if (!(request.method === "PUT" && resource === "api/preferences") && !(request.method === "GET" && (allowedGet.includes(resource) || asset)) && !(request.method === "POST" && (allowedPost.includes(resource) || resource === "api/diagrams" && this.options.diagrams))) return this.denied();
     if (scoped && resource !== "" && !asset) {
       const id = decodeURIComponent(scoped[1]!);

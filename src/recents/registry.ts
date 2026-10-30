@@ -25,7 +25,7 @@ export type SavedFilter = { text: string; active: boolean };
 export type FolioSort = "opened" | "modified" | "activity" | "added" | "created" | "name";
 export type FolioRetention = { mode: "days"; days: number } | { mode: "forever" } | { mode: "immediate" };
 
-export type FolioAgent = { agentId: string; receiverId: string; name: string; icon: string | null; colorSlot: number | null; state: string; label?: string; reason?: string; delivery?: "paseo" | "cmux" | "pull" };
+export type FolioAgent = { agentId: string; receiverId: string; name: string; icon: string | null; colorSlot: number | null; state: string; signalId?: string; label?: string; reason?: string; delivery?: "paseo" | "cmux" | "pull" };
 
 export type FolioEntry = RecentEntry & {
   machine?: FileMachine;

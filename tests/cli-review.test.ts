@@ -74,6 +74,21 @@ test("ordinary writes retain safe receipts, replay, conflicts, and file safety",
   expect(await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).toHaveProperty("events.0.id", id);
 });
 
+test("review commands accept the document ID delivered by a Go press", async () => {
+  const f = await fixture();
+  const documentId = (await f.call(["document", "read", f.path])).documentId;
+  const reference = `id:${documentId}`;
+  const comment = await f.comment("id-seed");
+  const threadId = comment.mutation.appliedEventId;
+  const pending = await f.call(["pending", reference, "--actor", "assistant", "--agent-id", "assistant"]);
+  expect(pending.events).toMatchObject([{ threadId }]);
+  expect((await f.call(["document", "read", reference])).path).toBe(f.path);
+  expect((await f.call(["thread", reference, threadId])).thread.id).toBe(threadId);
+  await f.call(["reply", reference, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "id-reply", "--expected-thread-sequence", "1"], "Handled through ID.");
+  await f.call(["acknowledge", reference, "--actor", "assistant", "--agent-id", "assistant", "--cursor", pending.cursor, "--operation-id", "id-ack"]);
+  expect((await f.call(["pending", reference, "--actor", "assistant", "--agent-id", "assistant"])).events).toEqual([]);
+});
+
 test("the distributed single-file skill installs without extra resources", async () => {
   const f = await fixture();
   const result = await installAgentSkill(join(f.root, "skills"), f.config);
