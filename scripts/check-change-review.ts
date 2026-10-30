@@ -30,10 +30,11 @@ const scratch = await mkdtemp(join(tmpdir(), 'tether-review-'));
 const config = resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') });
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
 const check = (condition: unknown, message: string) => { if (!condition) throw new Error(message); };
-const original = '# Review\n\nFirst original paragraph.\n\nUnchanged separator.\n\nSecond original paragraph.\n\nAnother separator.\n\nThird original paragraph.\n';
+const original = '# Review\n\nFirst original paragraph.\n\nUnchanged separator.\n\nSecond original paragraph.\n\nAnother separator.\n\nThird original paragraph.\n\n- [ ] Task unchanged\n\n```js\nconst value = 1;\n```\n';
 const incoming = original.replaceAll('original', 'incoming');
 try {
   await daemon.ready;
+  await writeFile(join(scratch, 'review-image.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#6299aa"/></svg>');
   for (const [name, type] of Object.entries({ chromium, webkit })) {
     if (process.env.TETHER_CHECK_ENGINE && process.env.TETHER_CHECK_ENGINE !== name) continue;
     const browser = await type.launch({ headless: true });
@@ -59,13 +60,22 @@ try {
         const box = (await reader.locator(selector, { hasText: text }).first().boundingBox())!;
         await reader.mouse.click(box.x + 4, box.y + box.height / 2, { button: 'right' });
       };
-      for (const mode of ['revert-each', 'seen-each', 'margin-revert', 'revert-all', 'seen-then-revert-all', 'mixed-done', 'toggle-comment', 'changed-again']) {
+      for (const mode of ['blocked-edit', 'blocked-controls', 'open-link-review', 'revert-each', 'seen-each', 'margin-revert', 'revert-all', 'seen-then-revert-all', 'mixed-done', 'toggle-comment', 'changed-again']) {
         if (process.env.TETHER_CHECK_MODE && process.env.TETHER_CHECK_MODE !== mode) continue;
         phase = `review ${mode}`;
         console.log(`${name}: ${phase}`);
-        await writeFile(path, original); await reader.reload(); await reader.locator('.ProseMirror').waitFor();
+        const modeOriginal = mode === 'blocked-controls' || mode === 'open-link-review' ? original.replace('const value = 1;', 'function demo() {\n  const value = 1;\n  return value;\n}') + '\n[Reading link](https://example.com)\n\n![Image](review-image.svg)\n' : original;
+        const modeIncoming = modeOriginal.replaceAll('original', 'incoming');
+        await writeFile(path, modeOriginal); await reader.reload(); await reader.locator('.ProseMirror').waitFor();
         await reader.waitForTimeout(150);
-        await writeFile(path, incoming);
+        if (mode === 'open-link-review') {
+          await reader.locator('.ProseMirror p', {hasText:'Unchanged separator.'}).click();
+          await reader.locator('.ProseMirror a', {hasText:'Reading link'}).hover();
+          await reader.locator('.milkdown-link-preview').waitFor({state:'visible'});
+          await reader.locator('.milkdown-link-preview .link-edit-button').dispatchEvent('pointerdown', {button:0});
+          await reader.locator('.milkdown-link-edit input').fill('https://example.com/changed');
+        }
+        await writeFile(path, modeIncoming);
         await reader.evaluate(() => dispatchEvent(new Event('online')));
         await reader.locator('#save-review').waitFor({ state: 'visible' });
         check(await reader.locator('#conflict-message').textContent() === '3 changes to review', 'review banner wording');
@@ -73,7 +83,7 @@ try {
         check(await reader.locator('.ProseMirror').textContent().then(text => text!.includes('First incoming') && !text!.includes('original')), 'review does not show the disk version');
         check(await reader.locator('.tether-review-inserted', { hasText: 'incoming' }).count() === 3, 'inserted words not marked');
         check(await reader.locator('.tether-review-line').count() === 3, 'margin lines missing');
-        check(await readFile(path, 'utf8') === incoming, 'starting review wrote the file');
+        check(await readFile(path, 'utf8') === modeIncoming, 'starting review wrote the file');
         check(await reader.getByRole('button', { name: 'Mark all as seen', exact: true }).isVisible(), 'mark all label missing');
         check(await reader.locator('#save-review svg, #revert-review svg').count() === 2, 'bulk-action icons missing');
         if (mode === 'revert-each') {
@@ -119,7 +129,153 @@ try {
             check(metric.accent === 'rgb(136, 68, 170)' && metric.border === '0px', 'review controls ignore theme or retain boxes: ' + JSON.stringify(metric));
           }
         }
-        if (mode === 'revert-all' || mode === 'seen-then-revert-all') {
+        if (mode === 'open-link-review') {
+          // Incoming adoption resets this editor's selection and dismisses the
+          // old link draft before its confirmation can be used.
+          check(!await reader.locator('.milkdown-link-edit').isVisible(), 'incoming review left the old link editor active');
+          check(!await reader.locator('.wm-review-editing').isVisible(), 'dismissing a link draft raised editing feedback');
+          check(await readFile(path, 'utf8') === modeIncoming, 'an open link draft changed the incoming body');
+          await reader.locator('#save-review').click();
+        } else if (mode === 'blocked-controls') {
+          const instruction = reader.locator('.wm-review-editing');
+          await reader.locator('.ProseMirror p', {hasText:'Unchanged separator.'}).click();
+          await reader.locator('.ProseMirror a', {hasText:'Reading link'}).hover();
+          const preview = reader.locator('.milkdown-link-preview');
+          await preview.waitFor({state:'visible'});
+          await preview.locator('.link-icon').click();
+          check(await preview.locator('.link-display').evaluate(el => el.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,cancelable:true}))), 'link navigation was blocked');
+          check(!await instruction.isVisible(), 'link copying or navigation raised editing feedback');
+          const code = reader.locator('.cm-content').first();
+          await code.click();
+          await reader.keyboard.press('Meta+i');
+          await reader.keyboard.press('Control+ArrowLeft');
+          check(!await instruction.isVisible(), 'CodeMirror reading shortcuts raised editing feedback');
+          await reader.waitForFunction(() => !!document.querySelector<HTMLImageElement>('.image-wrapper > img')?.naturalWidth);
+          await reader.locator('.milkdown-image-block .wm-visual-comment').click({force:true});
+          const viewer = reader.getByRole('dialog', {name:'Image viewer',exact:true});
+          await viewer.waitFor({state:'visible'});
+          check(!await instruction.isVisible(), 'image Comment raised editing feedback');
+          await viewer.getByRole('button', {name:'Close',exact:true}).click();
+          check(await readFile(path, 'utf8') === modeIncoming, 'image comment entry changed Markdown');
+          const snapshot = () => reader.evaluate(() => {
+            const selection = getSelection();
+            return {body:document.querySelector('.ProseMirror')!.textContent,
+              code:document.querySelector('.cm-content')!.textContent,
+              anchor:selection?.anchorNode?.textContent, offset:selection?.anchorOffset,
+              focus:selection?.focusNode?.textContent, end:selection?.focusOffset,
+              active:document.activeElement?.outerHTML, scroll:document.querySelector('.wm-document-scroll')!.scrollTop};
+          });
+          for (const shortcut of ['Alt+ArrowUp','Alt+ArrowDown','Alt+Shift+ArrowUp','Alt+Shift+ArrowDown',
+            'Meta+Shift+k','Meta+/','Meta+Alt+Backslash','Control+Shift+A','Tab','Shift+Tab','Enter','Meta+z','Meta+Shift+z']) {
+            await code.click();
+            const before = await snapshot();
+            await reader.keyboard.press(shortcut);
+            check(JSON.stringify(await snapshot()) === JSON.stringify(before), `${shortcut} changed nested code, selection or focus`);
+            check(await instruction.isVisible(), `${shortcut} did not show editing feedback`);
+          }
+          await reader.locator('.ProseMirror p', {hasText:'Unchanged separator.'}).click();
+          await reader.locator('.ProseMirror a', {hasText:'Reading link'}).hover();
+          await preview.waitFor({state:'visible'});
+          for (const selector of ['.link-edit-button','.link-remove-button']) {
+            const before = await snapshot();
+            await preview.locator(selector).dispatchEvent('pointerdown', {button:0});
+            check(JSON.stringify(await snapshot()) === JSON.stringify(before), `${selector} changed selection, focus or body`);
+            check(await preview.isVisible(), `${selector} hid link preview`);
+            check(!await reader.locator('.milkdown-link-edit').isVisible(), `${selector} opened link editing`);
+          }
+          // Unchanged prose uses the insert menu rather than the review menu.
+          await reader.locator('.ProseMirror p', {hasText:'Unchanged separator.'}).click({button:'right'});
+          const menu = reader.getByRole('menu', {name:'Insert',exact:true});
+          await menu.waitFor({state:'visible'});
+          const beforeInsert = await snapshot();
+          await reader.keyboard.press('Enter');
+          check(await menu.isVisible() && JSON.stringify(await snapshot()) === JSON.stringify(beforeInsert), 'keyboard insert changed focus/selection before guard');
+          await menu.getByRole('menuitem', {name:'Footnote',exact:true}).click();
+          check(await menu.isVisible() && JSON.stringify(await snapshot()) === JSON.stringify(beforeInsert), 'mouse insert changed focus/selection before guard');
+          await reader.keyboard.press('Escape');
+          check(await readFile(path, 'utf8') === modeIncoming, 'blocked controls changed saved Markdown');
+          const codeUpdate = modeIncoming.replace('const value = 1;', 'const value = 2;');
+          await writeFile(path, codeUpdate);
+          await reader.evaluate(() => dispatchEvent(new Event('online')));
+          await reader.waitForFunction(() => document.querySelector('.cm-content')!.textContent!.includes('const value = 2;'));
+          check(await readFile(path, 'utf8') === codeUpdate, 'CodeMirror guard blocked incoming synchronization');
+          await reader.locator('#save-review').click();
+        } else if (mode === 'blocked-edit') {
+          const instruction = reader.locator('.wm-review-editing');
+          await reader.locator('.ProseMirror p', {hasText: 'First incoming'}).click();
+          await reader.keyboard.press('ArrowLeft');
+          await reader.keyboard.press('Meta+c');
+          await reader.locator('.ProseMirror').dispatchEvent('keydown', {key:'b',metaKey:true});
+          check(!await instruction.isVisible(), 'reading or copying raised editing feedback');
+          const selection = await reader.evaluate(() => ({focus: document.activeElement?.className, offset: getSelection()?.anchorOffset, scroll: document.querySelector('.wm-document-scroll')!.scrollTop}));
+          await reader.evaluate(() => {
+            (window as any).__editPulses = 0;
+            document.querySelector('#conflict')!.addEventListener('animationstart', () => (window as any).__editPulses++);
+          });
+          await reader.keyboard.type('attempt');
+          await instruction.waitFor({state: 'visible'});
+          await reader.keyboard.press('Backspace');
+          await reader.keyboard.press('Meta+z');
+          await reader.keyboard.press('Meta+Shift+z');
+          check(JSON.stringify(await reader.evaluate(() => ({focus: document.activeElement?.className, offset: getSelection()?.anchorOffset, scroll: document.querySelector('.wm-document-scroll')!.scrollTop}))) === JSON.stringify(selection), 'blocked typing moved focus, selection or scroll');
+          await reader.waitForTimeout(100);
+          check(await reader.evaluate(() => (window as any).__editPulses) === 1, 'rapid input repeated the pulse');
+          for (const type of ['paste', 'cut', 'drop', 'beforeinput', 'compositionstart']) {
+            check(await reader.locator('.ProseMirror').evaluate((el, type) => !el.dispatchEvent(new Event(type, {bubbles:true, cancelable:true})), type), `${type} was not blocked`);
+          }
+          await reader.locator('.top-bar-item').first().dispatchEvent('pointerdown', {button:0});
+          await reader.locator('.label-wrapper:has(.unchecked)').click();
+          check(await reader.locator('.label-wrapper .unchecked').count() === 1, 'checkbox changed during review');
+          const code = reader.locator('.cm-content').first();
+          await code.scrollIntoViewIfNeeded();
+          await code.click();
+          await reader.keyboard.type('blocked');
+          check(await code.textContent() === 'const value = 1;', 'nested code editor changed during review');
+          // CodeMirror search is a reading surface; only its replacement action is blocked.
+          await code.evaluate(el => {
+            const panel = document.createElement('div'); panel.className = 'cm-search';
+            panel.innerHTML = '<input name="search"><input name="replace"><button name="replace">replace</button>';
+            el.parentElement!.append(panel);
+          });
+          const searchPanel = reader.locator('.cm-search');
+          check(await searchPanel.locator('[name="search"]').evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', {key:'q',bubbles:true,cancelable:true}))), 'search input was blocked');
+          check(await searchPanel.locator('button').evaluate(el => !el.dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}))), 'search replacement was allowed');
+          await searchPanel.evaluate(el => el.remove());
+          await reader.locator('#next-change').click();
+          await reader.waitForTimeout(400);
+          check(await instruction.textContent() === 'Finish reviewing or mark all as seen to edit.', 'count/navigation update erased instruction');
+          await hunkLine(0).click();
+          await reader.waitForFunction(() => document.querySelectorAll('.tether-review-line').length === 2);
+          check(await instruction.isVisible(), 'marking one change erased instruction');
+          await reader.locator('.tether-review-inserted', {hasText:'incoming'}).first().scrollIntoViewIfNeeded();
+          await rightClick('.tether-review-inserted', 'incoming');
+          await reader.getByRole('menuitem', {name:'Show earlier wording', exact:true}).click();
+          check(await reader.locator('.tether-review-before').evaluate(el => !el.dispatchEvent(new KeyboardEvent('keydown', {key:'x',bubbles:true,cancelable:true}))), 'earlier wording did not report blocked typing');
+          await reader.emulateMedia({reducedMotion:'reduce'});
+          await reader.evaluate(() => document.documentElement.style.setProperty('--wm-color-annotation', '#aa33cc'));
+          await reader.waitForTimeout(700);
+          await reader.locator('.ProseMirror').dispatchEvent('keydown', {key:'x'});
+          const emphasis = await reader.locator('#conflict').evaluate(el => ({animation:getComputedStyle(el).animationName, shadow:getComputedStyle(el).boxShadow}));
+          check(emphasis.animation === 'none' && emphasis.shadow.includes('rgb(170, 51, 204)'), 'reduced motion or annotation color ignored: '+JSON.stringify(emphasis));
+          const finish = instruction.getByRole('button', {name:'mark all as seen',exact:true});
+          check(await finish.getAttribute('title') === 'Mark all remaining changes as seen', 'inline action tooltip missing');
+          check(await finish.evaluate(el => getComputedStyle(el).cursor) === await hunkLine(1).evaluate(el => getComputedStyle(el).cursor), 'inline action cursor differs from acceptance');
+          check(await finish.evaluate(el => Number(getComputedStyle(el).fontWeight)) >= 700, 'inline action is not bold');
+          await reader.screenshot({path:join(tmpdir(), `tether-${name}-review-editing.png`)});
+          await finish.focus();
+          const scrollBeforeFinish = await reader.locator('.wm-document-scroll').evaluate(el => el.scrollTop);
+          await reader.keyboard.press(name === 'chromium' ? 'Enter' : 'Space');
+          await reader.locator('#conflict').waitFor({state:'hidden'});
+          check(await reader.locator('.ProseMirror').evaluate(el => document.activeElement === el || el.contains(document.activeElement)), 'inline action did not return editor focus: '+await reader.evaluate(() => document.activeElement?.outerHTML.slice(0,500)));
+          // Closing the overlay can shorten a short document's scroll range.
+          await reader.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          check(await reader.locator('.wm-document-scroll').evaluate((el, top) => Math.abs(el.scrollTop - Math.min(top, el.scrollHeight - el.clientHeight)) < 1, scrollBeforeFinish), 'finishing review scrolled the document');
+          await reader.waitForTimeout(900);
+          check(await readFile(path, 'utf8') === incoming, 'blocked edit or finishing review wrote the body');
+          await reader.keyboard.type('Editable now');
+          await reader.waitForFunction(() => document.querySelector('.ProseMirror')!.textContent!.includes('Editable now'));
+          await reader.emulateMedia({reducedMotion:'no-preference'});
+        } else if (mode === 'revert-all' || mode === 'seen-then-revert-all') {
           if (mode === 'seen-then-revert-all') {
             await hunkLine(0).click();
             await reader.waitForFunction(() => document.querySelectorAll('.tether-review-line').length === 2);

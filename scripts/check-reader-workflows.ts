@@ -9,12 +9,20 @@ Object.defineProperty(w.HTMLDialogElement.prototype, 'close', { value() { this.o
 for(const key of ['window','document','navigator','Node','NodeFilter','Element','HTMLElement','HTMLInputElement','HTMLTextAreaElement','HTMLDivElement','HTMLButtonElement','DocumentFragment','MutationObserver','DOMParser','getComputedStyle','Event','KeyboardEvent','MouseEvent','Range','ShadowRoot','SVGElement','location','history']) (globalThis as any)[key]=key==='window'?w:(w as any)[key];
 for(const key of ['requestAnimationFrame','cancelAnimationFrame','addEventListener','removeEventListener']) (globalThis as any)[key]=(w as any)[key].bind(w);
 (globalThis as any).ResizeObserver=class{observe(){} unobserve(){} disconnect(){}};
-(globalThis as any).IntersectionObserver=class{observe(){} unobserve(){} disconnect(){}};
+(globalThis as any).IntersectionObserver=class{
+ constructor(private callback: IntersectionObserverCallback) {}
+ observe(target: Element){queueMicrotask(()=>this.callback([{target,isIntersecting:true} as IntersectionObserverEntry],this as any));}
+ unobserve(){} disconnect(){}
+};
 (w as any).matchMedia=()=>({matches:true,addEventListener(){},removeEventListener(){}});
 Object.defineProperty(w.document,'fonts',{value:{ready:Promise.resolve(),addEventListener(){},removeEventListener(){}}});
 (w.navigator as any).sendBeacon=()=>true;
 Range.prototype.getBoundingClientRect=()=>({left:0,right:0,top:0,bottom:0,width:0,height:0} as DOMRect);
 Range.prototype.getClientRects=()=>[] as any;
+w.HTMLElement.prototype.scrollTo = function(options?: ScrollToOptions | number, y?: number) {
+ this.scrollTop = typeof options === 'number' ? y ?? 0 : options?.top ?? this.scrollTop;
+ this.scrollLeft = typeof options === 'number' ? options : options?.left ?? this.scrollLeft;
+};
 let doc={path:'/tmp/workflow.md',body:'---\ntitle: Test\n---\n\n# Heading\r\n\n[Guide](guide.md) and `code`.\n\nA \\$100 stock costs **only** \\$3.\n\n- list\n',bodyRevision:'sha256:original',ledgerRevision:'empty',annotations:{threads:[]}};
 let preferences={theme:'tether',customThemes:[],uiScale:1,commentTextSize:16};
 const writes:string[]=[];
@@ -119,14 +127,50 @@ if(writes[0]!==input.state.sliceDoc())throw new Error('Source save normalized th
 await wait(()=>!document.querySelector('.wm-source-editor'));
 if(writes.length!==1)throw new Error('Returning to reader rewrote source');
 // Reviewing external changes never rewrites them: the reader adopts the disk body and Done only ends review.
-const external='## Updated heading\n\nA \\$5 **price**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n';
+const external='## Updated heading\n\nA \\$5 **price**.\n\n- [ ] Keep unchecked\n\n```js\nconst value = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n';
 revisionChain={base:{bodyRevision:doc.bodyRevision,body:doc.body},revisions:[{bodyRevision:'sha256:external',parentRevision:doc.bodyRevision,body:external,authorId:'author',open:false}]};
 doc={...doc,body:external,bodyRevision:'sha256:external'};
 w.dispatchEvent(new w.Event('pageshow'));
 await wait(()=>!document.querySelector<HTMLButtonElement>('#save-review')!.hidden);
 await wait(()=>[...document.querySelectorAll<HTMLElement>('.tether-review-inserted')].some(node=>node.getAttribute('style')?.includes('--tether-agent-2')));
-(document.querySelector('#save-review') as HTMLButtonElement).click();
+const bodyEditor = document.querySelector<HTMLElement>('.ProseMirror')!;
+bodyEditor.focus();
+const bodyBeforeAttempt = bodyEditor.textContent;
+const focusBeforeAttempt = document.activeElement;
+for (const event of [
+ new w.KeyboardEvent('keydown', {key:'q', bubbles:true, cancelable:true}),
+ new w.KeyboardEvent('keydown', {key:'Backspace', bubbles:true, cancelable:true}),
+ new w.KeyboardEvent('keydown', {key:'z', metaKey:true, bubbles:true, cancelable:true}),
+ new w.Event('beforeinput', {bubbles:true, cancelable:true}),
+ new w.Event('compositionstart', {bubbles:true, cancelable:true}),
+ new w.Event('paste', {bubbles:true, cancelable:true}),
+ new w.Event('cut', {bubbles:true, cancelable:true}),
+ new w.Event('drop', {bubbles:true, cancelable:true}),
+]) {
+ bodyEditor.dispatchEvent(event);
+ if (!event.defaultPrevented) throw new Error('Review did not block '+event.type);
+}
+const checkbox = bodyEditor.querySelector<HTMLElement>('.label-wrapper:has(.unchecked)')!;
+if (!checkbox) throw new Error('Missing task checkbox');
+checkbox.dispatchEvent(new w.MouseEvent('pointerdown', {bubbles:true, cancelable:true}));
+const formatting = document.querySelector<HTMLElement>('.top-bar-item')!;
+formatting.dispatchEvent(new w.MouseEvent('pointerdown', {bubbles:true, cancelable:true}));
+const nestedCode = bodyEditor.querySelector<HTMLElement>('.cm-content')!;
+if (!nestedCode) throw new Error('Missing nested code editor');
+const codeInput = new w.KeyboardEvent('keydown', {key:'x', bubbles:true, cancelable:true});
+nestedCode.dispatchEvent(codeInput);
+if (!codeInput.defaultPrevented || bodyEditor.textContent !== bodyBeforeAttempt || !checkbox.querySelector('.unchecked')) throw new Error('Blocked edit changed the document');
+if (document.activeElement !== focusBeforeAttempt) throw new Error('Blocked edit stole focus');
+const instruction = document.querySelector<HTMLElement>('.wm-review-editing')!;
+if (instruction.hidden || instruction.textContent !== 'Finish reviewing or mark all as seen to edit.') throw new Error('Missing review editing instruction');
+// A count refresh must not erase the persistent instruction.
+(document.querySelector('#next-change') as HTMLButtonElement).click();
+if (instruction.hidden) throw new Error('Review navigation erased the instruction');
+const finishInline = instruction.querySelector<HTMLButtonElement>('button')!;
+if (finishInline.title !== 'Mark all remaining changes as seen' || !finishInline.style.cursor.includes('data:image/svg+xml')) throw new Error('Inline finish lost acceptance feedback');
+finishInline.click();
 await wait(()=>document.querySelector<HTMLElement>('#conflict')!.hidden);
+if (document.activeElement !== bodyEditor || !instruction.hidden) throw new Error('Finishing review did not restore editing focus');
 await wait(()=>reviewed.includes('sha256:external'));
 await new Promise(resolve=>setTimeout(resolve,800));
 if(writes.length!==1)throw new Error('Reviewing external changes wrote the file: '+JSON.stringify(writes.slice(1)));

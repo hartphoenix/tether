@@ -17,7 +17,7 @@ import { createReviewNote } from "./editor-commands";
 export { reviewNoteIconSvg } from "../../integrations/paseo/chat/icon";
 import { reviewNoteIconSvg } from "../../integrations/paseo/chat/icon";
 
-export interface InsertMenuItem { label: string; icon: string; run: () => void; }
+export interface InsertMenuItem { label: string; icon: string; run: () => void; canRun?: () => boolean; }
 
 export type ContextMenuEntry = InsertMenuItem | { kind: "attribution"; label: string; badge: HTMLElement | null; openAgent?: (x: number, y: number) => void };
 
@@ -370,7 +370,13 @@ class SelectionUi implements SelectionUiController {
       icon.setAttribute("aria-hidden", "true");
       icon.innerHTML = action.icon;
       item.append(icon, element("span", undefined, action.label));
-      item.addEventListener("click", () => this.accept(view, () => { view.focus(); action.run(); }));
+      item.addEventListener("pointerdown", event => {
+        if (action.canRun && !action.canRun()) { event.preventDefault(); event.stopPropagation(); }
+      });
+      item.addEventListener("click", () => {
+        if (action.canRun && !action.canRun()) return;
+        this.accept(view, () => { view.focus(); action.run(); });
+      });
       menu.append(item);
     }
     menu.addEventListener("keydown", event => {

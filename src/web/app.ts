@@ -6,6 +6,7 @@ import { mountFolioDrawer } from "./folio-drawer";
 import { openFolioBrowser } from "./folio-browser.js";
 import { createMenu, registerMenu } from './menus';
 import { renderReviewBar, FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE, RECOVERED_DRAFT_NOTICE } from "./reader-notices";
+import { createReviewEditingFeedback, installReviewEditingGuard } from './review-editing';
 import { pasteTextInput } from "./text-paste";
 import { changedThreadsSince, type ThreadActivity } from "./thread-attention";
 import { createSeenReporter } from "./document-seen";
@@ -19,7 +20,7 @@ import { createSourceEditor } from './source-editor';
 import { diagramViewer, configureVisualAnnotations, setVisualThreads, revealVisualThread } from "./diagram-viewer";
 import { codeToolbar } from './code-toolbar';
 import { codeBlockConfig } from '@milkdown/kit/component/code-block';
-import { codeEditorSetup } from './code-editor-setup';
+import { codeEditorSetup, createCodeReviewGuard } from './code-editor-setup';
 import { configureEditorKeymaps } from './editor-keymaps';
 import { configureMarkdownSerialization } from "./markdown-serialization";
 import { createAppearanceSizing } from './thread-sizing';
@@ -57,7 +58,7 @@ import { createChromeControls } from "./chrome-controls";
 import { createCanvas } from './canvas';
 import { scrollSelectionIntoView } from './scroll-geometry';
 import './canvas.css';
-import { createIncomingNavigator, endIncomingDiff, revertAllHunks, incomingDiffPlugins, reviewKey, reviewState, startIncomingDiff, setReviewColors, setReviewAuthors, authorsFromChain, hunkBeforeText, hunkCommentRange, selectRange, showsBefore, type RevisionChain } from "./incoming-diff";
+import { createIncomingNavigator, reviewCursors, endIncomingDiff, revertAllHunks, incomingDiffPlugins, reviewKey, reviewState, startIncomingDiff, setReviewColors, setReviewAuthors, authorsFromChain, hunkBeforeText, hunkCommentRange, selectRange, showsBefore, type RevisionChain } from "./incoming-diff";
 import { createChangeReviewMenu } from "./change-review-menu";
 import { documentLinkPath, localDocumentLink, opensAsDocument } from "./local-document-link";
 import { prepareMarkdown, restoreMarkdown } from "../core/markdown-codec";
@@ -131,6 +132,39 @@ const conflictBar = document.querySelector<HTMLElement>("#conflict")!;
 const reloadButton = document.querySelector<HTMLButtonElement>("#reload")!;
 const saveReviewButton = document.querySelector<HTMLButtonElement>("#save-review")!;
 const revertReviewButton = document.querySelector<HTMLButtonElement>("#revert-review")!;
+const reviewEditing = createReviewEditingFeedback(conflictBar, () => {
+  const view = getEditorView();
+  if (!view || !reviewState(view)) return;
+  const scroller = canvas?.scroller;
+  const top = scroller?.scrollTop, left = scroller?.scrollLeft;
+  finishReview();
+  view.focus();
+  if (scroller) { scroller.scrollTop = top!; scroller.scrollLeft = left!; }
+});
+reviewEditing.action.style.cursor = reviewCursors.seen!;
+function blockReviewEdit(): boolean {
+  const view = getEditorView();
+  if (!view || !reviewState(view)) return false;
+  reviewEditing.blocked();
+  return true;
+}
+const removeReviewEditingGuard = installReviewEditingGuard(editorRoot, {
+  reviewing: () => !!getEditorView() && !!reviewState(getEditorView()!),
+  blocked: () => reviewEditing.blocked(),
+  tabEditsBody: backwards => {
+    const selection = getEditorView()?.state.selection;
+    if (!selection) return false;
+    for (let depth = selection.$from.depth; depth > 0; depth--) {
+      if (selection.$from.node(depth).type.name === 'list_item') return true;
+      if (!backwards && ['table_cell', 'table_header'].includes(selection.$from.node(depth).type.name)) {
+        const row = depth - 1, table = depth - 2;
+        return selection.$from.index(row) === selection.$from.node(row).childCount - 1
+          && selection.$from.index(table) === selection.$from.node(table).childCount - 1;
+      }
+    }
+    return false;
+  },
+});
 for (const [id, action] of [['save-review', 'seen'], ['revert-review', 'revert'], ['previous-change', 'previous'], ['next-change', 'next']] as const) {
   const button = document.getElementById(id)!;
   button.insertAdjacentHTML('afterbegin', reviewToolbarSvg[action]);
@@ -514,6 +548,7 @@ function syncReviewBar(message?: string): void {
   const view = getEditorView();
   const hunks = !conflicted && view ? reviewState(view)?.hunks.length ?? 0 : 0;
   renderReviewBar(conflictBar, { conflicted, hunks, readOnly, message });
+  reviewEditing.sync(hunks > 0);
   if (!hunks) reviewNavigation.reset();
 }
 function showConflict(message = FILE_CONFLICT_MESSAGE): void {
@@ -761,9 +796,9 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
             insertItems = builder.build().flatMap(group => group.items).flatMap(item => {
               const label = names[item.key];
               if (!label || !item.onRun || !item.icon) return [];
-              return [{ label, icon: item.icon, run: () => nextCrepe.editor.action(ctx => item.onRun!(ctx)) }];
+              return [{ label, icon: item.icon, canRun: () => !blockReviewEdit(), run: () => nextCrepe.editor.action(ctx => item.onRun!(ctx)) }];
             });
-            insertItems.push({ label: "Footnote", icon: footnoteIcon, run: () => nextSelectionUi.openFootnote(nextCrepe.editor.ctx.get(editorViewCtx)) });
+            insertItems.push({ label: "Footnote", icon: footnoteIcon, canRun: () => !blockReviewEdit(), run: () => nextSelectionUi.openFootnote(nextCrepe.editor.ctx.get(editorViewCtx)) });
             builder.getGroup("block").clear();
             const group = builder.getGroup("formatting");
             group.addItem("footnote", { icon: footnoteIcon, active: () => false, onRun: ctx => nextSelectionUi.openFootnote(ctx.get(editorViewCtx)) });
@@ -874,7 +909,10 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     })));
     nextCrepe.editor.config(configureFootnotes);
     nextCrepe.editor.config(configureEditorKeymaps);
-    nextCrepe.editor.config(ctx => ctx.update(codeBlockConfig.key, config => ({ ...config, extensions: codeEditorSetup })));
+    nextCrepe.editor.config(ctx => ctx.update(codeBlockConfig.key, config => ({ ...config, extensions: [
+      ...codeEditorSetup,
+      createCodeReviewGuard(() => !!getEditorView() && !!reviewState(getEditorView()!), () => reviewEditing.blocked()),
+    ] })));
     nextCrepe.editor.config(configureMarkdownSerialization);
     nextCrepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
     const reviewBarPlugin = $prose(() => new Plugin({ view: () => ({ update(view, previous) {
@@ -1217,7 +1255,12 @@ async function exportReview(): Promise<void> {
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) { chrome.setNotice(`Export failed: ${(error as Error).message}`, 0); }
 }
-saveReviewButton.addEventListener("click", () => { const view = getEditorView(); if (view) endIncomingDiff(view); syncReviewBar(); });
+function finishReview(): void {
+  const view = getEditorView();
+  if (view) endIncomingDiff(view);
+  syncReviewBar();
+}
+saveReviewButton.addEventListener("click", finishReview);
 revertReviewButton.addEventListener("click", () => { const view = getEditorView(); if (view && !readOnly) revertAllHunks(view); syncReviewBar(); });
 // Hosts that turn a page's new tab into their own tab let the reader open
 // documents directly, still inside the click, so no host round trip moves focus.
@@ -1314,6 +1357,7 @@ addEventListener("pagehide", event => {
   navigator.sendBeacon(apiPath("api/release"), body);
   if ((event as PageTransitionEvent).persisted) return;
   connection.dispose();
+  removeReviewEditingGuard();
   sourceEditor?.destroy();
   selectionUi?.destroy();
   annotationUi?.destroy();

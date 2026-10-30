@@ -48,7 +48,7 @@ type Action =
   | { type: 'end' };
 
 export const reviewKey = new PluginKey<ReviewState | null>('TETHER_CHANGE_REVIEW');
-const reviewCursors = Object.fromEntries(Object.entries(reviewActionSvg).map(([action, source]) => {
+export const reviewCursors = Object.fromEntries(Object.entries(reviewActionSvg).map(([action, source]) => {
   // Fixed 32px cursor canvas, independent of UI/document scale. The 24-unit disc
   // inherits a 2-unit stroke: pad the viewBox so its outer edge has 3px of room.
   const svg = source.replace(/ (?:width|height)="[^"]*"/g, '').replace('<svg ', '<svg width="32" height="32" ')
