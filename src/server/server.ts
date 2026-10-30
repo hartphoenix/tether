@@ -61,6 +61,7 @@ import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy } fr
 import { notifyThroughWaveBridge } from "../hosts/wave-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
 import { homedir } from "node:os";
+import { codexDaemonRunning, queueCodexTurn } from "../hosts/codex-queue";
 import { isSupportedCmuxVersion } from "../hosts/cmux";
 import { isSupportedWaveVersion } from "../hosts/wave";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
@@ -115,7 +116,7 @@ export type DaemonOptions = {
   /** cmux agent-hook state (`~/.cmuxterm`), which maps agent sessions to terminal surfaces. */
   cmuxHookDir?: string;
   /** Host delivery for agents outside Paseo; defaults use the cmux and Wave bridges. */
-  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "notify" | "alive" | "pollMs">>;
+  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "notify" | "alive" | "pollMs" | "codexQueue" | "codexReady">>;
 };
 
 export type TetherDaemon = {
@@ -338,6 +339,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     send: ticket => sendThroughCmuxBridge(config, ticket),
     sendReady: () => cmuxBridgeHealthy(config),
     notify: ticket => notifyThroughWaveBridge(config, ticket),
+    codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
+    codexReady: () => codexDaemonRunning(),
     name: roleId => privateStore.identities.resolve([roleId], now())[0]?.name ?? roleId,
     ...options.localTurns,
   });
@@ -964,11 +967,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   async function deliveryReport(hostId: string, recipientId: string, reference: string, name: string) {
     const mode = deliveryOf(hostId);
     if (mode === "paseo") return { mode, instruction: "A <tether-turn> requests your next turn." };
-    const surface = mode === "cmux" ? await cmuxSession(cmuxHookDir, recipientId) : undefined;
-    if (surface && recipientId.startsWith("claude:")) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a cmux agent message (a system reminder, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
+    const found = mode === "cmux" ? await cmuxSession(cmuxHookDir, recipientId) : undefined;
+    const surface = found && { ...found, codex: recipientId.startsWith("codex:") };
+    if (surface?.codex) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a queued user message (through `codex queue`, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference). If Codex's shared app-server isn't running, presses wait for `turn wait` instead." };
+    if (surface) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a cmux agent message (a system reminder, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
     const wait = ["turn", "wait", reference, "--actor", name];
     return { mode: "pull" as const, wait,
-      ...(mode === "cmux" ? { reason: surface ? "cmux agent messages can't wake an idle Codex session." : "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
+      ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
       instruction: `Go presses arrive through turn wait: keep \`tether ${wait.map(arg => /^[\w:./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}\` running in the background with the same CLI and profile. Each returned turn requests your next turn; afterwards rerun it with --after and the returned cursor.` };
   }
 

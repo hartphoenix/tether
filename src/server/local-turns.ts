@@ -79,6 +79,10 @@ export type LocalTurnOptions = {
   sendReady(): Promise<boolean>;
   /** Asks the Wave bridge to redeem a notification ticket; best effort. */
   notify(ticket: string): Promise<void>;
+  /** Queues a Go line on a Codex thread (`codex queue`). Throws DeliveryError on refusal or failure. */
+  codexQueue?(threadId: string, text: string): Promise<void>;
+  /** Whether Codex's shared app-server daemon runs, so a queued line reaches the loaded thread. */
+  codexReady?(): Promise<boolean>;
   /** Whether the hook-recorded agent process still runs. */
   alive?(pid: number, startedAt: number): Promise<boolean>;
   name(roleId: string): string;
@@ -94,10 +98,10 @@ const recipient = (s: { agentId: string; recipientId?: string }) => s.recipientI
 const pushed = (signal: HostSignal) => typeof (signal.position as { surfaceId?: unknown } | undefined)?.surfaceId === "string";
 
 /**
- * Delivers Go presses for agents outside Paseo. cmux + Claude Code: sent as a cmux agent message,
- * which wakes the idle agent through its hooks without typing, only while cmux reports it idle;
- * otherwise held. Codex (whose hooks can't wake an idle session), everything else, and any cmux
- * press without a mapped surface or bridge, wait for the agent's `turn wait`. Never falls back to Paseo.
+ * Delivers Go presses for agents outside Paseo, only while cmux reports the agent idle; otherwise
+ * held. Claude Code in cmux: a cmux agent message, which wakes it through its hooks. Codex in cmux:
+ * `codex queue` on Codex's shared daemon. Neither types into the terminal. Everything else, and any
+ * cmux press that can't be pushed, waits for the agent's `turn wait`. Never falls back to Paseo.
  */
 export class LocalTurnDelivery {
   private readonly instance = `local:${crypto.randomUUID()}`;
@@ -184,28 +188,30 @@ export class LocalTurnDelivery {
     if (signal.state !== "pending" || (this.retryAt.get(signal.signalId) ?? 0) > Date.now()) return;
     const pull = PULL_REASON.toLowerCase();
     if (!session) return this.note(signal, `No cmux surface runs this agent; ${pull}`);
-    if (!recipient(signal).startsWith("claude:")) return this.note(signal, `cmux can't wake an idle Codex session; ${pull}`);
     if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return this.note(signal, `The agent's cmux process is not running; ${pull}`);
     if (!session.idle) return this.note(signal, "Held until the cmux agent is idle");
-    if (!await this.options.sendReady()) return this.note(signal, `The cmux bridge is unavailable; ${pull}`);
+    const codex = recipient(signal).startsWith("codex:");
+    if (codex ? !this.options.codexQueue || !await (this.options.codexReady?.() ?? Promise.resolve(false)) : !await this.options.sendReady())
+      return this.note(signal, codex ? `Codex's shared app-server isn't running; ${pull}` : `The cmux bridge is unavailable; ${pull}`);
     const current = this.turns.signal(signal.signalId);
     if (current?.state !== "pending") return;
     try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId } }); }
     catch { return; }
-    const id = this.issue({ kind: "cmux-send", workspaceId: session.workspaceId, surfaceId: session.surfaceId, agent: "claude", text: cmuxTurnLine(signal.documentId, signal.signalId) });
-    try { await this.options.send(id); }
+    const text = cmuxTurnLine(signal.documentId, signal.signalId);
+    const id = codex ? undefined : this.issue({ kind: "cmux-send", workspaceId: session.workspaceId, surfaceId: session.surfaceId, agent: "claude", text });
+    try { await (id ? this.options.send(id) : this.options.codexQueue!(recipient(signal).slice("codex:".length), text)); }
     catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       // Nothing reached the agent if the bridge never redeemed the ticket or cmux refused the message.
-      const typed = this.tickets.get(id)?.redeemed === true && !(cause instanceof DeliveryError && !cause.typingStarted);
-      this.tickets.delete(id);
+      const typed = (id ? this.tickets.get(id)?.redeemed === true : true) && !(cause instanceof DeliveryError && !cause.typingStarted);
+      if (id) this.tickets.delete(id);
       if (!typed) {
         this.retryAt.set(signal.signalId, Date.now() + RETRY_MS);
-        this.turns.update("local", signal.hostId, token(), signal.signalId, "requeue", { reason: `Not sent through cmux (${message.slice(0, 200)}); ${pull}` });
-      } else this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: `The cmux message may have been queued, then failed; no resend attempted. ${message.slice(0, 200)}` });
+        this.turns.update("local", signal.hostId, token(), signal.signalId, "requeue", { reason: `Not sent through ${codex ? "codex queue" : "cmux"} (${message.slice(0, 200)}); ${pull}` });
+      } else this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: `The ${codex ? "Codex" : "cmux"} message may have been queued, then failed; no resend attempted. ${message.slice(0, 200)}` });
       return;
     }
-    this.tickets.delete(id);
+    if (id) this.tickets.delete(id);
     this.turns.update("local", signal.hostId, token(), signal.signalId, "accepted");
   }
 

@@ -25,7 +25,8 @@ async function fixture() {
   await mkdir(hooks);
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const sent: { target: { workspaceId: string; surfaceId: string }; text: string }[] = [], notes: string[] = [], tickets: string[] = [];
-  let bridge = true, alive = true, refuse: DeliveryError | undefined;
+  const queued: { threadId: string; text: string }[] = [];
+  let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
   const redeem = async (ticket: string, kind: string) => {
     const response = await fetch(`${daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" }, body: JSON.stringify({ ticket, kind }) });
@@ -41,6 +42,8 @@ async function fixture() {
       sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text });
     },
     notify: async ticket => { notes.push((await redeem(ticket, "wave-notify")).body); },
+    codexReady: async () => codexDaemon,
+    codexQueue: async (threadId, text) => { if (refuse) throw refuse; queued.push({ threadId, text }); },
   } });
   await daemon.ready;
   const run = async (args: string[], env: Record<string, string>) => (await runCli(args, { config, env })).response as any;
@@ -69,7 +72,8 @@ async function fixture() {
       press: async (agentId: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID() }); expect(response.ok).toBe(true); return await response.json() as any; },
     };
   }
-  return { directory, path, config, daemon, agents, hook, reader, sent, notes, tickets, redeem, grant,
+  return { directory, path, config, daemon, agents, hook, reader, sent, notes, tickets, redeem, grant, queued,
+    setCodexDaemon: (value: boolean) => { codexDaemon = value; },
     setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
@@ -108,19 +112,40 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to i
   } finally { await f.close(); }
 });
 
-test("Codex in cmux pulls through turn wait, because cmux messages can't wake an idle Codex session", async () => {
+test("Codex in cmux: Go is queued on its thread through codex queue while idle, and pulls without Codex's shared daemon", async () => {
   const f = await fixture();
+  const codexHook = (lifecycle: string, updatedAt = Date.now() / 1000) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
+    sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
   try {
-    await writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
-      sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: "idle", updatedAt: Date.now() / 1000, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+    await codexHook("idle");
     const r = await f.reader(CMUX);
     const joined = await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
-    expect(joined.data.delivery).toMatchObject({ mode: "pull", reason: "cmux agent messages can't wake an idle Codex session." });
+    expect(joined.data.delivery.mode).toBe("cmux");
+    expect(joined.data.instructions.join(" ")).toContain("codex queue");
+    // No shared daemon: the line would be stored for a later resume, so the press waits for pull.
+    f.setCodexDaemon(false);
     await r.press("codex:thread");
-    await until(async () => /can't wake an idle Codex session/.test((await r.turns())[0]?.reason ?? ""));
-    expect(f.sent).toHaveLength(0);
+    await until(async () => /shared app-server isn't running/.test((await r.turns())[0]?.reason ?? ""));
+    expect(f.queued).toHaveLength(0);
     const pulled = await f.agents.cmuxCodex("thread")(["turn", "wait", f.path, "--actor", joined.data.identity.name, "--timeout", "1"]);
     expect(pulled.data.turn.agentId).toBe("codex:thread");
+    await f.agents.cmuxCodex("thread")(["turn", "wait", f.path, "--actor", joined.data.identity.name, "--after", pulled.data.turn.cursor, "--timeout", "0"]);
+    // Daemon running, agent idle: queued once on the session's own thread, then completed when idle again.
+    f.setCodexDaemon(true);
+    await codexHook("idle", Date.now() / 1000 - 5);
+    await r.press("codex:thread");
+    await until(() => f.queued.length === 1);
+    expect(f.queued[0]).toEqual({ threadId: "thread", text: `tether-turn: take your next turn on document id:${f.grant.documentId} signal ${(await r.turns())[0]?.signalId}` });
+    expect(f.sent).toHaveLength(0);
+    await until(async () => (await r.turns())[0]?.state === "working");
+    await Bun.sleep(30);
+    await codexHook("idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    // A failed queue stored nothing: back to pull, never uncertain.
+    f.setRefusal(new DeliveryError("codex queue failed: does not support thread/queue/add", false));
+    await r.press("codex:thread");
+    await until(async () => /Not sent through codex queue/.test((await r.turns())[0]?.reason ?? ""));
+    expect((await r.turns())[0]?.state).toBe("queued");
   } finally { await f.close(); }
 });
 
