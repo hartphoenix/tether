@@ -110,10 +110,20 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     const palette = preset?.colors;
     // Custom highlights inherit from the transcript, so their color lives on the root. Match the reader's annotation mix.
     const root = document.documentElement;
-    root.dataset.tetherChatScheme = preset?.base.endsWith("-dark") || (!preset && css.colorScheme.includes("dark")) ? "dark" : "light";
-    root.style.setProperty("--tc-annotation", palette?.annotation ?? "var(--colors-accent)");
-    root.style.setProperty("--tc-on-annotation", palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)");
+    const scheme = preset?.base.endsWith("-dark") || (!preset && css.colorScheme.includes("dark")) ? "dark" : "light";
+    const annotation = palette?.annotation ?? "var(--colors-accent)";
+    const ink = palette ? (contrastRatio(palette.annotation, '#18212b') >= contrastRatio(palette.annotation, '#ffffff') ? '#18212b' : '#ffffff') : "var(--colors-accent-foreground)";
+    // Write only changes: these writes are root mutations the theme observer also sees.
+    if (root.dataset.tetherChatScheme !== scheme) root.dataset.tetherChatScheme = scheme;
+    if (root.style.getPropertyValue("--tc-annotation") !== annotation) root.style.setProperty("--tc-annotation", annotation);
+    if (root.style.getPropertyValue("--tc-on-annotation") !== ink) root.style.setProperty("--tc-on-annotation", ink);
   }
+  // Paseo switches themes by root class and its unistyles sheet, without a chat render; Set mode does so from Tether.
+  let themeFrame = 0;
+  const themeObserver = new MutationObserver(() => { cancelAnimationFrame(themeFrame); themeFrame = requestAnimationFrame(syncChatTheme); });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  const themeSheet = document.getElementById("unistyles-web");
+  if (themeSheet) themeObserver.observe(themeSheet, { childList: true, characterData: true, subtree: true });
   async function removeDraft(key: string, id: string) {
     const chat = chats.get(key);
     if (!chat) throw new Error("Original chat is unavailable.");
@@ -223,7 +233,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", keydown, true); document.addEventListener("click", clickPassage);
   window.addEventListener("resize", resize); document.addEventListener("scroll", hideMenu, true);
   return { flush, render, refreshMarks, dispose() {
-    stopped = true; collections.dispose(); observer.disconnect(); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); releaseComponents(); document.documentElement.style.removeProperty("--tc-annotation"); document.documentElement.style.removeProperty("--tc-on-annotation"); delete document.documentElement.dataset.tetherChatScheme;
+    stopped = true; collections.dispose(); observer.disconnect(); themeObserver.disconnect(); cancelAnimationFrame(themeFrame); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); releaseComponents(); document.documentElement.style.removeProperty("--tc-annotation"); document.documentElement.style.removeProperty("--tc-on-annotation"); delete document.documentElement.dataset.tetherChatScheme;
     for (const p of panels.values()) p.node.remove();
     (globalThis as any).CSS?.highlights?.delete("tether-chat-pending");
     document.removeEventListener("selectionchange", selectionChanged); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", keydown, true); document.removeEventListener("click", clickPassage);
