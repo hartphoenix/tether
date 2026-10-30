@@ -320,15 +320,22 @@ const layers = new WeakMap<HTMLElement, { layer: HTMLElement; owners: number }>(
 class MarginLines {
   private frame = 0;
   private readonly observer: ResizeObserver | null;
+  private readonly observedTables = new Set<HTMLTableElement>();
+  private readonly typography: MutationObserver;
   constructor(private view: EditorView) {
     this.observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.schedule());
     this.observer?.observe(view.dom);
+    const scene = view.dom.closest('.wm-canvas-scene');
+    if (scene) this.observer?.observe(scene);
+    this.typography = new MutationObserver(() => this.schedule());
+    this.typography.observe(view.dom.ownerDocument.documentElement, { attributes: true, attributeFilter: ['style', 'data-wm-theme'] });
     this.schedule();
   }
   update(view: EditorView) { this.view = view; this.schedule(); }
   destroy() {
     if (typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
+    this.typography.disconnect();
     const shared = layers.get(this.view.dom);
     if (shared && this.owns && --shared.owners === 0) { shared.layer.remove(); layers.delete(this.view.dom); }
   }
@@ -351,6 +358,10 @@ class MarginLines {
     const parent = view.dom.parentElement;
     if (!parent) return;
     const layer = this.layer(parent);
+    // Table resizing can leave the editor's own dimensions unchanged.
+    const tables = new Set(view.dom.querySelectorAll('table'));
+    for (const table of this.observedTables) if (!tables.has(table)) { this.observer?.unobserve(table); this.observedTables.delete(table); }
+    for (const table of tables) if (!this.observedTables.has(table)) { this.observer?.observe(table); this.observedTables.add(table); }
     if (!state) { layer.replaceChildren(); return; }
     const box = parent.getBoundingClientRect(), scale = box.width / (parent.offsetWidth || box.width) || 1;
     const left = view.dom.offsetLeft + parseFloat(getComputedStyle(view.dom).paddingLeft || '0') - 18;
@@ -383,7 +394,12 @@ class MarginLines {
       used++;
       line.dataset.hunk = String(hunk.fromB);
       line.className = 'tether-review-line' + (before ? ' is-before' : '');
-      line.style.cssText = `top:${(extent.top - box.top) / scale}px;height:${Math.max(extent.bottom - extent.top, 8) / scale}px;left:${left}px;--tether-review-color:${hunkColor(state, hunk)}`;
+      // The 11px hit target has a centered 3px stroke and a -4px margin.
+      // Its visible right edge is therefore left + 3px, before canvas scaling.
+      const markerLeft = extent.tableLeft === undefined ? left : (extent.tableLeft - box.left - 3) / scale - 3;
+      line.style.cssText = `top:${(extent.top - box.top) / scale}px;height:${Math.max(extent.bottom - extent.top, 8) / scale}px;left:${markerLeft}px;--tether-review-color:${hunkColor(state, hunk)}`;
+      // Keep the same right edge when hover/focus thickens the stroke.
+      if (extent.tableLeft !== undefined) line.style.backgroundPosition = 'right 4px center';
       line.title = before ? 'Click to revert change' : 'Click to mark as seen';
       line.style.cursor = reviewCursors[before ? 'revert' : 'seen'];
       line.setAttribute('aria-label', line.title);
@@ -415,8 +431,13 @@ function blockExtent(elements: (globalThis.Node | null)[]): { top: number; botto
   const boxes = elements.filter((node): node is HTMLElement => node instanceof HTMLElement).map(node => node.getBoundingClientRect());
   return boxes.length ? { top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom)) } : null;
 }
+/** Changed rows share the actual rendered table edge. */
+function tableExtent(rows: Element[]): { top: number; bottom: number; tableLeft: number } {
+  return { top: rows[0]!.getBoundingClientRect().top, bottom: rows.at(-1)!.getBoundingClientRect().bottom,
+    tableLeft: Math.min(...rows.map(row => row.closest('table')!.getBoundingClientRect().left)) };
+}
 /** Viewport rectangle a hunk occupies, whichever wording it shows. */
-export function hunkExtent(view: EditorView, state: ReviewState, hunk: Hunk): { top: number; bottom: number } | null {
+export function hunkExtent(view: EditorView, state: ReviewState, hunk: Hunk): { top: number; bottom: number; tableLeft?: number } | null {
   try {
     if (showsBefore(state, hunk)) {
       const widget = view.dom.querySelector<HTMLElement>(`.tether-review-before[data-hunk="${hunk.fromB}"]`);
@@ -435,7 +456,7 @@ export function hunkExtent(view: EditorView, state: ReviewState, hunk: Hunk): { 
             if (row && pos < hunk.toA && pos + node.nodeSize > hunk.fromA) changedRows.push(row);
             return false;
           });
-          if (changedRows.length) return { top: changedRows[0]!.getBoundingClientRect().top, bottom: changedRows.at(-1)!.getBoundingClientRect().bottom };
+          if (changedRows.length) return tableExtent(changedRows);
         }
         const rects = [...widget.getClientRects()];
         if (rects.length) return { top: Math.min(...rects.map(r => r.top)), bottom: Math.max(...rects.map(r => r.bottom)) };
@@ -453,12 +474,14 @@ export function hunkExtent(view: EditorView, state: ReviewState, hunk: Hunk): { 
       if (dom instanceof HTMLElement) rows.push(dom);
       return false;
     });
-    if (rows.length && !outsideTable) return { top: rows[0]!.getBoundingClientRect().top, bottom: rows.at(-1)!.getBoundingClientRect().bottom };
+    if (rows.length && !outsideTable) return tableExtent(rows);
     const $from = view.state.doc.resolve(hunk.fromB);
     if (hunk.fromB === hunk.toB && Array.from({ length: $from.depth }, (_, i) => $from.node(i + 1)).some(node => node.type.spec.tableRole === 'table' || ['bullet_list', 'ordered_list'].includes(node.type.name))) {
       // A deleted row or list item has no current box; mark its insertion boundary.
       const boundary = view.coordsAtPos(hunk.fromB);
-      return { top: boundary.top, bottom: boundary.top + 8 };
+      const dom = view.domAtPos(hunk.fromB).node;
+      const table = (dom instanceof Element ? dom : dom.parentElement)?.closest('table');
+      return { top: boundary.top, bottom: boundary.top + 8, tableLeft: table?.getBoundingClientRect().left };
     }
     if (!hunk.inline) {
       const listExtent = blockExtent(listMarkerBlocks(view.state.doc, hunk.fromB, hunk.toB).map(pos => view.nodeDOM(pos)));
@@ -467,7 +490,7 @@ export function hunkExtent(view: EditorView, state: ReviewState, hunk: Hunk): { 
       let first: number | null = null, last: number | null = null;
       view.state.doc.nodesBetween(range.from, range.to, (_node, pos) => { first ??= pos; last = pos; return false; });
       const top = first === null ? null : view.nodeDOM(first), bottom = last === null ? null : view.nodeDOM(last);
-      if (top instanceof HTMLElement && bottom instanceof HTMLElement) return { top: top.getBoundingClientRect().top, bottom: bottom.getBoundingClientRect().bottom };
+      if (top instanceof HTMLElement && bottom instanceof HTMLElement) return { top: top.getBoundingClientRect().top, bottom: bottom.getBoundingClientRect().bottom, tableLeft: rows.length ? tableExtent(rows).tableLeft : undefined };
     }
     const start = view.coordsAtPos(hunk.fromB, 1), end = view.coordsAtPos(hunk.toB, -1);
     return { top: Math.min(start.top, end.top), bottom: Math.max(start.bottom, end.bottom) };
