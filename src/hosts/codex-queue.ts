@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DeliveryError, SAFE_TYPED_LINE } from "../server/local-turns";
@@ -15,12 +15,38 @@ const THREAD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const TIMEOUT_MS = 20_000;
 
 /**
- * Whether the shared daemon is running. Without it, `codex queue` would start a server where the
- * thread isn't loaded and persist the message for a later resume, so a press must wait for pull.
+ * Whether this Codex process is a client of the shared app-server daemon. Codex runs embedded,
+ * without the daemon, whenever it gets `-c` overrides, `--profile` or `--no-daemon`; cmux's launch
+ * wrapper adds `-c hooks.*` unless `cmux hooks codex install` set the hooks up. A line queued
+ * through the daemon for a thread it hasn't loaded is stored until that thread is next resumed,
+ * so only a proven daemon client receives queued presses.
  */
-export async function codexDaemonRunning(options: CodexQueueOptions = {}): Promise<boolean> {
-  const socket = join(codexHome(options.env ?? process.env), "app-server-control", "app-server-control.sock");
-  try { return (await stat(socket)).isSocket(); } catch { return false; }
+export async function codexOnDaemon(pid: number, options: CodexQueueOptions & { lsof?: (pid: number) => Promise<string> } = {}): Promise<boolean> {
+  const home = codexHome(options.env ?? process.env);
+  let daemon: unknown;
+  try { daemon = JSON.parse(await readFile(join(home, "app-server-daemon", "daemon.pid"), "utf8")).pid; } catch { return false; }
+  if (!Number.isSafeInteger(daemon) || (daemon as number) <= 1 || !Number.isSafeInteger(pid) || pid <= 1) return false;
+  const lsof = options.lsof ?? listUnixSockets;
+  const [server, client] = await Promise.all([lsof(daemon as number), lsof(pid)]);
+  return daemonClient(server, client, join(home, "app-server-control", "app-server-control.sock"));
+}
+
+/** From `lsof -F dn` output: the client holds a socket whose peer is one the daemon accepted on its control socket. */
+export function daemonClient(server: string, client: string, socketPath: string): boolean {
+  const accepted = new Set<string>();
+  let device = "";
+  for (const line of server.split("\n")) {
+    if (line.startsWith("f")) device = "";
+    else if (line.startsWith("d")) device = line.slice(1);
+    else if (line.startsWith("n") && device && line.slice(1) === socketPath) accepted.add(device);
+  }
+  return client.split("\n").some(line => line.startsWith("n->") && accepted.has(line.slice(3)));
+}
+
+async function listUnixSockets(pid: number): Promise<string> {
+  const child = Bun.spawn(["/usr/sbin/lsof", "-a", "-U", "-p", String(pid), "-F", "dn"], { env: { LC_ALL: "C", PATH: "/usr/sbin:/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const [, out] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  return out;
 }
 
 export async function queueCodexTurn(threadId: string, text: string, options: CodexQueueOptions = {}): Promise<void> {

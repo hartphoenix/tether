@@ -81,8 +81,8 @@ export type LocalTurnOptions = {
   notify(ticket: string): Promise<void>;
   /** Queues a Go line on a Codex thread (`codex queue`). Throws DeliveryError on refusal or failure. */
   codexQueue?(threadId: string, text: string): Promise<void>;
-  /** Whether Codex's shared app-server daemon runs, so a queued line reaches the loaded thread. */
-  codexReady?(): Promise<boolean>;
+  /** Whether the Codex process is a client of Codex's shared daemon, so a queued line reaches its loaded thread. */
+  codexReady?(pid: number): Promise<boolean>;
   /** Whether the hook-recorded agent process still runs. */
   alive?(pid: number, startedAt: number): Promise<boolean>;
   name(roleId: string): string;
@@ -191,8 +191,8 @@ export class LocalTurnDelivery {
     if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return this.note(signal, `The agent's cmux process is not running; ${pull}`);
     if (!session.idle) return this.note(signal, "Held until the cmux agent is idle");
     const codex = recipient(signal).startsWith("codex:");
-    if (codex ? !this.options.codexQueue || !await (this.options.codexReady?.() ?? Promise.resolve(false)) : !await this.options.sendReady())
-      return this.note(signal, codex ? `Codex's shared app-server isn't running; ${pull}` : `The cmux bridge is unavailable; ${pull}`);
+    if (codex ? !this.options.codexQueue || !await (this.options.codexReady?.(session.pid) ?? Promise.resolve(false)) : !await this.options.sendReady())
+      return this.note(signal, codex ? `This Codex runs without its shared app-server (cmux's launch wrapper and -c overrides force that), so codex queue can't reach it; ${pull}` : `The cmux bridge is unavailable; ${pull}`);
     const current = this.turns.signal(signal.signalId);
     if (current?.state !== "pending") return;
     try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId } }); }

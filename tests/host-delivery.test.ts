@@ -42,7 +42,7 @@ async function fixture() {
       sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text });
     },
     notify: async ticket => { notes.push((await redeem(ticket, "wave-notify")).body); },
-    codexReady: async () => codexDaemon,
+    codexReady: async (pid: number) => pid === 4242 && codexDaemon,
     codexQueue: async (threadId, text) => { if (refuse) throw refuse; queued.push({ threadId, text }); },
   } });
   await daemon.ready;
@@ -122,10 +122,12 @@ test("Codex in cmux: Go is queued on its thread through codex queue while idle, 
     const joined = await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
     expect(joined.data.delivery.mode).toBe("cmux");
     expect(joined.data.instructions.join(" ")).toContain("codex queue");
-    // No shared daemon: the line would be stored for a later resume, so the press waits for pull.
+    // Not a daemon client (embedded): the line would be stored for a later resume, so the press waits for pull.
     f.setCodexDaemon(false);
+    const embedded = await f.agents.cmuxCodex("thread")(["turn", "takeover", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(joined.data.identity.id)}`)).prompt)]);
+    expect(embedded.data.delivery).toMatchObject({ mode: "pull", reason: expect.stringContaining("cmux hooks codex install") });
     await r.press("codex:thread");
-    await until(async () => /shared app-server isn't running/.test((await r.turns())[0]?.reason ?? ""));
+    await until(async () => /runs without its shared app-server/.test((await r.turns())[0]?.reason ?? ""));
     expect(f.queued).toHaveLength(0);
     const pulled = await f.agents.cmuxCodex("thread")(["turn", "wait", f.path, "--actor", joined.data.identity.name, "--timeout", "1"]);
     expect(pulled.data.turn.agentId).toBe("codex:thread");

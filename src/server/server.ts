@@ -61,7 +61,7 @@ import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy } fr
 import { notifyThroughWaveBridge } from "../hosts/wave-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
 import { homedir } from "node:os";
-import { codexDaemonRunning, queueCodexTurn } from "../hosts/codex-queue";
+import { codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
 import { isSupportedCmuxVersion } from "../hosts/cmux";
 import { isSupportedWaveVersion } from "../hosts/wave";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
@@ -334,13 +334,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   });
   const hostTurns = new HostTurns(privateStore.db, now);
   const cmuxHookDir = options.cmuxHookDir ?? join(homedir(), ".cmuxterm");
+  const codexReady = options.localTurns?.codexReady ?? ((pid: number) => codexOnDaemon(pid));
   const localTurns = new LocalTurnDelivery(hostTurns, {
     hookDir: cmuxHookDir,
     send: ticket => sendThroughCmuxBridge(config, ticket),
     sendReady: () => cmuxBridgeHealthy(config),
     notify: ticket => notifyThroughWaveBridge(config, ticket),
     codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
-    codexReady: () => codexDaemonRunning(),
+    codexReady,
     name: roleId => privateStore.identities.resolve([roleId], now())[0]?.name ?? roleId,
     ...options.localTurns,
   });
@@ -969,11 +970,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (mode === "paseo") return { mode, instruction: "A <tether-turn> requests your next turn." };
     const found = mode === "cmux" ? await cmuxSession(cmuxHookDir, recipientId) : undefined;
     const surface = found && { ...found, codex: recipientId.startsWith("codex:") };
-    if (surface?.codex) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a queued user message (through `codex queue`, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference). If Codex's shared app-server isn't running, presses wait for `turn wait` instead." };
-    if (surface) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a cmux agent message (a system reminder, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
+    if (surface?.codex && surface.pid !== undefined && await codexReady(surface.pid)) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a queued user message (through `codex queue`, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference). If this Codex stops using its shared app-server, presses wait for `turn wait` instead." };
+    if (surface && !surface.codex) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a cmux agent message (a system reminder, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
     const wait = ["turn", "wait", reference, "--actor", name];
     return { mode: "pull" as const, wait,
-      ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
+      ...(mode === "cmux" ? { reason: surface?.codex ? "This Codex runs without its shared app-server, so codex queue can't reach it. Run `cmux hooks codex install` and start Codex without -c overrides or --profile for push delivery." : "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
       instruction: `Go presses arrive through turn wait: keep \`tether ${wait.map(arg => /^[\w:./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}\` running in the background with the same CLI and profile. Each returned turn requests your next turn; afterwards rerun it with --after and the returned cursor.` };
   }
 

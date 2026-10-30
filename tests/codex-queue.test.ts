@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { join } from "node:path";
-import { codexDaemonRunning, queueCodexTurn } from "../src/hosts/codex-queue";
+import { codexOnDaemon, daemonClient, queueCodexTurn } from "../src/hosts/codex-queue";
 
 test("codex queue gets the thread and line as separate arguments, and failures say whether anything was stored", async () => {
   const calls: string[][] = [];
@@ -21,17 +20,27 @@ test("codex queue gets the thread and line as separate arguments, and failures s
   await expect(queueCodexTurn("t", line, { run, codex: "/fake/codex" })).rejects.toMatchObject({ typingStarted: true });
 });
 
-test("the shared Codex daemon counts as running only when its control socket exists", async () => {
+test("a Codex process counts as on the shared daemon only when one of its sockets is a connection the daemon accepted", async () => {
+  const path = "/h/.codex/app-server-control/app-server-control.sock";
+  const server = ["p1", "f3", "d0xlisten", `n${path}`, "f4", "d0xaccepted", `n${path}`, "f5", "d0xother", "n/elsewhere.sock", ""].join("\n");
+  expect(daemonClient(server, ["p2", "f9", "d0xmine", "n->0xaccepted", ""].join("\n"), path)).toBe(true);
+  expect(daemonClient(server, ["p2", "f9", "d0xmine", "n->0xother", ""].join("\n"), path)).toBe(false); // another server's socket
+  expect(daemonClient(server, ["p2", "f9", "d0xmine", "n->0xunknown", ""].join("\n"), path)).toBe(false);
+  expect(daemonClient("", ["p2", "n->0xaccepted"].join("\n"), path)).toBe(false);
+});
+
+test("without a daemon pid file or a valid pid, no Codex process counts as on the daemon", async () => {
   const home = await mkdtemp("/tmp/tether-codex-home-");
   try {
-    expect(await codexDaemonRunning({ env: { CODEX_HOME: home } })).toBe(false);
-    await mkdir(join(home, "app-server-control"));
-    await writeFile(join(home, "app-server-control", "app-server-control.sock"), "");
-    expect(await codexDaemonRunning({ env: { CODEX_HOME: home } })).toBe(false); // a plain file is not a socket
-    await rm(join(home, "app-server-control", "app-server-control.sock"));
-    const server = createServer().listen(join(home, "app-server-control", "app-server-control.sock"));
-    await new Promise(resolve => server.once("listening", resolve));
-    expect(await codexDaemonRunning({ env: { CODEX_HOME: home } })).toBe(true);
-    server.close();
+    const lsof = async () => { throw new Error("lsof should not run"); };
+    expect(await codexOnDaemon(4242, { env: { CODEX_HOME: home }, lsof })).toBe(false);
+    await mkdir(join(home, "app-server-daemon"));
+    await writeFile(join(home, "app-server-daemon", "daemon.pid"), JSON.stringify({ pid: 1 }));
+    expect(await codexOnDaemon(4242, { env: { CODEX_HOME: home }, lsof })).toBe(false);
+    await writeFile(join(home, "app-server-daemon", "daemon.pid"), JSON.stringify({ pid: 5000 }));
+    const seen: number[] = [];
+    const path = join(home, "app-server-control", "app-server-control.sock");
+    expect(await codexOnDaemon(4242, { env: { CODEX_HOME: home }, lsof: async pid => { seen.push(pid); return pid === 5000 ? `f4\nd0xa\nn${path}\n` : "f9\nn->0xa\n"; } })).toBe(true);
+    expect(seen.sort()).toEqual([4242, 5000]);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
