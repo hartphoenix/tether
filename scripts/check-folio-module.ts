@@ -23,7 +23,7 @@ const fixture = await Bun.build({ entrypoints: ['./scripts/fixtures/folio-module
 assert(fixture.success, fixture.logs.map(String).join('\n'));
 const fixtureJs = fixture.outputs.find(output => output.path.endsWith('.js'))!;
 const reads = new Map<string, number>();
-const files = [{ id: 'one', name: 'One', path: '/one.md', view: 'active', agents: [{ agentId: 'agent', receiverId: 'receiver', name: 'Reviewer', icon: null, colorSlot: 1, state: 'idle' }], unread: true, seen: null }, { id: 'two', name: 'Two', path: '/two.md', view: 'active', agents: [], unread: false, seen: null }];
+const files = [{ id: 'one', name: 'One', path: '/one.md', machine: { id: 'machine', name: 'Studio', qualifyPaths: false }, view: 'active', agents: [{ agentId: 'agent', receiverId: 'receiver', name: 'Reviewer', icon: null, colorSlot: 1, state: 'idle' }], unread: true, seen: null }, { id: 'two', name: 'Two', path: '/two.md', machine: { id: 'machine', name: 'Studio', qualifyPaths: false }, view: 'active', agents: [], unread: false, seen: null }];
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
   const path = new URL(request.url).pathname;
   if (path.startsWith('/assets/')) return assets(request);
@@ -123,6 +123,17 @@ try {
       await page.locator('#outside').focus();
       await page.keyboard.press('ArrowDown');
       assert(await page.locator('#outside').evaluate(node => node === document.activeElement), 'Other host controls keep their keys');
+      // WebKit drops the click's clipboard permission if the write starts after the snapshot fetch.
+      await page.evaluate(() => {
+        const w = window as any; w.clip = { inClick: false, wrote: null as null | boolean, text: '' };
+        document.addEventListener('click', () => { w.clip.inClick = true; setTimeout(() => { w.clip.inClick = false; }); }, true);
+        navigator.clipboard.write = async (items: ClipboardItems) => { w.clip.wrote = w.clip.inClick; w.clip.text = await (await items[0]!.getType('text/plain')).text(); };
+      });
+      await page.locator('#right .file').first().click({ button: 'right' });
+      await page.locator('.menu.open [data-action="copy-path"]').click();
+      await page.waitForFunction(() => (window as any).clip.text);
+      assert.equal(await page.evaluate(() => (window as any).clip.wrote), true, 'Copy file path starts the clipboard write inside the click');
+      assert.match(await page.evaluate(() => (window as any).clip.text), /\.md$/);
       for (const id of ['left', 'right']) {
         await page.locator(`#${id} .file`).first().focus();
         await page.keyboard.press('Shift+F10');

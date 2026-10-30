@@ -1023,15 +1023,27 @@ export function mountFolio(
     }
     if (name === "copy-path") {
       try {
-        await revalidate();
-        const file = files.find((file) => fileKey(file) === path);
-        if (!file?.machine)
-          throw new Error(
-            "The file machine’s copy preference is unavailable. Reconnect before copying its path.",
-          );
-        await navigator.clipboard.writeText(
-          formatMachinePath(file.path, file.machine),
-        );
+        // WebKit only honors the click's activation if the clipboard write starts synchronously,
+        // so the write receives a promise and the snapshot check resolves it afterwards.
+        const resolvePath = async () => {
+          await revalidate();
+          const file = files.find((file) => fileKey(file) === path);
+          if (!file?.machine)
+            throw new Error(
+              "The file machine’s copy preference is unavailable. Reconnect before copying its path.",
+            );
+          return formatMachinePath(file.path, file.machine);
+        };
+        if (typeof ClipboardItem === "undefined")
+          await navigator.clipboard.writeText(await resolvePath());
+        else
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              "text/plain": resolvePath().then(
+                (text) => new Blob([text], { type: "text/plain" }),
+              ),
+            }),
+          ]);
         setStatus("File path copied.");
       } catch (cause) {
         if (lifecycle.signal.aborted) return;
