@@ -153,13 +153,13 @@ test("Paseo theme inheritance is cookie-scoped, live, and unavailable in other h
   expect(cookie).toContain("tether_paseo_theme=");
   const root = new URL(exchange.headers.get("location")!, daemon.origin);
   const get = async (path: string) => (await fetch(new URL(path, root), { headers: { cookie } })).json() as Promise<any>;
-  expect((await get('api/bootstrap')).preferences.inheritPaseoTheme).toBe(false);
+  expect((await get('api/bootstrap')).preferences.paseoTheme).toBe('separate');
   const choose = async (body: unknown) => fetch(new URL('api/preferences', root), { method: 'PUT', headers: { cookie, origin: daemon.origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  expect((await (await choose({ inheritPaseoTheme: true })).json()).theme).toBe('paseo-midnight');
+  expect((await (await choose({ paseoTheme: 'inherit' })).json()).theme).toBe('paseo-midnight');
   expect((await get('api/preferences')).theme).toBe('paseo-midnight');
   const resized = await (await choose({ railWidth: 500, uiScale: 1.25 })).json() as any;
-  expect(resized).toMatchObject({ theme: 'paseo-midnight', inheritPaseoTheme: true, railWidth: 500, uiScale: 1.25 });
-  expect(await get('api/preferences')).toMatchObject({ theme: 'paseo-midnight', inheritPaseoTheme: true, uiScale: 1.25 });
+  expect(resized).toMatchObject({ theme: 'paseo-midnight', paseoTheme: 'inherit', railWidth: 500, uiScale: 1.25 });
+  expect(await get('api/preferences')).toMatchObject({ theme: 'paseo-midnight', paseoTheme: 'inherit', uiScale: 1.25 });
   await hub.theme(clientId, 'paseo-ghostty');
   expect((await get('api/preferences')).theme).toBe('paseo-ghostty');
   await hub.theme(clientId, null);
@@ -171,8 +171,8 @@ test("Paseo theme inheritance is cookie-scoped, live, and unavailable in other h
   const normalRoot = new URL(normalExchange.headers.get('location')!, daemon.origin);
   const normalCookie = normalExchange.headers.getSetCookie()[0]!.split(';')[0] + '; tether_paseo_theme=' + clientId;
   const bootstrap = await (await fetch(new URL('api/bootstrap', normalRoot), { headers: { cookie: normalCookie } })).json() as any;
-  expect(bootstrap.preferences.inheritPaseoTheme).toBeUndefined();
+  expect(bootstrap.preferences.paseoTheme).toBeUndefined();
   expect(bootstrap.preferences.theme).not.toBe('paseo-ghostty');
-  const rejected = await fetch(new URL('api/preferences', normalRoot), { method: 'PUT', headers: { cookie: normalCookie, origin: daemon.origin, 'content-type': 'application/json' }, body: JSON.stringify({ inheritPaseoTheme: true }) });
+  const rejected = await fetch(new URL('api/preferences', normalRoot), { method: 'PUT', headers: { cookie: normalCookie, origin: daemon.origin, 'content-type': 'application/json' }, body: JSON.stringify({ paseoTheme: 'inherit' }) });
   expect(rejected.status).toBe(400);
 }, 15000);

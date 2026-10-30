@@ -28,6 +28,7 @@ function operation(label: string): string {
   if (/^Pin( selected documents)?$/.test(label)) return 'Pin';
   if (/^Unpin( selected documents)?$/.test(label)) return 'Unpin';
   if (/^Edit (?!Markdown source).+/.test(label)) return 'Edit';
+  if (label.startsWith('Set Paseo theme')) return 'Set Paseo theme';
   return label;
 }
 

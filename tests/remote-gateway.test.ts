@@ -258,7 +258,7 @@ test("phone can select themes but cannot edit the theme library or other prefere
     expect((await f.send("reader", "/reader/api/preferences", "PUT", { theme }, session)).status).toBe(200);
     expect(f.bodies.at(-1)).toEqual({ theme });
   }
-  for (const body of [{ saveTheme: {} }, { deleteTheme: "custom-test" }, { theme: "tether", saveTheme: {} }, { uiScale: 2 }, { inheritPaseoTheme: true }]) {
+  for (const body of [{ saveTheme: {} }, { deleteTheme: "custom-test" }, { theme: "tether", saveTheme: {} }, { uiScale: 2 }, { paseoTheme: "inherit" }]) {
     expect((await f.send("reader", "/reader/api/preferences", "PUT", body, session)).status).toBe(403);
   }
   expect((await f.send("reader", "/reader/api/preferences", "PUT", { theme: "tether" }, session, { origin: AUTH })).status).toBe(403);

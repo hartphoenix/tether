@@ -1,7 +1,11 @@
 import { readFile, writeFile, rename } from 'node:fs/promises';
-import { builtInDesign, isBuiltInTheme, type BuiltInTheme, type ThemeId, type ThemePreferences } from '../shared/themes';
+import { builtInDesign, isBuiltInTheme, isPaseoThemeMode, type BuiltInTheme, type PaseoThemeMode, type ThemeId, type ThemePreferences } from '../shared/themes';
 
-type Entry = { enabled: boolean; theme?: ThemeId; detected: BuiltInTheme | null };
+// `enabled` mirrors inherit so an older daemon still reads the file; `resume` is the mode a theme pick leaves inherit for.
+type Entry = { enabled: boolean; mode?: PaseoThemeMode; resume?: 'set' | 'separate'; theme?: ThemeId; detected: BuiltInTheme | null };
+/** Entries written before modes existed hold only `enabled`. */
+export const paseoThemeMode = (entry: Pick<Entry, 'enabled' | 'mode'> | undefined): PaseoThemeMode =>
+  isPaseoThemeMode(entry?.mode) ? entry.mode : entry?.enabled ? 'inherit' : 'separate';
 export const isThemeClient = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 
 /** Per desktop-client appearance; never replaces the profile's normal theme. */
@@ -14,7 +18,7 @@ export class HostThemes {
       const data = JSON.parse(raw);
       for (const [id, value] of Object.entries(data).slice(0, 128)) {
         const e = value as Entry;
-        if (isThemeClient(id) && e && typeof e.enabled === 'boolean' && (e.detected === null || isBuiltInTheme(e.detected))) this.entries[id] = e;
+        if (isThemeClient(id) && e && typeof e.enabled === 'boolean' && (e.detected === null || isBuiltInTheme(e.detected))) this.entries[id] = { ...e, resume: e.resume === 'set' ? 'set' : e.resume === 'separate' ? 'separate' : undefined };
       }
     }).catch(() => {});
   }
@@ -23,7 +27,7 @@ export class HostThemes {
     if (!id) return base;
     const entry = this.entries[id];
     const theme = entry?.theme;
-    return { ...base, theme: theme && (builtInDesign(theme) || base.customThemes.some(t => t.id === theme)) ? theme : base.theme, inheritPaseoTheme: entry?.enabled ?? false };
+    return { ...base, theme: theme && (builtInDesign(theme) || base.customThemes.some(t => t.id === theme)) ? theme : base.theme, paseoTheme: paseoThemeMode(entry) };
   }
   private update(id: string, change: (entry: Entry) => Entry): Promise<void> {
     if (!isThemeClient(id)) return Promise.reject(new Error('Invalid theme client'));
@@ -45,13 +49,17 @@ export class HostThemes {
   }
   observe(id: string, theme: unknown): Promise<void> {
     if (theme !== null && !isBuiltInTheme(theme)) return Promise.reject(new Error('Unknown host theme'));
-    return this.update(id, entry => ({ ...entry, detected: theme, ...(entry.enabled && theme ? { theme } : {}) }));
+    return this.update(id, entry => ({ ...entry, detected: theme, ...(paseoThemeMode(entry) === 'inherit' && theme ? { theme } : {}) }));
   }
-  select(id: string, selection: { inheritPaseoTheme?: boolean; theme?: ThemeId }, base: ThemePreferences): Promise<void> {
+  select(id: string, selection: { paseoTheme?: PaseoThemeMode; theme?: ThemeId }, base: ThemePreferences): Promise<void> {
     return this.update(id, entry => {
-      if (selection.inheritPaseoTheme === true) return { ...entry, enabled: true, theme: entry.detected ?? entry.theme ?? base.theme };
-      if (selection.theme) return { ...entry, enabled: false, theme: selection.theme };
-      return { ...entry, enabled: false, theme: entry.theme ?? base.theme };
+      const current = paseoThemeMode(entry);
+      const next = (mode: PaseoThemeMode, theme: ThemeId | undefined, resume = entry.resume): Entry =>
+        ({ enabled: mode === 'inherit', mode, ...(resume ? { resume } : {}), theme: theme ?? entry.theme ?? base.theme, detected: entry.detected });
+      if (selection.paseoTheme === 'inherit') return next('inherit', entry.detected ?? undefined, current === 'inherit' ? entry.resume : current);
+      if (selection.paseoTheme) return next(selection.paseoTheme, selection.theme);
+      // Picking a theme leaves inherit for the mode used before it.
+      return next(current === 'inherit' ? entry.resume ?? 'separate' : current, selection.theme);
     });
   }
 }

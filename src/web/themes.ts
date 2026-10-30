@@ -1,5 +1,6 @@
 import { createMenu } from './menus';
-import { contrastRatio, chipRing, builtInThemes, colorKeys, fontSlots, metrics, preferencesFrom, updatePreferences, builtInDesign, type BuiltInTheme, type CustomTheme, type Metric, type ThemeDesign, type ThemeId, type ThemeMutation, type ThemePreferences } from '../shared/themes';
+import { contrastRatio, chipRing, builtInThemes, colorKeys, fontSlots, metrics, preferencesFrom, updatePreferences, builtInDesign, type BuiltInTheme, type CustomTheme, type Metric, type PaseoThemeMode, type ThemeDesign, type ThemeId, type ThemeMutation, type ThemePreferences } from '../shared/themes';
+import { paseoHost, paseoThemeRequest, sendPaseoTheme, type PaseoHost, type PaseoThemeRequest } from './paseo-theme';
 import { createThemeMaker } from './theme-maker';
 import { iconSvg } from './icons';
 import { createFontLoader } from './theme-fonts';
@@ -32,8 +33,11 @@ export function applyDesign(editorRoot: HTMLElement, base: BuiltInTheme, design?
 export function createThemePicker(
   button: HTMLButtonElement, menu: HTMLElement, editorRoot: HTMLElement,
   options: {
-    initialTheme?: ThemeId; customThemes?: CustomTheme[]; makerButton?: HTMLButtonElement; inheritPaseoTheme?: boolean;
+    initialTheme?: ThemeId; customThemes?: CustomTheme[]; makerButton?: HTMLButtonElement;
+    /** Present only for Paseo clients. */
+    paseoTheme?: PaseoThemeMode;
     hideInheritance?: boolean;
+    paseo?: { host(): PaseoHost | undefined; send(host: PaseoHost, request: PaseoThemeRequest): void };
     readerLayout?: ReturnType<typeof mountReaderLayout>;
     onChange?: (theme: ThemeId) => void;
     persist?: (mutation: ThemeMutation) => Promise<ThemePreferences>;
@@ -41,7 +45,8 @@ export function createThemePicker(
   } = {},
 ): { destroy(): void; update(preferences: ThemePreferences): void } {
   let state = preferencesFrom({ theme: options.initialTheme, customThemes: options.customThemes });
-  let inherited = options.inheritPaseoTheme;
+  let mode = options.paseoTheme;
+  const paseo = options.paseo ?? { host: () => paseoHost(), send: sendPaseoTheme };
   let pending: ThemePreferences | undefined;
   let selected = state.theme;
   let busy = false;
@@ -70,21 +75,28 @@ export function createThemePicker(
     selected = id;
     const design = designFor(id);
     if (design) preview(design); else applyDesign(editorRoot, id as BuiltInTheme);
-    const name = builtInThemes.find(t => t.value === id)?.label ?? state.customThemes.find(t => t.id === id)?.name ?? 'Tether';
-    button.title = `Theme · ${inherited ? "Inherit Paseo theme · " : ""}${name}`; button.setAttribute('aria-label', button.title);
+    const inherited = mode === 'inherit';
+    button.title = `Theme · ${inherited ? "Inherit Paseo theme · " : ""}${themeName(id)}`; button.setAttribute('aria-label', button.title);
     menu.querySelectorAll<HTMLButtonElement>('button[data-theme]').forEach(item => {
       item.classList.toggle('is-active', (!inherited && item.dataset.theme === id));
       item.setAttribute('aria-checked', String((!inherited && item.dataset.theme === id)));
     });
-    const inheritButton = menu.querySelector<HTMLButtonElement>('[data-inherit-paseo]');
-    inheritButton?.classList.toggle('is-active', inherited === true);
-    inheritButton?.setAttribute('aria-checked', String(inherited === true));
+    menu.querySelectorAll<HTMLButtonElement>('[data-paseo-theme]').forEach(item => {
+      item.classList.toggle('is-active', item.dataset.paseoTheme === mode);
+      item.setAttribute('aria-checked', String(item.dataset.paseoTheme === mode));
+    });
+  };
+  const themeName = (id: ThemeId) => builtInThemes.find(t => t.value === id)?.label ?? state.customThemes.find(t => t.id === id)?.name ?? 'Tether';
+  // Tether sets Paseo's theme only on a choice made here; Paseo-side changes stand until the next one.
+  const setPaseoTheme = () => {
+    const host = paseo.host(), design = designFor(state.theme);
+    if (mode === 'set' && host && design) paseo.send(host, paseoThemeRequest(state.theme, themeName(state.theme), design));
   };
   function receive(next: ThemePreferences) {
     if (destroyed) return;
     if (busy || maker?.isOpen()) { pending = next; return; }
     pending = undefined;
-    inherited = next.inheritPaseoTheme;
+    mode = next.paseoTheme;
     state = preferencesFrom(next); renderMenu(); apply(state.theme);
   }
   const persist = async (mutation: ThemeMutation) => {
@@ -98,7 +110,7 @@ export function createThemePicker(
         throw new Error('The service did not save the annotation color. Relaunch Tether and try again.');
       }
       pending = undefined;
-      inherited = next.inheritPaseoTheme;
+      mode = next.paseoTheme;
       state = preferencesFrom(next); renderMenu(); apply(state.theme);
       options.onChange?.(state.theme);
     } finally { busy = false; if (pending && !maker?.isOpen()) receive(pending); button.disabled = false; if (options.makerButton) options.makerButton.disabled = false; }
@@ -110,16 +122,17 @@ export function createThemePicker(
     },
     library: () => state.customThemes,
     preview, restore: () => { if (pending) receive(pending); else apply(selected); }, loadFont: fonts.load,
-    save: async (theme) => persist({ theme: theme.id, saveTheme: theme }),
+    save: async (theme) => { await persist({ theme: theme.id, saveTheme: theme }); setPaseoTheme(); },
     remove: async (id) => persist({ deleteTheme: id }),
   }) : undefined;
   function renderMenu() {
     // Appearance and selection updates do not change the menu's buttons.
-    const signature = JSON.stringify([state.customThemes, inherited !== undefined]);
+    const host = mode !== undefined && !options.hideInheritance ? paseo.host() : undefined;
+    const signature = JSON.stringify([state.customThemes, mode !== undefined, mode === 'set' || Boolean(host), host?.writer]);
     if (signature === menuSignature) return;
     menuSignature = signature;
     const focused = !menu.hidden && menu.contains(document.activeElement) ? document.activeElement as HTMLButtonElement : null;
-    const focusKey = focused && ['theme', 'editTheme', 'readerMode', 'inheritPaseo'].find(key => key in focused.dataset);
+    const focusKey = focused && ['theme', 'editTheme', 'readerMode', 'paseoTheme'].find(key => key in focused.dataset);
     const labelButton = (item: HTMLButtonElement, label: string, icon?: Parameters<typeof iconSvg>[0]) => {
       item.classList.add('wm-theme-choice', 'tether-menu-choice');
       const slot = document.createElement('span'); slot.className = 'wm-theme-icon tether-menu-icon'; slot.setAttribute('aria-hidden', 'true');
@@ -133,7 +146,7 @@ export function createThemePicker(
       item.addEventListener('click', () => {
         if (busy || maker?.isOpen()) return;
         const previous = selected; apply(value); close();
-        void persist({ theme: value }).catch(error => { apply(previous); options.onError?.(`Theme preference failed: ${(error as Error).message}`); });
+        void persist({ theme: value }).then(setPaseoTheme, error => { apply(previous); options.onError?.(`Theme preference failed: ${(error as Error).message}`); });
       });
       const custom = state.customThemes.find(t => t.id === value);
       if (!custom || !maker) return item;
@@ -160,15 +173,24 @@ export function createThemePicker(
       const separator = document.createElement('hr'); separator.setAttribute('role', 'separator');
       menu.prepend(group, separator); updateReaderMode();
     }
-    if (inherited !== undefined && !options.hideInheritance) {
-      const item = document.createElement('button'); item.type = 'button'; item.dataset.inheritPaseo = 'true';
-      labelButton(item, 'Inherit Paseo theme', 'layers-arrow-down'); item.setAttribute('role', 'menuitemradio');
-      item.addEventListener('click', () => {
-        if (busy || maker?.isOpen()) return;
-        close(); void persist({ inheritPaseoTheme: true }).catch(error => options.onError?.(`Theme preference failed: ${(error as Error).message}`));
+    if (mode !== undefined && !options.hideInheritance) {
+      // Set needs the reader panel's bridge; a Paseo browser tab can still show it as the current mode.
+      type Choice = [PaseoThemeMode, string, Parameters<typeof iconSvg>[0]];
+      const set: Choice = ['set', host?.writer === 'fallback' ? 'Set Paseo theme via “Tether (follows reader)”' : 'Set Paseo theme', 'layers-arrow-up'];
+      const choices: Choice[] = [...(mode === 'set' || host ? [set] : []), ['inherit', 'Inherit Paseo theme', 'layers-arrow-down'], ['separate', 'Separate themes', 'layers-2']];
+      const items = choices.map(([choice, label, icon]) => {
+        const item = document.createElement('button'); item.type = 'button'; item.dataset.paseoTheme = choice;
+        if (choice === 'inherit') item.dataset.inheritPaseo = 'true';
+        if (choice === 'set' && host?.writer === 'fallback') item.title = 'Paseo’s theme setting is out of reach. Select “Tether (follows reader)” once in Paseo’s theme settings; it follows the theme you pick here.';
+        labelButton(item, label, icon); item.setAttribute('role', 'menuitemradio');
+        item.addEventListener('click', () => {
+          if (busy || maker?.isOpen()) return;
+          close(); void persist({ paseoTheme: choice }).then(setPaseoTheme, error => options.onError?.(`Theme preference failed: ${(error as Error).message}`));
+        });
+        return item;
       });
       const separator = document.createElement('hr'); separator.setAttribute('role', 'separator');
-      menu.prepend(item, separator);
+      menu.prepend(...items, separator);
     }
     // The theme maker opens from the bottom of the menu, under a separator.
     if (options.makerButton) {
@@ -200,10 +222,14 @@ export function createThemePicker(
   button.addEventListener('click', toggle);
   const closeForMaker = () => close();
   options.makerButton?.addEventListener('click', closeForMaker);
+  const hostChanged = () => { if (!destroyed) { renderMenu(); apply(selected); } };
+  const view = editorRoot.ownerDocument.defaultView;
+  view?.addEventListener('tether-host-state', hostChanged);
   renderMenu(); apply(selected);
   return { update: receive, destroy() {
     destroyed = true; maker?.destroy(); fonts.destroy();
     button.removeEventListener('click', toggle); dropdown.destroy();
     options.makerButton?.removeEventListener('click', closeForMaker);
+    view?.removeEventListener('tether-host-state', hostChanged);
   } };
 }
