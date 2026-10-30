@@ -18,7 +18,7 @@ import { themedReaderHtml } from "./reader-theme";
 import { linkFragment } from '../shared/link-fragment';
 import { version as sourceVersion } from "../../package.json";
 import { diagnosticText, diagnosticValue, errorDetails } from "../shared/diagnostics";
-import { preferencesFrom, storedPreferencesFrom, updatePreferences } from "../shared/themes";
+import { isPaseoThemeMode, preferencesFrom, storedPreferencesFrom, updatePreferences, type PaseoThemeMode } from "../shared/themes";
 import { runtimeRoot } from "../runtime-paths";
 import { releaseNotesDocument, seedReleaseNotes, seedWelcome } from "../onboarding";
 import { MAX_LABEL_LENGTH, TurnSignals } from "./turns";
@@ -1600,12 +1600,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const operation = preferenceWrites.then(async () => {
           const base = await preferences();
           const clientId = themeClient(request, session.target);
-          if (body.inheritPaseoTheme !== undefined && (!clientId || typeof body.inheritPaseoTheme !== "boolean")) throw invalidRequest("Host theme unavailable");
+          if (body.paseoTheme !== undefined && (!clientId || !isPaseoThemeMode(body.paseoTheme))) throw invalidRequest("Host theme unavailable");
           const effective = await hostThemes.preferences(clientId, base);
           const selected = updatePreferences(effective, body);
           const value = clientId ? { ...selected, theme: base.theme === body.deleteTheme ? "tether-dark" as const : base.theme } : selected;
           await writePreferences(value);
-          if (clientId && (body.theme !== undefined || body.inheritPaseoTheme !== undefined)) await hostThemes.select(clientId, { theme: body.theme !== undefined ? selected.theme : undefined, inheritPaseoTheme: body.inheritPaseoTheme as boolean | undefined }, effective);
+          if (clientId && (body.theme !== undefined || body.paseoTheme !== undefined)) await hostThemes.select(clientId, { theme: body.theme !== undefined ? selected.theme : undefined, paseoTheme: body.paseoTheme as PaseoThemeMode | undefined }, effective);
           for (const subscriber of themeSubscribers) subscriber(value);
           return hostThemes.preferences(clientId, value);
         });
@@ -2082,8 +2082,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       observeTheme: async (client, theme) => { if (!isThemeClient(client)) throw invalidRequest("Invalid theme client."); await hostThemes.observe(client, theme); },
       saveAppearance: async (body, client) => {
         if (!client) return saveAppearance(body);
-        const { theme, inheritPaseoTheme, ...other } = body;
-        if (theme !== undefined || inheritPaseoTheme !== undefined) await hostThemes.select(client, { theme: theme as AppPreferences["theme"], inheritPaseoTheme: inheritPaseoTheme as boolean }, await preferences());
+        const { theme, paseoTheme, ...other } = body;
+        if (paseoTheme !== undefined && !isPaseoThemeMode(paseoTheme)) throw invalidRequest("Host theme unavailable");
+        if (theme !== undefined || paseoTheme !== undefined) await hostThemes.select(client, { theme: theme as AppPreferences["theme"], paseoTheme }, await preferences());
         return hostThemes.preferences(client, Object.keys(other).length ? await saveAppearance(other) : await preferences());
       },
       assets: request => options.webAssets?.(request) ?? options.web?.assets?.(request) ?? new Response("Application assets unavailable.", { status: 404 }),

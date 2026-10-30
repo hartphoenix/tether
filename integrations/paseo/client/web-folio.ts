@@ -1,6 +1,7 @@
 import { observePaneVisibility } from "./view-visibility";
 import { nativePasteScript } from "./native-paste";
 import { getState, subscribeState } from "./state";
+import { paseoThemeWriter, setPaseoTheme, subscribePaseoThemeWriter } from "./paseo-theme";
 import type { FolioView } from "../shared/contracts";
 
 // Experimental desktop adapter: Paseo has no public embedded-browser component.
@@ -140,6 +141,9 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     let lastHostState = "";
     let stopVisibility = () => {};
     let stopState = () => {};
+    let stopWriter = () => {};
+    // Reader pages ask for Paseo's theme on this per-mount channel; only Tether's own page receives it.
+    const themeChannel = kind === "reader" ? `tether:paseo-theme:${crypto.randomUUID()}:` : undefined;
     const sendHostState = () => {
       if (!live() || !domReady || !finalUrl || !guest?.executeJavaScript) return;
       const state = getState();
@@ -147,7 +151,8 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       // token here. Each page still fetches through its own scoped session.
       const folioRevision = visible && state.status.connected && !sharedOrigin && state.folioRevision !== undefined
         ? JSON.stringify([state.connection?.generation, state.status.tether, state.folioRevision]) : undefined;
-      const payload = JSON.stringify({ visible, folioRevision });
+      const writer = themeChannel ? paseoThemeWriter() : undefined;
+      const payload = JSON.stringify({ visible, folioRevision, ...(writer ? { paseoTheme: { channel: themeChannel, writer } } : {}) });
       if (payload === lastHostState) return;
       lastHostState = payload;
       const retryOnNextState = () => { if (lastHostState === payload) lastHostState = ""; };
@@ -162,6 +167,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       clearTimeout(timer);
       stopVisibility();
       stopState();
+      stopWriter();
       if (guest) {
         for (const [name, listener] of listeners) guest.removeEventListener(name, listener);
         guest.remove();
@@ -237,6 +243,10 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
             catch { /* A destroyed guest cannot accept a paste. */ }
             return;
           }
+          if (live() && domReady && committedUrl === finalUrl && themeChannel && event.message?.startsWith(themeChannel)) {
+            try { setPaseoTheme(JSON.parse(event.message.slice(themeChannel.length))); } catch { /* Ignore a malformed request. */ }
+            return;
+          }
           const prefix = "tether:open-browser:";
           if (!live() || !domReady || !committedUrl || !options.onOpenBrowser || !event.message?.startsWith(prefix)) return;
           try {
@@ -297,6 +307,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         (container as Container).appendChild(guest);
         stopVisibility = observePaneVisibility(container, value => { visible = value; sendHostState(); });
         stopState = subscribeState(sendHostState);
+        stopWriter = subscribePaseoThemeWriter(sendHostState);
       } catch { fail(); }
     };
     if (cached) attach(cached);

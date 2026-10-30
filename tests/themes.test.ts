@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { createThemePicker } from "../src/web/themes";
-import { builtInDesign, builtInThemes, tetherDesign, preferencesFrom, validateCustomTheme } from '../src/shared/themes';
+import { builtInDesign, builtInThemes, tetherDesign, preferencesFrom, validateCustomTheme, type PaseoThemeMode, type ThemeId } from '../src/shared/themes';
+import type { PaseoHost, PaseoThemeRequest } from "../src/web/paseo-theme";
 
 test('older custom themes inherit yellow annotations and preserve a chosen color', () => {
   for (const dark of [false, true]) {
@@ -192,25 +193,53 @@ test('original presets are valid, isolated templates and reserved system names',
   }
 });
 
-test('Paseo inheritance appears first, stays selected through live updates, and manual selection leaves it', async () => {
+test('Paseo theme modes appear first, follow live updates, and set Paseo only on a choice made here', async () => {
   const dom = new JSDOM('<button></button><div></div><main></main>', { url: 'http://localhost' });
   const previousDocument = globalThis.document, previousNode = globalThis.Node;
   globalThis.document = dom.window.document; globalThis.Node = dom.window.Node;
   try {
     const button = document.querySelector('button')!, menu = document.querySelector('div')!, root = document.querySelector('main')!;
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    let host: PaseoHost | undefined;
+    const sent: PaseoThemeRequest[] = [];
+    let mode: PaseoThemeMode = 'separate', theme: ThemeId = 'tether';
     const picker = createThemePicker(button, menu, root, {
-      inheritPaseoTheme: false,
-      persist: async mutation => ({ theme: mutation.inheritPaseoTheme ? 'paseo-claude' : mutation.theme!, customThemes: [], inheritPaseoTheme: mutation.inheritPaseoTheme === true }),
+      paseoTheme: 'separate',
+      paseo: { host: () => host, send: (_, request) => { sent.push(request); } },
+      persist: async mutation => {
+        if (mutation.paseoTheme) mode = mutation.paseoTheme;
+        if (mutation.paseoTheme === 'inherit') theme = 'paseo-claude';
+        if (mutation.theme) theme = mutation.theme;
+        return { theme, customThemes: [], paseoTheme: mode };
+      },
     });
-    expect(menu.firstElementChild?.textContent).toBe('Inherit Paseo theme');
-    expect(menu.children[1].getAttribute('role')).toBe('separator');
-    (menu.firstElementChild as HTMLButtonElement).click(); await Promise.resolve();
-    expect(menu.firstElementChild?.getAttribute('aria-checked')).toBe('true');
-    picker.update({ theme: 'paseo-midnight', customThemes: [], inheritPaseoTheme: true });
+    const choices = () => [...menu.querySelectorAll<HTMLButtonElement>('[data-paseo-theme]')].map(item => `${item.dataset.paseoTheme}:${item.getAttribute('aria-checked')}`);
+    // Without the reader panel's bridge, Set is not offered.
+    expect(choices()).toEqual(['inherit:false', 'separate:true']);
+    expect(menu.children[2].getAttribute('role')).toBe('separator');
+    host = { channel: `tether:paseo-theme:${crypto.randomUUID()}:`, writer: 'direct' };
+    dom.window.dispatchEvent(new dom.window.Event('tether-host-state'));
+    expect([...menu.querySelectorAll('[data-paseo-theme]')].map(item => item.textContent)).toEqual(['Set Paseo theme', 'Inherit Paseo theme', 'Separate themes']);
+    menu.querySelector<HTMLButtonElement>('[data-inherit-paseo]')!.click(); await settle();
+    expect(choices()).toEqual(['set:false', 'inherit:true', 'separate:false']);
+    theme = 'paseo-midnight'; picker.update({ theme, customThemes: [], paseoTheme: 'inherit' });
     expect(document.documentElement.style.getPropertyValue('--wm-color-background')).toBe(builtInDesign('paseo-midnight')!.colors.background);
     expect(menu.querySelector('[data-theme="paseo-midnight"]')?.getAttribute('aria-checked')).toBe('false');
-    menu.querySelector<HTMLButtonElement>('[data-theme="tether"]')!.click(); await Promise.resolve();
-    expect(menu.firstElementChild?.getAttribute('aria-checked')).toBe('false');
+    expect(sent).toEqual([]);
+    menu.querySelector<HTMLButtonElement>('[data-paseo-theme="set"]')!.click(); await settle();
+    expect(sent.map(request => request.id)).toEqual(['paseo-midnight']);
+    menu.querySelector<HTMLButtonElement>('[data-theme="tether-dark"]')!.click(); await settle();
+    expect(choices()).toEqual(['set:true', 'inherit:false', 'separate:false']);
+    expect(sent.at(-1)).toMatchObject({ id: 'tether-dark', name: 'Tether Dark', appearance: 'dark' });
+    // Updates from other readers do not write Paseo's setting.
+    theme = 'tether'; picker.update({ theme, customThemes: [], paseoTheme: 'set' });
+    expect(sent).toHaveLength(2);
+    host = { ...host, writer: 'fallback' };
+    dom.window.dispatchEvent(new dom.window.Event('tether-host-state'));
+    expect(menu.querySelector('[data-paseo-theme="set"]')?.textContent).toBe('Set Paseo theme via “Tether (follows reader)”');
+    menu.querySelector<HTMLButtonElement>('[data-paseo-theme="separate"]')!.click(); await settle();
+    menu.querySelector<HTMLButtonElement>('[data-theme="tether"]')!.click(); await settle();
+    expect(sent).toHaveLength(2);
     expect(menu.querySelector('[data-theme="tether"]')?.getAttribute('aria-checked')).toBe('true');
     picker.destroy();
   } finally { globalThis.document = previousDocument; globalThis.Node = previousNode; dom.window.close(); }

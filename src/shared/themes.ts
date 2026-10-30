@@ -56,8 +56,11 @@ export type ThemeDesign = {
   metrics: Record<Metric, number>;
 };
 export type CustomTheme = ThemeDesign & { id: `custom-${string}`; name: string };
-export type ThemePreferences = { fontSizingVersion?: 1; interfaceScaleVersion?: 1; theme: ThemeId; customThemes: CustomTheme[]; inheritPaseoTheme?: boolean; uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number };
-export type ThemeMutation = { inheritPaseoTheme?: boolean; theme?: ThemeId; saveTheme?: CustomTheme; deleteTheme?: string };
+/** How Tether's theme relates to Paseo's; present only for Paseo clients. */
+export type PaseoThemeMode = 'set' | 'inherit' | 'separate';
+export const isPaseoThemeMode = (value: unknown): value is PaseoThemeMode => value === 'set' || value === 'inherit' || value === 'separate';
+export type ThemePreferences = { fontSizingVersion?: 1; interfaceScaleVersion?: 1; theme: ThemeId; customThemes: CustomTheme[]; paseoTheme?: PaseoThemeMode; uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number };
+export type ThemeMutation = { paseoTheme?: PaseoThemeMode; theme?: ThemeId; saveTheme?: CustomTheme; deleteTheme?: string };
 
 // Migrate retired presets without losing custom designs based on them.
 function migrateTheme(value: unknown): unknown {

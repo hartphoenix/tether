@@ -1112,7 +1112,7 @@ async function start(): Promise<void> {
       readerLayout,
       initialTheme: bootstrap.preferences.theme,
       hideInheritance: bootstrap.remoteReader && !sharedReader,
-      inheritPaseoTheme: bootstrap.preferences.inheritPaseoTheme,
+      paseoTheme: bootstrap.preferences.paseoTheme,
       customThemes: bootstrap.preferences.customThemes,
       makerButton: bootstrap.remoteReader && !sharedReader ? undefined : document.querySelector<HTMLButtonElement>("#theme-maker")!,
       persist: (mutation) => api("api/preferences", { method: "PUT", body: JSON.stringify(mutation) }),
