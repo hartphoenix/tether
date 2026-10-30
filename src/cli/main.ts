@@ -53,10 +53,9 @@ type AgentSignature = { agentId: string } | { issueAgentId: true };
  */
 export function agentSignature(agentId: string | undefined, env: Record<string, string | undefined> = process.env): AgentSignature {
   if (agentId) return { agentId };
-  const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim(), codex = env.CODEX_THREAD_ID?.trim();
+  const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim();
   if (paseo) return { agentId: `paseo:${paseo}` };
   if (claude) return { agentId: `claude:${claude}` };
-  if (codex) return { agentId: `codex:${codex}` };
   return { issueAgentId: true };
 }
 
@@ -245,9 +244,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     const connection = connectionPath ? await readSharedCredential(resolve(connectionPath)) : undefined;
     // The adding agent's own session, so the daemon can give it a Go button; humans send nothing.
     // A shared hub delivers that Go button through the agent's enrolled Paseo receiver.
+    // Codex is recognized here only, so an outside-Paseo Codex session hears why it got no button.
     const caller = async (): Promise<{ agentId?: string; hostId?: string; receiver?: string }> => {
-      if (!("agentId" in signature)) return {};
       const env = dependencies.env ?? process.env;
+      if (!("agentId" in signature)) return env.CODEX_THREAD_ID?.trim() ? { agentId: `codex:${env.CODEX_THREAD_ID.trim()}` } : {};
       const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : undefined;
       const receiver = connection ? optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver : undefined;
       return { agentId: signature.agentId, ...(hostId ? { hostId } : {}), ...(receiver ? { receiver } : {}) };

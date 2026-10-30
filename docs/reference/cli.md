@@ -40,7 +40,7 @@ Use `--expected-thread-sequence` to reject stale replies, edits, deletions, reso
 
 ### Agent identity
 
-Review, turn and save commands sign their work with an agent ID, which never changes. The CLI takes it from `--agent-id`, then `PASEO_AGENT_ID` (as `paseo:ID`), then `CLAUDE_CODE_SESSION_ID` (as `claude:ID`), then `CODEX_THREAD_ID` (as `codex:ID`). Without any of these, the daemon issues an ID at the first command and returns it as `agent: {id, name, issued: true, next}`; pass it with `--agent-id` on every later command. An issued ID whose command failed is discarded.
+Review, turn and save commands sign their work with an agent ID, which never changes. The CLI takes it from `--agent-id`, then `PASEO_AGENT_ID` (as `paseo:ID`), then `CLAUDE_CODE_SESSION_ID` (as `claude:ID`). Without any of these, the daemon issues an ID at the first command and returns it as `agent: {id, name, issued: true, next}`; pass it with `--agent-id` on every later command. An issued ID whose command failed is discarded.
 
 `--actor` sets the agent's display name, such as the role it's working in. Names are unique, ignoring case, among agents seen in the last 24 hours; a name another such agent holds is refused with `agent_name_taken`. The human can rename an agent in the reader by right-clicking its name. After that, the agent's `--actor` no longer changes its name, and results include `agent: {id, name, next}` with the name the reader shows. `--actor human` signs as the human reader.
 
