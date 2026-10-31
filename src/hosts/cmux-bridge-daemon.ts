@@ -91,7 +91,9 @@ function scheduleRecovery(): void {
       const reasons: Record<string, number> = {};
       for (const result of report.results) reasons[result.reason] = (reasons[result.reason] ?? 0) + 1;
       await logBridge("recovery", JSON.stringify({ pass: recoveryPasses, inspected: report.inspected, reasons }));
-      if (recoveryPasses < 5 && (!report.inspected || report.results.some(result => ["loading", "service_unavailable", "recovery_deadline", "navigated"].includes(result.reason)))) recoveryDirty = true;
+      // cmux restores browser URLs incrementally. A mounted first panel does
+      // not mean the remaining saved panels have entered the inventory yet.
+      recoveryDirty = recoveryPasses < 5;
       for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);
     })().catch(async cause => {
       recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
