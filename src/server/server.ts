@@ -73,7 +73,6 @@ import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, r
 
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_TICKET_MS = 30_000;
-const DEFAULT_LEASE_MS = 90_000;
 const DEFAULT_STARTUP_GRACE_MS = 30_000;
 const DEFAULT_IDLE_MS = 5_000;
 
@@ -81,8 +80,8 @@ export type Clock = () => number;
 export type Ticket = { ticket: string; url: string; expiresAt: number };
 /** Outcome of giving an adding agent its Go button on a document. */
 export type AgentGo = { registered: boolean; changed?: boolean; identity?: unknown; reason?: string; message?: string; delivery?: { mode: string; wait?: string[]; reason?: string; message: string } };
-export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; leases: Map<string, number>; target?: HostTarget; shared?: boolean };
-type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt: number; lastSeen: number; leaseUntil: number; target?: HostTarget };
+export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget; shared?: boolean };
+type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget };
 
 export type DaemonOptions = {
   config?: TetherConfig;
@@ -92,6 +91,7 @@ export type DaemonOptions = {
   hostAdapter?: HostAdapter;
   now?: Clock;
   ticketMs?: number;
+  /** Retained for embedding compatibility; reader presence no longer expires. */
   leaseMs?: number;
   /** Runtime only: durable views never expire. Defaults to 15 minutes. */
   sessionIdleMs?: number;
@@ -290,7 +290,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const now = options.now ?? Date.now;
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
-  const leaseMs = options.leaseMs ?? Number(process.env.TETHER_LEASE_MS ?? DEFAULT_LEASE_MS);
   const startupGraceMs = options.startupGraceMs ?? Number(process.env.TETHER_STARTUP_GRACE_MS ?? DEFAULT_STARTUP_GRACE_MS);
   const idleMs = options.idleMs ?? Number(process.env.TETHER_IDLE_MS ?? DEFAULT_IDLE_MS);
   const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"));
@@ -786,7 +785,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         grant = await service.open(view.path, { existingReader: true });
         const current = views.get(view.id);
         if (stopped || generation !== viewGeneration || !current || current.verifier !== view.verifier || current.path !== view.path) { service.close(grant); return; }
-        const session: Session = { id: view.id, grant, cookie: "", verifier: view.verifier, createdAt: view.createdAt, lastSeen: now(), leases: new Map(), target: view.target };
+        const session: Session = { id: view.id, grant, cookie: "", verifier: view.verifier, createdAt: view.createdAt, lastSeen: now(), target: view.target };
         if (!view.parent) views.put({ ...view, parent: { dev: parent.dev, ino: parent.ino } });
         sessions.set(view.id, session);
         return session;
@@ -1656,15 +1655,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const appearance = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         const appearanceRevision = new Bun.CryptoHasher("sha256").update(JSON.stringify(appearance)).digest("hex");
         if (!sessions.has(session.id)) return error("session_expired", "Session revoked.", 401);
-        session.leases.set(body.clientId, now() + leaseMs);
         emptySince = 0;
         return json({ ...revisions, acknowledgementRevision: privateStore.acknowledgementRevision({ documentId: session.grant.documentId }), appearanceRevision, identityRevision: privateStore.identities.revision(), ...(body.appearanceRevision === appearanceRevision ? {} : { preferences: appearance }) }, { headers: { "cache-control": "no-store" } });
       }
       if (apiPath === "/lease" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.clientId !== "string" || !body.clientId) return error("invalid_client", "A lease clientId is required.", 400);
-        const leaseId = body.clientId;
-        session.leases.set(leaseId, now() + leaseMs);
         emptySince = 0;
         const read = await service.read(session.grant);
         return json({ path: read.path, bodyRevision: read.bodyRevision, ledgerRevision: read.ledgerRevision, revision: read.bodyRevision });
@@ -1688,11 +1684,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (apiPath === "/release" && request.method === "POST") {
         const body = await requestJson(request);
-        if (typeof body.clientId === "string") session.leases.delete(body.clientId);
         // A pagehide beacon also fires during reload, browser suspension, and
-        // host-managed webview transitions. It releases presence only; the
-        // document-scoped authorization remains valid until explicit daemon
-        // shutdown.
+        // host-managed webview transitions. Preserve this compatibility response;
+        // durable authorization is revoked only explicitly.
         session.lastSeen = now();
         return json({ ok: true });
       }
@@ -1831,7 +1825,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const id = pending.resumeId ?? randomToken();
       const createdAt = now();
       const target = launchTarget(pending.target, url.searchParams.get("surface"));
-      const session: Session = { id, grant: pending.grant, cookie: randomToken(), createdAt, lastSeen: createdAt, leases: new Map(), shared:pending.grant.machineId !== privateStore.localMachineId, ...(target ? { target } : {}) };
+      const session: Session = { id, grant: pending.grant, cookie: randomToken(), createdAt, lastSeen: createdAt, shared:pending.grant.machineId !== privateStore.localMachineId, ...(target ? { target } : {}) };
       const previous = sessions.get(id);
       const previousVerifier = views.get(id)?.verifier;
       const generation = viewGeneration;
@@ -1860,7 +1854,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (pending.expiresAt <= now()) return error("ticket_expired", "The Recents launch ticket has expired.", 401);
       const id = randomToken();
       const createdAt = now();
-      const session: RecentsSession = { id, cookie: randomToken(), createdAt, lastSeen: createdAt, leaseUntil: createdAt + leaseMs, ...(pending.target ? { target: pending.target } : {}) };
+      const session: RecentsSession = { id, cookie: randomToken(), createdAt, lastSeen: createdAt, ...(pending.target ? { target: pending.target } : {}) };
       recentsSessions.set(id, session);
       views.put({ id, kind: "folio", path: null, verifier: cookieVerifier(session.cookie), createdAt, target: session.target });
       const root = `/r/${encodeURIComponent(id)}/`;
@@ -1881,7 +1875,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         let recent = recentsSessions.get(id);
         const saved = !recent ? savedView(id, "folio") : null;
         if (!recent && saved && verifiesCookie(cookieValue(request, "tether_recents"), saved.verifier)) {
-          recent = { id, cookie: "", verifier: saved.verifier, createdAt: saved.createdAt, lastSeen: now(), leaseUntil: now() + leaseMs, target: saved.target };
+          recent = { id, cookie: "", verifier: saved.verifier, createdAt: saved.createdAt, lastSeen: now(), target: saved.target };
           recentsSessions.set(id, recent);
         }
         if (!recent) return error("session_expired", "The Recents session has expired.", 401);
@@ -1933,7 +1927,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (updateResponse) return updateResponse;
       if (request.method === "GET" && (suffix === "/api/snapshot" || suffix === "/api/presence")) {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
-        if ("leaseUntil" in session) session.leaseUntil = now() + leaseMs;
         recents.keepFolioActive();
         return json({ ...(suffix === "/api/snapshot" ? await recents.cachedFolioSnapshot() : {}), instanceId, hostUpdates: true,
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
@@ -1949,7 +1942,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json({ ...await recents.changeFilter(body.action as "save" | "set-active" | "delete", body.text, body.active as boolean | undefined), instanceId });
         } catch (cause) { return controlError(cause); }
       }
-      if (request.method === "POST" && suffix === "/api/lease") { if ("leaseUntil" in session) session.leaseUntil = now() + leaseMs; return json({ ok: true }); }
+      if (request.method === "POST" && suffix === "/api/lease") { return json({ ok: true }); }
       if (request.method === "POST" && suffix === "/api/pick") {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         if (!pickFiles) return error("picker_unavailable", "The native Markdown picker is unavailable on this platform.", 501);
@@ -2333,7 +2326,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       assets: request => options.webAssets?.(request) ?? options.web?.assets?.(request) ?? new Response("Application assets unavailable.", { status: 404 }),
       reader: grant => {
         const id = randomToken();
-        const session: Session = { id, grant, cookie: "", createdAt: now(), lastSeen: now(), leases: new Map(), shared: true };
+        const session: Session = { id, grant, cookie: "", createdAt: now(), lastSeen: now(), shared: true };
         sessions.set(id, session);
         return {
           close: async () => { sessions.delete(id); service.close(grant); },
@@ -2429,9 +2422,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             sessions.delete(id); service.evict(session.grant);
           }
           for (const [id, session] of recentsSessions) if (!activeViews.has(id) && current - session.lastSeen >= sessionIdleMs && views.get(id)) recentsSessions.delete(id);
-        }
-        for (const session of [...sessions.values()]) {
-          for (const [lease, expiry] of session.leases) if (expiry <= current) session.leases.delete(lease);
         }
         for (const [ticket, pending] of tickets) {
           if (pending.expiresAt <= current) {
