@@ -388,7 +388,9 @@ async function sameHost(): Promise<boolean> {
 function relaunched(): boolean {
   return existsSync(process.env.CMUX_SOCKET_PATH!) && fingerprintCmuxSocket(process.env.CMUX_SOCKET_PATH!) !== cmuxSocketFingerprint;
 }
-const LIVENESS_FAILURES = 3;
+const RECONNECT_WINDOW_MS = 5 * 60_000;
+let disconnectedAt = 0;
+let nextProbeAt = 0;
 let failures = 0;
 let eventsActive = false;
 let checkingDaemon = false;
@@ -398,8 +400,13 @@ const timer = setInterval(async () => {
   try {
     if (relaunched()) { await shutdown("cmux relaunched"); return; }
     if (!eventsActive) {
-      if (await sameHost()) { failures = 0; watch(); }
-      else if (++failures >= LIVENESS_FAILURES) { await shutdown(`cmux unreachable for ${failures} consecutive checks`); return; }
+      if (Date.now() < nextProbeAt) return;
+      if (await sameHost()) { failures = 0; disconnectedAt = 0; watch(); scheduleRecovery(); }
+      else {
+        disconnectedAt ||= Date.now();
+        nextProbeAt = Date.now() + Math.min(60_000, 10_000 * 2 ** Math.min(failures++, 3));
+        if (Date.now() - disconnectedAt >= RECONNECT_WINDOW_MS) { await shutdown("cmux reconnect deadline expired; fresh terminal authority required"); return; }
+      }
     }
     await currentDaemon();
   } catch { /* Retry later; service gaps keep this cmux session's authority. */ }

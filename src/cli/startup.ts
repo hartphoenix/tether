@@ -7,7 +7,7 @@ import { cmuxBridgeStatus } from "../hosts/cmux-bridge";
 import { resolveConfig, type TetherConfig } from "../server/config";
 
 import { fileInfo, inspectLegacy, prepareServiceApp, registerService, serviceCommand, serviceControl, lsregister, type ServiceCommand } from "../server/macos-service";
-export type StartupOptions = { home?: string; root?: string; command?: ServiceCommand };
+export type StartupOptions = { home?: string; root?: string; command?: ServiceCommand; shell?: string };
 const jobPath = (config: TetherConfig, home: string) => join(home, "Library/LaunchAgents", `${startupLabel(config)}.plist`);
 const jobTarget = (config: TetherConfig) => `gui/${process.getuid!()}/${managedStartupLabel(config)}`;
 const hookLine = (config: TetherConfig) => `[ -r '${cmuxHookPath(config).replaceAll("'", "'\\''")}' ] && . '${cmuxHookPath(config).replaceAll("'", "'\\''")}'`;
@@ -43,6 +43,25 @@ async function removeAsset(path: string): Promise<void> {
   if (info && info.isFile() && !info.isSymbolicLink()) await unlink(path);
 }
 
+/** Explicit startup enable owns this one source line, never the rest of the shell file. */
+export async function wireCmuxShell(config: TetherConfig, options: StartupOptions = {}) {
+  const shell = options.shell ?? process.env.SHELL ?? "/bin/zsh";
+  const name = shell.split("/").at(-1);
+  if (name !== "zsh" && name !== "bash") return { installed: false, reason: "unsupported_shell" };
+  const home = options.home ?? homedir();
+  const path = join(name === "zsh" && !options.home ? process.env.ZDOTDIR ?? home : home, name === "zsh" ? ".zshrc" : ".bashrc");
+  const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+  // Managed/symlinked dotfiles must be changed at their source by their owner.
+  if (info && (!info.isFile() || info.isSymbolicLink())) return { installed: false, reason: "managed_shell_file", path };
+  const current = info ? await readFile(path, "utf8") : "";
+  const line = hookLine(config);
+  if (!current.split("\n").includes(line)) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeAsset(path, current + (current && !current.endsWith("\n") ? "\n" : "") + line + "\n");
+  }
+  return { installed: true, path };
+}
+
 /** App-owned registration; repeated setup preserves macOS consent and the stable bundle. */
 export async function enableStartup(config: TetherConfig, options: StartupOptions = {}) {
   if (process.platform !== "darwin") throw new Error("Login startup requires macOS 13 or newer.");
@@ -55,11 +74,21 @@ export async function enableStartup(config: TetherConfig, options: StartupOption
   await prepareServiceApp(app, join(root, "tether.app"), startupLabel(config), label, startupPlist(config, installBase), command);
   const registration = await registerService(app, label, { path: jobPath(config, options.home ?? homedir()), label: startupLabel(config), ownedPath: installBase }, command);
   await writeAsset(cmuxHookPath(config), cmuxStartupHook(config, installBase));
-  return { enabled: registration.status === 1 || registration.status === 2, registration: registration.status,
+  if (!registration.legacyDisabled) await removeAsset(join(config.configDir, "startup-disabled"));
+  const shell = registration.legacyDisabled ? { installed: false, reason: "disabled" } : await wireCmuxShell(config, options);
+  let attached = false;
+  if (!registration.legacyDisabled && process.env.CMUX_SOCKET_CAPABILITY && !options.command) {
+    const { ensureDaemon } = await import("../server/lifecycle");
+    const { startCmuxBridge } = await import("../hosts/cmux-bridge");
+    await ensureDaemon({ config, background: true });
+    await startCmuxBridge(config, process.env);
+    attached = true;
+  }
+  return { shell, attached, enabled: registration.status === 1 || registration.status === 2, registration: registration.status,
     plist: join(app, "Contents/Library/LaunchAgents", `${label}.plist`), hook: cmuxHookPath(config), shellLine: hookLine(config),
     message: registration.legacyDisabled ? "Legacy startup is disabled in macOS and was preserved. Allow it in Login Items before migrating."
       : registration.status === 2 ? "Allow tether in System Settings > General > Login Items & Extensions > Allow in the Background."
-      : "Tether now starts at login. To reconnect cmux automatically, add shellLine to your interactive shell startup file." };
+      : "Tether starts at login. cmux attachment runs when its configured shell starts; inspect shell.installed for wiring readiness." };
 }
 
 /** Unregister before removing the app; failed unloads preserve all recovery assets. */
@@ -79,6 +108,7 @@ export async function disableStartup(config: TetherConfig, options: StartupOptio
     if (old?.loaded && (await command(["/bin/launchctl", "bootout", `gui/${process.getuid!()}/${startupLabel(config)}`])).code) return { enabled: true, unloaded: false };
     await removeAsset(path);
   }
+  await writeAsset(join(config.configDir, "startup-disabled"), "disabled\n");
   await removeAsset(cmuxHookPath(config));
   return { enabled: false, unloaded: true };
 }

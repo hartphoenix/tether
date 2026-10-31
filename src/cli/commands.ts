@@ -58,7 +58,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "document.relink": { name: "document.relink", usage: "tether document relink id:<uuid> <path> --connection <private-file> --machine <id>", min: 2, max: 2 },
   "document.verify-save": { name: "document.verify-save", usage: "tether document verify-save id:<uuid> --connection <private-file> --body-file <attempted-text> --expected-body-revision <base-revision>", min: 1, max: 1, flags: { "--body-file": { value: true }, "--expected-body-revision": { value: true } }, required: ["--body-file", "--expected-body-revision"] },
   resume: { name: "resume", usage: "tether resume [--inspect]", min: 0, max: 0, flags: { "--inspect": {} } },
-  "cmux.attach": { name: "cmux.attach", usage: "tether cmux attach", min: 0, max: 0 },
+  "cmux.attach": { name: "cmux.attach", usage: "tether cmux attach [--automatic]", min: 0, max: 0, flags: { "--automatic": {} } },
   "startup.status": { name: "startup.status", usage: "tether startup status", min: 0, max: 0 },
   "startup.enable": { name: "startup.enable", usage: "tether startup enable", min: 0, max: 0 },
   "startup.disable": { name: "startup.disable", usage: "tether startup disable", min: 0, max: 0 },

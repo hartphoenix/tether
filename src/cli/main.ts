@@ -320,7 +320,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "cmux.attach") {
       // Called by the cmux shell hook with that terminal's fresh authority.
       if (!process.env.CMUX_SOCKET_CAPABILITY || !process.env.CMUX_SOCKET_PATH) throw new Error("Run this from a cmux terminal.");
-      await ensureDaemon({ config, background: true });
+      if (parsed.flags.has("--automatic")) {
+        // Automatic attachment must never undo Quit Tether.
+        if (!(await statusDaemon(config)).running) return { response: success(command, { attached: false, reason: "daemon_stopped" }), exitCode: 0 };
+      } else await ensureDaemon({ config, background: true });
       await startCmuxBridge(config, process.env);
       await refreshCmuxHook(config).catch(() => false);
       return { response: success(command, { attached: true }), exitCode: 0 };
@@ -394,6 +397,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const agent = agents.find(item => item.skill === "tether-review");
       const hosts = await discoverHosts({ paseoConnected: await paseoConnected(config) });
       const warnings: string[] = [];
+      let startup;
+      if (selectedHost === "cmux" && process.env.TETHER_INSTALL_ROOT && !await Bun.file(resolve(config.configDir, "startup-disabled")).exists()) {
+        startup = await enableStartup(config);
+      }
       let paseo;
       if (parsed.flags.has("--paseo")) {
         try { paseo = await setupPaseo(hosts.find(host => host.id === "paseo")!); completed.push({ step: "paseo_plugin_installed", path: paseo.path }); }
@@ -422,7 +429,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           if (!opened.response.ok) throw Object.assign(new Error(opened.response.error.message), { code: opened.response.error.code, details: opened.response.error.details });
         }
       }
-      return { response: success(command, { path, ...(releaseNotes ? { releaseNotes } : {}), hostPreference: selectedHost, agent, agents, hosts, paseo, warnings, updates, opened: !parsed.flags.has("--no-open") && process.env.TETHER_SUPPRESS_BROWSER !== "1",
+      return { response: success(command, { path, ...(releaseNotes ? { releaseNotes } : {}), hostPreference: selectedHost, agent, agents, hosts, paseo, startup, warnings, updates, opened: !parsed.flags.has("--no-open") && process.env.TETHER_SUPPRESS_BROWSER !== "1",
         next: "Use tether to open Folio. Offer tether setup --paseo --no-open for the optional bundled Paseo plugin and themes; it leaves global plugin enablement unchanged.",
         ...(!agent ? { agentSetup: agentSetupGuidance } : {}),
       }), exitCode: 0 };
