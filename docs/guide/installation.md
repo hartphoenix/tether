@@ -8,7 +8,7 @@ To install the macOS package, follow [Try Tether](../../README.md#try-tether).
 
 The download script detects your Mac's architecture and fetches the release archive over HTTPS. It checks the archive against the SHA-256 hash embedded in the script, then runs the packaged installer. A first installation trusts the official HTTPS source; later updates verify signed metadata against the public trust material the first installation put in place.
 
-The installer puts versioned releases in `~/.local/share/tether` and the `tether` command in `~/.local/bin`. To use other locations, set `TETHER_INSTALL_DIR` and `TETHER_BIN_DIR` to absolute paths. The installer doesn't change your other commands or your shell profiles; if `~/.local/bin` isn't on your PATH, it prints the line to add. It keeps temporary download files and older release directories for recovery.
+The installer puts versioned releases in `~/.local/share/tether` and the `tether` command in `~/.local/bin`. To use other locations, set `TETHER_INSTALL_DIR` and `TETHER_BIN_DIR` to absolute paths. The installer preserves other commands and shell profiles; explicitly enabling cmux through `tether setup --host cmux` or `tether startup enable` adds the attachment hook to supported shell startup files. If `~/.local/bin` isn't on your PATH, it prints the line to add. It keeps temporary download files and older release directories for recovery.
 
 When it finishes, the installer runs `tether setup`, which opens the getting-started guide and then this release's notes. To install without opening anything, save the official release's `install.sh` and run `bash install.sh --no-open`; afterward, run `tether setup` to choose a [host](hosts.md) and open the guide.
 

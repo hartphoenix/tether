@@ -30,11 +30,11 @@ export async function startupStatus(config: TetherConfig, options: StartupOption
     daemon: { running: daemon.running, pid: daemon.pid }, cmux: { attached: cmux.callbackPlacementReady, ...(cmux.issue ? { issue: cmux.issue } : {}) } };
 }
 
-async function writeAsset(path: string, body: string): Promise<void> {
+async function writeAsset(path: string, body: string, mode = 0o600): Promise<void> {
   const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
   if (info && (!info.isFile() || info.isSymbolicLink())) throw new Error(`Unsafe startup asset: ${path}`);
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temporary, body, { mode: 0o600, flag: "wx" });
+  await writeFile(temporary, body, { mode, flag: "wx" });
   await rename(temporary, path);
 }
 
@@ -49,17 +49,27 @@ export async function wireCmuxShell(config: TetherConfig, options: StartupOption
   const name = shell.split("/").at(-1);
   if (name !== "zsh" && name !== "bash") return { installed: false, reason: "unsupported_shell" };
   const home = options.home ?? homedir();
-  const path = join(name === "zsh" && !options.home ? process.env.ZDOTDIR ?? home : home, name === "zsh" ? ".zshrc" : ".bashrc");
-  const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
-  // Managed/symlinked dotfiles must be changed at their source by their owner.
-  if (info && (!info.isFile() || info.isSymbolicLink())) return { installed: false, reason: "managed_shell_file", path };
-  const current = info ? await readFile(path, "utf8") : "";
-  const line = hookLine(config);
-  if (!current.split("\n").includes(line)) {
-    await mkdir(dirname(path), { recursive: true });
-    await writeAsset(path, current + (current && !current.endsWith("\n") ? "\n" : "") + line + "\n");
+  const directory = name === "zsh" && !options.home ? process.env.ZDOTDIR ?? home : home;
+  const paths = [join(directory, name === "zsh" ? ".zshrc" : ".bashrc")];
+  if (name === "bash") {
+    const login = [".bash_profile", ".bash_login", ".profile"].map(file => join(home, file));
+    let selected = login[0]!;
+    for (const path of login) if (await exists(path)) { selected = path; break; }
+    paths.push(selected);
   }
-  return { installed: true, path };
+  const assets = [];
+  for (const path of paths) {
+    const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+    if (info && (!info.isFile() || info.isSymbolicLink())) return { installed: false, reason: "managed_shell_file", path };
+    const current = info ? await readFile(path, "utf8") : "";
+    if (current.slice(0, 200).includes("Rendered by dotfiles-install")) return { installed: false, reason: "managed_shell_file", path };
+    assets.push({ path, current, mode: info ? info.mode & 0o777 : 0o600 });
+  }
+  for (const { path, current, mode } of assets) if (!current.split("\n").includes(hookLine(config))) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeAsset(path, current + (current && !current.endsWith("\n") ? "\n" : "") + hookLine(config) + "\n", mode);
+  }
+  return { installed: true, path: paths[0], paths };
 }
 
 /** App-owned registration; repeated setup preserves macOS consent and the stable bundle. */
@@ -73,7 +83,7 @@ export async function enableStartup(config: TetherConfig, options: StartupOption
   await mkdir(config.configDir, { recursive: true, mode: 0o700 });
   await prepareServiceApp(app, join(root, "tether.app"), startupLabel(config), label, startupPlist(config, installBase), command);
   const registration = await registerService(app, label, { path: jobPath(config, options.home ?? homedir()), label: startupLabel(config), ownedPath: installBase }, command);
-  await writeAsset(cmuxHookPath(config), cmuxStartupHook(config, installBase));
+  if (!registration.legacyDisabled) await writeAsset(cmuxHookPath(config), cmuxStartupHook(config, installBase));
   if (!registration.legacyDisabled) await removeAsset(join(config.configDir, "startup-disabled"));
   const shell = registration.legacyDisabled ? { installed: false, reason: "disabled" } : await wireCmuxShell(config, options);
   let attached = false;

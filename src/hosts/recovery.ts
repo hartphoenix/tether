@@ -20,10 +20,10 @@ export function recoveryRoute(raw: string): { id: string; kind: RecoveryView["ki
   } catch { return null; }
 }
 
-/** Runs as ONE browser task: no asynchronous gap between guard and navigation.
+/** Rechecks the page after an asynchronous authorization probe before navigation.
  * Unknown/native pages that cannot be positively identified are never reloaded.
  * The return value contains no page contents, credentials, or document paths. */
-export async function recoveryPage(source: string, destination: string, inspect: boolean): Promise<string> {
+export async function recoveryPage(source: string, destination: string, inspect: boolean, attempted = false): Promise<string> {
   const state = globalThis as typeof globalThis & { __tetherRecoveryPending?: boolean };
   if (state.__tetherRecoveryPending) return "navigation_pending";
   if (location.href !== source) return "location_changed";
@@ -34,6 +34,7 @@ export async function recoveryPage(source: string, destination: string, inspect:
   let code: unknown;
   try { code = JSON.parse(document.body?.textContent ?? "").error?.code; } catch { return "unknown_page"; }
   if (!["unauthorized", "session_expired", "service_unavailable", "service_stopping"].includes(String(code))) return "unknown_page";
+  if (attempted) return ["unauthorized", "session_expired"].includes(String(code)) ? "authorization_required" : "service_unavailable";
   if (inspect) return "eligible";
   if (new URL(source).origin === new URL(destination).origin) {
     // The browser supplies its own cookie. A route never creates authority.
@@ -54,6 +55,6 @@ export async function recoveryPage(source: string, destination: string, inspect:
   return "navigated";
 }
 
-export function recoveryScript(source: string, destination: string, inspect: boolean): string {
-  return `(${recoveryPage.toString()})(${JSON.stringify(source)},${JSON.stringify(destination)},${inspect})`;
+export function recoveryScript(source: string, destination: string, inspect: boolean, attempted = false): string {
+  return `(${recoveryPage.toString()})(${JSON.stringify(source)},${JSON.stringify(destination)},${inspect},${attempted})`;
 }

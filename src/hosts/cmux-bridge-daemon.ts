@@ -84,21 +84,22 @@ function scheduleRecovery(): void {
       if (stopped) return;
       if (!await currentDaemon()) return;
       const report = await host.recoverViews(async keys => {
-        const result = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys: keys.filter(key => !attempted.has(key.id)) }, { start: false });
+        const result = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys }, { start: false });
         return result.views;
-      }, false, eventAbort.signal);
+      }, false, eventAbort.signal, attempted);
       recoveryStatus = { report, passes: ++recoveryPasses };
-      if (recoveryPasses < 5 && report.results.some(result => ["loading", "service_unavailable"].includes(result.reason))) recoveryDirty = true;
+      if (recoveryPasses < 5 && (!report.inspected || report.results.some(result => ["loading", "service_unavailable", "recovery_deadline", "navigated"].includes(result.reason)))) recoveryDirty = true;
       for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);
-    })().finally(() => {
+    })().catch(cause => {
+      recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
+      recoveryDirty = recoveryPasses < 5;
+      console.error(JSON.stringify({ event: "recovery_failed", ...recoveryStatus }));
+    }).finally(() => {
       recovering = false;
       if (recoveryDirty && !stopped) scheduleRecovery();
     });
-    void recoveryTask.catch(cause => {
-      recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
-      console.error(JSON.stringify({ event: "recovery_failed", ...recoveryStatus }));
-    });
-  }, recoveryPasses ? 1000 : 300);
+
+  }, recoveryPasses ? Math.min(8000, 1000 * 2 ** (recoveryPasses - 1)) : 300);
 }
 
 let resolveClosed!: () => void;

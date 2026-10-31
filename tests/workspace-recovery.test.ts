@@ -66,6 +66,7 @@ test("page repair uses existing route once and never renews missing authorizatio
   expect(await runInNewContext(recoveryScript(source, source, false), { ...context, AbortSignal, fetch: async () => new Response(null, { status: 401 }) })).toBe("authorization_required");
   expect(await runInNewContext(recoveryScript(source, destination, true), context)).toBe("eligible");
   expect(navigations).toEqual([]);
+  expect(await runInNewContext(recoveryScript(source, destination, false, true), context)).toBe("authorization_required");
   expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigated");
   expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigation_pending");
   expect(navigations).toEqual([destination]);
@@ -150,4 +151,21 @@ test("panel-first recovery batches only unique IDs, with no historical inventory
   expect(batches).toEqual([100, 100, 1]);
   expect(report.results.filter(result => result.reason === "duplicate_view")).toHaveLength(2);
   expect(report.results.filter(result => result.reason === "mounted")).toHaveLength(201);
+});
+
+test("recovery deadline and actual panel bound are independent of historical views", async () => {
+  const windowId = crypto.randomUUID(), workspaceId = crypto.randomUUID();
+  let count = 1, now = 0;
+  const clock = Date.now;
+  const host = createCmuxHost({ run: async command => {
+    expect(command).toContain("tree"); now = 16_000;
+    return { exitCode: 0, stderr: "", stdout: JSON.stringify({ windows: [{ id: windowId, workspaces: [{ id: workspaceId, panes: [{ surfaces: Array.from({ length: count }, (_, n) => ({ id: crypto.randomUUID(), type: "browser", url: `http://127.0.0.1:1234/s/id-${n}/` })) }] }] }] }) };
+  } });
+  try {
+    Date.now = () => now;
+    const report = await host.recoverViews(async () => { throw Error("deadline must prevent lookup"); });
+    expect(report.results[0]?.reason).toBe("recovery_deadline");
+    count = 501; now = 0;
+    await expect(host.recoverViews([])).rejects.toThrow("Too many browser views");
+  } finally { Date.now = clock; }
 });

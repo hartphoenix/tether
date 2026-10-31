@@ -85,3 +85,28 @@ test("concurrent reconstruction coalesces and revocation fences an in-flight res
   expect(daemon.sessions.size).toBe(0); expect(new ViewStore(daemon.service.store.db).get(reader.id)).toBeNull();
   expect((daemon.service as any).sessions.size).toBe(0);
 });
+
+test("concurrent authorized requests share successful restoration and uncached revoke stays revoked", async () => {
+  const f = await fixture(); let daemon = await f.start();
+  const reader = await launch(daemon, f.path), revoked = await launch(daemon, f.path);
+  await daemon.stop(); daemon = await f.start(); daemon.revokeSession(revoked.id);
+  const open = daemon.service.open.bind(daemon.service); let opens = 0;
+  daemon.service.open = async (...args) => { opens++; await Bun.sleep(20); return open(...args); };
+  const results = await Promise.all(Array.from({ length: 8 }, () => fetch(daemon.origin + reader.route, { headers: { cookie: reader.cookie } })));
+  expect(results.every(response => response.status === 200)).toBe(true); expect(opens).toBe(1);
+  expect((await fetch(daemon.origin + revoked.route, { headers: { cookie: revoked.cookie } })).status).toBe(401);
+  expect(opens).toBe(1);
+});
+
+test("ongoing reader requests pin runtime grants across maintenance", async () => {
+  const f = await fixture(); let clock = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let reading = false;
+  const daemon = await f.start({ now: () => clock, sessionIdleMs: 1000, web: async () => { reading = true; await gate; return new Response("reader"); } });
+  const reader = await launch(daemon, f.path);
+  const pending = fetch(daemon.origin + reader.route, { headers: { cookie: reader.cookie } });
+  for (let n = 0; !reading && n < 100; n++) await Bun.sleep(5);
+  expect(reading).toBe(true); clock = 60_000; await Bun.sleep(550);
+  expect(daemon.sessions.has(reader.id)).toBe(true); release(); expect((await pending).status).toBe(200);
+  clock = 120_000; await Bun.sleep(550); expect(daemon.sessions.has(reader.id)).toBe(false);
+});

@@ -214,3 +214,15 @@ test("shell activation preserves custom text, is idempotent, and refuses managed
   await rm(path); await symlink(join(f.home, "managed"), path);
   expect((await wireCmuxShell(f.config, options)).reason).toBe("managed_shell_file");
 });
+
+test("bash wiring covers login and interactive shells without masking an existing profile", async () => {
+  const f = await fixture();
+  const { wireCmuxShell } = await import("../src/cli/startup");
+  await mkdir(f.home, { recursive: true });
+  await writeFile(join(f.home, ".profile"), "# custom login\n");
+  const result = await wireCmuxShell(f.config, { home: f.home, shell: "/bin/bash" });
+  expect(result.installed).toBe(true);
+  expect(await Bun.file(join(f.home, ".bash_profile")).exists()).toBe(false);
+  expect(await readFile(join(f.home, ".profile"), "utf8")).toContain("# custom login\n");
+  expect(await readFile(join(f.home, ".bashrc"), "utf8")).toContain("cmux-startup.sh");
+});

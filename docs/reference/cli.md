@@ -225,11 +225,13 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 - `tether resume --inspect`: list existing cmux panes that would be reloaded, without starting a stopped daemon or navigating.
 - `tether resume`: start the service, attach cmux, and reload existing Tether panes that show an error page, using their saved cookies.
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
-- `tether startup enable`: start Tether at login for the current packaged installation, and write the cmux shell hook. Safe to repeat.
+- `tether startup enable`: start Tether at login for the current packaged installation, install the cmux shell hook, and activate it in supported regular shell startup files. Reports wiring/attachment readiness; preserves managed files. Safe to repeat.
 - `tether startup disable`: remove the login job and the shell hook. Running processes keep running; `tether daemon stop` stops them.
-- `tether cmux attach`: entry point for the shell hook. Starts the service if needed and attaches this cmux terminal's authority.
+- `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which briefly waits for a running daemon and never reverses a deliberate quit.
 
-See [recovery](../guide/recovery.md). Tether never edits your shell startup files.
+See [recovery](../guide/recovery.md) for limits and host constraints. Packaged `setup --host cmux` provisions startup unless explicitly disabled.
+
+The authenticated `/control/recovery/views` endpoint accepts `{keys: [{id, kind}]}` with at most 100 entries (`kind` is `document` or `folio`). It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` retains the compatibility inventory, capped at 10,000 views; in-repository recovery callers use panel-first lookup. `cmux status` includes the last automatic recovery report or error code.
 
 ## Folio reader metadata
 

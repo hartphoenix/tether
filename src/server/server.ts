@@ -2028,7 +2028,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           const route = (view: RecoveryKey) => ({ ...view, url: view.kind === "document" ? `${daemon.origin}${sessionRoutes(view.id).root}` : `${daemon.origin}/r/${view.id}/?instance=${instanceId}` });
           if (body.keys !== undefined) {
-            if (!Array.isArray(body.keys) || body.keys.length > RECOVERY_BATCH_SIZE || body.keys.some((key: any) => !key || !/^[A-Za-z0-9_-]{1,128}$/.test(key.id) || !["document", "folio"].includes(key.kind))) throw invalidRequest("Request at most 100 valid view IDs and kinds.");
+            if (!Array.isArray(body.keys) || body.keys.length > RECOVERY_BATCH_SIZE || body.keys.some((key: any) => !key || typeof key.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(key.id) || !["document", "folio"].includes(key.kind))) throw invalidRequest("Request at most 100 valid view IDs and kinds.");
             const found = (body.keys as RecoveryKey[]).filter(key => {
               if (key.kind === "document" ? sessions.has(key.id) : recentsSessions.has(key.id)) return true;
               return savedView(key.id, key.kind) !== null;

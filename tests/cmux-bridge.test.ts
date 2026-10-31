@@ -84,6 +84,7 @@ test("authenticates bridge calls and preserves the complete open operation", asy
       cmuxCommit: SUPPORTED_CMUX_COMMIT,
       cmuxSocketFingerprint: testSocketFingerprint,
       cmuxReady: true,
+      recovery: { passes: 2, error: { code: "lookup_failed" } },
     });
     received.push({ authorization: request.headers.get("authorization"), body: await request.json() });
     if (new URL(request.url).pathname === "/input-state") return Response.json({ blocker: "draft" });
@@ -130,7 +131,7 @@ test("authenticates bridge calls and preserves the complete open operation", asy
   expect(await cmuxInputBlocker(config, { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId })).toBe("draft");
   expect(received.at(-1)).toEqual({ authorization: `Bearer ${token}`, body: { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId } });
   expect(await cmuxBridgeHealthy(config, "daemon-one")).toBe(true);
-  expect(await cmuxBridgeStatus(config)).toMatchObject({ running: true, callbackPlacementReady: true, cmuxVersion: "0.64.22" });
+  expect(await cmuxBridgeStatus(config)).toMatchObject({ running: true, callbackPlacementReady: true, cmuxVersion: "0.64.22", recovery: { passes: 2, error: { code: "lookup_failed" } } });
   await writeDiscovery(config, { protocol: 1, instanceId: "daemon-two", pid: process.pid, origin: "http://127.0.0.1:8421", startedAt: new Date().toISOString() });
   expect(await cmuxBridgeStatus(config)).toMatchObject({
     running: true,

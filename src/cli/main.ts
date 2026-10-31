@@ -322,7 +322,12 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (!process.env.CMUX_SOCKET_CAPABILITY || !process.env.CMUX_SOCKET_PATH) throw new Error("Run this from a cmux terminal.");
       if (parsed.flags.has("--automatic")) {
         // Automatic attachment must never undo Quit Tether.
-        if (!(await statusDaemon(config)).running) return { response: success(command, { attached: false, reason: "daemon_stopped" }), exitCode: 0 };
+        let running = false;
+        for (const delay of [0, 250, 1000, 2000, 4000]) {
+          if (delay) await Bun.sleep(delay);
+          if ((await statusDaemon(config)).running) { running = true; break; }
+        }
+        if (!running) return { response: success(command, { attached: false, reason: "daemon_stopped" }), exitCode: 0 };
       } else await ensureDaemon({ config, background: true });
       await startCmuxBridge(config, process.env);
       await refreshCmuxHook(config).catch(() => false);

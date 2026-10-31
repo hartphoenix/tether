@@ -34,6 +34,7 @@ export type CmuxBridgeRecord = {
 };
 
 export type CmuxBridgeStatus = {
+  recovery?: { passes: number; report?: import("./recovery").RecoveryReport; error?: { code: string } };
   running: boolean;
   callbackPlacementReady: boolean;
   instanceId?: string;
@@ -204,12 +205,13 @@ export async function cmuxBridgeStatus(config: TetherConfig): Promise<CmuxBridge
       cmuxCommit?: unknown;
       cmuxSocketFingerprint?: unknown;
       cmuxReady?: unknown;
+      recovery?: CmuxBridgeStatus["recovery"];
       error?: { code?: unknown; message?: unknown };
     };
     if (response.ok && payload.cmuxReady === true && payload.service === "tether-cmux-bridge" &&
       payload.instanceId === record.instanceId && payload.daemonInstanceId === record.daemonInstanceId &&
       payload.cmuxVersion === record.cmuxVersion && payload.cmuxBuild === record.cmuxBuild && payload.cmuxCommit === record.cmuxCommit &&
-      payload.cmuxSocketFingerprint === record.cmuxSocketFingerprint) return { ...base, callbackPlacementReady: true };
+      payload.cmuxSocketFingerprint === record.cmuxSocketFingerprint) return { ...base, callbackPlacementReady: true, ...(payload.recovery ? { recovery: payload.recovery } : {}) };
     return {
       ...base,
       callbackPlacementReady: false,
