@@ -430,3 +430,65 @@ test("a relaunched cmux socket gets a new fingerprint", async () => {
     expect(fingerprintCmuxSocket(socket)).not.toBe(first);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("automatic recovery includes panels restored after an initially mounted inventory", async () => {
+  const { config } = await fixture("delayed-panels");
+  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  daemons.push(daemon); await daemon.ready;
+  const urls: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const launch = await controlRecentsLaunch(config);
+    const response = await fetch(launch.url, { redirect: "manual" });
+    urls.push(new URL(response.headers.get("location")!, daemon.origin).href);
+  }
+  const bin = join(config.runtimeDir, "bin"); await mkdir(bin);
+  const treeFile = join(bin, "tree.json");
+  const evaluations = join(bin, "evaluations");
+  const window = "11111111-1111-4111-8111-111111111111";
+  const workspace = "22222222-2222-4222-8222-222222222222";
+  const surface = "33333333-3333-4333-8333-333333333333";
+  const late = "55555555-5555-4555-8555-555555555555";
+  const tree = (includeLate: boolean) => JSON.stringify({ windows: [{ id: window, workspaces: [{ id: workspace,
+    panes: [{ id: "44444444-4444-4444-8444-444444444444", surfaces: [
+      { id: surface, type: "browser", url: urls[0] },
+      ...(includeLate ? [{ id: late, type: "browser", url: urls[1] }] : []),
+    ] }],
+  }] }] });
+  await writeFile(treeFile, tree(false));
+  const executable = join(bin, "cmux");
+  await writeFile(executable, `#!/bin/sh
+case "$*" in
+  *--version*) echo 'cmux ${MINIMUM_CMUX_VERSION} (${SUPPORTED_CMUX_BUILD}) [${SUPPORTED_CMUX_COMMIT}]' ;;
+  *identify*) echo '{"caller":{"window_id":"${window}","workspace_id":"${workspace}","surface_id":"${surface}","surface_type":"terminal"}}' ;;
+  *tree*) /bin/cat '${treeFile}' ;;
+  *events*) exec /bin/sleep 60 ;;
+  *eval*)
+    case "$*" in
+      *${late}*) echo late >> '${evaluations}'; echo '{"value":"authorization_required"}' ;;
+      *) echo mounted >> '${evaluations}'; echo '{"value":"mounted"}' ;;
+    esac ;;
+  *ping*) echo PONG ;;
+  *) echo '{}' ;;
+esac
+`);
+  await chmod(executable, 0o700);
+  bridgeConfigs.push(config);
+  await startCmuxBridge(config, {
+    PATH: `${bin}:/usr/bin:/bin`, TMPDIR: process.env.TMPDIR,
+    CMUX_SOCKET_PATH: join(bin, "cmux.sock"), CMUX_SOCKET_CAPABILITY: "in-memory-only",
+    CMUX_WORKSPACE_ID: workspace, CMUX_SURFACE_ID: surface,
+  }, { cmuxVersion: MINIMUM_CMUX_VERSION, cmuxBuild: SUPPORTED_CMUX_BUILD, cmuxCommit: SUPPORTED_CMUX_COMMIT });
+  const diagnostics = () => readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8").catch(() => "");
+  const until = async (predicate: () => Promise<boolean>) => {
+    const deadline = Date.now() + 22_000;
+    while (!await predicate()) { if (Date.now() >= deadline) throw new Error("Recovery did not reach the expected pass"); await Bun.sleep(50); }
+  };
+  await until(async () => (await diagnostics()).includes('"pass":1,"inspected":1,"reasons":{"mounted":1}'));
+  await writeFile(treeFile, tree(true));
+  await until(async () => (await diagnostics()).includes('"pass":5'));
+  expect(await diagnostics()).toContain('"inspected":2,"reasons":{"mounted":1,"authorization_required":1}');
+  expect(await readFile(evaluations, "utf8")).toContain("late");
+  // A completed window stays bounded even while the host remains connected.
+  await Bun.sleep(1500);
+  expect((await diagnostics()).match(/recovery:/g)).toHaveLength(5);
+}, 30_000);
