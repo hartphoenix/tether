@@ -89,6 +89,13 @@ try {
   const unavailable = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button').first();
   assert.equal(await unavailable.getAttribute("aria-disabled"), "true");
   assert.match(await unavailable.getAttribute("aria-label") ?? "", /disconnected/);
+  assert.equal(await unavailable.getAttribute("title"), null, "Go reasons use the shared caption, without native tooltips");
+  if (!await unavailable.isVisible()) await page.locator("#comment").click();
+  await unavailable.hover();
+  await page.locator('.wm-turn-hint:visible').filter({ hasText: 'The host turn adapter is disconnected' }).waitFor();
+  await unavailable.press("ContextMenu");
+  await page.locator('.wm-agent-menu .tether-menu-heading').filter({ hasText: 'The host turn adapter is disconnected' }).waitFor();
+  await page.keyboard.press("Escape");
   await unavailable.dispatchEvent("click");
   assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, signalCount);
   daemon.hostTurns.lease("local", "fixture-host", "reader-check");

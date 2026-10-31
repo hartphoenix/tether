@@ -36,7 +36,7 @@ async function fixture() {
     return await response.json() as any;
   };
   const daemon = createDaemon({ config, startupGraceMs: 600_000, cmuxHookDir: hooks, localTurns: {
-    pollMs: 20, sendReady: async () => bridge, alive: async () => alive,
+    pollMs: 20, sendReady: async () => bridge, alive: async pid => alive && pid === 4242,
     inputBlocker: async () => { observations++; return blocker; },
     send: async ticket => {
       tickets.push(ticket);
@@ -534,4 +534,33 @@ test("process liveness rejects a dead PID and a reused PID with a different star
     expect(await processAlive(child.pid, started - 3600)).toBe(false);
   } finally { child.kill(); await child.exited; }
   expect(await processAlive(child.pid, 0)).toBe(false);
+});
+
+test("a refreshed dead hook cannot hide the live Codex replacement on the same cmux surface", async () => {
+  const f = await fixture();
+  try {
+    const hooks = join(f.directory, "cmuxterm", "codex-hook-sessions.json");
+    const current = { sessionId: "replacement", workspaceId: WORKSPACE, surfaceId: SURFACE, updatedAt: 100, agentLifecycle: "idle", pid: 4242, pidStartSeconds: 2 };
+    const stale = { ...current, sessionId: "ended", updatedAt: 100.006, agentLifecycle: "unknown", pid: 4241, pidStartSeconds: 1 };
+    const write = (sessions: object, activeSessionsBySurface?: object) => writeFile(hooks, JSON.stringify({ sessions, ...(activeSessionsBySurface ? { activeSessionsBySurface } : {}) }));
+    await write({ stale, current });
+    const alive = async (pid: number, startedAt: number) => pid === 4242 && startedAt === 2;
+    expect(await cmuxSession(join(f.directory, "cmuxterm"), "codex:replacement", alive)).toMatchObject({ surfaceId: SURFACE, pid: 4242, idle: true });
+    // A live competitor or one whose identity cannot be checked must still fence delivery.
+    expect(await cmuxSession(join(f.directory, "cmuxterm"), "codex:replacement", async () => true)).toBeUndefined();
+    await write({ stale: { ...stale, pid: undefined }, current });
+    expect(await cmuxSession(join(f.directory, "cmuxterm"), "codex:replacement", alive)).toBeUndefined();
+    await write({ stale, current }, { [SURFACE]: { sessionId: "ended" } });
+    expect(await cmuxSession(join(f.directory, "cmuxterm"), "codex:replacement", alive)).toBeUndefined();
+    await write({ stale, current });
+    f.setCodexDaemon(false);
+    const added = await f.agents.cmuxCodex("replacement")(["recents", "add", f.path]);
+    expect(added.data.go.delivery.mode).toBe("cmux");
+    const reader = await f.reader(CMUX);
+    expect((await reader.turns())[0]?.state).toBe("ready");
+    await reader.press("codex:replacement");
+    await until(() => f.sent.length === 1);
+    expect(f.sent[0]).toMatchObject({ target: { surfaceId: SURFACE, workspaceId: WORKSPACE }, agent: "codex" });
+    expect(f.queued).toEqual([]);
+  } finally { await f.close(); }
 });

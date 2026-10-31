@@ -30,7 +30,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  * Resolve an agent session to the cmux surface running it, from the state cmux's agent hooks
  * record (`cmux hooks setup`). A surface that now runs a newer session is not this agent's.
  */
-export async function cmuxSession(hookDir: string, recipientId: string): Promise<CmuxSession | undefined> {
+export async function cmuxSession(hookDir: string, recipientId: string, alive = processAlive): Promise<CmuxSession | undefined> {
   const separator = recipientId.indexOf(":"), kind = recipientId.slice(0, separator), id = recipientId.slice(separator + 1);
   if (kind !== "claude" && kind !== "codex") return undefined;
   let state: { sessions?: Record<string, HookSession>; activeSessionsBySurface?: Record<string, { sessionId?: unknown }> };
@@ -41,7 +41,16 @@ export async function cmuxSession(hookDir: string, recipientId: string): Promise
   if (!session || typeof session.surfaceId !== "string" || typeof session.workspaceId !== "string" || !uuid.test(session.surfaceId) || !uuid.test(session.workspaceId)) return undefined;
   const surface = session.surfaceId.toLowerCase(), updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : 0;
   const active = Object.entries(state.activeSessionsBySurface ?? {}).find(([key]) => key.toLowerCase() === surface)?.[1]?.sessionId;
-  if (active !== undefined ? active !== id : sessions.some(s => s !== session && typeof s?.surfaceId === "string" && s.surfaceId.toLowerCase() === surface && Number(s.updatedAt ?? 0) > updatedAt)) return undefined;
+  if (active !== undefined) {
+    if (active !== id) return undefined;
+  } else {
+    for (const other of sessions.filter(s => s !== session && typeof s?.surfaceId === "string" && s.surfaceId.toLowerCase() === surface && Number(s.updatedAt ?? 0) > updatedAt)) {
+      // cmux can refresh an ended session's hook after its replacement's. Only a proven-dead
+      // process may be ignored; live or unverified newer sessions still fence this recipient.
+      if (!Number.isSafeInteger(other.pid) || (other.pid as number) <= 1 || typeof other.pidStartSeconds !== "number" ||
+        await alive(other.pid as number, other.pidStartSeconds).catch(() => true)) return undefined;
+    }
+  }
   return { workspaceId: session.workspaceId, surfaceId: session.surfaceId, idle: session.agentLifecycle === "idle", updatedAt,
     ...(Number.isSafeInteger(session.pid) && (session.pid as number) > 1 ? { pid: session.pid as number } : {}),
     ...(typeof session.pidStartSeconds === "number" ? { startedAt: session.pidStartSeconds } : {}) };
@@ -159,7 +168,7 @@ export class LocalTurnDelivery {
   private async unavailable(hostId: LocalHostId, recipientId: string, documentId: string): Promise<string | undefined> {
     if (this.waiting.has(JSON.stringify([documentId, recipientId]))) return undefined;
     if (hostId !== LOCAL_HOSTS.cmux) return "The agent is not listening; run turn wait";
-    const session = await cmuxSession(this.options.hookDir, recipientId);
+    const session = await cmuxSession(this.options.hookDir, recipientId, this.options.alive);
     if (!session) return "No cmux surface runs this agent; run cmux hooks setup or turn wait";
     if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return "The agent's cmux process is not running; run turn wait";
     if (recipientId.startsWith("codex:") && this.options.codexQueue && await this.options.codexReady?.(session.pid)) return undefined;
@@ -196,7 +205,7 @@ export class LocalTurnDelivery {
   }
 
   private async cmux(signal: HostSignal): Promise<void> {
-    const session = await cmuxSession(this.options.hookDir, recipient(signal));
+    const session = await cmuxSession(this.options.hookDir, recipient(signal), this.options.alive);
     const token = () => this.token(LOCAL_HOSTS.cmux);
     if (signal.state === "accepted") {
       if (!pushed(signal)) return; // turn wait completes it on rearm.

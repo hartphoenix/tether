@@ -463,6 +463,7 @@ button.tether-badge { cursor: pointer; }
 /* Agent overlays also mount in standalone Folio, without reader layout styles. */
 .wm-agent-menu, .wm-agent-rename { position: fixed; z-index: 60; }
 .wm-agent-menu { min-width: max-content; }
+.wm-agent-menu .tether-menu-heading { max-width: min(320px, calc(100vw - 48px)); overflow-wrap: anywhere; }
 .wm-agent-rename { box-sizing: border-box; width: min(18rem, calc(100vw - 16px)); margin: 0; }
 .tether-menu-attribution[aria-haspopup="menu"]:focus-visible { background: var(--tether-hover); outline: 0; }
 
@@ -561,6 +562,7 @@ button.tether-badge { cursor: pointer; }
 }
 .wm-turn-agent { display: flex; min-width: 0; max-width: 100%; align-items: center; gap: calc(8px * var(--wm-ui-scale, 1)); --wm-agent-color: var(--wm-annotation-muted); }
 .wm-turn-agent[hidden] { display: none; }
+.wm-turn-hint { width: max-content; white-space: normal; overflow-wrap: anywhere; }
 .wm-turn-caption {
   pointer-events: auto;
   min-width: 0;
