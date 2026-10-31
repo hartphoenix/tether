@@ -30,6 +30,14 @@ Agent runbook. Run commands under the user's macOS account and `TETHER_PROFILE`.
 - **Restart service** in Folio keeps a working cmux bridge and stops a broken one.
 - The cmux bridge exits when cmux quits or relaunches, or after five minutes of failed reconnect attempts (10–60 second backoff), and logs why in `cmux-bridge.log` in the runtime directory.
 
+## Activate cmux attachment separately
+
+A code update alone does not provision a shell hook. `tether cmux status` reports `startup.installed`, `startup.wired` and the last recovery report independently of current bridge readiness. The bridge records attachment and recovery counts/reasons in `cmux-bridge.log`; it does not log cookies, capabilities, page contents or document paths.
+
+For a source checkout or a cmux-only installation, use `tether cmux setup` with the user's permission to configure shell startup. This writes the profile's `cmux-startup.sh` and wires regular shell startup files; it does not register a login service or start/restart Tether. Use `--no-shell` to write only the hook and return the source line for managed dotfiles. Existing opt-outs are preserved. Source the returned hook in an existing cmux terminal to activate that shell immediately; subsequent terminals load it automatically once the source line is installed.
+
+A restored terminal does not attach anything unless its shell actually sources this hook. If the daemon is deliberately stopped, automatic attachment leaves it stopped. If a scoped cookie is missing or invalid, an attached bridge reports `authorization_required`; it cannot recreate that authority.
+
 ## Login startup
 
 `tether startup enable` (packaged installations; safe to repeat) registers a per-user LaunchAgent. It starts the service once per login, follows the `current` release across updates, and never retries a failed start.

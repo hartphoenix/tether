@@ -29,7 +29,7 @@ import { discoverHosts } from "./host-discovery";
 import { setupPaseo, removeManagedPaseo } from "./paseo-setup";
 import { runtimeRoot } from "../runtime-paths";
 import type { RecoveryView } from "../hosts/recovery";
-import { enableStartup, disableStartup, refreshCmuxHook, startupStatus } from "./startup";
+import { cmuxStartupStatus, setupCmux, enableStartup, disableStartup, refreshCmuxHook, startupStatus } from "./startup";
 
 export type CliDependencies = {
   waveCleanup?: WaveCleanupOptions;
@@ -245,7 +245,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     const config = dependencies.config ?? resolveConfig();
     const signature = agentSignature(optionalFlag(parsed, "--agent-id"), dependencies.env);
     const binding = await readRemoteBinding(config);
-    if (binding && (command.startsWith("shared.") || command.startsWith("relocate.") || ["startup.enable", "cmux.attach", "paseo.wait"].includes(command))) throw new Error("This profile is bound to a shared hub. Manage the authority in the hub’s local profile.");
+    if (binding && (command.startsWith("shared.") || command.startsWith("relocate.") || ["startup.enable", "cmux.attach", "cmux.setup", "paseo.wait"].includes(command))) throw new Error("This profile is bound to a shared hub. Manage the authority in the hub’s local profile.");
     const setup = await remoteSetup(parsed, config);
     if (setup !== undefined) return { response: success(command, setup), exitCode: 0 };
     const connectionPath = optionalFlag(parsed, "--connection") ?? process.env.TETHER_CONNECTION ?? binding?.connection;
@@ -314,6 +314,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       } finally { for (const signal of ["SIGINT", "SIGTERM"] as const) process.off(signal, cancel); }
       return { response: success(command, { delivered }), exitCode: 0 };
     }
+    if (command === "cmux.setup") return { response: success(command, await setupCmux(config, { noShell: parsed.flags.has("--no-shell") })), exitCode: 0 };
     if (command === "startup.status") return { response: success(command, await startupStatus(config)), exitCode: 0 };
     if (command === "startup.enable") return { response: success(command, await enableStartup(config)), exitCode: 0 };
     if (command === "startup.disable") return { response: success(command, await disableStartup(config)), exitCode: 0 };
@@ -614,6 +615,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           ...(commit ? { commit } : {}),
           directPlacementReady,
           callbackPlacementReady: bridge.callbackPlacementReady,
+          startup: await cmuxStartupStatus(config),
+          ...(bridge.recovery ? { recovery: bridge.recovery } : {}),
           directPlacement: { ready: directPlacementReady, ...(directIssue ? { issue: directIssue } : {}) },
           callbackPlacement: { ready: bridge.callbackPlacementReady, ...(bridge.issue ? { issue: bridge.issue } : {}) },
           ...(directIssue ? { issue: directIssue } : bridge.issue ? { issue: bridge.issue } : {}),

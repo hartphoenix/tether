@@ -226,3 +226,36 @@ test("bash wiring covers login and interactive shells without masking an existin
   expect(await readFile(join(f.home, ".profile"), "utf8")).toContain("# custom login\n");
   expect(await readFile(join(f.home, ".bashrc"), "utf8")).toContain("cmux-startup.sh");
 });
+
+test("cmux-only source setup reports missing activation and never starts a daemon or edits managed shells", async () => {
+  const f = await fixture();
+  const { setupCmux, cmuxStartupStatus } = await import("../src/cli/startup");
+  const options = { home: f.home, root: f.root, shell: "/bin/zsh" };
+  expect((await cmuxStartupStatus(f.config, options)).issue?.code).toBe("cmux_hook_missing");
+  await mkdir(f.home, { recursive: true });
+  const managed = join(f.home, "managed-zshrc"); await writeFile(managed, "# managed\n");
+  await symlink(managed, join(f.home, ".zshrc"));
+  const result = await setupCmux(f.config, options);
+  expect(result.configured).toBe(true);
+  if (!result.configured) throw Error("setup failed");
+  expect(result.shell?.reason).toBe("managed_shell_file");
+  expect(result.startup?.issue?.code).toBe("cmux_hook_not_wired");
+  expect(await readFile(managed, "utf8")).toBe("# managed\n");
+  expect(await readFile(result.hook!, "utf8")).toContain(join(f.root, "mdreview"));
+  expect(await Bun.file(f.config.discoveryPath).exists()).toBe(false);
+  expect(await Bun.file(join(f.config.configDir, "tether.sqlite")).exists()).toBe(false);
+  await writeFile(managed, `# managed\n${result.shellLine}\n`);
+  expect(await cmuxStartupStatus(f.config, options)).toMatchObject({ installed: true, wired: true });
+  expect((await cmuxStartupStatus(f.config, options)).issue).toBeUndefined();
+});
+
+test("deferred shell setup is explicit and preserves a startup opt-out", async () => {
+  const f = await fixture();
+  const { setupCmux } = await import("../src/cli/startup");
+  const options = { home: f.home, root: f.root, shell: "/bin/zsh", noShell: true };
+  const result = await setupCmux(f.config, options);
+  expect(result.configured).toBe(true);
+  expect(await Bun.file(join(f.home, ".zshrc")).exists()).toBe(false);
+  await writeFile(join(f.config.configDir, "startup-disabled"), "disabled\n");
+  expect(await setupCmux(f.config, options)).toMatchObject({ configured: false, reason: "startup_disabled" });
+});

@@ -88,12 +88,15 @@ function scheduleRecovery(): void {
         return result.views;
       }, false, eventAbort.signal, attempted);
       recoveryStatus = { report, passes: ++recoveryPasses };
+      const reasons: Record<string, number> = {};
+      for (const result of report.results) reasons[result.reason] = (reasons[result.reason] ?? 0) + 1;
+      await logBridge("recovery", JSON.stringify({ pass: recoveryPasses, inspected: report.inspected, reasons }));
       if (recoveryPasses < 5 && (!report.inspected || report.results.some(result => ["loading", "service_unavailable", "recovery_deadline", "navigated"].includes(result.reason)))) recoveryDirty = true;
       for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);
-    })().catch(cause => {
+    })().catch(async cause => {
       recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
       recoveryDirty = recoveryPasses < 5;
-      console.error(JSON.stringify({ event: "recovery_failed", ...recoveryStatus }));
+      await logBridge("recovery_failed", JSON.stringify(recoveryStatus));
     }).finally(() => {
       recovering = false;
       if (recoveryDirty && !stopped) scheduleRecovery();
@@ -351,17 +354,22 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
 } });
 
 /** Why the bridge exited, for `tether doctor`-style diagnosis; bounded, no payloads. */
-async function logExit(reason: string): Promise<void> {
-  const path = join(config.runtimeDir, "cmux-bridge.log");
-  const previous = await readFile(path, "utf8").catch(() => "");
-  const lines = `${previous}${new Date().toISOString()} pid ${process.pid} exited: ${reason}\n`.split("\n").slice(-200).join("\n");
-  await writeFile(path, lines, { mode: 0o600 }).catch(() => {});
+let diagnosticWrites = Promise.resolve();
+function logBridge(event: string, detail: string): Promise<void> {
+  const next = diagnosticWrites.catch(() => {}).then(async () => {
+    const path = join(config.runtimeDir, "cmux-bridge.log");
+    const previous = await readFile(path, "utf8").catch(() => "");
+    const lines = `${previous}${new Date().toISOString()} pid ${process.pid} ${event}: ${detail}\n`.split("\n").slice(-200).join("\n");
+    await writeFile(path, lines, { mode: 0o600 }).catch(() => {});
+  });
+  diagnosticWrites = next;
+  return next;
 }
 
 async function shutdown(reason = "stop requested"): Promise<void> {
   if (stopped) return;
   stopped = true;
-  await logExit(reason);
+  await logBridge("exited", reason);
   const deadline = setTimeout(() => process.exit(1), 10_000);
   deadline.unref();
   clearInterval(timer);
@@ -437,6 +445,7 @@ function publishRecord(): Promise<void> {
 }
 await publishRecord();
 published = true;
+await logBridge("attached", JSON.stringify({ daemonInstanceId: discovery.instanceId }));
 scheduleRecovery();
 // The bridge lives exactly as long as this cmux process. Event streams can end
 // while cmux stays up (sleep, idle); the timer re-watches once cmux answers.
