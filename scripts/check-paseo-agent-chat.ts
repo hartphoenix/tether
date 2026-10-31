@@ -53,17 +53,24 @@ try {
         page.removeAllListeners('pageerror'); await page.close();
         page = await context.newPage();
         page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message));
-        go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+        go = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
         chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
         await page.goto(url ?? daemon.mintTicket(grant, { host: hostName, hostId, workspaceId: 'workspace' }).url);
         await page.locator('.ProseMirror').waitFor();
         await page.locator('#comment').click();
       };
-      let go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+      let go = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
       let chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
       const openMenu = async (available: boolean) => {
         const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/api/agent-chat'));
-        await go.click({ button: 'right' });
+        // A chat navigator is independent of a turn adapter. Unavailable Go still exposes its menu.
+        await go.waitFor();
+        assert.equal(await go.getAttribute('aria-disabled'), 'true');
+        // The physical control remains focusable; aria-disabled blocks Go, not its context menu.
+        await go.hover();
+        const box = await go.boundingBox(); assert.ok(box);
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+        assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
         assert.equal((await (await response).json()).available, available);
         if (available) await chat.waitFor(); else assert.equal(await chat.count(), 0);
       };
@@ -108,7 +115,8 @@ try {
         await openMenu(true);
         assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Go to agent chat', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
         assert.equal(await chat.locator('svg.phosphor-chat-circle-text').count(), 1);
-        await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Go');
+        assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
+        await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Go to agent chat');
         if (screenshots && name === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-agent-menu.png`) });
         await page.keyboard.press('Escape');
       }

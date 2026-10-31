@@ -129,7 +129,11 @@ try {
   await run(resolve("tether"), ["daemon", "stop"]);
   // Explicitly start the isolated authority, then let the host restore its saved invitation.
   await Bun.sleep(200);
-  assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: paths[1] })).agents[0].state, "queued");
+  const offline = (await controlRequest<any>(tetherConfig, "/control/turn/status", { path: paths[1] })).agents[0];
+  assert.equal(offline.state, "queued");
+  assert.equal(offline.signalId, held.signalId, "Restart must retain the original unsent invitation");
+  assert.match(offline.reason, /disconnected/);
+  assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[1])), [], "Disconnected adapter must not dispatch the held invitation");
   await host("plugin", "enable", "tether", "--json"); await inspect();
   let restoredReady = false;
   for (let i=0;i<80;i++) {

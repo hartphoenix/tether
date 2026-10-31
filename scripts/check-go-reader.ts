@@ -52,6 +52,18 @@ try {
   assert.equal(signal.recipientId, "paseo:replacement");
   await page.reload();
   await page.locator('.wm-turn-agent[data-state="queued"]').waitFor({ state: "attached" });
+  const disconnectedLease = daemon.hostTurns.lease("local", "fixture-host", "reader-check");
+  daemon.hostTurns.release("local", "fixture-host", disconnectedLease.token);
+  await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="queued"]') !== null);
+  assert.equal(daemon.hostTurns.agents(documentId)[0]?.reason, "The host turn adapter is disconnected");
+  const queuedButton = page.locator('.wm-turn-agent[data-state="queued"] .wm-turn-button');
+  if (!await queuedButton.isVisible()) await page.locator("#comment").click();
+  await queuedButton.press("ContextMenu");
+  await page.getByRole("menuitem", { name: "Cancel queued turn", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.locator('.wm-turn-agent[data-state="queued"]').waitFor({ state: "attached" });
+  assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals[0]?.signalId, signal.signalId);
   const lease = daemon.hostTurns.lease("local", "fixture-host", "reader-check");
   daemon.hostTurns.update("local", "fixture-host", lease.token, signal.signalId, "claim");
   daemon.hostTurns.update("local", "fixture-host", lease.token, signal.signalId, "accepted");
