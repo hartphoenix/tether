@@ -116,3 +116,29 @@ test("an expired host lease withdraws readiness without removing its registratio
   expect(service.agents(registration.documentId)[0]?.state).toBe("ready");
   db.close();
 });
+
+test("transport loss preserves a queued invitation across restart without making idle roles ready", () => {
+  const db = new Database(":memory:");
+  let service = new HostTurns(db);
+  try {
+    service.register(registration);
+    service.register({ ...registration, documentId: "idle-document" });
+    const first = service.lease("local", "host-a", "adapter");
+    const signal = service.request("doc-a", registration.agentId, "offline-press");
+    service.release("local", "host-a", first.token);
+    expect(service.agents("doc-a")[0]).toMatchObject({ state: "queued", signalId: signal.signalId, reason: expect.stringContaining("disconnected") });
+    expect(service.agents("idle-document")[0]?.state).toBe("unavailable");
+    service = new HostTurns(db);
+    expect(service.agents("doc-a")[0]).toMatchObject({ state: "queued", signalId: signal.signalId });
+    expect(service.snapshot("local", "host-a").signals[0]?.state).toBe("pending");
+    expect(() => service.request("doc-a", registration.agentId, "duplicate-press")).toThrow("previous turn");
+    const next = service.lease("local", "host-a", "reconnected");
+    service.update("local", "host-a", next.token, signal.signalId, "claim");
+    service.release("local", "host-a", next.token);
+    service = new HostTurns(db);
+    expect(service.agents("doc-a")[0]?.state).toBe("unavailable");
+    expect(service.snapshot("local", "host-a").signals[0]?.state).toBe("dispatching");
+    const recovery = service.lease("local", "host-a", "recovery");
+    expect(() => service.update("local", "host-a", recovery.token, signal.signalId, "claim")).toThrow("already claimed");
+  } finally { db.close(); }
+});

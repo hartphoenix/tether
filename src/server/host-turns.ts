@@ -176,7 +176,9 @@ export class HostTurns {
       const activeLocal = isLocalHost(s.hostId) && signal && !["completed", "failed"].includes(signal.state);
       const availability = !this.connected(s.owner, s.hostId) ? "The host turn adapter is disconnected"
         : activeLocal ? undefined : s.availability;
-      const state = availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
+      // A durable unsent invitation stays queued through transport loss. It is not ready for a new press.
+      const queuedOffline = signal?.state === "pending" && !this.connected(s.owner, s.hostId);
+      const state = queuedOffline ? "queued" : availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
         : signal.state === "accepted" ? "working" : "unavailable";
       return { agentId: s.agentId, delivery: deliveryOf(s.hostId), label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
         ...(state === "queued" && signal?.wait ? { wait: signal.wait } : {}),
