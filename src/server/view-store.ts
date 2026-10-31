@@ -54,13 +54,22 @@ export class ViewStore {
       ON CONFLICT(id) DO UPDATE SET verifier=excluded.verifier, path=excluded.path, target=excluded.target,parent_dev=excluded.parent_dev,parent_ino=excluded.parent_ino`)
       .run(view.id, view.kind, view.path, view.verifier, view.createdAt, target ? JSON.stringify(target) : null, parent?.dev ?? null, parent?.ino ?? null);
   }
-  list(): StoredView[] {
-    return (this.db.query("SELECT * FROM reader_views").all() as Array<Record<string, unknown>>).map(row => ({
+  private decode(row: Record<string, unknown>): StoredView {
+    return {
       id: row.id as string, kind: row.kind as StoredView["kind"], path: row.path as string | null,
       verifier: row.verifier as string, createdAt: row.created_at as number,
       ...(row.target ? { target: JSON.parse(row.target as string) as HostTarget } : {}),
       ...(typeof row.parent_dev === "number" && typeof row.parent_ino === "number" ? { parent: { dev: row.parent_dev, ino: row.parent_ino } } : {}),
-    }));
+    };
+  }
+  get(id: string): StoredView | null {
+    const row = this.db.query("SELECT * FROM reader_views WHERE id=?").get(id) as Record<string, unknown> | null;
+    return row ? this.decode(row) : null;
+  }
+  hasAny(): boolean { return !!this.db.query("SELECT 1 FROM reader_views LIMIT 1").get(); }
+  list(limit?: number): StoredView[] {
+    const rows = limit === undefined ? this.db.query("SELECT * FROM reader_views").all() : this.db.query("SELECT * FROM reader_views LIMIT ?").all(limit);
+    return (rows as Record<string, unknown>[]).map(row => this.decode(row));
   }
   saveDraft(id: string, draft: ViewDraft): void {
     this.db.query("INSERT OR REPLACE INTO reader_drafts VALUES (?,?,?,?,?)")

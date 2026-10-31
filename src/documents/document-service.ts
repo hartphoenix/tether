@@ -152,6 +152,13 @@ export class DocumentService {
     const current = this.sessions.get(id); if (!current) return;
     this.sessions.delete(id);
   }
+  /** Only called for inactive runtime views, after requests and reconstruction drain. */
+  evict(session: DocumentSession): void {
+    this.close(session);
+    if (![...this.sessions.values()].some(other => other.documentId === session.documentId && other.machineId === session.machineId)) {
+      this.fileAccess(session.machineId).release?.(session.documentId);
+    }
+  }
   private async authorized(session: DocumentSession | string): Promise<DocumentSession> {
     let current: DocumentSession | undefined;
     if (typeof session === "string") {

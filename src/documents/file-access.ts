@@ -13,6 +13,7 @@ export type FileInspection = { path: string; mtimeMs: number; createdAtMs: numbe
 export type FileRead = { source: string; bodyRevision: Revision };
 export type FileAsset = { bytes: Uint8Array; contentType: string; etag: string };
 export interface FileAccess {
+  release?(documentId: string): void;
   inspect(path: string): Promise<FileInspection>;
   bind(location: FileLocation): Promise<void>;
   read(location: FileLocation): Promise<FileRead>;
@@ -34,6 +35,8 @@ export class LocalFileAccess implements FileAccess {
   private readonly fenced = new Map<string, number>();
   private readonly queue = new RealPathMutationQueue();
   constructor(private readonly options: { readText?: (path: string) => Promise<string>; beforeBodyReplace?: (path: string) => void | Promise<void> } = {}) {}
+
+  release(documentId: string): void { this.bindings.delete(documentId); }
 
   async inspect(path: string): Promise<FileInspection> {
     if (typeof path !== "string" || !path.trim() || ![".md", ".markdown"].includes(extname(path).toLowerCase())) throw new FileAccessError("invalid_document_type", "A .md or .markdown path is required.", 400);

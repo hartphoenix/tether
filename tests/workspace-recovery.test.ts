@@ -102,7 +102,7 @@ test("host recovery reads cmux eval value and reports the exact repaired view", 
   expect(commands[1]).toContain(surfaceId);
 });
 
-test("host recovery reloads a unique Tether pane whose page cannot be inspected", async () => {
+test("host recovery preserves a unique Tether pane whose page cannot be inspected", async () => {
   const windowId = crypto.randomUUID(), workspaceId = crypto.randomUUID(), surfaceId = crypto.randomUUID();
   const commands: string[][] = [];
   const host = createCmuxHost({ run: async command => {
@@ -112,13 +112,10 @@ test("host recovery reloads a unique Tether pane whose page cannot be inspected"
     return { exitCode: 0, stderr: "", stdout: "{}" };
   } });
   const views = [{ id: "folio", kind: "folio" as const, url: "http://127.0.0.1:1234/r/folio/?instance=new" }];
-  expect((await host.recoverViews(views, true)).results[0]).toMatchObject({ status: "eligible" });
-  expect(commands.some(command => command.includes("navigate"))).toBe(false);
+  expect((await host.recoverViews(views, true)).results[0]).toMatchObject({ status: "skipped", reason: "probe_unavailable" });
   const report = await host.recoverViews(views);
-  expect(report.results).toEqual([{ surfaceId, viewId: "folio", status: "navigated", reason: "navigated" }]);
-  const navigation = commands.find(command => command.includes("navigate"))!;
-  expect(navigation).toContain(surfaceId);
-  expect(navigation.at(-1)).toBe("http://127.0.0.1:1234/r/folio/?instance=new#tether-chromeless");
+  expect(report.results[0]).toMatchObject({ status: "skipped", reason: "probe_unavailable" });
+  expect(commands.some(command => command.includes("navigate"))).toBe(false);
 });
 
  test("same-origin stale authorization uses cookies and rechecks after the asynchronous probe", async () => {
@@ -137,4 +134,20 @@ test("host recovery reloads a unique Tether pane whose page cannot be inspected"
       expect(navigations).toBe(1);
     }
   }
+});
+
+test("panel-first recovery batches only unique IDs, with no historical inventory", async () => {
+  const windowId = crypto.randomUUID(), workspaceId = crypto.randomUUID();
+  const ids = [...Array.from({ length: 201 }, (_, n) => `view-${n}`), "duplicate", "duplicate"];
+  const host = createCmuxHost({ run: async command => ({ exitCode: 0, stderr: "", stdout: JSON.stringify(command.includes("tree")
+    ? { windows: [{ id: windowId, workspaces: [{ id: workspaceId, panes: [{ surfaces: ids.map(id => ({ id: crypto.randomUUID(), type: "browser", url: `http://127.0.0.1:1234/s/${id}/` })) }] }] }] }
+    : { value: "mounted" }) }) });
+  const batches: number[] = [];
+  const report = await host.recoverViews(async keys => {
+    batches.push(keys.length); expect(keys.some(key => key.id === "duplicate")).toBe(false);
+    return keys.map(key => ({ ...key, url: `http://127.0.0.1:5678/s/${key.id}/` }));
+  });
+  expect(batches).toEqual([100, 100, 1]);
+  expect(report.results.filter(result => result.reason === "duplicate_view")).toHaveLength(2);
+  expect(report.results.filter(result => result.reason === "mounted")).toHaveLength(201);
 });

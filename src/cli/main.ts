@@ -332,9 +332,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const inspect = parsed.flags.has("--inspect");
       const host = await launchHost(dependencies, "cmux");
       if (!host.recoverViews) throw new Error("This host does not support in-place recovery.");
-      const inventory = await requestControl<{ views: RecoveryView[] }>(config, "/control/recovery/views", {}, { start: !inspect });
+      // Verify service availability before inspecting the host; inspection never starts it.
+      await requestControl(config, "/control/recovery/views", { keys: [] }, { start: !inspect });
       if (!inspect && !dependencies.host) await startCmuxBridge(config, process.env, cmuxBridgeOptions(host));
-      return { response: success(command, await host.recoverViews(inventory.views, inspect)), exitCode: 0 };
+      return { response: success(command, await host.recoverViews(async keys => (await requestControl<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys }, { start: false })).views, inspect)), exitCode: 0 };
     }
     const selectedHost = parsed.flags.has("--host") ? hostPreference(optionalFlag(parsed, "--host")!) : ["open", "recent", "recents", "folio", "setup"].includes(command) ? await readHostPreference(config) : "auto";
     if (command === "skills.list") return { response: success(command, { reviews: await listAgentSkillReviews(config) }), exitCode: 0 };

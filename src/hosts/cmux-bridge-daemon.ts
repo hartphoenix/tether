@@ -83,9 +83,10 @@ function scheduleRecovery(): void {
     recoveryTask = (async () => {
       if (stopped) return;
       if (!await currentDaemon()) return;
-      const inventory = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", {}, { start: false });
-      const views = inventory.views.filter(view => !attempted.has(view.id));
-      const report = await host.recoverViews(views, false, eventAbort.signal);
+      const report = await host.recoverViews(async keys => {
+        const result = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys: keys.filter(key => !attempted.has(key.id)) }, { start: false });
+        return result.views;
+      }, false, eventAbort.signal);
       recoveryStatus = { report, passes: ++recoveryPasses };
       if (recoveryPasses < 5 && report.results.some(result => ["loading", "service_unavailable"].includes(result.reason))) recoveryDirty = true;
       for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);

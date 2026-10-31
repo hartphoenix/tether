@@ -1,4 +1,4 @@
-import { RECOVERY_INVENTORY_LIMIT } from "../hosts/recovery";
+import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
 import { validTableLayouts } from '../shared/table-layout';
@@ -36,7 +36,7 @@ import { validAgentId } from "../storage/identities";
 import { TurnHandoffs, handoffFailure } from "./turn-handoffs";
 import { turnAssignmentPrompt, takeoverInstructions } from "./turn-prompt";
 import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID } from "../shared/agent-identity";
-import { ViewStore, cookieVerifier, verifiesCookie } from "./view-store";
+import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
 import { AgentReads } from "../documents/agent-reads";
@@ -93,6 +93,8 @@ export type DaemonOptions = {
   now?: Clock;
   ticketMs?: number;
   leaseMs?: number;
+  /** Runtime only: durable views never expire. Defaults to 15 minutes. */
+  sessionIdleMs?: number;
   startupGraceMs?: number;
   idleMs?: number;
   /** An embedding service owns this daemon's lifetime, even before its first reader. */
@@ -312,6 +314,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     inspectLocation: row => service.fileAccess(row.machine_id).inspect(row.path),
     deletePrivateData: async (path: string, onlyWithoutConversation?: boolean, documentId?: string) => {
     const reference = documentId ? { documentId } : path;
+    viewGeneration++;
     agentReads.forget(reference);
     await service.deleteConversation(reference, onlyWithoutConversation);
     for (const [id, session] of sessions) if (documentId ? session.grant.documentId === documentId : session.grant.realPath === path && session.grant.machineId === privateStore.localMachineId) { service.close(session.grant); sessions.delete(id); }
@@ -372,6 +375,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const recentsTickets = new Map<string, { expiresAt: number; target?: HostTarget }>();
   const sessions = new Map<string, Session>();
   const recentsSessions = new Map<string, RecentsSession>();
+  const restoring = new Map<string, Promise<Session | undefined>>();
+  const activeViews = new Map<string, number>();
+  let viewGeneration = 0;
+  const sessionIdleMs = options.sessionIdleMs ?? 15 * 60_000;
   const recentsStreamClosers = new Set<() => void>();
   const themeSubscribers = new Set<(value: AppPreferences) => void>();
   let scalePreview: { owner: string; uiScale: number } | undefined;
@@ -764,16 +771,55 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return undefined;
   }
 
-  function sessionFrom(request: Request, pathname: string): Session | Response {
+  async function restoreReader(view: StoredView): Promise<Session | undefined> {
+    const cached = sessions.get(view.id);
+    if (cached) return cached;
+    const pending = restoring.get(view.id);
+    if (pending) return pending;
+    const generation = viewGeneration;
+    const operation = (async () => {
+      let grant: DocumentSession | undefined;
+      try {
+        if (!view.path || await realpath(view.path) !== view.path) return;
+        const parent = await stat(dirname(view.path));
+        if (view.parent && (parent.dev !== view.parent.dev || parent.ino !== view.parent.ino)) return;
+        grant = await service.open(view.path, { existingReader: true });
+        const current = views.get(view.id);
+        if (stopped || generation !== viewGeneration || !current || current.verifier !== view.verifier || current.path !== view.path) { service.close(grant); return; }
+        const session: Session = { id: view.id, grant, cookie: "", verifier: view.verifier, createdAt: view.createdAt, lastSeen: now(), leases: new Map(), target: view.target };
+        if (!view.parent) views.put({ ...view, parent: { dev: parent.dev, ino: parent.ino } });
+        sessions.set(view.id, session);
+        return session;
+      } catch { if (grant) service.close(grant); return; }
+    })();
+    restoring.set(view.id, operation);
+    try { return await operation; } finally { if (restoring.get(view.id) === operation) restoring.delete(view.id); }
+  }
+  function savedView(id: string, kind: StoredView["kind"]): StoredView | null {
+    if (!options.persistentViews) return null;
+    const view = views.get(id);
+    return view?.kind === kind ? view : null;
+  }
+  async function sessionFrom(request: Request, pathname: string): Promise<Session | Response> {
     const match = /^\/s\/([^/]+)(\/.*)?$/.exec(pathname);
     if (!match) return error("invalid_session", "The browser session route is invalid.", 404);
     let id: string;
     try { id = decodeURIComponent(match[1]); } catch { return error("invalid_session", "The browser session route is invalid.", 404); }
-    const session = sessions.get(id);
-    if (!session) return error("session_expired", "The browser session has expired.", 401);
-    if (!verifiesCookie(cookieValue(request, "tether_session"), session.verifier ?? cookieVerifier(session.cookie))) return error("unauthorized", "A scoped browser session cookie is required.", 401);
+    let session = sessions.get(id);
+    const saved = !session ? savedView(id, "document") : null;
+    if (!session && !saved) return error("session_expired", "The browser session has expired.", 401);
+    const verifier = session ? session.verifier ?? cookieVerifier(session.cookie) : saved!.verifier;
+    if (!verifiesCookie(cookieValue(request, "tether_session"), verifier)) return error("unauthorized", "A scoped browser session cookie is required.", 401);
+    if (!session) session = await restoreReader(saved!);
+    if (!session || (session.verifier ?? cookieVerifier(session.cookie)) !== verifier) return error("session_expired", "The saved view is no longer available.", 401);
     session.lastSeen = now();
     return session;
+  }
+  function resumeMatches(id: string, grant: DocumentSession): boolean {
+    const cached = sessions.get(id);
+    if (cached) return cached.grant.documentId === grant.documentId;
+    const view = savedView(id, "document");
+    return !!view && view.path === grant.realPath && grant.machineId === privateStore.localMachineId;
   }
 
   let preferenceWrites: Promise<unknown> = Promise.resolve();
@@ -1778,7 +1824,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         service.close(pending.grant);
         return error("ticket_expired", "The launch ticket has expired.", 401);
       }
-      if (pending.resumeId && sessions.get(pending.resumeId)?.grant.documentId !== pending.grant.documentId) {
+      if (pending.resumeId && !resumeMatches(pending.resumeId, pending.grant)) {
         service.close(pending.grant);
         return error("session_expired", "The saved view is no longer available.", 401);
       }
@@ -1787,12 +1833,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const target = launchTarget(pending.target, url.searchParams.get("surface"));
       const session: Session = { id, grant: pending.grant, cookie: randomToken(), createdAt, lastSeen: createdAt, leases: new Map(), shared:pending.grant.machineId !== privateStore.localMachineId, ...(target ? { target } : {}) };
       const previous = sessions.get(id);
+      const previousVerifier = views.get(id)?.verifier;
+      const generation = viewGeneration;
       try { if (privateStore.documentById(pending.grant.documentId)?.active) await recents.recordDocument(pending.grant.documentId, target); }
       catch (cause) {
         service.close(pending.grant);
         return error("launch_failed", cause instanceof Error ? cause.message : String(cause), 500);
       }
-      if (pending.resumeId && sessions.get(id) !== previous) {
+      if (pending.resumeId && (sessions.get(id) !== previous || views.get(id)?.verifier !== previousVerifier || generation !== viewGeneration)) {
         service.close(pending.grant);
         return error("session_expired", "The saved view changed during launch. Relaunch explicitly.", 401);
       }
@@ -1825,11 +1873,17 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const match = readerFolio ?? /^\/r\/([^/]+)\/(.*)$/.exec(pathname);
       let session: Session | RecentsSession;
       if (readerFolio) {
-        const authorized = sessionFrom(request, pathname);
+        const authorized = await sessionFrom(request, pathname);
         if (authorized instanceof Response) return authorized;
         session = authorized;
       } else {
-        const recent = match ? recentsSessions.get(decodeURIComponent(match[1])) : undefined;
+        const id = match ? decodeURIComponent(match[1]) : "";
+        let recent = recentsSessions.get(id);
+        const saved = !recent ? savedView(id, "folio") : null;
+        if (!recent && saved && verifiesCookie(cookieValue(request, "tether_recents"), saved.verifier)) {
+          recent = { id, cookie: "", verifier: saved.verifier, createdAt: saved.createdAt, lastSeen: now(), leaseUntil: now() + leaseMs, target: saved.target };
+          recentsSessions.set(id, recent);
+        }
         if (!recent) return error("session_expired", "The Recents session has expired.", 401);
         if (!verifiesCookie(cookieValue(request, "tether_recents"), recent.verifier ?? cookieVerifier(recent.cookie))) return error("unauthorized", "A scoped Recents cookie is required.", 401);
         session = recent;
@@ -1978,12 +2032,23 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }
         if (pathname === "/control/activate" && request.method === "POST") { maintenanceEnabled = true; return json({ activated: true }); }
         if (pathname === "/control/recovery/views" && request.method === "POST") {
-          const inventory = [
-            ...[...sessions.values()].map(session => ({ id: session.id, kind: "document", url: `${daemon.origin}${sessionRoutes(session.id).root}` })),
-            ...[...recentsSessions.values()].map(session => ({ id: session.id, kind: "folio", url: `${daemon.origin}/r/${session.id}/?instance=${instanceId}` })),
-          ];
-          if (inventory.length > RECOVERY_INVENTORY_LIMIT) return error("inventory_too_large", "Too many retained views for one recovery pass.", 409);
-          return json({ views: inventory });
+          const body = await requestJson(request);
+          const route = (view: RecoveryKey) => ({ ...view, url: view.kind === "document" ? `${daemon.origin}${sessionRoutes(view.id).root}` : `${daemon.origin}/r/${view.id}/?instance=${instanceId}` });
+          if (body.keys !== undefined) {
+            if (!Array.isArray(body.keys) || body.keys.length > RECOVERY_BATCH_SIZE || body.keys.some((key: any) => !key || !/^[A-Za-z0-9_-]{1,128}$/.test(key.id) || !["document", "folio"].includes(key.kind))) throw invalidRequest("Request at most 100 valid view IDs and kinds.");
+            const found = (body.keys as RecoveryKey[]).filter(key => {
+              if (key.kind === "document" ? sessions.has(key.id) : recentsSessions.has(key.id)) return true;
+              return savedView(key.id, key.kind) !== null;
+            });
+            return json({ views: found.map(route) });
+          }
+          // Compatibility only. New callers always use indexed requested-ID lookup.
+          const inventory = new Map<string, RecoveryKey>();
+          if (options.persistentViews) for (const view of views.list(RECOVERY_INVENTORY_LIMIT + 1)) inventory.set(view.id, { id: view.id, kind: view.kind });
+          for (const session of sessions.values()) inventory.set(session.id, { id: session.id, kind: "document" });
+          for (const session of recentsSessions.values()) inventory.set(session.id, { id: session.id, kind: "folio" });
+          if (inventory.size > RECOVERY_INVENTORY_LIMIT) return error("inventory_too_large", "Use requested-ID recovery for more than 10000 saved views.", 409);
+          return json({ views: [...inventory.values()].map(route) });
         }
         if (pathname === "/control/updates/check" && request.method === "POST") return json(await updates.status(true));
         if (pathname === "/control/session/revoke" && request.method === "POST") {
@@ -2002,7 +2067,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (pathname === "/control/launch" && request.method === "POST") {
           const body = await requestJson(request);
           const grant = typeof body.documentId === "string" ? await service.openById(body.documentId,{restoreArchived:body.restoreArchived === true,existingReader:typeof body.resumeId === "string"}) : await service.open(typeof body.path === "string" ? body.path : "",{restoreArchived:body.restoreArchived === true,existingReader:typeof body.resumeId === "string"});
-          if (body.resumeId !== undefined && (typeof body.resumeId !== "string" || sessions.get(body.resumeId)?.grant.documentId !== grant.documentId)) {
+          if (body.resumeId !== undefined && (typeof body.resumeId !== "string" || !resumeMatches(body.resumeId, grant))) {
             service.close(grant);
             throw invalidRequest("The saved view must belong to this document and remain authorized.");
           }
@@ -2169,7 +2234,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (assets) return assets(request);
     }
     if (pathname.startsWith("/s/")) {
-      const session = sessionFrom(request, pathname);
+      const session = await sessionFrom(request, pathname);
       if (session instanceof Response) return session;
       const sessionRoot = sessionRoutes(session.id).root;
       const suffix = pathname.slice(sessionRoot.length - 1);
@@ -2203,7 +2268,25 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: (request: Request) => {
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
     if (stopped || deliberateStop) return stoppingError();
+    const viewId = /^\/(?:s|r)\/([^/]+)\//.exec(new URL(request.url).pathname)?.[1];
+    if (viewId) activeViews.set(viewId, (activeViews.get(viewId) ?? 0) + 1);
+    let released = false;
+    const release = () => {
+      if (released || !viewId) return;
+      released = true;
+      const count = (activeViews.get(viewId) ?? 1) - 1;
+      if (count) activeViews.set(viewId, count); else activeViews.delete(viewId);
+    };
     const pending = requestHandler(request).then(response => {
+      if (response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
+        const reader = response.body.getReader();
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller) { try { const item = await reader.read(); if (item.done) { release(); controller.close(); } else controller.enqueue(item.value); } catch (cause) { release(); controller.error(cause); } },
+          async cancel(reason) { try { await reader.cancel(reason); } finally { release(); } },
+        });
+        request.signal.addEventListener("abort", release, { once: true });
+        response = new Response(body, { status: response.status, headers: response.headers });
+      } else release();
       response = new Response(response.body, { status: response.status, headers: response.headers });
       response.headers.set("referrer-policy", "no-referrer");
       const match = /^\/(s|r)\/([^/]+)\/(?:api\/(?:bootstrap|lease|changes|snapshot))?$/.exec(new URL(request.url).pathname);
@@ -2218,6 +2301,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       headers.set("cache-control", "no-store");
       return new Response(response.body, { status: response.status, headers });
     });
+    void pending.catch(release);
     requests.add(pending);
     void pending.finally(() => requests.delete(pending)).catch(() => {});
     return pending;
@@ -2285,7 +2369,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await daemon.shared?.stop();
       await initialization;
       await maintenance.catch(() => {});
-      await Promise.allSettled([...requests]);
+      await Promise.allSettled([...requests, ...restoring.values()]);
       for (const session of sessions.values()) service.close(session.grant);
       sessions.clear();
       for (const pending of tickets.values()) service.close(pending.grant);
@@ -2305,7 +2389,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     mintTicket,
     revokeSession: id => {
       const session = sessions.get(id);
-      if (session) { sessions.delete(id); service.close(session.grant); views.forget(id); }
+      viewGeneration++;
+      if (session) { sessions.delete(id); service.close(session.grant); }
+      recentsSessions.delete(id);
+      views.forget(id);
     },
     sessions,
   };
@@ -2317,22 +2404,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await migrateInterfaceScale();
       await service.recoverMoves();
       if (stopped) return;
-      if (options.persistentViews) {
-        for (const view of views.list()) {
-          if (view.kind === "folio") recentsSessions.set(view.id, { id: view.id, cookie: "", verifier: view.verifier, createdAt: view.createdAt, lastSeen: now(), leaseUntil: now() + leaseMs, target: view.target });
-          else if (view.path) {
-            try {
-              if (await realpath(view.path) !== view.path) throw new DocumentAccessError();
-              const parent = await stat(dirname(view.path));
-              if (view.parent && (parent.dev !== view.parent.dev || parent.ino !== view.parent.ino)) throw new DocumentAccessError();
-              const grant = await service.open(view.path,{existingReader:true});
-              if (!view.parent) views.put({ ...view, parent: { dev: parent.dev, ino: parent.ino } });
-              sessions.set(view.id, { id: view.id, grant, cookie: "", verifier: view.verifier, createdAt: view.createdAt, lastSeen: now(), leases: new Map(), target: view.target });
-            }
-            catch { /* Missing files remain available in Folio for Locate file. */ }
-          }
-        }
-      }
       await ensureControlToken(config);
       if (maintenanceEnabled) await recents.expire();
       if (stopped) return;
@@ -2341,6 +2412,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (stopped) { await removeDiscovery(config, instanceId); return; }
       let lastExpiry = now();
       let lastFolioCheck = now();
+      let lastEviction = now();
       timer = setInterval(() => {
         const current = now();
         if (maintenanceEnabled && !maintenanceRunning && current - lastExpiry >= 60_000) {
@@ -2350,6 +2422,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (!maintenanceRunning && current - lastFolioCheck >= 30_000) {
           lastFolioCheck = current; maintenanceRunning = true;
           maintenance = recents.reconcileFolio().catch(() => {}).finally(() => { maintenanceRunning = false; });
+        }
+        if (current - lastEviction >= 30_000 && !requests.size && !restoring.size) {
+          lastEviction = current;
+          for (const [id, session] of sessions) if (!session.shared && !activeViews.has(id) && !restoring.has(id) && current - session.lastSeen >= sessionIdleMs && views.get(id)) {
+            sessions.delete(id); service.evict(session.grant);
+          }
+          for (const [id, session] of recentsSessions) if (!activeViews.has(id) && current - session.lastSeen >= sessionIdleMs && views.get(id)) recentsSessions.delete(id);
         }
         for (const session of [...sessions.values()]) {
           for (const [lease, expiry] of session.leases) if (expiry <= current) session.leases.delete(lease);
@@ -2361,7 +2440,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           }
         }
         for (const [ticket, pending] of recentsTickets) if (pending.expiresAt <= current) recentsTickets.delete(ticket);
-        const active = options.keepAlive || sessions.size > 0 || recentsSessions.size > 0 || tickets.size > 0 || recentsTickets.size > 0 || pullQueue.anyPresent() || turns.waiting() || hostTurns.subscriptions().length > 0;
+        const active = options.keepAlive || (options.persistentViews && views.hasAny()) || sessions.size > 0 || recentsSessions.size > 0 || tickets.size > 0 || recentsTickets.size > 0 || pullQueue.anyPresent() || turns.waiting() || hostTurns.subscriptions().length > 0;
         if (active) { emptySince = 0; return; }
         if (emptySince === 0) emptySince = current;
         const grace = current - startedAt < startupGraceMs ? startupGraceMs : idleMs;

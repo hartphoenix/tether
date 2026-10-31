@@ -2,6 +2,9 @@
 export const RECOVERY_INVENTORY_LIMIT = 10_000;
 /** Session routes contain identifiers, never authority. Recovery reuses cookies. */
 export type RecoveryView = { id: string; kind: "document" | "folio"; url: string };
+export const RECOVERY_BATCH_SIZE = 100;
+export type RecoveryKey = Pick<RecoveryView, "id" | "kind">;
+export type RecoveryLookup = (keys: RecoveryKey[]) => Promise<RecoveryView[]>;
 export type RecoverySurface = { windowId: string; workspaceId: string; surfaceId: string; url: string };
 export type RecoveryResult = { surfaceId: string; viewId?: string; status: "navigated" | "eligible" | "skipped"; reason: string };
 export type RecoveryReport = { inspected: number; results: RecoveryResult[] };
