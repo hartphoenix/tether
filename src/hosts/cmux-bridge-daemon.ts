@@ -9,7 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { HostTarget, OpenViewRequest } from "./host-adapter";
 import { controlRequest } from "../server/lifecycle";
-import type { RecoveryView } from "./recovery";
+import type { RecoveryReport, RecoveryView } from "./recovery";
 
 await registerMacIdentity();
 const config = resolveConfig();
@@ -71,6 +71,8 @@ let recoveryTask: Promise<void> = Promise.resolve();
 const attempted = new Set<string>();
 let recovering = false;
 let recoveryDirty = false;
+let recoveryPasses = 0;
+let recoveryStatus: { report?: RecoveryReport; error?: { code: string }; passes: number } = { passes: 0 };
 function scheduleRecovery(): void {
   if (stopped) return;
   recoveryDirty = true;
@@ -84,13 +86,18 @@ function scheduleRecovery(): void {
       const inventory = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", {}, { start: false });
       const views = inventory.views.filter(view => !attempted.has(view.id));
       const report = await host.recoverViews(views, false, eventAbort.signal);
+      recoveryStatus = { report, passes: ++recoveryPasses };
+      if (recoveryPasses < 5 && report.results.some(result => ["loading", "service_unavailable"].includes(result.reason))) recoveryDirty = true;
       for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);
     })().finally(() => {
       recovering = false;
       if (recoveryDirty && !stopped) scheduleRecovery();
     });
-    void recoveryTask.catch(() => {});
-  }, 300);
+    void recoveryTask.catch(cause => {
+      recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
+      console.error(JSON.stringify({ event: "recovery_failed", ...recoveryStatus }));
+    });
+  }, recoveryPasses ? 1000 : 300);
 }
 
 let resolveClosed!: () => void;
@@ -199,6 +206,7 @@ async function currentDaemon(): Promise<boolean> {
         status.pid !== current.pid || status.origin !== current.origin) return false;
     discovery = current;
     attempted.clear();
+    recoveryPasses = 0;
     await publishRecord();
     scheduleRecovery();
     return true;
@@ -225,6 +233,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
         cmuxCommit,
         cmuxSocketFingerprint,
         cmuxReady: true,
+        recovery: recoveryStatus,
       });
     } catch (cause) {
       const error = issue(cause);

@@ -1,3 +1,4 @@
+import { RECOVERY_INVENTORY_LIMIT } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
 import { validTableLayouts } from '../shared/table-layout';
@@ -1981,7 +1982,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             ...[...sessions.values()].map(session => ({ id: session.id, kind: "document", url: `${daemon.origin}${sessionRoutes(session.id).root}` })),
             ...[...recentsSessions.values()].map(session => ({ id: session.id, kind: "folio", url: `${daemon.origin}/r/${session.id}/?instance=${instanceId}` })),
           ];
-          if (inventory.length > 500) return error("inventory_too_large", "Too many retained views for one recovery pass.", 409);
+          if (inventory.length > RECOVERY_INVENTORY_LIMIT) return error("inventory_too_large", "Too many retained views for one recovery pass.", 409);
           return json({ views: inventory });
         }
         if (pathname === "/control/updates/check" && request.method === "POST") return json(await updates.status(true));

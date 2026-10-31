@@ -1,5 +1,5 @@
 import { versionAtLeast } from "./version";
-import { recoveryRoute, recoveryScript, type RecoveryView, type RecoverySurface, type RecoveryReport } from "./recovery";
+import { RECOVERY_INVENTORY_LIMIT, recoveryRoute, recoveryScript, type RecoveryView, type RecoverySurface, type RecoveryReport } from "./recovery";
 import { diagnosticText } from "../shared/diagnostics";
 import { createBrowserHost, type BrowserHostAdapter } from "./browser";
 import type { HostAdapter, HostTarget, OpenLocalFileRequest, OpenViewRequest } from "./host-adapter";
@@ -261,7 +261,7 @@ export class CmuxHostAdapter implements HostAdapter {
 
   private async recoverExistingViews(views: RecoveryView[], inspect: boolean, signal?: AbortSignal): Promise<RecoveryReport> {
     signal?.throwIfAborted();
-    if (views.length > 500 || views.some(view => recoveryRoute(view.url)?.id !== view.id)) throw new CmuxHostError("invalid_target", "Invalid recovery inventory.");
+    if (views.length > RECOVERY_INVENTORY_LIMIT || views.some(view => recoveryRoute(view.url)?.id !== view.id)) throw new CmuxHostError("invalid_target", "Invalid recovery inventory.");
     const tree = await this.runJson<CmuxTree>(["--json", "--id-format", "uuids", "tree", "--all"], undefined, true);
     const candidates: RecoverySurface[] = [];
     for (const window of asArray<CmuxWindow>(tree.windows)) {
@@ -302,7 +302,7 @@ export class CmuxHostAdapter implements HostAdapter {
           }
         }
       }
-      const known = ["eligible", "navigated", "navigation_pending", "mounted", "loading", "unknown_page", "authorization_required", "location_changed", "unknown_view", "duplicate_view", "probe_unavailable"];
+      const known = ["eligible", "navigated", "navigation_pending", "mounted", "loading", "unknown_page", "authorization_required", "location_changed", "unknown_view", "duplicate_view", "probe_unavailable", "service_unavailable"];
       if (!known.includes(reason)) reason = "unknown_page";
       report.results.push({ surfaceId: surface.surfaceId, viewId: view?.id, status: reason === "navigated" ? "navigated" : reason === "eligible" ? "eligible" : "skipped", reason });
     }

@@ -1,3 +1,5 @@
+/** Compatibility inventory bound; panel and requested-ID bounds are separate. */
+export const RECOVERY_INVENTORY_LIMIT = 10_000;
 /** Session routes contain identifiers, never authority. Recovery reuses cookies. */
 export type RecoveryView = { id: string; kind: "document" | "folio"; url: string };
 export type RecoverySurface = { windowId: string; workspaceId: string; surfaceId: string; url: string };
@@ -18,7 +20,7 @@ export function recoveryRoute(raw: string): { id: string; kind: RecoveryView["ki
 /** Runs as ONE browser task: no asynchronous gap between guard and navigation.
  * Unknown/native pages that cannot be positively identified are never reloaded.
  * The return value contains no page contents, credentials, or document paths. */
-export function recoveryPage(source: string, destination: string, inspect: boolean): string {
+export async function recoveryPage(source: string, destination: string, inspect: boolean): Promise<string> {
   const state = globalThis as typeof globalThis & { __tetherRecoveryPending?: boolean };
   if (state.__tetherRecoveryPending) return "navigation_pending";
   if (location.href !== source) return "location_changed";
@@ -29,8 +31,21 @@ export function recoveryPage(source: string, destination: string, inspect: boole
   let code: unknown;
   try { code = JSON.parse(document.body?.textContent ?? "").error?.code; } catch { return "unknown_page"; }
   if (!["unauthorized", "session_expired", "service_unavailable", "service_stopping"].includes(String(code))) return "unknown_page";
-  if (["unauthorized", "session_expired"].includes(String(code)) && new URL(source).origin === new URL(destination).origin) return "authorization_required";
   if (inspect) return "eligible";
+  if (new URL(source).origin === new URL(destination).origin) {
+    // The browser supplies its own cookie. A route never creates authority.
+    let response: Response;
+    try { response = await fetch(destination, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(2000) }); }
+    catch { return "service_unavailable"; }
+    if (response.status === 401 || response.status === 403) return "authorization_required";
+    if (!response.ok) return "service_unavailable";
+    await response.body?.cancel();
+    // The user may have navigated or mounted an editor during the check.
+    if (location.href !== source) return "location_changed";
+    if (document.querySelector(".ProseMirror, #editor, .folio-scroll")) return "mounted";
+    if (document.readyState !== "complete") return "loading";
+    if (state.__tetherRecoveryPending) return "navigation_pending";
+  }
   state.__tetherRecoveryPending = true;
   location.replace(destination);
   return "navigated";

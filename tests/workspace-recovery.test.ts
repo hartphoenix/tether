@@ -44,7 +44,7 @@ test("inspection of a stopped service creates no database or daemon", async () =
   expect(await Bun.file(f.config.discoveryPath).exists()).toBe(false);
 });
 
-test("atomic page repair protects mounted, loading, navigated and unknown pages", () => {
+test("atomic page repair protects mounted, loading, navigated and unknown pages", async () => {
   const source = "http://127.0.0.1:1234/s/reader/", destination = "http://127.0.0.1:5678/s/reader/";
   for (const [patch, reason] of [
     [{ mounted: true }, "mounted"], [{ ready: "loading" }, "loading"], [{ href: "https://example.com" }, "location_changed"],
@@ -54,20 +54,20 @@ test("atomic page repair protects mounted, loading, navigated and unknown pages"
     const state = { ...base, ...patch };
     let navigations = 0;
     const context = { URL, location: { href: state.href, replace: () => { navigations++; } }, document: { readyState: state.ready, contentType: state.contentType, querySelector: () => state.mounted, body: { textContent: state.body } } };
-    expect(runInNewContext(recoveryScript(source, destination, false), context)).toBe(reason);
+    expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe(reason);
     expect(navigations).toBe(0);
   }
 });
 
-test("page repair uses existing route once and never renews missing authorization", () => {
+test("page repair uses existing route once and never renews missing authorization", async () => {
   const source = "http://127.0.0.1:1234/s/reader/", destination = "http://127.0.0.1:5678/s/reader/";
   const navigations: string[] = [];
   const context = { URL, location: { href: source, replace: (url: string) => navigations.push(url) }, document: { readyState: "complete", contentType: "application/json", querySelector: () => null, body: { textContent: '{"error":{"code":"unauthorized"}}' } } };
-  expect(runInNewContext(recoveryScript(source, source, false), context)).toBe("authorization_required");
-  expect(runInNewContext(recoveryScript(source, destination, true), context)).toBe("eligible");
+  expect(await runInNewContext(recoveryScript(source, source, false), { ...context, AbortSignal, fetch: async () => new Response(null, { status: 401 }) })).toBe("authorization_required");
+  expect(await runInNewContext(recoveryScript(source, destination, true), context)).toBe("eligible");
   expect(navigations).toEqual([]);
-  expect(runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigated");
-  expect(runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigation_pending");
+  expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigated");
+  expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigation_pending");
   expect(navigations).toEqual([destination]);
 });
 
@@ -119,4 +119,22 @@ test("host recovery reloads a unique Tether pane whose page cannot be inspected"
   const navigation = commands.find(command => command.includes("navigate"))!;
   expect(navigation).toContain(surfaceId);
   expect(navigation.at(-1)).toBe("http://127.0.0.1:1234/r/folio/?instance=new#tether-chromeless");
+});
+
+ test("same-origin stale authorization uses cookies and rechecks after the asynchronous probe", async () => {
+  const source = "http://127.0.0.1:1234/s/reader/";
+  for (const status of [200, 401, 403]) {
+    let navigations = 0;
+    const context = { URL, AbortSignal, fetch: async (_: string, options: RequestInit) => {
+      expect(options.credentials).toBe("same-origin"); return new Response(null, { status });
+    }, location: { href: source, replace: () => navigations++ }, document: { readyState: "complete", contentType: "application/json", querySelector: () => null, body: { textContent: '{"error":{"code":"unauthorized"}}' } } };
+    expect(await runInNewContext(recoveryScript(source, source, false), context)).toBe(status === 200 ? "navigated" : "authorization_required");
+    expect(navigations).toBe(status === 200 ? 1 : 0);
+    if (status === 200) {
+      delete (context as any).__tetherRecoveryPending;
+      context.fetch = async () => { context.location.href = "https://example.com"; return new Response(null); };
+      expect(await runInNewContext(recoveryScript(source, source, false), context)).toBe("location_changed");
+      expect(navigations).toBe(1);
+    }
+  }
 });
