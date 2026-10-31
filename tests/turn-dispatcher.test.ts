@@ -55,6 +55,7 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
 test("a reader can cancel only the current queued signal before delivery is claimed", () => {
   const db = new Database(":memory:"), turns = new HostTurns(db);
   try {
+    turns.lease("local", "host", "worker");
     turns.register({ documentId: "doc", path: "/document.md", machineId: "machine", hostId: "host", owner: "local", agentId: "codex:agent", behavior: "steer" });
     const first = turns.request("doc", "codex:agent", "first");
     expect(turns.agents("doc")[0]?.state).toBe("queued");

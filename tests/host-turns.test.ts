@@ -93,6 +93,7 @@ test("revoking a stream closes it and removing a claimed subscription blocks its
   const signal = service.request("doc-a", "paseo:agent-a", "stream-press");
   await reader.read();
   const lease = service.lease("local", "host-a", "adapter");
+  await reader.read(); // Connection availability changed.
   service.update("local", "host-a", lease.token, signal.signalId, "claim");
   await reader.read();
   live = false;
@@ -100,4 +101,18 @@ test("revoking a stream closes it and removing a claimed subscription blocks its
   expect((await reader.read()).done).toBe(true);
   expect(() => service.verify("local", "host-a", lease.token, signal.signalId)).toThrow("dispatchable");
   lifetime.abort(); db.close();
+});
+
+test("an expired host lease withdraws readiness without removing its registration", () => {
+  const db = new Database(":memory:"); let now = 1;
+  const service = new HostTurns(db, () => now);
+  service.register(registration);
+  service.lease("local", registration.hostId, "adapter");
+  expect(service.agents(registration.documentId)[0]?.state).toBe("ready");
+  now += 46_000;
+  expect(service.agents(registration.documentId)[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("disconnected") });
+  expect(service.subscriptions()).toHaveLength(1);
+  service.lease("local", registration.hostId, "adapter");
+  expect(service.agents(registration.documentId)[0]?.state).toBe("ready");
+  db.close();
 });

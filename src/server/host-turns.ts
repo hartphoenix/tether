@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { deliveryOf } from "./local-turns";
+import { deliveryOf, isLocalHost } from "./local-turns";
 
 import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
@@ -78,7 +78,7 @@ export class HostTurns {
     if (existing && (existing.hostId !== input.hostId || existing.owner !== input.owner)) throw fail("The agent is registered to a different host connection.");
     if (existing && recipient(existing) !== recipient(input)) throw fail("Use role takeover to change the receiving session.");
     const preference = this.db.query("SELECT behavior FROM host_turn_behaviors WHERE id=?").get(JSON.stringify([input.owner, input.hostId, recipient(input)])) as { behavior: TurnBehavior } | null;
-    const subscription = { ...input, availability: existing?.availability, behavior: preference?.behavior ?? existing?.behavior ?? input.behavior, signalId: existing?.signalId };
+    const subscription = { ...input, availability: existing?.availability ?? (isLocalHost(input.hostId) ? "Checking agent delivery" : undefined), behavior: preference?.behavior ?? existing?.behavior ?? input.behavior, signalId: existing?.signalId };
     this.db.query("INSERT INTO host_turn_subscriptions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload")
       .run(key(input.documentId, input.agentId), JSON.stringify(subscription));
     this.changed();
@@ -172,11 +172,15 @@ export class HostTurns {
   agents(documentId: string) {
     return this.subscriptions().filter(s => s.documentId === documentId).map(s => {
       const signal = s.signalId ? this.signal(s.signalId) : undefined;
-      const state = s.availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
+      // A held/accepted local press keeps its delivery status; reachability gates the next press.
+      const activeLocal = isLocalHost(s.hostId) && signal && !["completed", "failed"].includes(signal.state);
+      const availability = !this.connected(s.owner, s.hostId) ? "The host turn adapter is disconnected"
+        : activeLocal ? undefined : s.availability;
+      const state = availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
         : signal.state === "accepted" ? "working" : "unavailable";
       return { agentId: s.agentId, delivery: deliveryOf(s.hostId), label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
         ...(state === "queued" && signal?.wait ? { wait: signal.wait } : {}),
-        reason: s.availability ?? (state === "ready" ? undefined : signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined)) };
+        reason: availability ?? (state === "ready" ? undefined : signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined)) };
     });
   }
   lease(owner: string, hostId: string, instance: string): { token: string; until: number } {
@@ -184,11 +188,12 @@ export class HostTurns {
     if (lease && lease.until > this.now() && lease.instance !== instance) throw fail("Another adapter owns this host connection.");
     const next = { instance, token: lease?.instance === instance ? lease.token : crypto.randomUUID(), until: this.now() + 45_000 };
     this.leases.set(id, next);
+    if (!lease || lease.until <= this.now()) this.changed();
     return next;
   }
   release(owner: string, hostId: string, token: string): void {
     const id = key(owner, hostId);
-    if (this.leases.get(id)?.token === token) this.leases.delete(id);
+    if (this.leases.get(id)?.token === token) { this.leases.delete(id); this.changed(); }
   }
   private checkLease(owner: string, hostId: string, token: string): void {
     const lease = this.leases.get(key(owner, hostId));
@@ -242,9 +247,9 @@ export class HostTurns {
     if (wait) signal.wait = wait; else delete signal.wait;
     this.saveSignal(signal); this.changed();
   }
-  availability(owner: string, hostId: string, token: string, agentId: string, reason?: string): void {
+  availability(owner: string, hostId: string, token: string, agentId: string, reason?: string, documentId?: string): void {
     this.checkLease(owner, hostId, token);
-    for (const s of this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId && recipient(s) === agentId)) {
+    for (const s of this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId && recipient(s) === agentId && (!documentId || s.documentId === documentId))) {
       if (s.availability === reason) continue;
       s.availability = reason;
       this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify(s), key(s.documentId, s.agentId));
@@ -255,7 +260,7 @@ export class HostTurns {
     this.db.query("INSERT INTO host_turn_behaviors VALUES(?,?) ON CONFLICT(id) DO UPDATE SET behavior=excluded.behavior").run(JSON.stringify([owner, hostId, agentId]), behavior);
     for (const subscription of this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId && recipient(s) === agentId)) this.register({ ...subscription, behavior });
   }
-  revoke(owner: string): void { for (const id of this.leases.keys()) if (JSON.parse(id)[0] === owner) this.leases.delete(id); }
+  revoke(owner: string): void { for (const id of this.leases.keys()) if (JSON.parse(id)[0] === owner) this.leases.delete(id); this.changed(); }
 }
 
 /** Snapshots recover every durable state transition; event IDs are resume hints, not acknowledgements. */
