@@ -83,6 +83,66 @@ async function fixture() {
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 
+test("recents add for Codex exposes Go only while its actual delivery path can receive", async () => {
+  const f = await fixture();
+  try {
+    f.lease(); // A connected Paseo plugin must never receive a local Codex press.
+    const added = await f.agents.cmuxCodex("new-thread")(["recents", "add", f.path]);
+    expect(added.data.go).toMatchObject({ registered: true, delivery: { mode: "pull" } });
+    const r = await f.reader(CMUX);
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("No cmux surface") });
+    expect((await f.agents.codex("new-thread")(["folio", "list"])).data.files[0]?.agents[0]).toMatchObject({ state: "unavailable" });
+    expect(f.daemon.hostTurns.snapshot("local", "host").subscriptions).toEqual([]);
+    await writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({
+      sessions: { thread: { sessionId: "new-thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: "idle", updatedAt: Date.now() / 1000, pid: 4242, pidStartSeconds: 1_700_000_000 } },
+    }));
+    f.setCodexDaemon(false);
+    f.setBridge(false);
+    await until(async () => /bridge is unavailable/.test((await r.turns())[0]?.reason ?? ""));
+    expect((await r.turns())[0]?.state).toBe("unavailable");
+    f.setBridge(true);
+    f.setAlive(false);
+    await until(async () => /process is not running/.test((await r.turns())[0]?.reason ?? ""));
+    f.setAlive(true);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    await r.press("codex:new-thread");
+    await until(() => f.sent.length === 1);
+    expect(f.sent[0]).toMatchObject({ target: { workspaceId: WORKSPACE, surfaceId: SURFACE }, agent: "codex", via: "type" });
+    expect(f.queued).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test("recents add for terminal Codex requires a live document-scoped turn wait", async () => {
+  const f = await fixture();
+  try {
+    const cli = f.agents.codex("terminal-thread");
+    const added = await cli(["recents", "add", f.path]);
+    expect(added.data.go.delivery.mode).toBe("pull");
+    const r = await f.reader();
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("turn wait") });
+    const other = join(f.directory, "other.md");
+    await writeFile(other, "# Other document\n");
+    await cli(["recents", "add", other]);
+    const wait = cli(["turn", "wait", f.path, "--actor", added.data.go.identity.name, "--timeout", "2"]);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    const otherId = f.subscriptions().find(s => s.path.endsWith("/other.md"))!.documentId;
+    expect(f.daemon.hostTurns.agents(otherId)[0]?.state).toBe("unavailable");
+    await r.press("codex:terminal-thread");
+    const received = await wait;
+    expect(received.data.turn).toMatchObject({ agentId: "codex:terminal-thread" });
+    expect((await r.turns())[0]?.state).toBe("working");
+    await cli(["turn", "wait", f.path, "--actor", added.data.go.identity.name, "--after", received.data.turn.cursor, "--timeout", "0"]);
+    await until(async () => (await r.turns())[0]?.state === "unavailable");
+    // A listener expiring without a press also withdraws readiness.
+    const expired = cli(["turn", "wait", f.path, "--actor", added.data.go.identity.name, "--timeout", "1"]);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    expect((await expired).data.turn).toBeNull();
+    await until(async () => (await r.turns())[0]?.state === "unavailable");
+    expect(f.sent).toEqual([]);
+    expect(f.queued).toEqual([]);
+  } finally { await f.close(); }
+});
+
 test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to its surface as a cmux agent message only while idle", async () => {
   const f = await fixture();
   try {
@@ -241,7 +301,8 @@ test("retained tether:wave registrations persist and complete Go through the loc
     expect(received.data.turn.agentId).toBe("claude:legacy");
     expect((await r.turns())[0]).toMatchObject({ state: "working", delivery: "pull" });
     await f.agents.terminal("legacy")(["turn", "wait", f.path, "--actor", "Legacy", "--after", received.data.turn.cursor, "--timeout", "0"]);
-    expect((await r.turns())[0]).toMatchObject({ state: "ready", delivery: "pull" });
+    await until(async () => (await r.turns())[0]?.state === "unavailable");
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("turn wait") });
     expect(f.sent).toEqual([]);
     expect(f.queued).toEqual([]);
   } finally { await f.close(); }
@@ -269,7 +330,8 @@ test("plain terminals pull through turn wait, and rearming never replays", async
     expect((await f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--timeout", "0"])).data.turn.signalId).toBe(got.data.turn.signalId);
     const rearmed = await f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--after", cursor, "--timeout", "0"]);
     expect(rearmed.data.turn).toBeNull();
-    expect((await r.turns())[0]).toMatchObject({ state: "ready", delivery: "pull" });
+    await until(async () => (await r.turns())[0]?.state === "unavailable");
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("turn wait") });
     await r.press("claude:plain");
     await until(async () => (await r.turns())[0]?.state === "queued");
     expect((await r.turns())[0]).toMatchObject({ state: "queued", reason: "Waiting for the agent's turn wait" });

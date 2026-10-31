@@ -113,6 +113,7 @@ export class LocalTurnDelivery {
   private readonly retryAt = new Map<string, number>();
   private readonly observedInput = new Map<string, { at: number; blocker?: "draft" | "dialog" }>();
   private stopped = false;
+  private readonly waiting = new Map<string, number>();
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {}
 
   start(): void {
@@ -154,8 +155,25 @@ export class LocalTurnDelivery {
     return this.driving;
   }
 
+  /** A local adapter lease alone does not mean a recipient can hear Go. */
+  private async unavailable(hostId: LocalHostId, recipientId: string, documentId: string): Promise<string | undefined> {
+    if (this.waiting.has(JSON.stringify([documentId, recipientId]))) return undefined;
+    if (hostId !== LOCAL_HOSTS.cmux) return "The agent is not listening; run turn wait";
+    const session = await cmuxSession(this.options.hookDir, recipientId);
+    if (!session) return "No cmux surface runs this agent; run cmux hooks setup or turn wait";
+    if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return "The agent's cmux process is not running; run turn wait";
+    if (recipientId.startsWith("codex:") && this.options.codexQueue && await this.options.codexReady?.(session.pid)) return undefined;
+    if (!await this.options.sendReady()) return "The cmux bridge is unavailable; run turn wait";
+    return undefined;
+  }
+
   private async pass(): Promise<void> {
     for (const hostId of LOCAL_HOST_IDS) {
+      for (const s of this.turns.snapshot("local", hostId).subscriptions) {
+        const reason = await this.unavailable(hostId, recipient(s), s.documentId).catch(() => "Agent delivery could not be checked");
+        if (this.stopped) return;
+        this.turns.availability("local", hostId, this.token(hostId), recipient(s), reason, s.documentId);
+      }
       for (const signal of this.turns.snapshot("local", hostId).signals) {
         if (signal.handoff || this.stopped) continue;
         if (hostId === LOCAL_HOSTS.cmux) await this.cmux(signal);
@@ -237,27 +255,36 @@ export class LocalTurnDelivery {
       if (s.documentId === input.documentId || recipient(s) !== input.recipientId || !isLocalHost(s.hostId) || !s.signalId) continue;
       if (this.turns.signal(s.signalId)?.state === "accepted") this.turns.update("local", s.hostId, this.token(s.hostId), s.signalId, "completed");
     }
-    while (true) {
-      const s = subscription();
-      if (!s) throw Object.assign(new Error("This session no longer receives this role's turns."), { code: "agent_role_changed", status: 409 });
-      const signal = s.signalId ? this.turns.signal(s.signalId) : undefined;
-      if (signal?.state === "accepted") {
-        // A waiting agent is idle: a sent press is done; a pulled one is done once rearmed with its cursor.
-        if (!pushed(signal) && input.after !== cursorOf(signal)) return this.result(signal);
-        this.turns.update("local", hostId, this.token(hostId), signal.signalId, "completed");
-      } else if (signal?.state === "pending") {
-        try {
-          this.turns.update("local", hostId, this.token(hostId), signal.signalId, "claim");
-          return this.result(this.turns.update("local", hostId, this.token(hostId), signal.signalId, "accepted"));
-        } catch { /* Claimed elsewhere; wait for its outcome. */ }
+    const waitKey = JSON.stringify([input.documentId, input.recipientId]);
+    this.waiting.set(waitKey, (this.waiting.get(waitKey) ?? 0) + 1);
+    void this.drive();
+    try {
+      while (true) {
+        const s = subscription();
+        if (!s) throw Object.assign(new Error("This session no longer receives this role's turns."), { code: "agent_role_changed", status: 409 });
+        const signal = s.signalId ? this.turns.signal(s.signalId) : undefined;
+        if (signal?.state === "accepted") {
+          // A waiting agent is idle: a sent press is done; a pulled one is done once rearmed with its cursor.
+          if (!pushed(signal) && input.after !== cursorOf(signal)) return this.result(signal);
+          this.turns.update("local", hostId, this.token(hostId), signal.signalId, "completed");
+        } else if (signal?.state === "pending") {
+          try {
+            this.turns.update("local", hostId, this.token(hostId), signal.signalId, "claim");
+            return this.result(this.turns.update("local", hostId, this.token(hostId), signal.signalId, "accepted"));
+          } catch { /* Claimed elsewhere; wait for its outcome. */ }
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || input.abort?.aborted || this.stopped) return { turn: null, cursor: input.after ?? "pull:" };
+        await new Promise<void>(resolve => {
+          const done = () => { clearTimeout(timer); off(); input.abort?.removeEventListener("abort", done); resolve(); };
+          const timer = setTimeout(done, remaining), off = this.turns.subscribe(done);
+          input.abort?.addEventListener("abort", done, { once: true });
+        });
       }
-      const remaining = deadline - Date.now();
-      if (remaining <= 0 || input.abort?.aborted || this.stopped) return { turn: null, cursor: input.after ?? "pull:" };
-      await new Promise<void>(resolve => {
-        const done = () => { clearTimeout(timer); off(); input.abort?.removeEventListener("abort", done); resolve(); };
-        const timer = setTimeout(done, remaining), off = this.turns.subscribe(done);
-        input.abort?.addEventListener("abort", done, { once: true });
-      });
+    } finally {
+      const count = (this.waiting.get(waitKey) ?? 1) - 1;
+      if (count) this.waiting.set(waitKey, count); else this.waiting.delete(waitKey);
+      void this.drive();
     }
   }
   private result(signal: HostSignal): Wait {

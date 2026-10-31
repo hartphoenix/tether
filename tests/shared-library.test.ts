@@ -56,6 +56,7 @@ function request(connection:ReaderConnection,resource:string,body?:unknown,metho
 
 test("Fly Go binds the shared document, file machine and host connection independently", async () => {
   const f = await fixture();
+  const lease = await f.daemon.turnOperation("adapter", { hostId: "remote-host", action: "lease", instance: "worker" }, "plugin-client") as { token: string };
   await f.daemon.turnOperation("register", { documentId: f.remote.documentId, agentId: "paseo:remote-agent", actor: "Remote reviewer", hostId: "remote-host" }, "plugin-client");
   const reader = await f.library.reader.open(f.remote.documentId);
   try {
@@ -69,7 +70,6 @@ test("Fly Go binds the shared document, file machine and host connection indepen
     expect(f.daemon.hostTurns.snapshot("other-client", "remote-host").signals).toEqual([]);
     expect(f.daemon.hostTurns.snapshot("plugin-client", "other-host").signals).toEqual([]);
     await expect(f.daemon.turnOperation("send", { documentId: f.remote.documentId, agentId: "paseo:remote-agent", operationId: "agent-press" }, "plugin-client")).rejects.toMatchObject({ status: 403 });
-    const lease = await f.daemon.turnOperation("adapter", { hostId: "remote-host", action: "lease", instance: "worker" }, "plugin-client") as { token: string };
     f.daemon.hostTurns.revoke("plugin-client");
     await expect(f.daemon.turnOperation("adapter", { hostId: "remote-host", action: "claim", token: lease.token, signalId: pending.signalId }, "plugin-client")).rejects.toThrow("expired");
   } finally { await reader.close(); }

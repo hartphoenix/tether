@@ -71,8 +71,18 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="ready"]').length === 2);
   assert.equal(daemon.hostTurns.subscriptions().length, 2);
   assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, signalCount);
+  // Losing the adapter must withdraw ready Go in an already-open reader.
+  daemon.hostTurns.release("local", "fixture-host", lease.token);
+  await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="unavailable"]').length === 2);
+  const unavailable = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button').first();
+  assert.equal(await unavailable.getAttribute("aria-disabled"), "true");
+  assert.match(await unavailable.getAttribute("aria-label") ?? "", /disconnected/);
+  await unavailable.dispatchEvent("click");
+  assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, signalCount);
+  daemon.hostTurns.lease("local", "fixture-host", "reader-check");
+  await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="ready"]').length === 2);
   assert(requests.some(path => path.endsWith("/api/turn-events")));
   assert(!requests.some(path => path.endsWith("/api/turns")), "Go status must use events, not polling");
   assert.deepEqual(errors, []);
-  console.log("Go reader passed: empty-slot clipboard, role takeover clipboard, caption rename, replacement recipient, press, reload recovery, live completion and no Go polling.");
+  console.log("Go reader passed: empty-slot clipboard, role takeover clipboard, caption rename, replacement recipient, press, reload recovery, live completion, adapter disconnect/recovery and no Go polling.");
 } finally { await browser.close(); await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

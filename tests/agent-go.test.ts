@@ -173,3 +173,20 @@ test("a remote agent's document registration on a shared hub registers through i
     expect(human.go).toBeUndefined();
   } finally { await shared?.stop(); await f.close(); }
 });
+
+test("Codex inside Paseo registers the Paseo recipient and loses readiness on adapter disconnect", async () => {
+  const f = await fixture();
+  try {
+    const lease = f.lease();
+    const path = await f.doc("codex-paseo");
+    const result = (await runCli(["recents", "add", path], { config: f.config, env: { PASEO_AGENT_ID: "codex-agent", CODEX_THREAD_ID: "provider-thread", TETHER_PASEO_HOST_ID: "host" } })).response as any;
+    expect(result.data.go.delivery.mode).toBe("paseo");
+    const documentId = f.subscriptions()[0]!.documentId;
+    expect(f.subscriptions()[0]).toMatchObject({ recipientId: "paseo:codex-agent", hostId: "host" });
+    expect(f.daemon.hostTurns.agents(documentId)[0]?.state).toBe("ready");
+    f.daemon.hostTurns.release("local", "host", lease.token);
+    expect(f.daemon.hostTurns.agents(documentId)[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("disconnected") });
+    f.lease();
+    expect(f.daemon.hostTurns.agents(documentId)[0]?.state).toBe("ready");
+  } finally { await f.close(); }
+});

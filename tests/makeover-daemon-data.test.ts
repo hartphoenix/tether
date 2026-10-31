@@ -79,6 +79,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
   };
   const cli = async (args: string[], agent = "old") => (await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: "host" } })).response as any;
   try {
+    daemon.hostTurns.lease("local", "host", "fixture-adapter");
     for (const doc of [path, other]) expect((await cli(["turn", "register", doc, "--actor", "Builder"])).ok).toBe(true);
     const folio = (await cli(["folio", "list", "--agent-id", "paseo:old"])).data;
     expect(folio.files).toHaveLength(2);

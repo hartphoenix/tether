@@ -904,8 +904,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /**
    * Give an agent session that adds a document to Folio its Go button there. The session's
    * existing role (name, icon, color) is kept; a new role is named like an assigned creator's.
-   * Other agents' buttons stay as they are; this one is added alongside. A button its host
-   * cannot deliver is never registered; the result reports why. Human callers get no result.
+   * Other agents' buttons stay as they are; this one is added alongside. Roles persist while
+   * their receiver is unavailable; current reachability controls readiness. Human callers get no result.
    */
   async function agentGo(reference: { path?: string; documentId?: string }, caller: Record<string, unknown>, owner = "local"): Promise<AgentGo | undefined> {
     if (caller.agentId === undefined) return undefined;
@@ -930,6 +930,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return true;
         }).immediate();
         if (changed) await bodyAttribution.sync();
+        await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
         const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, owner === "local" ? grant.path : `id:${grant.documentId}`, identity.name);
         return { registered: true, changed, identity, delivery: { ...delivery, message: instruction } };
