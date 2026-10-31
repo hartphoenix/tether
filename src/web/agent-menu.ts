@@ -1,6 +1,6 @@
 import type { AgentChoices } from "../server/agent-reach";
 import type { TurnAgent } from "./turn-button";
-import { turnWaitStatus } from "./turn-button";
+import { turnStatus } from "./turn-button";
 import { identityColor, type IdentityLookup } from './identities';
 import { turnIcon } from './turn-icons';
 import { agentChatSvg, iconSvg } from './icons';
@@ -269,7 +269,7 @@ export function createAgentMenu(options: {
       const queuedSignal = options.go?.queuedSignal?.(id, documentId);
       openAgentMenu({ x, y,
         go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), ...(queuedSignal && options.go.cancel ? { cancel: () => options.go!.cancel!(id, queuedSignal, documentId) } : {}), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint,
-          status: turnWaitStatus(options.go.status?.(id, documentId) ?? { agentId: id, state: 'ready' }) } : undefined,
+          status: turnStatus(options.go.status?.(id, documentId) ?? { agentId: id, state: 'ready' }) } : undefined,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
         remove: manageDocument && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,
         takeover: manageDocument && options.hasGo(id, documentId) && (options.hasRole?.(id, documentId) ?? true) ? () => copyAssignment({ documentId, agentId: id }) : undefined,

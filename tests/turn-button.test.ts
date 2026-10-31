@@ -12,7 +12,7 @@ test("queued wait text uses observed blockers and stays neutral without them", (
 
 test("empty Go copies assignment; context menu offers rename and takeover without sending a turn", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
-  const keys = ["document", "Event", "innerWidth", "innerHeight"] as const;
+  const keys = ["window", "document", "Event", "innerWidth", "innerHeight", "requestAnimationFrame"] as const;
   const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
   try {
@@ -76,7 +76,7 @@ test("empty Go copies assignment; context menu offers rename and takeover withou
 
 test('compact dots open menus immediately, double-click sends once, and names stay global despite document labels', async () => {
   const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
-  const keys = ['document', 'Event', 'innerWidth', 'innerHeight'] as const;
+  const keys = ['window', 'document', 'Event', 'innerWidth', 'innerHeight', 'requestAnimationFrame'] as const;
   const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
   try {
@@ -114,7 +114,7 @@ test('compact dots open menus immediately, double-click sends once, and names st
 
 test('a queued Go button offers cancellation in its context menu', async () => {
   const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
-  const keys = ['document', 'Event', 'innerWidth', 'innerHeight'] as const;
+  const keys = ['window', 'document', 'Event', 'innerWidth', 'innerHeight', 'requestAnimationFrame'] as const;
   const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
   try {
@@ -134,7 +134,9 @@ test('a queued Go button offers cancellation in its context menu', async () => {
     const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
     expect(button.disabled).toBe(false);
     expect(button.getAttribute('aria-label')).toContain("Text is in the agent's input");
-    expect(button.title).toContain('The agent is working.');
+    button.focus();
+    expect(document.querySelector('.wm-turn-hint')?.textContent).toContain('The agent is working.');
+    expect(button.hasAttribute('title')).toBe(false);
     button.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true }));
     expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain("Text is in the agent's input");
     const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Cancel queued turn');
@@ -142,6 +144,37 @@ test('a queued Go button offers cancellation in its context menu', async () => {
     cancel!.click();
     await Promise.resolve();
     expect(cancelled).toBe('queued-signal');
+    expect(sends).toBe(0);
+  } finally {
+    keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+    dom.window.close();
+  }
+});
+
+test('unavailable Go explains its reason on focus and in the menu in reader and compact Folio', () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
+  const keys = ['window', 'document', 'Event', 'innerWidth', 'innerHeight', 'requestAnimationFrame'] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+  try {
+    let sends = 0;
+    const agent = { agentId: 'codex:sol', state: 'unavailable' as const, reason: 'No cmux surface runs this agent; run cmux hooks setup or turn wait' };
+    const identity = (id: string) => ({ id, name: 'Sol', kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
+    for (const compact of [false, true]) {
+      const menu = createAgentMenu({ identity, hasGo: () => true, saveName: async () => {}, prompt: async () => '', notice() {},
+        go: { send: async () => { sends++; }, ready: () => false, status: () => agent } });
+      const controls = createTurnControls({ compact, identity, agentMenu: menu.open, notice() {}, request: async () => { sends++; throw Error('Unexpected send'); } });
+      document.body.append(controls.root); controls.update([agent]);
+      const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
+      button.focus();
+      expect(button.hasAttribute('title')).toBe(false);
+      expect(document.querySelector('.wm-turn-hint:not([hidden])')?.textContent).toContain(agent.reason);
+      button.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+      expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain(agent.reason);
+      expect(document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Go"]')?.disabled).toBe(true);
+      document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      controls.root.remove();
+    }
     expect(sends).toBe(0);
   } finally {
     keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });

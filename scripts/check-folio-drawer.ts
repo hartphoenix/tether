@@ -360,6 +360,24 @@ try {
     if (unread) await page.waitForFunction(id => !document.querySelector(`[data-document-id="${id}"]`)?.classList.contains('is-unread'), grants[1]!.documentId);
   });
   await reopened.close();
+  // A local Codex without a listener stays unavailable, but its full reason is readable on the dot.
+  const reason = 'The agent is not listening; run turn wait';
+  await daemon.agentGo({ documentId: grants[1]!.documentId }, { agentId: 'codex:reason-fixture', hostId: 'tether:terminal' });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  const unavailableDot = drawer.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button').last();
+  await unavailableDot.waitFor();
+  assert.equal(await unavailableDot.getAttribute('title'), null);
+  await unavailableDot.hover();
+  const hint = page.locator('.wm-turn-hint:visible').filter({ hasText: reason });
+  await hint.waitFor();
+  await hint.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    if (node.scrollWidth > node.clientWidth || box.left < 0 || box.right > innerWidth) throw Error('Unavailable reason is clipped');
+  });
+  await unavailableDot.click();
+  await page.locator('.wm-agent-menu .tether-menu-heading').filter({ hasText: reason }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
+  await page.keyboard.press('Escape');
   await drawer.getByRole('button', { name: 'Hide Folio' }).click();
   assert.equal(await page.locator('#toggle-folio').getAttribute('aria-expanded'), 'false');
   assert.deepEqual(errors, []);

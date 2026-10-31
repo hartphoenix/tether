@@ -15,7 +15,13 @@ export function turnWaitStatus(agent: TurnAgent): string {
   return parts.join(' ') || 'Waiting for the agent to be ready.';
 }
 
-type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean };
+/** The same delivery explanation appears in the reader, Folio cursor caption and agent menu. */
+export function turnStatus(agent: TurnAgent): string {
+  return agent.state === 'working' ? 'taking its turn' : agent.state === 'queued' ? turnWaitStatus(agent)
+    : agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
+}
+
+type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean };
 
 /**
  * One Go button per agent waiting on this document, stacked from the drawer's
@@ -47,15 +53,13 @@ export function createTurnControls(options: {
     button.className = 'wm-turn-button tether-go';
     // An agent's button stays blank until its identity resolves; the empty placeholder shows the first icon.
     if (!key) button.innerHTML = turnIcons[0]!;
-    if (options.compact) {
-      const hint = document.createElement('span');
-      hint.className = 'tether-pill--agent';
-      bindCursorPill(button, hint);
-      caption.hidden = true;
-      button.addEventListener('pointermove', () => { hint.textContent = caption.textContent; });
-    }
+    const hint = document.createElement('span');
+    hint.className = 'tether-pill--agent wm-turn-hint';
+    bindCursorPill(button, hint, { focus: true });
+    caption.hidden = options.compact === true;
+    button.addEventListener('pointermove', () => { if (caption.textContent) hint.textContent = caption.textContent; });
     item.append(caption, button);
-    existing = { item, button, caption, pending: false };
+    existing = { item, button, caption, hint, pending: false };
     const current = existing;
     button.addEventListener('click', event => {
       if (options.compact && key && options.agentMenu) {
@@ -80,19 +84,19 @@ export function createTurnControls(options: {
   };
 
   const render = (entry: Slot) => {
-    const { agent, button, item, caption } = entry;
+    const { agent, button, item, caption, hint } = entry;
     if (!agent) {
       item.dataset.state = 'none';
       button.disabled = !options.copyAssignment || entry.pending;
       const label = options.copyAssignment ? 'Copy agent assignment prompt' : 'No agent is waiting';
-      if (!options.compact) button.title = label;
+      hint.textContent = label;
       button.setAttribute('aria-label', label);
       caption.textContent = '';
       return;
     }
     const identity = options.identity?.(agent.agentId);
     const name = identityName(options.identity, agent.agentId);
-    const status = agent.state === 'working' ? 'taking its turn' : agent.state === 'queued' ? turnWaitStatus(agent) : agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
+    const status = turnStatus(agent);
     item.dataset.state = agent.state;
     const color = identityColor(identity);
     if (color) item.style.setProperty('--wm-agent-color', color); else item.style.removeProperty('--wm-agent-color');
@@ -100,10 +104,9 @@ export function createTurnControls(options: {
     // Keep unavailable agents focusable so their menu still works. press() guards delivery.
     button.disabled = false;
     button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && (agent.state !== 'ready' || entry.pending)));
-    const description = `${name}${agent.behavior ? ` · ${agent.behavior}` : ''}${agent.state === 'ready' && agent.reason ? ` · ${agent.reason}` : ''}`;
-    if (!options.compact) button.title = status ? `${description} (${status})` : `Take the next turn: ${description}`;
+    hint.textContent = `${name}${status ? ` · ${status}` : ''}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
-    caption.textContent = `${name}${agent.state === 'queued' ? ' · queued' : agent.state === 'unavailable' ? ` · ${agent.reason ?? 'unavailable'}` : ''}`;
+    caption.textContent = hint.textContent;
   };
 
   const press = async (entry: Slot) => {
