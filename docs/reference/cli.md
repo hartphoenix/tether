@@ -227,6 +227,7 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
 - `tether startup enable`: start Tether at login for the current packaged installation, install the cmux shell hook, and activate it in supported regular shell startup files. Reports wiring/attachment readiness; preserves managed files. Safe to repeat.
 - `tether startup disable`: remove the login job and the shell hook. Running processes keep running; `tether daemon stop` stops them.
+- `tether cmux setup [--no-shell]`: explicitly provision automatic attachment for a source checkout or packaged installation without starting or registering a service; managed shell files are preserved and reported.
 - `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which briefly waits for a running daemon and never reverses a deliberate quit.
 
 See [recovery](../guide/recovery.md) for limits and host constraints. Packaged `setup --host cmux` provisions startup unless explicitly disabled.

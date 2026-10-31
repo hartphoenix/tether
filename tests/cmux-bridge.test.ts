@@ -403,6 +403,13 @@ esac
     url: `${unplanned.origin}/launch?ticket=unplanned`, kind: "document", focus: false, target,
   });
   expect(await readCmuxBridge(config)).toMatchObject({ instanceId: replacementRecord!.instanceId, daemonInstanceId: unplanned.instanceId });
+  const diagnostics = await readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8");
+  expect(diagnostics).toContain("attached:");
+  expect(diagnostics).toContain("recovery:");
+  expect(diagnostics).toContain('"inspected":');
+  expect(diagnostics).not.toContain(bridgeEnv.CMUX_SOCKET_CAPABILITY);
+  expect(diagnostics).not.toContain(controlToken);
+  expect(diagnostics).not.toContain(readerUrl);
   const impostor = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ service: "other" }) });
   servers.push(impostor);
   await writeDiscovery(config, { protocol: 1, instanceId: "impostor", pid: process.pid, origin: `http://127.0.0.1:${impostor.port}`, startedAt: new Date().toISOString() });

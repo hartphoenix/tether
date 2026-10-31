@@ -36,7 +36,11 @@ export function startupPlist(config: TetherConfig, installBase: string): string 
  * to a short-lived attach command; nothing is written to disk. At each prompt it
  * reattaches a bridge that has exited, so recovery needs no user action. */
 export function cmuxStartupHook(config: TetherConfig, installBase: string): string {
-  const mdreview = join(installBase, "current", "mdreview");
+  return cmuxAttachmentHook(config, join(installBase, "current", "mdreview"));
+}
+
+/** Also supports an explicitly selected source checkout, without a login service. */
+export function cmuxAttachmentHook(config: TetherConfig, mdreview: string): string {
   return `# Tether cmux attachment. Source from an interactive shell; stores no credentials.
 if [ -n "\${CMUX_SOCKET_CAPABILITY:-}" ] && [ -n "\${CMUX_SOCKET_PATH:-}" ] && [ -x ${quote(mdreview)} ]; then
   _tether_cmux_attach() {

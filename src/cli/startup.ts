@@ -1,7 +1,8 @@
 import { lstat, mkdir, readFile, rename, unlink, writeFile, rm, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
-import { cmuxHookPath, cmuxStartupHook, startupLabel, startupLogPath, startupPlist, startupApp, managedStartupLabel } from "../server/startup-assets";
+import { cmuxHookPath, cmuxAttachmentHook, cmuxStartupHook, startupLabel, startupLogPath, startupPlist, startupApp, managedStartupLabel } from "../server/startup-assets";
+import { runtimeRoot } from "../runtime-paths";
 import { statusDaemon } from "../server/lifecycle";
 import { cmuxBridgeStatus } from "../hosts/cmux-bridge";
 import { resolveConfig, type TetherConfig } from "../server/config";
@@ -12,6 +13,34 @@ const jobPath = (config: TetherConfig, home: string) => join(home, "Library/Laun
 const jobTarget = (config: TetherConfig) => `gui/${process.getuid!()}/${managedStartupLabel(config)}`;
 const hookLine = (config: TetherConfig) => `[ -r '${cmuxHookPath(config).replaceAll("'", "'\\''")}' ] && . '${cmuxHookPath(config).replaceAll("'", "'\\''")}'`;
 const exists = (path: string) => lstat(path).then(() => true, cause => { if (cause.code === "ENOENT") return false; throw cause; });
+
+/** Read-only activation evidence; a current bridge alone says nothing about the next launch. */
+export async function cmuxStartupStatus(config: TetherConfig, options: StartupOptions = {}) {
+  const installed = await exists(cmuxHookPath(config));
+  const shell = options.shell ?? process.env.SHELL ?? "/bin/zsh";
+  const name = shell.split("/").at(-1);
+  const home = options.home ?? homedir();
+  const directory = name === "zsh" && !options.home ? process.env.ZDOTDIR ?? home : home;
+  const candidates = name === "zsh" ? [join(directory, ".zshrc")] : name === "bash" ? [".bashrc", ".bash_profile", ".bash_login", ".profile"].map(file => join(home, file)) : [];
+  const files = await Promise.all(candidates.map(async path => ({ path, exists: await exists(path), wired: (await readFile(path, "utf8").catch(() => "")).split("\n").includes(hookLine(config)) })));
+  const wired = name === "bash" ? !!files[0]?.wired && !!files.slice(1).find(file => file.exists)?.wired : files.some(file => file.wired);
+  const disabled = await exists(join(config.configDir, "startup-disabled"));
+  const issue = disabled ? "cmux_startup_disabled" : !installed ? "cmux_hook_missing" : !wired ? "cmux_hook_not_wired" : undefined;
+  return { installed, wired, disabled, files, hook: cmuxHookPath(config), shellLine: hookLine(config), ...(issue ? { issue: { code: issue, message: disabled ? "Automatic startup is explicitly disabled." : "Automatic cmux attachment is not activated. Run tether cmux setup with permission to configure the shell." } } : {}) };
+}
+
+/** Explicit cmux-only provisioning for packaged installations and source checkouts.
+ * Never registers/restarts a service or changes a managed shell file. */
+export async function setupCmux(config: TetherConfig, options: StartupOptions & { noShell?: boolean } = {}) {
+  if (await exists(join(config.configDir, "startup-disabled"))) return { configured: false, reason: "startup_disabled", message: "Automatic startup is explicitly disabled; existing configuration was preserved." };
+  const root = options.root ?? runtimeRoot();
+  const launcher = process.env.TETHER_INSTALL_ROOT && !options.root ? join(dirname(dirname(root)), "current", "mdreview") : join(root, "mdreview");
+  await mkdir(config.configDir, { recursive: true, mode: 0o700 });
+  await writeAsset(cmuxHookPath(config), cmuxAttachmentHook(config, launcher));
+  const shell = options.noShell ? { installed: false, reason: "shell_wiring_deferred" } : await wireCmuxShell(config, options);
+  return { configured: true, hook: cmuxHookPath(config), launcher, shell, shellLine: hookLine(config), startup: await cmuxStartupStatus(config, options),
+    next: "In a cmux terminal, source the hook to attach to the running daemon. No daemon is started or restarted by setup." };
+}
 
 export async function startupStatus(config: TetherConfig, options: StartupOptions = {}) {
   const command = options.command ?? serviceCommand;
@@ -26,7 +55,7 @@ export async function startupStatus(config: TetherConfig, options: StartupOption
   const [daemon, cmux] = await Promise.all([statusDaemon(config), cmuxBridgeStatus(config)]);
   // If the Tether background item is disabled, launchd may skip the login job.
   const issue = enabled && !loaded ? { code: "login_job_not_loaded", message: "Login startup is enabled but macOS did not load it. In System Settings > General > Login Items & Extensions > Allow in the Background, turn on \"tether\", then run `tether startup enable`." } : undefined;
-  return { enabled, loaded, registration, ...(issue ? { issue } : {}), plist, log: startupLogPath(config), hook: cmuxHookPath(config), hookInstalled: await exists(cmuxHookPath(config)), shellLine: hookLine(config),
+  return { integration: await cmuxStartupStatus(config, options), enabled, loaded, registration, ...(issue ? { issue } : {}), plist, log: startupLogPath(config), hook: cmuxHookPath(config), hookInstalled: await exists(cmuxHookPath(config)), shellLine: hookLine(config),
     daemon: { running: daemon.running, pid: daemon.pid }, cmux: { attached: cmux.callbackPlacementReady, ...(cmux.issue ? { issue: cmux.issue } : {}) } };
 }
 

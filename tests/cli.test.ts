@@ -110,6 +110,8 @@ test("captures one host target per launch and propagates view kind and focus", a
 });
 
 test("reports cmux detection, direct placement, and callback readiness independently", async () => {
+  const directory = await mkdtemp("/tmp/tether-cmux-status-"); directories.push(directory);
+  const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
   const windowId = "11111111-1111-4111-8111-111111111111";
   const workspaceId = "22222222-2222-4222-8222-222222222222";
   const surfaceId = "33333333-3333-4333-8333-333333333333";
@@ -124,8 +126,8 @@ test("reports cmux detection, direct placement, and callback readiness independe
     },
   });
   const result = await runCli(["cmux", "status"], {
-    cmuxHost,
-    readCmuxBridgeStatus: async () => ({ running: true, callbackPlacementReady: true }),
+    config, cmuxHost,
+    readCmuxBridgeStatus: async () => ({ running: true, callbackPlacementReady: true, recovery: { passes: 1, report: { inspected: 1, results: [{ surfaceId, status: "skipped", reason: "authorization_required" }] } } }),
   });
   expect(result).toEqual({
     exitCode: 0,
@@ -141,6 +143,8 @@ test("reports cmux detection, direct placement, and callback readiness independe
         commit: SUPPORTED_CMUX_COMMIT,
         directPlacementReady: true,
         callbackPlacementReady: true,
+        startup: expect.objectContaining({ installed: false, wired: false, issue: expect.objectContaining({ code: "cmux_hook_missing" }) }),
+        recovery: { passes: 1, report: { inspected: 1, results: [{ surfaceId, status: "skipped", reason: "authorization_required" }] } },
         directPlacement: { ready: true },
         callbackPlacement: { ready: true },
       },
@@ -516,4 +520,16 @@ test("folio and recents --url return one-use launches without placing a view", a
   }
   expect(captures).toBe(2);
   expect(opens).toBe(0);
+});
+
+test("cmux setup can provision only a source hook without touching shell or service state", async () => {
+  const directory = await mkdtemp("/tmp/tether-cmux-setup-cli-"); directories.push(directory);
+  const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
+  const result = await runCli(["cmux", "setup", "--no-shell"], { config });
+  expect(result).toMatchObject({ exitCode: 0, response: { ok: true, command: "cmux.setup", data: {
+    configured: true, shell: { installed: false, reason: "shell_wiring_deferred" }, startup: { installed: true, wired: false },
+  } } });
+  expect(await readFile(join(config.configDir, "cmux-startup.sh"), "utf8")).toContain("cmux attach --automatic");
+  expect(await Bun.file(config.discoveryPath).exists()).toBe(false);
+  expect(await Bun.file(join(config.configDir, "tether.sqlite")).exists()).toBe(false);
 });
