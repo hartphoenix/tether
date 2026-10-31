@@ -9,7 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { HostTarget, OpenViewRequest } from "./host-adapter";
 import { controlRequest } from "../server/lifecycle";
-import type { RecoveryView } from "./recovery";
+import type { RecoveryReport, RecoveryView } from "./recovery";
 
 await registerMacIdentity();
 const config = resolveConfig();
@@ -71,6 +71,8 @@ let recoveryTask: Promise<void> = Promise.resolve();
 const attempted = new Set<string>();
 let recovering = false;
 let recoveryDirty = false;
+let recoveryPasses = 0;
+let recoveryStatus: { report?: RecoveryReport; error?: { code: string }; passes: number } = { passes: 0 };
 function scheduleRecovery(): void {
   if (stopped) return;
   recoveryDirty = true;
@@ -81,16 +83,23 @@ function scheduleRecovery(): void {
     recoveryTask = (async () => {
       if (stopped) return;
       if (!await currentDaemon()) return;
-      const inventory = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", {}, { start: false });
-      const views = inventory.views.filter(view => !attempted.has(view.id));
-      const report = await host.recoverViews(views, false, eventAbort.signal);
+      const report = await host.recoverViews(async keys => {
+        const result = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys }, { start: false });
+        return result.views;
+      }, false, eventAbort.signal, attempted);
+      recoveryStatus = { report, passes: ++recoveryPasses };
+      if (recoveryPasses < 5 && (!report.inspected || report.results.some(result => ["loading", "service_unavailable", "recovery_deadline", "navigated"].includes(result.reason)))) recoveryDirty = true;
       for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);
-    })().finally(() => {
+    })().catch(cause => {
+      recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
+      recoveryDirty = recoveryPasses < 5;
+      console.error(JSON.stringify({ event: "recovery_failed", ...recoveryStatus }));
+    }).finally(() => {
       recovering = false;
       if (recoveryDirty && !stopped) scheduleRecovery();
     });
-    void recoveryTask.catch(() => {});
-  }, 300);
+
+  }, recoveryPasses ? Math.min(8000, 1000 * 2 ** (recoveryPasses - 1)) : 300);
 }
 
 let resolveClosed!: () => void;
@@ -199,6 +208,7 @@ async function currentDaemon(): Promise<boolean> {
         status.pid !== current.pid || status.origin !== current.origin) return false;
     discovery = current;
     attempted.clear();
+    recoveryPasses = 0;
     await publishRecord();
     scheduleRecovery();
     return true;
@@ -225,6 +235,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
         cmuxCommit,
         cmuxSocketFingerprint,
         cmuxReady: true,
+        recovery: recoveryStatus,
       });
     } catch (cause) {
       const error = issue(cause);
@@ -379,7 +390,9 @@ async function sameHost(): Promise<boolean> {
 function relaunched(): boolean {
   return existsSync(process.env.CMUX_SOCKET_PATH!) && fingerprintCmuxSocket(process.env.CMUX_SOCKET_PATH!) !== cmuxSocketFingerprint;
 }
-const LIVENESS_FAILURES = 3;
+const RECONNECT_WINDOW_MS = 5 * 60_000;
+let disconnectedAt = 0;
+let nextProbeAt = 0;
 let failures = 0;
 let eventsActive = false;
 let checkingDaemon = false;
@@ -389,8 +402,13 @@ const timer = setInterval(async () => {
   try {
     if (relaunched()) { await shutdown("cmux relaunched"); return; }
     if (!eventsActive) {
-      if (await sameHost()) { failures = 0; watch(); }
-      else if (++failures >= LIVENESS_FAILURES) { await shutdown(`cmux unreachable for ${failures} consecutive checks`); return; }
+      if (Date.now() < nextProbeAt) return;
+      if (await sameHost()) { failures = 0; disconnectedAt = 0; watch(); scheduleRecovery(); }
+      else {
+        disconnectedAt ||= Date.now();
+        nextProbeAt = Date.now() + Math.min(60_000, 10_000 * 2 ** Math.min(failures++, 3));
+        if (Date.now() - disconnectedAt >= RECONNECT_WINDOW_MS) { await shutdown("cmux reconnect deadline expired; fresh terminal authority required"); return; }
+      }
     }
     await currentDaemon();
   } catch { /* Retry later; service gaps keep this cmux session's authority. */ }

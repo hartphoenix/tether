@@ -147,7 +147,7 @@ test("the hook runs only in cmux shells and passes no stored credentials", async
   await Bun.spawn(["/bin/sh", "-c", `. '${hook}'`], { env: { PATH: "/usr/bin:/bin" } }).exited;
   await Bun.spawn(["/bin/sh", "-c", `. '${hook}'`], { env: { PATH: "/usr/bin:/bin", CMUX_SOCKET_PATH: "/sock", CMUX_SOCKET_CAPABILITY: "cap" } }).exited;
   for (let n = 0; n < 50 && !await Bun.file(log).exists(); n++) await Bun.sleep(20);
-  expect(await readFile(log, "utf8")).toBe("cmux attach /sock\n");
+  expect(await readFile(log, "utf8")).toBe("cmux attach --automatic /sock\n");
 });
 
 test("status explains an enabled job that macOS did not load", async () => {
@@ -170,7 +170,7 @@ test.skipIf(!Bun.which("zsh"))("the hook reattaches at a zsh prompt once the bri
   expect((await new Response(child.stdout).text()).trim()).toBe("_tether_cmux_check");
   await child.exited;
   // Two sourced startups, then one prompt-time retry after the bridge vanished.
-  expect(await readFile(log, "utf8")).toBe("cmux attach\ncmux attach\ncmux attach\n");
+  expect(await readFile(log, "utf8")).toBe("cmux attach --automatic\ncmux attach --automatic\ncmux attach --automatic\n");
 });
 
 test("attach refreshes an outdated installed hook and never creates one", async () => {
@@ -197,4 +197,32 @@ test.skipIf(process.platform !== "darwin")("installer discovers all owned profil
   expect(results).toHaveLength(2);
   expect(results.every(result => result.migrated)).toBe(true);
   expect(await Bun.file(unrelated).exists()).toBe(true);
+});
+
+test("shell activation preserves custom text, is idempotent, and refuses managed symlinks", async () => {
+  const f = await fixture();
+  const { wireCmuxShell } = await import("../src/cli/startup");
+  await mkdir(f.home, { recursive: true });
+  const path = join(f.home, ".zshrc");
+  await writeFile(path, "# custom shell\n");
+  const options = { home: f.home, shell: "/bin/zsh" };
+  expect((await wireCmuxShell(f.config, options)).installed).toBe(true);
+  const first = await readFile(path, "utf8");
+  await wireCmuxShell(f.config, options);
+  expect(await readFile(path, "utf8")).toBe(first);
+  expect(first.startsWith("# custom shell\n")).toBe(true);
+  await rm(path); await symlink(join(f.home, "managed"), path);
+  expect((await wireCmuxShell(f.config, options)).reason).toBe("managed_shell_file");
+});
+
+test("bash wiring covers login and interactive shells without masking an existing profile", async () => {
+  const f = await fixture();
+  const { wireCmuxShell } = await import("../src/cli/startup");
+  await mkdir(f.home, { recursive: true });
+  await writeFile(join(f.home, ".profile"), "# custom login\n");
+  const result = await wireCmuxShell(f.config, { home: f.home, shell: "/bin/bash" });
+  expect(result.installed).toBe(true);
+  expect(await Bun.file(join(f.home, ".bash_profile")).exists()).toBe(false);
+  expect(await readFile(join(f.home, ".profile"), "utf8")).toContain("# custom login\n");
+  expect(await readFile(join(f.home, ".bashrc"), "utf8")).toContain("cmux-startup.sh");
 });

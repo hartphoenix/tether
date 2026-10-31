@@ -41,7 +41,7 @@ export function cmuxStartupHook(config: TetherConfig, installBase: string): stri
 if [ -n "\${CMUX_SOCKET_CAPABILITY:-}" ] && [ -n "\${CMUX_SOCKET_PATH:-}" ] && [ -x ${quote(mdreview)} ]; then
   _tether_cmux_attach() {
     _tether_cmux_last=\${SECONDS:-0}
-    (TETHER_PROFILE=${quote(config.profile)} TETHER_CONFIG_DIR=${quote(config.configDir)} TETHER_RUNTIME_DIR=${quote(config.runtimeDir)} ${quote(mdreview)} cmux attach >/dev/null 2>&1 &)
+    (TETHER_PROFILE=${quote(config.profile)} TETHER_CONFIG_DIR=${quote(config.configDir)} TETHER_RUNTIME_DIR=${quote(config.runtimeDir)} ${quote(mdreview)} cmux attach --automatic >/dev/null 2>&1 &)
   }
   # A file test per prompt; attach at most every 30 seconds while the bridge is gone.
   _tether_cmux_check() {

@@ -1,5 +1,5 @@
 import { versionAtLeast } from "./version";
-import { recoveryRoute, recoveryScript, type RecoveryView, type RecoverySurface, type RecoveryReport } from "./recovery";
+import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryLookup, recoveryRoute, recoveryScript, type RecoveryView, type RecoverySurface, type RecoveryReport } from "./recovery";
 import { diagnosticText } from "../shared/diagnostics";
 import { createBrowserHost, type BrowserHostAdapter } from "./browser";
 import type { HostAdapter, HostTarget, OpenLocalFileRequest, OpenViewRequest } from "./host-adapter";
@@ -253,15 +253,16 @@ export class CmuxHostAdapter implements HostAdapter {
     }
   }
 
-  recoverViews(views: RecoveryView[], inspect = false, signal?: AbortSignal): Promise<RecoveryReport> {
-    const operation = this.recoveryTail.catch(() => {}).then(() => this.recoverExistingViews(views, inspect, signal));
+  recoverViews(views: RecoveryView[] | RecoveryLookup, inspect = false, signal?: AbortSignal, attempted: ReadonlySet<string> = new Set()): Promise<RecoveryReport> {
+    const operation = this.recoveryTail.catch(() => {}).then(() => this.recoverExistingViews(views, inspect, signal, attempted));
     this.recoveryTail = operation;
     return operation;
   }
 
-  private async recoverExistingViews(views: RecoveryView[], inspect: boolean, signal?: AbortSignal): Promise<RecoveryReport> {
+  private async recoverExistingViews(input: RecoveryView[] | RecoveryLookup, inspect: boolean, signal: AbortSignal | undefined, attempted: ReadonlySet<string>): Promise<RecoveryReport> {
     signal?.throwIfAborted();
-    if (views.length > 500 || views.some(view => recoveryRoute(view.url)?.id !== view.id)) throw new CmuxHostError("invalid_target", "Invalid recovery inventory.");
+    const deadline = Date.now() + 15_000;
+    if (Array.isArray(input) && (input.length > RECOVERY_INVENTORY_LIMIT || input.some(view => recoveryRoute(view.url)?.id !== view.id))) throw new CmuxHostError("invalid_target", "Invalid recovery inventory.");
     const tree = await this.runJson<CmuxTree>(["--json", "--id-format", "uuids", "tree", "--all"], undefined, true);
     const candidates: RecoverySurface[] = [];
     for (const window of asArray<CmuxWindow>(tree.windows)) {
@@ -275,34 +276,44 @@ export class CmuxHostAdapter implements HostAdapter {
     }
     const counts = new Map<string, number>();
     for (const surface of candidates) { const id = recoveryRoute(surface.url)!.id; counts.set(id, (counts.get(id) ?? 0) + 1); }
+    const views: RecoveryView[] = Array.isArray(input) ? input : [];
+    if (typeof input === "function") {
+      const keys = candidates.map(surface => recoveryRoute(surface.url)!).filter(route => counts.get(route.id) === 1);
+      for (let offset = 0; offset < keys.length; offset += RECOVERY_BATCH_SIZE) {
+        signal?.throwIfAborted();
+        const batch = keys.slice(offset, offset + RECOVERY_BATCH_SIZE);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let found: RecoveryView[];
+        try {
+          found = await Promise.race([input(batch), new Promise<RecoveryView[]>((_, reject) => {
+            timer = setTimeout(() => reject(new CmuxHostError("command_failed", "Recovery lookup deadline expired.")), remaining);
+          })]);
+        } finally { clearTimeout(timer); }
+        if (found.length > batch.length || found.some(view => !batch.some(key => key.id === view.id && key.kind === view.kind) || recoveryRoute(view.url)?.id !== view.id)) throw new CmuxHostError("invalid_response", "Invalid recovery lookup response.");
+        views.push(...found);
+      }
+    }
     const report: RecoveryReport = { inspected: candidates.length, results: [] };
-    const deadline = Date.now() + 15_000;
     for (const surface of candidates) {
       signal?.throwIfAborted();
       if (Date.now() >= deadline) { report.results.push({ surfaceId: surface.surfaceId, status: "skipped", reason: "recovery_deadline" }); continue; }
       const route = recoveryRoute(surface.url)!;
       const view = views.find(view => view.id === route.id && view.kind === route.kind);
-      let reason = !view ? "unknown_view" : counts.get(route.id)! > 1 ? "duplicate_view" : "unknown_page";
+      let reason = counts.get(route.id)! > 1 ? "duplicate_view" : !view ? "unknown_view" : "unknown_page";
       if (view && counts.get(route.id) === 1) {
         const destination = view.url + (new URL(surface.url).hash || "");
         try {
-          const result = await this.runJson<{ value?: unknown }>(["--json", "--id-format", "uuids", "browser", "--surface", surface.surfaceId, "eval", recoveryScript(surface.url, destination, inspect)], surface);
+          const result = await this.runJson<{ value?: unknown }>(["--json", "--id-format", "uuids", "browser", "--surface", surface.surfaceId, "eval", recoveryScript(surface.url, destination, inspect, attempted.has(route.id))], surface);
           // Fail closed on unsupported CLI response formats.
           if (typeof result.value === "string") reason = result.value;
         } catch { reason = "probe_unavailable"; }
-        // A native error page (for example, connection refused while the service
-        // was down) cannot be inspected. The URL is an exact, unique Tether route
-        // and the service keeps saved drafts, so reload it. The bridge navigates
-        // each view at most once per service instance.
-        if (reason === "probe_unavailable") {
-          if (inspect) reason = "eligible";
-          else {
-            try { await this.navigateSurface(surface.surfaceId, destination, surface); reason = "navigated"; }
-            catch { reason = "probe_unavailable"; }
-          }
-        }
+        // An eval failure is not proof of a native error page. It may be a
+        // mounted editor whose probe failed; leave it untouched.
+
       }
-      const known = ["eligible", "navigated", "navigation_pending", "mounted", "loading", "unknown_page", "authorization_required", "location_changed", "unknown_view", "duplicate_view", "probe_unavailable"];
+      const known = ["eligible", "navigated", "navigation_pending", "mounted", "loading", "unknown_page", "authorization_required", "location_changed", "unknown_view", "duplicate_view", "probe_unavailable", "service_unavailable"];
       if (!known.includes(reason)) reason = "unknown_page";
       report.results.push({ surfaceId: surface.surfaceId, viewId: view?.id, status: reason === "navigated" ? "navigated" : reason === "eligible" ? "eligible" : "skipped", reason });
     }

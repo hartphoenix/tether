@@ -7,7 +7,7 @@ import { cmuxBridgeStatus } from "../hosts/cmux-bridge";
 import { resolveConfig, type TetherConfig } from "../server/config";
 
 import { fileInfo, inspectLegacy, prepareServiceApp, registerService, serviceCommand, serviceControl, lsregister, type ServiceCommand } from "../server/macos-service";
-export type StartupOptions = { home?: string; root?: string; command?: ServiceCommand };
+export type StartupOptions = { home?: string; root?: string; command?: ServiceCommand; shell?: string };
 const jobPath = (config: TetherConfig, home: string) => join(home, "Library/LaunchAgents", `${startupLabel(config)}.plist`);
 const jobTarget = (config: TetherConfig) => `gui/${process.getuid!()}/${managedStartupLabel(config)}`;
 const hookLine = (config: TetherConfig) => `[ -r '${cmuxHookPath(config).replaceAll("'", "'\\''")}' ] && . '${cmuxHookPath(config).replaceAll("'", "'\\''")}'`;
@@ -30,17 +30,46 @@ export async function startupStatus(config: TetherConfig, options: StartupOption
     daemon: { running: daemon.running, pid: daemon.pid }, cmux: { attached: cmux.callbackPlacementReady, ...(cmux.issue ? { issue: cmux.issue } : {}) } };
 }
 
-async function writeAsset(path: string, body: string): Promise<void> {
+async function writeAsset(path: string, body: string, mode = 0o600): Promise<void> {
   const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
   if (info && (!info.isFile() || info.isSymbolicLink())) throw new Error(`Unsafe startup asset: ${path}`);
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temporary, body, { mode: 0o600, flag: "wx" });
+  await writeFile(temporary, body, { mode, flag: "wx" });
   await rename(temporary, path);
 }
 
 async function removeAsset(path: string): Promise<void> {
   const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
   if (info && info.isFile() && !info.isSymbolicLink()) await unlink(path);
+}
+
+/** Explicit startup enable owns this one source line, never the rest of the shell file. */
+export async function wireCmuxShell(config: TetherConfig, options: StartupOptions = {}) {
+  const shell = options.shell ?? process.env.SHELL ?? "/bin/zsh";
+  const name = shell.split("/").at(-1);
+  if (name !== "zsh" && name !== "bash") return { installed: false, reason: "unsupported_shell" };
+  const home = options.home ?? homedir();
+  const directory = name === "zsh" && !options.home ? process.env.ZDOTDIR ?? home : home;
+  const paths = [join(directory, name === "zsh" ? ".zshrc" : ".bashrc")];
+  if (name === "bash") {
+    const login = [".bash_profile", ".bash_login", ".profile"].map(file => join(home, file));
+    let selected = login[0]!;
+    for (const path of login) if (await exists(path)) { selected = path; break; }
+    paths.push(selected);
+  }
+  const assets = [];
+  for (const path of paths) {
+    const info = await lstat(path).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+    if (info && (!info.isFile() || info.isSymbolicLink())) return { installed: false, reason: "managed_shell_file", path };
+    const current = info ? await readFile(path, "utf8") : "";
+    if (current.slice(0, 200).includes("Rendered by dotfiles-install")) return { installed: false, reason: "managed_shell_file", path };
+    assets.push({ path, current, mode: info ? info.mode & 0o777 : 0o600 });
+  }
+  for (const { path, current, mode } of assets) if (!current.split("\n").includes(hookLine(config))) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeAsset(path, current + (current && !current.endsWith("\n") ? "\n" : "") + hookLine(config) + "\n", mode);
+  }
+  return { installed: true, path: paths[0], paths };
 }
 
 /** App-owned registration; repeated setup preserves macOS consent and the stable bundle. */
@@ -54,12 +83,22 @@ export async function enableStartup(config: TetherConfig, options: StartupOption
   await mkdir(config.configDir, { recursive: true, mode: 0o700 });
   await prepareServiceApp(app, join(root, "tether.app"), startupLabel(config), label, startupPlist(config, installBase), command);
   const registration = await registerService(app, label, { path: jobPath(config, options.home ?? homedir()), label: startupLabel(config), ownedPath: installBase }, command);
-  await writeAsset(cmuxHookPath(config), cmuxStartupHook(config, installBase));
-  return { enabled: registration.status === 1 || registration.status === 2, registration: registration.status,
+  if (!registration.legacyDisabled) await writeAsset(cmuxHookPath(config), cmuxStartupHook(config, installBase));
+  if (!registration.legacyDisabled) await removeAsset(join(config.configDir, "startup-disabled"));
+  const shell = registration.legacyDisabled ? { installed: false, reason: "disabled" } : await wireCmuxShell(config, options);
+  let attached = false;
+  if (!registration.legacyDisabled && process.env.CMUX_SOCKET_CAPABILITY && !options.command) {
+    const { ensureDaemon } = await import("../server/lifecycle");
+    const { startCmuxBridge } = await import("../hosts/cmux-bridge");
+    await ensureDaemon({ config, background: true });
+    await startCmuxBridge(config, process.env);
+    attached = true;
+  }
+  return { shell, attached, enabled: registration.status === 1 || registration.status === 2, registration: registration.status,
     plist: join(app, "Contents/Library/LaunchAgents", `${label}.plist`), hook: cmuxHookPath(config), shellLine: hookLine(config),
     message: registration.legacyDisabled ? "Legacy startup is disabled in macOS and was preserved. Allow it in Login Items before migrating."
       : registration.status === 2 ? "Allow tether in System Settings > General > Login Items & Extensions > Allow in the Background."
-      : "Tether now starts at login. To reconnect cmux automatically, add shellLine to your interactive shell startup file." };
+      : "Tether starts at login. cmux attachment runs when its configured shell starts; inspect shell.installed for wiring readiness." };
 }
 
 /** Unregister before removing the app; failed unloads preserve all recovery assets. */
@@ -79,6 +118,7 @@ export async function disableStartup(config: TetherConfig, options: StartupOptio
     if (old?.loaded && (await command(["/bin/launchctl", "bootout", `gui/${process.getuid!()}/${startupLabel(config)}`])).code) return { enabled: true, unloaded: false };
     await removeAsset(path);
   }
+  await writeAsset(join(config.configDir, "startup-disabled"), "disabled\n");
   await removeAsset(cmuxHookPath(config));
   return { enabled: false, unloaded: true };
 }

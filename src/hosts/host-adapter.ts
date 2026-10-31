@@ -1,6 +1,6 @@
 import type { HostCapabilities } from "../shared/contracts";
 import type { RecentEntry } from "../recents/registry";
-import type { RecoveryReport, RecoveryView } from "./recovery";
+import type { RecoveryLookup, RecoveryReport, RecoveryView } from "./recovery";
 import type { ReceiveReaderRequest, ReceiveReaderResult } from "../remote/reader-receiver";
 
 export type HostTarget = Record<string, string>;
@@ -47,5 +47,5 @@ export interface HostAdapter {
   recentsChanged?(entries: RecentEntry[], target?: HostTarget): Promise<boolean | void>;
   /** Tell the user about a document without opening it; true when the host took the announcement. */
   announce?(path: string, target?: HostTarget): Promise<boolean>;
-  recoverViews?(views: RecoveryView[], inspect?: boolean): Promise<RecoveryReport>;
+  recoverViews?(views: RecoveryView[] | RecoveryLookup, inspect?: boolean): Promise<RecoveryReport>;
 }
