@@ -30,6 +30,20 @@ try {
   const table = page.locator('table.children');
   await table.waitFor();
   await page.waitForTimeout(500);
+  // Row insertion must follow the centered table, including canvas zoom.
+  const checkRowInsertion = async () => {
+    const cell = await table.locator('td').first().boundingBox();
+    await page.mouse.move(cell!.x + cell!.width / 2, cell!.y + cell!.height / 2);
+    await page.mouse.move(cell!.x + cell!.width / 2, cell!.y + cell!.height - 3, {steps: 3});
+    const handle = page.locator('[data-role="x-line-drag-handle"]');
+    await page.waitForFunction(() => document.querySelector('[data-role="x-line-drag-handle"]')?.getAttribute('data-show') === 'true');
+    await page.waitForTimeout(100);
+    const line = await handle.boundingBox(), bounds = await table.boundingBox();
+    assert(line && bounds && Math.abs(line.x - bounds.x) < 2 && Math.abs(line.width - bounds.width) < 2,
+      `Row insertion escaped table: ${JSON.stringify({line, bounds})}`);
+    await page.mouse.move(0, 0);
+  };
+  await checkRowInsertion();
   const sizes = () => table.locator('th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
   const before = await sizes();
   const bounds = await table.boundingBox();
@@ -52,6 +66,7 @@ try {
   const released = await table.boundingBox();
   assert(Math.abs(released!.width - dragged!.width) < 2, `Release changed chosen width: ${dragged!.width} -> ${released!.width}`);
   assert(released!.width < bounds!.width - 150, 'Outer edge did not shrink total width');
+  await checkRowInsertion();
   const resized = await sizes();
   await page.reload(); await table.waitFor(); await page.waitForTimeout(500);
   const restored = await sizes();
@@ -62,6 +77,7 @@ try {
   await page.locator('#zoom-slider').evaluate((input: HTMLInputElement) => { input.value = '125'; input.dispatchEvent(new Event('input', {bubbles:true})); });
   await page.waitForTimeout(300);
   assert(Math.abs((await table.boundingBox())!.width / released!.width - 1.25) < .01, 'Zoom did not retain text-relative width');
+  await checkRowInsertion();
   await page.locator('#zoom-slider').evaluate((input: HTMLInputElement) => { input.value = '100'; input.dispatchEvent(new Event('input', {bubbles:true})); });
   await page.waitForTimeout(200);
   await page.setViewportSize({width:800,height:800}); await page.waitForTimeout(200);

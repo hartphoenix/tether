@@ -531,7 +531,7 @@ index 84a91cd1e565b6c0a9b0cf07be36d56d3dd441e3..c26e46fd985279a1dbe1f800a0c6b6f3
      update: () => void;
      destroy: () => void;
 diff --git a/lib/table-block/index.js b/lib/table-block/index.js
-index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dcdad6899378102ba022d4333f30402887147d57 100644
+index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dd579d9ddfa455b341d3025874ee74f9183a6fea 100644
 --- a/lib/table-block/index.js
 +++ b/lib/table-block/index.js
 @@ -1,3 +1,4 @@
@@ -658,7 +658,7 @@ index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dcdad6899378102ba022d4333f304028
        const [_, startY] = info.startCoords;
        const direction = startY < e.clientY ? "down" : "up";
        const previewTopOffset = previewTop < top + topGap - 20 ? top + topGap - 20 : previewTop > top + fullHeight + topGap - height + 20 ? top + fullHeight + topGap - height + 20 : previewTop;
-@@ -478,19 +482,19 @@ function createDragOverHandler(refs) {
+@@ -478,19 +482,20 @@ function createDragOverHandler(refs) {
        const dragOverRow = getDragOverRow(contentRoot, e.clientY);
        if (dragOverRow) {
          const [row, index] = dragOverRow;
@@ -668,15 +668,17 @@ index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dcdad6899378102ba022d4333f304028
 +        const contentBoundary = localSize(content);
          info.endIndex = index;
 -        computePosition(row, xHandle, {
+-          placement: direction === "up" ? "top" : "bottom",
 +        trackTablePosition(row, xHandle, {
-           placement: direction === "up" ? "top" : "bottom",
++          placement: direction === "up" ? "top-start" : "bottom-start",
            middleware: [offset(direction === "up" ? -1 * xHandleHeight : 0)]
 -        }).then(({ y }) => {
-+        }, ({ y }) => {
++        }, ({ x, y }) => {
            xHandle.dataset.show = "true";
            Object.assign(xHandle.style, {
 -            width: `${contentBoundary.width}px`,
 +            width: `${localSize(content).width}px`,
++            left: `${x}px`,
              top: `${y}px`
            });
 -        }).catch(console.error);
@@ -684,7 +686,7 @@ index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dcdad6899378102ba022d4333f304028
        }
      }
    }, 20);
-@@ -724,40 +728,40 @@ function createPointerMoveHandler(refs, view) {
+@@ -724,40 +729,41 @@ function createPointerMoveHandler(refs, view) {
      if (rowButtonGroup) rowButtonGroup.dataset.show = "false";
      if (colButtonGroup) colButtonGroup.dataset.show = "false";
      if (closeToBoundary) {
@@ -720,15 +722,17 @@ index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dcdad6899378102ba022d4333f304028
        if (index[0] !== 0 && (closeToBoundaryTop || closeToBoundaryBottom)) {
          lineHoverIndex.value[0] = closeToBoundaryTop ? rowIndex : rowIndex + 1;
 -        computePosition(dom.row, xHandle, {
+-          placement: closeToBoundaryTop ? "top" : "bottom",
 +        trackTablePosition(dom.row, xHandle, {
-           placement: closeToBoundaryTop ? "top" : "bottom",
++          placement: closeToBoundaryTop ? "top-start" : "bottom-start",
            middleware: [offset(closeToBoundaryTop ? -1 * xHandleHeight : 0)]
 -        }).then(({ y }) => {
-+        }, ({ y }) => {
++        }, ({ x, y }) => {
            xHandle.dataset.show = "true";
            Object.assign(xHandle.style, {
 -            width: `${contentBoundary.width}px`,
 +            width: `${localSize(content).width}px`,
++            left: `${x}px`,
              top: `${y}px`
            });
 -        }).catch(console.error);
@@ -736,7 +740,7 @@ index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..dcdad6899378102ba022d4333f304028
        } else {
          xHandle.dataset.show = "false";
        }
-@@ -1102,3 +1106,39 @@ const tableBlock = [tableBlockConfig, tableBlockView];
+@@ -1102,3 +1108,39 @@ const tableBlock = [tableBlockConfig, tableBlockView];
  
  export { TableNodeView, tableBlock, tableBlockConfig, tableBlockView };
  //# sourceMappingURL=index.js.map
@@ -1257,7 +1261,7 @@ index cfae788b7207a88a02381875041789ca7ed68e32..6fdd04fa44a5e42d10dcd9aefb7e09e7
 +  }
 +}
 diff --git a/src/table-block/dnd/drag-over-handler.ts b/src/table-block/dnd/drag-over-handler.ts
-index c5f187f514c52cef483401fe12683a6982c9a60d..51786fdfc69c8867a652dc842a01366aee94c38e 100644
+index c5f187f514c52cef483401fe12683a6982c9a60d..6748942feab7540a09f085856ba6f4c7987ef676 100644
 --- a/src/table-block/dnd/drag-over-handler.ts
 +++ b/src/table-block/dnd/drag-over-handler.ts
 @@ -1,4 +1,6 @@
@@ -1336,7 +1340,7 @@ index c5f187f514c52cef483401fe12683a6982c9a60d..51786fdfc69c8867a652dc842a01366a
  
        const [_, startY] = info.startCoords
        const direction = startY < e.clientY ? 'down' : 'up'
-@@ -91,22 +92,20 @@ export function createDragOverHandler(refs: Refs): (e: DragEvent) => void {
+@@ -91,22 +92,21 @@ export function createDragOverHandler(refs: Refs): (e: DragEvent) => void {
        const dragOverRow = getDragOverRow(contentRoot, e.clientY)
        if (dragOverRow) {
          const [row, index] = dragOverRow
@@ -1347,16 +1351,18 @@ index c5f187f514c52cef483401fe12683a6982c9a60d..51786fdfc69c8867a652dc842a01366a
          info.endIndex = index
  
 -        computePosition(row, xHandle, {
+-          placement: direction === 'up' ? 'top' : 'bottom',
 +        trackTablePosition(row, xHandle, {
-           placement: direction === 'up' ? 'top' : 'bottom',
++          placement: direction === 'up' ? 'top-start' : 'bottom-start',
            middleware: [offset(direction === 'up' ? -1 * xHandleHeight : 0)],
 -        })
 -          .then(({ y }) => {
-+        }, ({ y }) => {
++        }, ({ x, y }) => {
              xHandle.dataset.show = 'true'
              Object.assign(xHandle.style, {
 -              width: `${contentBoundary.width}px`,
 +              width: `${localSize(content).width}px`,
++              left: `${x}px`,
                top: `${y}px`,
              })
            })
@@ -1402,7 +1408,7 @@ index 41cf94e38d9870eaf0cedfaf930adf51a5cf72c9..041515361e01d526bdf1d641c43264d5
        const tr = col.parentElement!.cloneNode(false)
        const clone = col.cloneNode(true)
 diff --git a/src/table-block/view/pointer.ts b/src/table-block/view/pointer.ts
-index 88202ccbf5f96370c772b5e60b5dcac3ecf5e6b7..6584852c48f4c44c99db7a76e2c88ec235d1650b 100644
+index 88202ccbf5f96370c772b5e60b5dcac3ecf5e6b7..5a00c00c897094b18249b82a693fc96d3b84da01 100644
 --- a/src/table-block/view/pointer.ts
 +++ b/src/table-block/view/pointer.ts
 @@ -1,6 +1,8 @@
@@ -1452,21 +1458,23 @@ index 88202ccbf5f96370c772b5e60b5dcac3ecf5e6b7..6584852c48f4c44c99db7a76e2c88ec2
        } else {
          yHandle.dataset.show = 'false'
        }
-@@ -95,18 +95,16 @@ function createPointerMoveHandler(
+@@ -95,18 +95,17 @@ function createPointerMoveHandler(
        // won't display if the row is the header row
        if (index[0] !== 0 && (closeToBoundaryTop || closeToBoundaryBottom)) {
          lineHoverIndex.value![0] = closeToBoundaryTop ? rowIndex : rowIndex + 1
 -        computePosition(dom.row, xHandle, {
+-          placement: closeToBoundaryTop ? 'top' : 'bottom',
 +        trackTablePosition(dom.row, xHandle, {
-           placement: closeToBoundaryTop ? 'top' : 'bottom',
++          placement: closeToBoundaryTop ? 'top-start' : 'bottom-start',
            middleware: [offset(closeToBoundaryTop ? -1 * xHandleHeight : 0)],
 -        })
 -          .then(({ y }) => {
-+        }, ({ y }) => {
++        }, ({ x, y }) => {
              xHandle.dataset.show = 'true'
              Object.assign(xHandle.style, {
 -              width: `${contentBoundary.width}px`,
 +              width: `${localSize(content).width}px`,
++              left: `${x}px`,
                top: `${y}px`,
              })
            })
