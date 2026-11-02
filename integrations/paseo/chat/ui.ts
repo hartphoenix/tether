@@ -9,10 +9,10 @@ import { reviewNoteIconSvg } from "./icon";
 import { chatCss } from "./style";
 import { element, findAnchor, inputAround, ownSelector, readSelection, transcriptSelector, type Passage } from "./dom";
 import { composer, scope } from "./native";
-import type { LocalChatController } from "./local-controller";
-import { formatDrafts, type Draft } from "./model";
+import type { ChatController } from "./controller";
+import type { Draft } from "./model";
 
-export type UiChat = { controller: LocalChatController; input: HTMLTextAreaElement; ready: Promise<unknown>; notice: string; refresh: () => Promise<void>; recover: () => Promise<void>; reconcile: () => Promise<void> };
+export type UiChat = { controller: ChatController; input: HTMLTextAreaElement; ready: Promise<unknown>; notice: string; refresh: () => Promise<void>; recover: () => Promise<void>; reconcile: () => Promise<void> };
 export function button(label: string, action: () => void) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = action; return b; }
 export function startChatUi(chats: Map<string, UiChat>, collections: CollectionHost) {
   const releaseComponents = mountComponentStyles(document);
@@ -36,6 +36,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     if (!current || key && current.key !== key) return;
     const chat = chats.get(current.key);
     if (!chat) throw new Error("Original chat is unavailable; annotation remains open.");
+    await chat.ready;
     if (chat.controller.state.submission?.draftIds.includes(current.draft.id)) { close(); return; }
     await current.window.save();
     if (card === current) return flush(key);
@@ -44,11 +45,13 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     await flush(); if (stopped) return;
     hideMenu();
     const chat = chats.get(key); if (!chat) return;
-    if (stopped) return;
+    await chat.ready; if (stopped) return;
     const persisted = chat.controller.state.drafts.some(d => d.id === draft.id);
     const window = createCommentWindow({
       body: draft.feedback, editing: persisted, allowEmpty: true, drainChanges: true,
       onSave: async feedback => {
+        await chat.ready;
+        if (current.persisted && !chat.controller.state.drafts.some(d => d.id === draft.id)) throw new Error("This annotation was delivered or removed.");
         await chat.controller.save({ ...draft, feedback });
         current.persisted = true;
         render(); refreshMarks();
@@ -74,10 +77,6 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     };
     node.onpointermove = e => { if (!drag) return; preferred = { x: e.clientX - drag.dx, y: e.clientY - drag.dy }; place(node, preferred.x, preferred.y); };
     node.onpointerup = node.onpointercancel = () => { drag = null; };
-    const unsaved = document.createElement("p");
-    unsaved.textContent = "Not saved. Send can include this version; Go cannot yet. Reloading may lose it.";
-    const updateWarning = () => { unsaved.hidden = field.value === draft.feedback && persisted && !chat.controller.unsaved(draft); };
-    node.append(unsaved); updateWarning(); field.addEventListener("input", updateWarning);
     field.focus({ preventScroll: true });
     refreshMarks();
   }
@@ -128,6 +127,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   async function removeDraft(key: string, id: string) {
     const chat = chats.get(key);
     if (!chat) throw new Error("Original chat is unavailable.");
+    await chat.ready;
     await chat.controller.remove(id);
     if (card?.key === key && card.draft.id === id) close();
     render(); refreshMarks();
@@ -137,10 +137,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     syncChatTheme();
     if (card?.persisted) {
       const state = chats.get(card.key)?.controller.state;
-      if (!state?.drafts.some(d => d.id === card!.draft.id)) {
-        if (card.field.value !== card.draft.feedback) chats.get(card.key)?.controller.stage({ ...card.draft, feedback: card.field.value });
-        else close();
-      }
+      if (!state?.drafts.some(d => d.id === card!.draft.id)) close();
       else card.window.setReadOnly(!!state.submission?.draftIds.includes(card.draft.id), "Awaiting delivery. Recover the batch before editing.");
     }
     for (const [key, chat] of chats) {
@@ -153,9 +150,9 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
         node.append(list, status, recovery); panel = { node, status, list, recovery, signature: "" }; panels.set(key, panel);
       }
       const { drafts, submission } = chat.controller.state;
-      collections.update(key, chat.input, panel.node, `${drafts.length} annotation${drafts.length === 1 ? "" : "s"}`, !!drafts.length || !!submission || !!chat.notice || !!chat.controller.error || !!chat.controller.snapshots.size);
-      panel.status.textContent = chat.notice || chat.controller.error || (submission?.state === "dispatching" ? "Delivery uncertain. Check acceptance before retrying." : submission ? "Batch saved for delivery." : "");
-      const signature = JSON.stringify([drafts, submission?.id, submission?.state, chat.notice, chat.controller.error, drafts.map(d => [chat.controller.unsaved(d), chat.controller.owned(d)]), [...chat.controller.snapshots.values()].map(s => [s.id, s.state, s.released])]);
+      collections.update(key, chat.input, panel.node, `${drafts.length} annotation${drafts.length === 1 ? "" : "s"}`, !!drafts.length || !!submission || !!chat.notice);
+      panel.status.textContent = chat.notice || (submission?.state === "dispatching" ? "Delivery uncertain. Check acceptance before retrying." : submission ? "Batch saved for delivery." : "");
+      const signature = JSON.stringify([drafts, submission?.id, submission?.state, chat.notice]);
       if (panel.signature === signature) continue;
       panel.signature = signature; panel.list.replaceChildren(); panel.recovery.replaceChildren();
       drafts.forEach((draft, i) => {
@@ -168,26 +165,18 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
         const remove = button("", () => { void removeDraft(key, draft.id).catch(e => { chat.notice = String(e); render(); }); });
         remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
         remove.className = "tether-collection-delete"; remove.title = `Delete annotation ${i + 1}`;
-        remove.setAttribute("aria-label", `Delete annotation ${i + 1}`); remove.disabled = chat.controller.owned(draft) || !!submission?.draftIds.includes(draft.id);
-        li.append(edit, remove);
-        if (chat.controller.unsaved(draft)) {
-          const warning = document.createElement("p"); warning.textContent = "Not saved. Send can include this version; Go cannot yet. Reloading may lose it.";
-          li.append(warning, button("Retry", () => { void chat.controller.sync(true); }), button("Copy", () => { void navigator.clipboard.writeText(draft.feedback || draft.quote); }));
-        }
-        if (chat.controller.owned(draft)) { const status = document.createElement("p"); status.textContent = "Held by a queued or uncertain message."; li.append(status); }
-        panel!.list.append(li);
+        remove.setAttribute("aria-label", `Delete annotation ${i + 1}`); remove.disabled = !!submission?.draftIds.includes(draft.id);
+        li.append(edit, remove); panel!.list.append(li);
       });
       const clear = button("Clear all", () => { void (async () => {
         await flush(key); await chat.controller.refresh();
         const pending = chat.controller.state.submission;
-        for (const draft of [...chat.controller.state.drafts]) if (!pending?.draftIds.includes(draft.id) && !chat.controller.owned(draft)) await removeDraft(key, draft.id);
+        for (const draft of [...chat.controller.state.drafts]) if (!pending?.draftIds.includes(draft.id)) await removeDraft(key, draft.id);
         render(); refreshMarks();
       })().catch(e => { chat.notice = String(e); render(); }); });
-      clear.disabled = !drafts.some(d => !submission?.draftIds.includes(d.id) && !chat.controller.owned(d)); clear.setAttribute("aria-label", "Remove all annotations");
-      panel.recovery.append(clear, button("Copy comments", () => { void navigator.clipboard.writeText(formatDrafts(chat.controller.state.drafts)); }));
+      clear.disabled = !drafts.some(d => !submission?.draftIds.includes(d.id)); clear.setAttribute("aria-label", "Remove all annotations");
+      panel.recovery.append(clear);
       if (chat.notice) panel.recovery.append(button("Refresh annotations", () => { void chat.refresh().catch(e => { chat.notice = String(e); render(); }); }));
-      for (const snapshot of chat.controller.snapshots.values()) if (snapshot.released) panel.recovery.append(button("Copy cancelled message", () => { void navigator.clipboard.writeText(snapshot.text); }));
-      if ([...chat.controller.snapshots.values()].some(s => s.state === "dispatching")) panel.recovery.append(button("Check acceptance", () => { void chat.reconcile().catch(e => { chat.notice = String(e); render(); }); }));
       if (submission) panel.recovery.append(button(submission.state === "dispatching" ? "Check acceptance" : "Restore queued batch", () => {
         void (submission.state === "dispatching" ? chat.reconcile() : chat.recover()).catch(e => { chat.notice = String(e); render(); });
       }));
@@ -243,7 +232,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   document.addEventListener("selectionchange", selectionChanged);
   document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", keydown, true); document.addEventListener("click", clickPassage);
   window.addEventListener("resize", resize); document.addEventListener("scroll", hideMenu, true);
-  return { flush, stage(key: string) { if (card?.key === key) { const chat = chats.get(key); if (chat) { card.draft = { ...card.draft, feedback: card.field.value }; card.persisted = true; chat.controller.stage(card.draft); } } }, render, refreshMarks, dispose() {
+  return { flush, render, refreshMarks, dispose() {
     stopped = true; collections.dispose(); observer.disconnect(); themeObserver.disconnect(); cancelAnimationFrame(themeFrame); geometryObserver?.disconnect(); clearTimeout(markTimer); close(); clearMarks(); menu.remove(); style.remove(); releaseComponents(); document.documentElement.style.removeProperty("--tc-annotation"); document.documentElement.style.removeProperty("--tc-on-annotation"); delete document.documentElement.dataset.tetherChatScheme;
     for (const p of panels.values()) p.node.remove();
     (globalThis as any).CSS?.highlights?.delete("tether-chat-pending");

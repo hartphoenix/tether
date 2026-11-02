@@ -8,14 +8,13 @@ import { hasCompletedReceipt } from "./receipts";
 
 export function registerChat(server: PluginServerContext, run: (request: ChatRequest) => Promise<ChatState>) {
   server.handle(chatRpc, input => run(input));
-  server.handle(reconcileRpc, async ({ generation, host, agent, id }) => {
+  server.handle(reconcileRpc, async ({ generation, host, agent }) => {
     let state = await run({ generation, host, agent, operation: { kind: "read" } });
-    const viewSend = id && state.sends?.find(s => s.id === id);
-    const pending = viewSend || state.submission;
+    const pending = state.submission;
     const raw = process.env.PASEO_HOME ?? "~/.paseo";
     const home = resolve(raw.startsWith("~/") ? `${homedir()}/${raw.slice(2)}` : raw);
     const accepted = !!pending && await hasCompletedReceipt(home, host, agent, pending);
-    if (accepted) state = await run({ generation, host, agent, operation: viewSend ? { kind: "recordAcceptance", messageId: viewSend.messageId!, drafts: viewSend.drafts } : { kind: "accepted", id: pending!.id, messageId: pending!.messageId! } });
+    if (accepted) state = await run({ generation, host, agent, operation: { kind: "accepted", id: pending!.id, messageId: pending!.messageId! } });
     return { accepted, state };
   });
 }

@@ -66,7 +66,7 @@ for (const annotations of [false, true]) {
     expect(messages).toHaveLength(1);
     expect(messages[0].text).toBe([annotations ? formatDrafts([draft]) : '', '<tether-turn path="/tmp/turn.md" />'].filter(Boolean).join('\n\n'));
     expect(messages[0].messageId).toBe((press as any).signalId);
-    expect(f.chat.read('["test-host","test-agent"]')).toMatchObject({ drafts: [], submission: null });
+    expect(f.chat.read('["test-host","test-agent"]')).toEqual({ drafts: [], submission: null });
     expect(f.turns.agents(path)[0]?.acceptedAt).toBeString();
     await f.set({ status: "idle" });
     await until(() => f.turns.agents(path)[0]?.state === "ready");
@@ -84,7 +84,7 @@ for (const annotations of [false, true]) {
     expect(await f.messages()).toEqual([]);
     if (annotations) expect(f.chat.read('["test-host","test-agent"]').submission?.state).toBe("dispatching");
     expect(f.turns.received(path, id, (result as any).turn.signalId)).toBe(true);
-    expect(f.chat.read('["test-host","test-agent"]')).toMatchObject({ drafts: [], submission: null });
+    expect(f.chat.read('["test-host","test-agent"]')).toEqual({ drafts: [], submission: null });
   });
 }
 test("busy agents queue without sending, then finish after a separate idle", async () => {
@@ -120,7 +120,7 @@ test("watcher response loss retains annotations; a receipt after restart clears 
   expect(restarted.received("/wrong.md", id, press.signalId)).toBe(false);
   expect(restarted.received(path, id, press.signalId)).toBe(true);
   expect(restarted.received(path, id, press.signalId)).toBe(true);
-  expect(f.chat.read('["test-host","test-agent"]')).toMatchObject({ drafts: [], submission: null });
+  expect(f.chat.read('["test-host","test-agent"]')).toEqual({ drafts: [], submission: null });
   restarted.close();
 });
 test("archived agents and failed sends remain visibly unavailable", async () => {

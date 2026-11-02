@@ -2,7 +2,6 @@
 /** Unsupported Paseo 0.11.2 boundary. No hook index or component-name assumptions. */
 export type NativeClient = {
   sendAgentMessage(agent: string, text: string, options: { messageId: string; [key: string]: unknown }): Promise<void>;
-  sendRequest?: (request: { message?: { type?: string; messageId?: string }; [key: string]: unknown }) => Promise<{ accepted?: boolean; [key: string]: unknown }>;
   deleteAgent?(agent: string): Promise<void>;
   fetchAgentTimeline(agent: string, options: Record<string, unknown>): Promise<{ entries: { item: { type: string; clientMessageId?: string; messageId?: string } }[]; hasOlder: boolean; startCursor: unknown }>;
 };
@@ -10,7 +9,6 @@ export type Composer = {
   voiceServerId: string; voiceAgentId: string; client: NativeClient;
   attachments: unknown[]; onSubmit: (payload: unknown) => void;
   onQueue?: (payload: unknown) => void;
-  sendShortcut?: string;
   defaultSendBehavior: string; isAgentRunning: boolean;
   disabled?: boolean; readOnly?: boolean; isSubmitDisabled?: boolean;
 };

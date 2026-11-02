@@ -3,7 +3,7 @@ import type { CollectionHost } from "./collections";
 /// <reference lib="dom" />
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { chatRpc, reconcileRpc } from "./contracts";
-import { LocalChatController } from "./local-controller";
+import { ChatController } from "./controller";
 import { composer, inputs, isNativeSendButton, queuedEdit, queueWriter, replaceText, scope, type Composer, type NativeClient, type QueueWriter } from "./native";
 import { queuedBatch, stripBatchCarrier } from "./queue";
 import { startChatUi, type UiChat } from "./ui";
@@ -17,11 +17,11 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   if (document.querySelector('[data-tether-delivery-probe]') || global[ownership]) { collections.dispose(); return () => {}; }
   const owner = {}; global[ownership] = owner;
   const submitted = startSubmittedAnnotations();
-  type Chat = UiChat & { host: string; agent: string; busy: boolean; pendingDirect: Set<string>; editing?: string; generation: string | null; direct?: string; queue?: QueueWriter; refreshing?: boolean; refreshedAt?: number };
+  type Chat = UiChat & { host: string; agent: string; busy: boolean; generation: string | null; direct?: string; queue?: QueueWriter; refreshing?: boolean; refreshedAt?: number };
   const chats = new Map<string, Chat>();
   const behaviors = new Map<string, { value: string; at: number; pending: boolean }>();
   const ui = startChatUi(chats, collections);
-  const patched = new Map<NativeClient, { original: NativeClient["sendAgentMessage"]; wrapper: NativeClient["sendAgentMessage"]; requestOriginal?: NativeClient["sendRequest"]; requestWrapper?: NativeClient["sendRequest"]; deleteOriginal?: NativeClient["deleteAgent"]; deleteWrapper?: NativeClient["deleteAgent"] }>();
+  const patched = new Map<NativeClient, { original: NativeClient["sendAgentMessage"]; wrapper: NativeClient["sendAgentMessage"]; deleteOriginal?: NativeClient["deleteAgent"]; deleteWrapper?: NativeClient["deleteAgent"] }>();
   const queues = new Map<QueueWriter, { original: QueueWriter["write"]; wrapper: QueueWriter["write"] }>();
   let stopped = false;
   const update = () => { ui.render(); ui.refreshMarks(); };
@@ -36,29 +36,18 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           const next = updater(before);
           for (const [key, active] of chats) {
             if (active.host !== c.voiceServerId) continue;
-            const p = [...active.pendingDirect].map(id => active.controller.snapshots.get(id)).find(p => p && (next.get(active.agent) ?? []).some(i => i.attachments.some((a: any) => a?.attachment?.id === `tether-annotation-batch:${p.id}`)));
-            if (!p) continue;
+            const p = active.controller.state.submission;
+            if (!p || active.direct !== p.id) continue;
             const oldIds = new Set((before.get(active.agent) ?? []).map(i => i.id));
             const items = next.get(active.agent) ?? [];
             const added = items.filter(i => !oldIds.has(i.id) && i.text === p.text);
             if (added.length === 1) {
               // Attach durable identity before the native store publishes the queue row.
               const item = added[0];
-              next.set(active.agent, items.map(i => i === item ? { ...queuedBatch({ ...p, attachments: item.attachments.filter((a: any) => !a?.attachment?.id?.startsWith("tether-annotation-batch:")) }, active.host, active.agent), id: item.id } : i));
-              active.controller.queue(p);
-              active.pendingDirect.delete(p.id); active.direct = undefined;
+              next.set(active.agent, items.map(i => i === item ? queuedBatch({ ...p, attachments: item.attachments }, active.host, active.agent) : i));
+              active.direct = undefined;
             }
           }
-          // Native deletion/cancellation releases ownership; native edit and
-          // dispatch claim it synchronously before this deferred observation.
-          setTimeout(() => {
-            for (const active of chats.values()) {
-              for (const [id, snapshot] of active.controller.snapshots) {
-                if (snapshot.released || snapshot.state !== "prepared" || active.pendingDirect.has(id) || active.editing === id) continue;
-                if (!(active.queue?.read(active.agent) ?? []).some(i => i.attachments.some((a: any) => a?.attachment?.id === `tether-annotation-batch:${id}`))) active.controller.release(id);
-              }
-            }
-          }, 0);
           return next;
         });
         queues.set(queue, { original: write, wrapper });
@@ -67,45 +56,25 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     }
     if (patched.has(c.client)) return;
     const original = c.client.sendAgentMessage;
-    const rejected = new Set<string>();
-    const requestOriginal = c.client.sendRequest;
-    const requestWrapper: NativeClient["sendRequest"] = requestOriginal ? async request => {
-      const result = await requestOriginal.call(c.client, request);
-      if (request.message?.type === "send_agent_message_request" && request.message.messageId && result.accepted === false) rejected.add(request.message.messageId);
-      return result;
-    } : undefined;
-    if (requestWrapper) c.client.sendRequest = requestWrapper;
     const wrapper: NativeClient["sendAgentMessage"] = async (agent, text, options) => {
+      // Non-composer callers may omit options; leave their native path untouched.
       if (!options) return original.call(c.client, agent, text, options);
       const active = chats.get(JSON.stringify([c.voiceServerId, agent]));
       const carrier = stripBatchCarrier(options);
-      if (!active) return original.call(c.client, agent, text, carrier.options);
-      const id = carrier.id;
-      let snapshot = id ? active.controller.snapshots.get(id) : undefined;
-      if (!snapshot && carrier.id && carrier.drafts) {
-        snapshot = { id: carrier.id, prose: text, text, attachments: [], drafts: carrier.drafts, draftIds: carrier.drafts.map(d => d.id), state: "prepared", messageId: null, wire: null };
-        active.controller.snapshots.set(snapshot.id, snapshot);
+      if (!active) {
+        if (carrier.id) throw new Error("Saved annotation batch is unavailable. Open its chat before sending.");
+        return original.call(c.client, agent, text, options);
       }
-      // No annotation readiness or persistence boundary precedes native sending.
-      if (!snapshot) return original.call(c.client, agent, text, carrier.options);
-      if (snapshot.state === "dispatching") throw new Error("This annotation message is uncertain. Check acceptance before resending it.");
-      active.pendingDirect.delete(snapshot.id); active.direct = undefined; active.editing = undefined;
-      snapshot.queued = false; snapshot.released = false; snapshot.state = "dispatching"; snapshot.messageId = options.messageId;
-      snapshot.text = text; snapshot.wire = JSON.stringify({ text, options: carrier.options });
-      active.controller.dispatch(snapshot);
-      update();
+      await active.ready;
+      const pending = active.controller.state.submission;
+      const id = carrier.id ?? active.direct;
+      if (!id && pending && text === pending.text) throw new Error("This text belongs to a pending annotation batch. Recover or check acceptance first.");
+      if (id) active.direct = undefined;
       try {
-        const result = await original.call(c.client, agent, text, carrier.options);
-        active.controller.accept(snapshot, options.messageId);
+        await active.controller.send(original.bind(c.client), agent, text, carrier.options, id);
+        if (id && pending && active.input.value === pending.text && composer(active.input) && scope(composer(active.input)!) === JSON.stringify([active.host, active.agent])) replaceText(active.input, "");
         notice(active, "");
-        return result;
-      } catch (error) {
-        if (rejected.delete(options.messageId)) {
-          snapshot.state = "prepared"; active.controller.dispatch(snapshot);
-          notice(active, "Message rejected. Its text and comments are retained for retry.");
-        } else notice(active, "Delivery uncertain. Check acceptance before retrying this message; other messages remain usable.");
-        throw error;
-      }
+      } catch (error) { notice(active, String(error)); throw error; }
     };
     const deleteOriginal = c.client.deleteAgent;
     const deleteWrapper = deleteOriginal ? async (agent: string) => {
@@ -117,7 +86,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     } : undefined;
     c.client.sendAgentMessage = wrapper;
     if (deleteWrapper) c.client.deleteAgent = deleteWrapper;
-    patched.set(c.client, { original, wrapper, requestOriginal, requestWrapper, deleteOriginal, deleteWrapper });
+    patched.set(c.client, { original, wrapper, deleteOriginal, deleteWrapper });
   };
   const scan = () => {
     if (stopped) return;
@@ -135,83 +104,87 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
         }
       }
       if (!chat) {
-        const controller = new LocalChatController(operation => {
-          const generation = getGeneration();
-          if (!generation) return Promise.reject(new Error("Tether is not connected yet."));
-          return client.rpc(chatRpc, { generation, host: c.voiceServerId, agent: c.voiceAgentId, operation });
-        }, update);
-        chat = { controller, input, generation, host: c.voiceServerId, agent: c.voiceAgentId, busy: false, pendingDirect: new Set(), notice: "", ready: Promise.resolve(),
-          refresh: async () => { await controller.sync(true); },
+        let generation: string | null = null;
+        const controller = new ChatController(operation => client.rpc(chatRpc, { generation: generation ?? undefined, host: c.voiceServerId, agent: c.voiceAgentId, operation }), update);
+        chat = { controller, input, generation, refresh: async () => {
+          const active = chats.get(key)!;
+          if (active.generation && active.generation !== getGeneration()) throw new Error("Tether connection changed. Reload Paseo before editing annotations.");
+          generation = getGeneration(); active.generation = generation;
+          if (!generation) throw new Error("Tether is not connected yet.");
+          active.ready = controller.refresh();
+          await active.ready; notice(active, "");
+        }, host: c.voiceServerId, agent: c.voiceAgentId, busy: false, notice: "Loading annotations…", ready: Promise.resolve(),
           recover: async () => {
-            const p = controller.state.submission, queue = chat!.queue;
-            if (!p || p.state !== "prepared" || !queue) throw new Error("No saved queue batch is available to restore.");
-            const snapshot = { ...p, drafts: controller.state.drafts.filter(d => p.draftIds.includes(d.id)), queued: true };
-            controller.snapshots.set(p.id, snapshot);
-            if (!queue.read(c.voiceAgentId).some(i => i.id === p.id)) queue.write(before => new Map(before).set(c.voiceAgentId, [...(before.get(c.voiceAgentId) ?? []), queuedBatch(snapshot, c.voiceServerId, c.voiceAgentId)]));
-            notice(chat!, "Restored to Paseo’s queue.");
+            const active = chats.get(key)!; await active.ready;
+            await active.controller.refresh();
+            const p = active.controller.state.submission, q = active.queue;
+            if (!p || p.state !== "prepared" || !q) throw new Error("Only a never-dispatched batch can be restored.");
+            if (active.input.value === p.text && composer(active.input) && scope(composer(active.input)!) === key) replaceText(active.input, "");
+            if (!q.read(active.agent).some(i => i.id === p.id)) q.write(before => new Map(before).set(active.agent, [...(before.get(active.agent) ?? []), queuedBatch(p, active.host, active.agent)]));
+            notice(active, "Restored to the native queue. Use its send arrow if the agent is already idle, or its edit control to change the batch.");
           },
           reconcile: async () => {
-            const legacy = controller.state.submission;
-            if (legacy?.state === "dispatching") {
-              const proof = await client.rpc(reconcileRpc, { generation: getGeneration()!, host: c.voiceServerId, agent: c.voiceAgentId });
-              if (proof.accepted) await controller.sync(true);
-              else { notice(chat!, "Acceptance is still uncertain. Saved text retained; no resend attempted."); return; }
+            const active = chats.get(key)!; await active.ready;
+            const current = composer(active.input); if (!current || scope(current) !== key) throw new Error("Reopen the original chat to check acceptance.");
+            const pending = active.controller.state.submission;
+            const found = await active.controller.reconcile(() => client.rpc(reconcileRpc, { generation: active.generation!, host: active.host, agent: active.agent }), current.client, active.agent);
+            if (found && pending) {
+              if (active.input.value === pending.text && composer(active.input) && scope(composer(active.input)!) === key) replaceText(active.input, "");
+              active.queue?.write(before => new Map(before).set(active.agent, (before.get(active.agent) ?? []).filter(i => i.id !== pending.id)));
             }
-            for (const snapshot of controller.snapshots.values()) {
-              if (!snapshot.messageId || snapshot.state !== "dispatching") continue;
-              await controller.sync(true);
-              let found = false;
-              try { found = (await client.rpc(reconcileRpc, { generation: getGeneration()!, host: c.voiceServerId, agent: c.voiceAgentId, id: snapshot.id })).accepted; } catch {}
-              let cursor: unknown;
-              for (let page = 0; !found && page < 20; page++) {
-                const result = await c.client.fetchAgentTimeline(c.voiceAgentId, { projection: "canonical", limit: 100, ...(cursor ? { direction: "before", cursor } : { direction: "tail" }) });
-                if (result.entries.some(e => e.item.type === "user_message" && e.item.clientMessageId === snapshot.messageId)) { found = true; break; }
-                if (!result.hasOlder || !result.startCursor) break;
-                cursor = result.startCursor;
-              }
-              if (found) {
-                controller.accept(snapshot, snapshot.messageId);
-                if (chat!.input.value === snapshot.text) replaceText(chat!.input, "");
-              }
-            }
-            notice(chat!, [...controller.snapshots.values()].some(s => s.state === "dispatching") ? "Acceptance is still uncertain. Text retained; no resend attempted." : "Acceptance confirmed.");
+            notice(active, found ? "Acceptance confirmed; delivered annotations removed." : "Acceptance is still uncertain. Saved work retained; no resend attempted.");
           },
         };
         chats.set(key, chat);
-        void controller.sync();
+        chat.ready = (async () => {
+          for (let tries = 0; !getGeneration() && tries < 40 && !stopped; tries++) await new Promise(r => setTimeout(r, 250));
+          if (stopped) return;
+          generation = getGeneration(); chat!.generation = generation;
+          if (!generation) throw new Error("Tether is not connected. Refresh annotations when it is available.");
+          await controller.refresh(); notice(chat!, "");
+        })().catch(error => { notice(chat!, String(error)); throw error; });
+        void chat.ready.catch(() => {});
       }
       chat.input = input; install(c, chat);
-      // The worker retries reads, saves and accepted-message cleanup independently.
-      if (Date.now() - (chat.refreshedAt ?? 0) >= 2_000) {
-        chat.refreshedAt = Date.now(); void chat.controller.sync();
-      }
-      for (const item of chat.queue?.read(chat.agent) ?? []) {
-        const carrier = item.attachments.find((a: any) => a?.attachment?.id?.startsWith("tether-annotation-batch:")) as any;
-        if (!carrier?.attachment?.annotationDrafts) continue;
-        const id = carrier.attachment.id.slice("tether-annotation-batch:".length);
-        if (!chat.controller.snapshots.has(id)) chat.controller.snapshots.set(id, { id, prose: item.text, text: item.text, attachments: item.attachments.filter(a => a !== carrier), drafts: carrier.attachment.annotationDrafts, draftIds: carrier.attachment.annotationDrafts.map((d: any) => d.id), queued: true, state: "prepared", messageId: null, wire: null });
+      // Go delivery can accept a batch outside this composer. Refresh through the
+      // controller's serial boundary so stale reads cannot overwrite local saves.
+      if (!chat.busy && !chat.refreshing && chat.generation === getGeneration() && Date.now() - (chat.refreshedAt ?? 0) >= 2_000) {
+        const active = chat;
+        active.refreshing = true;
+        void active.ready.then(() => active.controller.refresh()).catch(error => notice(active, String(error)))
+          .finally(() => { active.refreshing = false; active.refreshedAt = Date.now(); });
       }
     }
     submitted.refresh(); ui.render();
   };
+  const replay = new WeakSet<Event>();
   const intercept = (event: Event) => {
-    if (stopped) return;
+    if (stopped || replay.has(event)) return;
     const target = event.target as HTMLElement | null;
     if (!target || target.closest('[data-tether-chat]')) return;
     let input: HTMLTextAreaElement | null = null;
     if (event instanceof KeyboardEvent) {
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || event.defaultPrevented) return;
       if (target.matches('textarea[data-composer-input]')) input = target as HTMLTextAreaElement;
     } else {
       const pressed = target.closest<HTMLElement>('button,[role="button"]');
       if (!pressed) return;
       const edit = queuedEdit(pressed);
       if (edit) {
-        const carrier = edit.item.attachments.find((a: any) => a?.attachment?.id?.startsWith("tether-annotation-batch:")) as any;
-        const id = carrier?.attachment.id.slice("tether-annotation-batch:".length);
-        const chat = [...chats.values()].find(a => a.controller.snapshots.has(id));
-        if (chat) chat.editing = id;
-        // Let Paseo restore its own text and attachments without interception.
+        const chat = [...chats.values()].find(a => a.controller.state.submission?.id === edit.item.id);
+        if (!chat) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+        void (async () => {
+          await chat.ready; await ui.flush(scope(composer(chat.input)!));
+          const p = chat.controller.state.submission;
+          if (!p || p.state !== "prepared") throw new Error("Delivery uncertain. Check acceptance before editing.");
+          if (chat.input.value.trim()) throw new Error("Clear the composer before recovering the queued batch for editing.");
+          // Native edit restores user attachments; its workspace-only carrier is omitted.
+          edit.edit(edit.item.id);
+          await chat.controller.run({ kind: "cancelPrepared", id: p.id });
+          if (chat.input.value === p.text) replaceText(chat.input, p.prose);
+          notice(chat, "Batch recovered for editing. Saved annotations will join the next send.");
+        })().catch(e => notice(chat, String(e)));
         return;
       }
       const root = pressed.closest('[data-testid="message-input-root"]');
@@ -220,44 +193,36 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     }
     if (!input) return;
     const c = composer(input); if (!c) return;
-    if (event instanceof KeyboardEvent && c.sendShortcut === "mod-enter" && !event.metaKey && !event.ctrlKey) return;
     const key = scope(c), chat = chats.get(key); if (!chat) return;
     if (input.value.trimStart().startsWith("/") || input.getAttribute("aria-expanded") === "true") return;
-    if (input.disabled || input.readOnly || c.disabled || c.readOnly) return;
-    ui.stage(key);
-    const existing = chat.editing && chat.controller.snapshots.get(chat.editing)
-      || [...chat.controller.snapshots.values()].find(s => s.text === input!.value && (s.messageId || chat.pendingDirect.has(s.id)));
-    const before = input.value;
-    const snapshot = existing || chat.controller.snapshot(before, c.attachments);
-    if (!snapshot) return;
-    if (existing) existing.text = before;
-    const marker = queuedBatch(snapshot, chat.host, chat.agent).attachments.at(-1)!;
-    chat.pendingDirect.add(snapshot.id); chat.direct = snapshot.id;
-    try {
-      if (!existing) replaceText(input, snapshot.text);
-      // Paseo converts this native attachment synchronously before image encoding.
-      // Its identity survives async dispatch; the transport removes it from both
-      // the outgoing payload and the optimistic transcript's shared attachment array.
-      c.attachments.push(marker);
-    } catch {
-      if (input.value === snapshot.text && !existing) replaceText(input, before);
-      chat.pendingDirect.delete(snapshot.id); chat.direct = undefined;
-      if (!existing) chat.controller.release(snapshot.id);
-      notice(chat, "Automatic attachment unavailable. Copy the comments from the annotations control to include them."); return;
-    }
-    // The original event proceeds with the live textarea value. If Paseo did
-    // nothing, undo only our exact insertion, preserving any later typing.
-    setTimeout(() => {
-      const markerIndex = c.attachments.indexOf(marker);
-      if (markerIndex >= 0) c.attachments.splice(markerIndex, 1);
-      if (existing || !chat.pendingDirect.has(snapshot.id)) return;
-      const current = input!.value;
-      const block = snapshot.text.slice(before.trim().length);
-      if (current !== snapshot.text && (!block || !current.includes(block))) return; // Native dispatch may still encode attachments.
-      chat.pendingDirect.delete(snapshot.id); chat.direct = undefined;
-      replaceText(input!, current === snapshot.text ? before : current.replace(block, ""));
-      chat.controller.release(snapshot.id);
-    }, 0);
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (chat.busy || input.disabled || input.readOnly || c.disabled || c.readOnly) return;
+    chat.busy = true;
+    const source = input, before = source.value, attachments = JSON.stringify(c.attachments);
+    const clone = event instanceof KeyboardEvent ? new KeyboardEvent(event.type, { key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, bubbles: true, cancelable: true }) : new MouseEvent("click", { bubbles: true, cancelable: true });
+    void (async () => {
+      await chat.ready; await ui.flush(key);
+      const pending = chat.controller.state.submission;
+      const unsent = chat.controller.state.drafts.filter(d => !pending?.draftIds.includes(d.id));
+      if (pending && (unsent.length || before === pending.text)) throw new Error("An annotation batch is awaiting delivery. Recover or check its acceptance first.");
+      if (!pending && unsent.length) {
+        if (!chat.queue) throw new Error("Native queue adapter unavailable; annotations retained.");
+        const state = await chat.controller.capture(before, c.attachments);
+        chat.direct = state.submission?.id;
+      }
+      const fresh = composer(source);
+      if (stopped || !source.isConnected || !fresh || scope(fresh) !== key || source.value !== before || JSON.stringify(fresh.attachments) !== attachments) { chat.direct = undefined; throw new Error("Composer changed while saving. Recover the saved batch before sending."); }
+      if (chat.direct) replaceText(source, chat.controller.state.submission!.text);
+      // React has to publish the updated native disabled/send state first.
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const afterFrame = composer(source);
+      const expected = chat.direct ? chat.controller.state.submission?.text : before;
+      if (stopped || !source.isConnected || !afterFrame || scope(afterFrame) !== key || source.value !== expected || JSON.stringify(afterFrame.attachments) !== attachments) {
+        chat.direct = undefined; throw new Error("Composer changed before dispatch. Saved annotations retained.");
+      }
+      replay.add(clone); target.dispatchEvent(clone);
+      notice(chat, "");
+    })().catch(e => notice(chat, String(e))).finally(() => { chat.busy = false; });
   };
   document.addEventListener("keydown", intercept, true); document.addEventListener("click", intercept, true);
   const timer = setInterval(scan, 500); scan();
@@ -267,7 +232,6 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     ui.dispose();
     submitted.dispose();
     for (const [native, patch] of patched) {
-      if (patch.requestWrapper && native.sendRequest === patch.requestWrapper) native.sendRequest = patch.requestOriginal;
       if (native.sendAgentMessage === patch.wrapper) native.sendAgentMessage = patch.original;
       if (patch.deleteWrapper && native.deleteAgent === patch.deleteWrapper) native.deleteAgent = patch.deleteOriginal;
     }

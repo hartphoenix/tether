@@ -29,7 +29,7 @@ describe("Paseo chat annotations", () => {
       expect(() => run({ kind: "cancelPrepared", id: pending.id })).toThrow("uncertain");
       run({ kind: "save", draft: draft("later") });
       run({ kind: "accepted", id: pending.id, messageId: "native" });
-      expect(store.read(scope)).toMatchObject({ drafts: [draft("later")], submission: null });
+      expect(store.read(scope)).toEqual({ drafts: [draft("later")], submission: null });
       expect(store.read('["other-host","agent"]').drafts).toHaveLength(1);
       expect(owner.db.query("SELECT count(*) AS n FROM chat_submissions").get()).toEqual({ n: 0 });
       run({ kind: "deleteChat" }); expect(store.read(scope).drafts).toHaveLength(0);
@@ -90,7 +90,7 @@ describe("Paseo chat annotations", () => {
       await c.save(draft("1")); await c.capture("", []); const pending = c.state.submission!;
       await expect(c.send(send, "agent", "changed", options, pending.id)).rejects.toThrow("changed");
       await c.send(send, "agent", pending.text, options, pending.id);
-      expect((sends[1] as any).wire).toBe(options); expect(c.state).toMatchObject({ drafts: [], submission: null });
+      expect((sends[1] as any).wire).toBe(options); expect(c.state).toEqual({ drafts: [], submission: null });
     } finally { owner.close(); }
   });
   test("lost acceptance remains uncertain and cannot automatically resend", async () => {
