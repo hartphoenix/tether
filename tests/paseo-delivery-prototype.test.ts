@@ -33,7 +33,7 @@ describe("Paseo delivery prototype", () => {
       const captured = await request({ kind: "capture", id: "service-batch", prose: "fixture", attachments: [] });
       await request({ kind: "dispatch", id: "service-batch", messageId: "service-message", text: captured.submission.text, options: { messageId: "service-message" } });
       expect((await request({ kind: "read" })).submission.messageId).toBe("service-message");
-      expect(await request({ kind: "accepted", id: "service-batch", messageId: "service-message" })).toEqual({ drafts: [], submission: null });
+      expect(await request({ kind: "accepted", id: "service-batch", messageId: "service-message" })).toMatchObject({ drafts: [], submission: null });
     } finally { rmSync(directory, { recursive: true }); }
   });
   test("durable ordered capture, host/chat isolation, empty feedback and transactional cleanup after reopen", () => {

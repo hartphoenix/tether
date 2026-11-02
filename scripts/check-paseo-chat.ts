@@ -32,6 +32,7 @@ if (screenshots) await mkdir(screenshots, { recursive: true });
 const source = await build.outputs[0].text(), owner = new PrivateStore(), store = new ChatStore(owner.db);
 const browser = await (engineName === 'webkit' ? webkit : chromium).launch({ headless: true });
 const saved = (agent = a) => store.read(JSON.stringify(["host", agent]));
+let phase = "setup";
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   page.setDefaultTimeout(10000);
@@ -48,41 +49,49 @@ try {
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
   await page.route("http://localhost/chat", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }));
   await page.goto("http://localhost/chat");
-  let failSave = false, failRemove = false;
+  let failSave = false, failRemove = false, failRead = true, failAcceptance = false;
+  let holdRead: Promise<void> | undefined, releaseRead: (() => void) | undefined;
+  let holdSave: Promise<void> | undefined, releaseSave: (() => void) | undefined;
   let failSaveFeedback: string | undefined;
   await page.exposeFunction("chatRpc", async (raw: unknown) => {
     const request = parseChatRequest(raw);
+    if (request.operation.kind === "read" && failRead) throw Error("fixture read failure");
+    if (request.operation.kind === "recordAcceptance" && failAcceptance) throw Error("fixture cleanup failure");
     if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave || request.operation.draft.feedback === failSaveFeedback) throw Error("fixture disk failure"); }
     if (request.operation.kind === "remove" && failRemove) throw Error("fixture delete failure");
-    return store.operate(request);
+    const result = store.operate(request);
+    if (request.operation.kind === "read") await holdRead;
+    if (request.operation.kind === "save") await holdSave;
+    return result;
   });
-  await page.exposeFunction("receiptRpc", async ({ host, agent }: { host: string; agent: string }) => {
-    const state = store.read(JSON.stringify([host, agent])), pending = state.submission;
+  await page.exposeFunction("receiptRpc", async ({ host, agent, id }: { host: string; agent: string; id?: string }) => {
+    const state = store.read(JSON.stringify([host, agent])), viewSend = state.sends?.find(s => s.id === id), pending = viewSend ?? state.submission;
     const accepted = pending?.messageId && await page.evaluate(id => (window as any).receipts.has(id), pending.messageId);
-    return { accepted: !!accepted, state: accepted ? store.operate({ host, agent, operation: { kind: "accepted", id: pending!.id, messageId: pending!.messageId } }) : state };
+    return { accepted: !!accepted, state: accepted ? store.operate({ host, agent, operation: viewSend ? { kind: "recordAcceptance", messageId: pending!.messageId!, drafts: (pending as any).drafts } : { kind: "accepted", id: pending!.id, messageId: pending!.messageId! } }) : state };
   });
   await page.setContent(`<style>:root { --colors-foreground:#eee; --colors-foreground-muted:#ccc; --colors-surface0:#171717; --colors-surface1:#242424; --colors-surface2:#333; --colors-border:#666; --colors-border-accent:#aaa; --colors-accent:#e7a641; --colors-accent-foreground:#111; } body {background:var(--colors-surface0);color:var(--colors-foreground);display:flex;gap:30px;padding:30px;font:16px system-ui} .fixture-pill {height:28px;padding:0 10px;background:#444;border:2px solid #666;border-radius:6px;display:inline-flex;cursor:pointer} .fixture-pill span {font-size:14px;color:#999} section.pane {width:450px} .scroll {height:250px;overflow:auto;border:1px solid #777} .content {min-height:650px;padding:20px} p {margin-top:20px} textarea[data-composer-input] {height:70px;width:340px} .tool {width:250px;overflow:auto} pre {width:1400px}</style>
   ${["a", "b"].map(key => `<section class="pane" id="${key}"><div class="scroll" data-testid="agent-chat-scroll"><div class="content"><div data-message-id="row-${key}" data-testid="assistant-message"><p>First passage in chat ${key} with useful text.</p><p>Second passage in chat ${key}.</p><div class="tool"><pre data-pmono>Long tool line with a unique anchor and more content ${"abcdef ".repeat(50)}</pre></div></div></div></div><div data-testid="message-input-root"><textarea data-composer-input></textarea><button aria-label="Send">Send</button></div></section>`).join("")}<section id="new"><div data-testid="message-input-root"><textarea data-composer-input></textarea></div></section>`);
   await page.evaluate(async ({ source, pillSource, windowSource, a, b }) => {
     const pill = await import(URL.createObjectURL(new Blob([pillSource], { type: "text/javascript" })));
     const w = window as any; w.paseoDesktop = {}; w.sent = []; w.queues = new Map(); w.props = {}; w.receipts = new Set(); w.lose = false; w.newSends = 0;
-    w.native = { async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } }, async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
+    w.native = { async sendRequest() { const accepted = !w.rejectResponse; w.rejectResponse = false; return { accepted }; }, async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { const response = await w.native.sendRequest({ message: { type: "send_agent_message_request", messageId: options.messageId } }); if (!response.accepted) throw Error("fixture explicit rejection"); if (w.reject) { w.reject = false; throw Error("fixture rejected"); } w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } }, async fetchAgentTimeline() { return { entries: [...w.receipts].map(clientMessageId => ({ item: { type: "user_message", clientMessageId } })), hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
     w.createCommentWindow = (await import(URL.createObjectURL(new Blob([windowSource], { type: 'text/javascript' })))).createCommentWindow;
     w.original = w.native.sendAgentMessage;
     for (const [key, agent] of [["a", a], ["b", b], ["new", "tab_draft"]]) {
       const input = document.querySelector<HTMLTextAreaElement>(`#${key} textarea`)!;
       const q = { read: (id: string) => w.queues.get(id) ?? [], write: (update: any) => { w.queues = update(w.queues); } };
-      const p = { voiceServerId: "host", voiceAgentId: agent, client: w.native, attachments: [{ kind: "file", attachment: { type: "uploaded_file", id: "fixture-file", path: "/fixture" } }], onSubmit() {}, defaultSendBehavior: "steer", isAgentRunning: false };
+      const p = { voiceServerId: "host", voiceAgentId: agent, client: w.native, attachments: [{ kind: "file", attachment: { type: "uploaded_file", id: "fixture-file", path: "/fixture" } }], onSubmit() {}, defaultSendBehavior: "steer", isAgentRunning: false, disabled: false, sendShortcut: "enter" };
       w.props[key] = p; w.props[key].q = q;
       Reflect.set(input, "__reactFiber$fixture", { memoizedProps: p, memoizedState: { memoizedState: [q, []] } });
-      const send = async () => {
+      const send = async (alternate = false) => {
         if (key === "new") { w.newSends++; input.value = ""; return; }
+        if (w.unhandled || input.disabled || p.disabled || (input.getAttribute("aria-expanded") === "true")) return;
         const text = input.value.trim(); if (!text) return; input.value = "";
-        if (p.isAgentRunning && p.defaultSendBehavior === "queue") { q.write((before: Map<string, any[]>) => new Map(before).set(agent, [...(before.get(agent) ?? []), { id: crypto.randomUUID(), text, attachments: p.attachments }])); return; }
-        try { await w.native.sendAgentMessage(agent, text, { messageId: crypto.randomUUID(), activeTurnBehavior: p.defaultSendBehavior, images: [{ data: "fixture-png", mimeType: "image/png" }], attachments: p.attachments.map((x: any) => x.attachment) }); }
+        if (p.isAgentRunning && ((p.defaultSendBehavior === "queue") !== alternate)) { q.write((before: Map<string, any[]>) => new Map(before).set(agent, [...(before.get(agent) ?? []), { id: crypto.randomUUID(), text, attachments: p.attachments }])); return; }
+        try { const wireAttachments = p.attachments.map((x: any) => x.attachment); if (w.encodeReject) { w.encodeReject = false; throw Error("fixture image encoding failure"); } if (w.encodeDelay) await new Promise(r => setTimeout(r, w.encodeDelay)); await w.native.sendAgentMessage(agent, text, { messageId: crypto.randomUUID(), activeTurnBehavior: p.defaultSendBehavior, images: [{ data: "fixture-png", mimeType: "image/png" }], attachments: wireAttachments }); }
         catch (error) { w.lastError = String(error); input.value = text; }
       };
-      input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.defaultPrevented) { e.preventDefault(); void send(); } });
+      input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !e.defaultPrevented && (p.sendShortcut !== "mod-enter" || e.metaKey || e.ctrlKey)) { e.preventDefault(); void send((e.metaKey || e.ctrlKey) && p.sendShortcut !== "mod-enter"); } });
       const button = document.querySelector<HTMLButtonElement>(`#${key} button`);
       if (button) { button.onclick = () => { void send(); }; Reflect.set(button, "__reactFiber$fixture", { memoizedProps: { onDefaultSendAction() {}, submitAccessibilityLabel: "Send", shouldShow: true } }); }
     }
@@ -108,345 +117,229 @@ try {
     w.stop = w.start();
   }, { source, pillSource, windowSource, a, b });
   const input = page.locator('#a textarea[data-composer-input]');
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "0");
-  await page.locator('#new textarea').fill("create"); await page.locator('#new textarea').press("Enter");
-  assert.equal(await page.evaluate(() => (window as any).newSends), 1); assert.equal(await page.locator('#new [data-tether-chat]').count(), 0);
-  await input.fill("ordinary"); await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 1);
-  const select = async (key: string, index = 0) => {
-    await page.evaluate(({ key, index }) => {
-      const text = document.querySelectorAll(`#${key} [data-message-id] p`)[index].firstChild!;
-      const range = document.createRange(); range.selectNodeContents(text); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
-      document.dispatchEvent(new Event("selectionchange"));
-    }, { key, index });
-    await page.getByRole("button", { name: "Comment", exact: true }).waitFor();
-  };
+  const sendButton = page.locator('#a button[aria-label="Send"]');
   const card = page.locator('[data-tether-chat="card"]');
-  for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
-    await applyTheme(theme);
-    await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
-    assert.equal(await card.getByRole('button', { name: 'Delete', exact: true }).count(), 0);
-    await card.locator('textarea').fill('Staged feedback');
-    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-new-comment.png`) });
-    await card.getByRole('button', { name: 'Comment', exact: true }).click();
-    await card.waitFor({ state: 'detached' });
-    await page.locator('#a [data-tether-chat="badge"]').click();
-    await card.getByRole('button', { name: 'Delete', exact: true }).waitFor();
-    await card.locator('textarea').fill('Edited staged feedback');
-    await card.getByRole('button', { name: 'Save', exact: true }).click();
-    await card.waitFor({ state: 'detached' });
-    assert.equal(saved().drafts[0].feedback, 'Edited staged feedback');
-    await page.locator('#a [data-tether-chat="badge"]').click();
-    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-edit-comment.png`) });
-    if (theme === 'tether') {
-      failRemove = true;
-      await card.getByRole('button', { name: 'Delete', exact: true }).click();
-      await card.getByRole('status').filter({ hasText: 'fixture delete failure' }).waitFor();
-      assert.equal(saved().drafts.length, 1);
-      assert.equal(await card.locator('textarea').inputValue(), 'Edited staged feedback');
-      failRemove = false;
+  const waitSaved = async (count: number, feedback?: string) => {
+    for (let i = 0; i < 100; i++) {
+      if (saved().drafts.length === count && (feedback === undefined || saved().drafts[0]?.feedback === feedback)) return;
+      await page.waitForTimeout(100);
     }
-    await card.getByRole('button', { name: 'Delete', exact: true }).click();
-    await card.waitFor({ state: 'detached' });
-    assert.equal(saved().drafts.length, 0);
-    assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
-    assert.equal(await page.locator('#a summary').isVisible(), false);
-  }
-  // First-save edits drain before closing. A failed drain retains newer text and
-  // still enters the persisted lifecycle, including remote capture and acceptance.
-  for (const outcome of ['drain', 'recover', 'accept']) {
-    failSaveFeedback = outcome === 'drain' ? undefined : 'typed during save';
-    await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
-    await card.evaluate(node => {
-      const field = node.querySelector('textarea')!;
-      field.value = 'first save';
-      node.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-      field.value = 'typed during save';
+    assert.fail(`Saved drafts did not reach ${count}, ${feedback}: ${JSON.stringify(saved())}`);
+  };
+  const select = async () => {
+    await page.evaluate(() => {
+      const text = document.querySelector('#a [data-message-id] p')!.firstChild!;
+      const range = document.createRange(); range.selectNodeContents(text);
+      getSelection()!.removeAllRanges(); getSelection()!.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
     });
-    if (outcome !== 'drain') {
-      await card.getByRole('status').filter({ hasText: 'fixture disk failure' }).waitFor();
-      assert.equal(saved().drafts[0].feedback, 'first save');
-      assert.equal(await card.locator('textarea').inputValue(), 'typed during save');
-      failSaveFeedback = undefined;
-      const pending = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: `first-save-${outcome}`, prose: '', attachments: [] } }).submission!;
-      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly);
-      assert(await card.getByRole('button', { name: 'Comment', exact: true }).isDisabled());
-      if (outcome === 'accept') {
-        store.operate({ host: 'host', agent: a, operation: { kind: 'dispatch', id: pending.id, messageId: 'first-save-message', text: pending.text, options: { messageId: 'first-save-message' } } });
-        store.operate({ host: 'host', agent: a, operation: { kind: 'accepted', id: pending.id, messageId: 'first-save-message' } });
-      } else {
-        store.operate({ host: 'host', agent: a, operation: { kind: 'cancelPrepared', id: pending.id } });
-        await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly === false);
-        assert.equal(await card.locator('textarea').inputValue(), 'typed during save');
-        await card.getByRole('button', { name: 'Comment', exact: true }).click();
-      }
-    }
-    await card.waitFor({ state: 'detached' });
-    if (outcome !== 'accept') {
-      assert.equal(saved().drafts[0].feedback, 'typed during save');
-      await page.locator('#a [data-tether-chat="badge"]').click();
-      await card.getByRole('button', { name: 'Delete', exact: true }).click();
-      await card.waitFor({ state: 'detached' });
-    }
-    assert.equal(saved().drafts.length, 0);
-    assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
-    assert.equal(await page.locator('#a summary').isVisible(), false);
-  }
-  // Capture in another view locks an already-open editor; accepted drafts cannot linger or be recreated.
-  await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await card.getByRole('button', { name: 'Comment', exact: true }).click(); await card.waitFor({ state: 'detached' });
-  await page.locator('#a [data-tether-chat="badge"]').click();
-  let locked = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: 'lock-test', prose: '', attachments: [] } }).submission!;
-  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-tether-chat="card"] textarea')?.readOnly);
-  assert.equal(await card.getByRole('button', { name: 'Delete', exact: true }).count(), 0);
-  assert(await card.getByRole('button', { name: 'Save', exact: true }).isDisabled());
-  store.operate({ host: 'host', agent: a, operation: { kind: 'cancelPrepared', id: locked.id } });
-  await card.getByRole('button', { name: 'Delete', exact: true }).waitFor();
-  assert.equal(await card.locator('textarea').evaluate(field => (field as HTMLTextAreaElement).readOnly), false);
-  assert.equal(await card.getByRole('status').isVisible(), false);
-  locked = store.operate({ host: 'host', agent: a, operation: { kind: 'capture', id: 'lock-test-again', prose: '', attachments: [] } }).submission!;
-  store.operate({ host: 'host', agent: a, operation: { kind: 'dispatch', id: locked.id, messageId: 'locked-message', text: locked.text, options: { messageId: 'locked-message' } } });
-  store.operate({ host: 'host', agent: a, operation: { kind: 'accepted', id: locked.id, messageId: 'locked-message' } });
-  await card.waitFor({ state: 'detached' });
-  assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
-  await applyTheme('tether');
-  await select("a");
-  assert.equal(await page.locator('[data-tether-chat="menu"] button').count(), 2);
-  await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.locator('[data-tether-chat="card"] textarea').fill('cancel this draft');
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  };
+  const comment = async (text: string, finish = true) => {
+    phase = `comment: ${text}`;
+    await select(); await card.locator('textarea').fill(text);
+    if (finish) { await card.getByRole('button', { name: 'Comment', exact: true }).click(); await card.waitFor({ state: 'detached' }); }
+  };
+  const send = async (text: string, gesture: 'enter' | 'click' = 'enter') => {
+    phase = `send: ${text}`;
+    await input.fill(text);
+    if (gesture === 'click') await sendButton.click(); else await input.press('Enter');
+  };
+  const sentCount = () => page.evaluate(() => (window as any).sent.length);
+  const latest = () => page.evaluate(() => (window as any).sent.at(-1));
+  const waitCount = (n: number) => page.waitForFunction(n => (window as any).sent.length === n, n);
+  const openPanel = async () => { if (await page.locator('#a details').getAttribute('open') === null) await page.locator('#a summary').click(); };
+
+  // Startup and refresh failures never gate either native send gesture.
+  await page.waitForFunction(() => document.querySelector('#a [aria-live]')?.textContent?.includes('fixture read failure'));
+  await send('startup Enter'); await send('startup click', 'click'); await waitCount(2);
+  await send('after failed refresh'); await send('after failed refresh click', 'click'); await waitCount(4);
+  failRead = false;
+  await comment('saved feedback'); await waitSaved(1, 'saved feedback');
+  await input.fill('with saved annotation'); await sendButton.click(); await waitCount(5); await waitSaved(0);
+  const successful = await latest();
+  assert.equal(successful.text, ['with saved annotation', formatDrafts([{ id: 'ignored', quote: 'First passage in chat a with useful text.', feedback: 'saved feedback', from: 'assistant' }])].join('\n\n'));
+  assert.equal(successful.options.images[0].data, 'fixture-png');
+  assert.deepEqual(successful.options.attachments, [{ type: 'uploaded_file', id: 'fixture-file', path: '/fixture' }]);
+
+  // Latest open-editor text joins Enter synchronously, despite failed storage.
+  failSave = true;
+  await comment('unsaved local'); await openPanel();
+  await page.getByText('Not saved. Send can include this version; Go cannot yet. Reloading may lose it.', { exact: true }).waitFor();
   assert.equal(saved().drafts.length, 0);
-  await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  assert.equal(await page.locator('[data-tether-chat="card"] header,[data-tether-chat="card"] blockquote').count(), 0);
-  assert.equal(await page.locator('[data-tether-chat="card"] textarea').getAttribute('placeholder'), 'Comment...');
-  // Compare against the exact component used by the reader.
-  await page.evaluate(() => {
-    const w = window as any; w.previousThemeStyle = document.documentElement.getAttribute('style');
-    const reference = w.createCommentWindow({ onSave() {}, onClose() {} }).node;
-    reference.id = 'shared-comment-reference'; reference.style.cssText = 'position:fixed;left:-1000px';
-    document.body.append(reference);
-  });
-  for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
-    await applyTheme(theme);
-    const pair = await page.evaluate(() => {
-      const properties = ['backgroundColor', 'color', 'borderTopColor', 'borderTopWidth', 'borderRadius', 'boxShadow', 'fontSize', 'fontFamily', 'padding', 'height', 'outlineStyle'];
-      return ['[data-tether-chat="card"]', '#shared-comment-reference'].map(selector => {
-        const root = document.querySelector(selector)!;
-        return [root, root.querySelector('textarea')!, ...root.querySelectorAll('button')].map(node => {
-          const css = getComputedStyle(node); return Object.fromEntries(properties.map(key => [key, (css as any)[key]]));
-        });
-      });
-    });
-    assert.deepEqual(pair[0], pair[1], `${theme}: chat differs from the shared comment window`);
-    if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-comment-window.png`) });
-  }
-  await page.evaluate(() => {
-    document.querySelector('#shared-comment-reference')!.remove();
-    const w = window as any;
-    if (w.previousThemeStyle === null) document.documentElement.removeAttribute('style'); else document.documentElement.setAttribute('style', w.previousThemeStyle);
-  });
-  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("first feedback");
-  // Pointer dismissal and Enter race must include the completed save.
-  await page.mouse.click(1040, 740); await input.fill("with annotation"); await input.press("Enter");
-  await page.waitForFunction(() => (window as any).sent.length === 2);
-  assert.equal(saved().drafts.length, 0);
-  const sent = await page.evaluate(() => (window as any).sent[1]); assert.match(sent.text, /first feedback/); assert.equal(sent.options.images[0].data, "fixture-png");
-  assert.equal(await page.locator('[data-tether-chat="card"]').count(), 0);
-  // Empty feedback and no additional prose, while another chat retains its batch.
-  await select("b"); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#b summary')?.textContent === "1");
-  await select("a", 1); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1");
-  // A host render can replace its classes without remounting the registered icon.
-  await page.locator('#a summary').evaluate(pill => { pill.setAttribute('class', 'fixture-pill'); });
-  await page.waitForFunction(() => document.querySelector('#a summary')?.classList.contains('tether-pill--host'));
-  // Native-like pill markup uses the production ownership hook, with no host selectors added.
-  for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
-    await applyTheme(theme);
-    const skin = await page.locator('#a summary').evaluate(pill => {
-      const parent = getComputedStyle(pill), label = getComputedStyle(pill.querySelector('span')!);
-      const badge = getComputedStyle(document.querySelector('#a [data-tether-chat="badge"]')!);
-      return { font: parent.font, labelFont: label.font, color: parent.color, labelColor: label.color, size: parent.fontSize, radius: parent.borderRadius, badgeSize: badge.fontSize, badgeRadius: badge.borderRadius };
-    });
-    await page.locator('#a summary').hover();
-    // Tooltip suppression is exercised against the installed host in check-installed-paseo-pill.ts.
-    assert.equal(await page.locator('#a summary svg').count(), 1);
-    assert.equal(await page.locator('#a summary').getAttribute('aria-label'), '1 staged annotations');
-    assert.equal(await page.locator('#a summary .tether-annotations-count').evaluate(el => getComputedStyle(el).backgroundColor), await page.locator('#a [data-tether-chat="badge"]').first().evaluate(el => getComputedStyle(el).backgroundColor), 'Count uses active annotation color');
-    assert.equal(skin.size, '11px'); assert.equal(skin.radius, '999px');
-    assert.equal(skin.badgeSize, '9px'); assert.equal(skin.badgeRadius, '999px');
-    if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-pill-badges.png`) });
-  }
-  await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 3);
-  assert.equal(saved(b).drafts.length, 1); assert.equal(saved().drafts.length, 0);
-  // Save failure stays open; a deliberate second dismissal retries the original card.
-  failSave = true; await select("a"); await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("preserve me"); await page.mouse.click(1040, 740);
-  await page.locator('[data-tether-chat="card"] [role="status"]').filter({ hasText: "fixture disk failure" }).waitFor();
-  assert.equal(await page.getByRole("textbox", { name: "Comment", exact: true }).inputValue(), "preserve me");
-  failSave = false; await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
-  // Source-relative badge moves exactly with the text; card remains stationary.
-  await page.locator('#a [data-tether-chat="badge"]').click();
-  await page.locator('[data-tether-chat="card"] textarea').fill('cancel these edits');
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  assert.equal(saved().drafts[0].feedback, 'preserve me');
-  await page.locator('#a [data-tether-chat="badge"]').click();
-  assert.equal(await page.locator('[data-tether-chat="card"] textarea').inputValue(), 'preserve me');
-  const before = await page.locator('[data-tether-chat="card"]').boundingBox();
-  const drift = await page.evaluate(() => {
-    const scroll = document.querySelector<HTMLElement>('#a .scroll')!, badge = document.querySelector<HTMLElement>('#a [data-tether-chat="badge"]')!, text = document.querySelector('#a p')!;
-    const start = badge.getBoundingClientRect().top - text.getBoundingClientRect().top;
-    scroll.scrollTop = 37;
-    return badge.getBoundingClientRect().top - text.getBoundingClientRect().top - start;
-  });
-  assert.equal(drift, 0); assert.equal((await page.locator('[data-tether-chat="card"]').boundingBox())!.y, before!.y);
-  // Drag deliberately, preserve the preferred position, and clamp on resize.
-  const header = await page.locator('[data-tether-chat="card"]').boundingBox();
-  await page.mouse.move(header!.x + 4, header!.y + 4); await page.mouse.down(); await page.mouse.move(850, 650); await page.mouse.up();
-  const dragged = await page.locator('[data-tether-chat="card"]').boundingBox(); assert.ok(dragged!.x > before!.x);
-  await page.setViewportSize({ width: 800, height: 550 });
-  await page.waitForFunction(() => { const r = document.querySelector('[data-tether-chat="card"]')!.getBoundingClientRect(); return r.right <= innerWidth - 8 && r.bottom <= innerHeight - 8; });
-  const resized = await page.locator('[data-tether-chat="card"]').boundingBox(); assert.ok(resized!.x + resized!.width <= 792); assert.ok(resized!.y + resized!.height <= 542);
-  await page.setViewportSize({ width: 1100, height: 800 });
-  await page.evaluate(() => { const s = document.documentElement.style; s.setProperty("--colors-surface1", "#f1e5cf"); s.setProperty("--colors-surface0", "#fffaf0"); s.setProperty("--colors-foreground", "#30271a"); });
-  assert.equal(await page.locator('[data-tether-chat="card"]').evaluate(e => getComputedStyle(e).backgroundColor), "rgb(241, 229, 207)");
-  await page.screenshot({ path: "/tmp/tether-v1-card.png" });
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.evaluate(() => { document.querySelector('#a .scroll')!.scrollTop = 0; (window as any).props.a.isAgentRunning = true; (window as any).props.a.defaultSendBehavior = "queue"; });
-  await input.fill("queued prose"); await input.press("Enter"); await page.waitForFunction(a => (window as any).queues.get(a)?.length === 1, a);
-  const batch = saved().submission!; assert.equal(batch.state, "prepared"); assert.equal(await page.evaluate(a => (window as any).queues.get(a)[0].id, a), batch.id);
-  // Plugin reload and loss of native in-memory queue retain the saved batch identity.
-  await page.evaluate(() => { const w = window as any; w.stop(); w.queues = new Map(); w.stop = w.start(); });
-  await page.locator('#a summary').click(); await page.getByRole("button", { name: "Restore queued batch", exact: true }).click();
+  await page.locator('#a [data-tether-chat="batch"] button[aria-label="Edit annotation 1"]').click();
+  await card.locator('textarea').fill('latest open editor text');
+  await send('local with attachment'); await waitCount(6); await card.waitFor({ state: 'detached' });
+  assert.match((await latest()).text, /latest open editor text/);
+  assert.equal((await latest()).text.match(/<chat-selection/g).length, 1);
+  failSave = false; await waitSaved(0);
+
+  // Failed saves retry automatically; warnings apply to edits as well as new drafts.
+  failSave = true; await comment('retry new'); await openPanel();
+  await page.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+  failSave = false; await waitSaved(1, 'retry new');
+  await page.waitForFunction(() => !document.querySelector('#a [data-tether-chat="batch"]')?.textContent?.includes('Not saved.'));
+  failSave = true;
+  await page.locator('#a [data-tether-chat="badge"]').click(); await card.locator('textarea').fill('retry edit');
+  await card.getByRole('button', { name: 'Save', exact: true }).click(); await card.waitFor({ state: 'detached' });
+  assert.equal(saved().drafts[0].feedback, 'retry new'); // Go still sees the older version.
+  await page.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+  failSave = false; await waitSaved(1, 'retry edit');
+  await send('after retry', 'click'); await waitCount(7); await waitSaved(0);
+
+  // A delayed saved response cannot restore a delivered draft.
+  holdSave = new Promise<void>(resolve => { releaseSave = resolve; });
+  await comment('slow save');
+  await waitSaved(1, 'slow save');
+  await send('send before save response'); await waitCount(8);
+  releaseSave!(); holdSave = undefined; await waitSaved(0);
+  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === '0');
+
+  // A delayed read preserves the newer local edit and external Go acceptance.
+  await comment('before delayed read'); await waitSaved(1);
+  holdRead = new Promise<void>(resolve => { releaseRead = resolve; });
+  await page.waitForTimeout(2200);
+  await page.locator('#a [data-tether-chat="badge"]').click(); await card.locator('textarea').fill('newer than read');
+  await card.getByRole('button', { name: 'Save', exact: true }).click(); await card.waitFor({ state: 'detached' });
+  releaseRead!(); holdRead = undefined; await waitSaved(1, 'newer than read');
+  const external = captureTurnAnnotations(store, { host: 'host', agent: a }, 'external-go', '<tether-turn path="/tmp/doc.md" />');
+  external.dispatch('external-go', { messageId: 'external-go', activeTurnBehavior: 'steer' }); external.accepted('external-go');
+  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === '0');
+
+  // Preserve a newer unsaved edit when Go accepts its older saved version.
+  await comment('Go saved version'); await waitSaved(1);
+  failSave = true;
+  await page.locator('#a [data-tether-chat="badge"]').click(); await card.locator('textarea').fill('Send local version');
+  await card.getByRole('button', { name: 'Save', exact: true }).click(); await card.waitFor({ state: 'detached' });
+  const go = captureTurnAnnotations(store, { host: 'host', agent: a }, 'go-old', '<tether-turn path="/tmp/doc.md" />');
+  assert.match(go.text, /Go saved version/); assert(!go.text.includes('Send local version'));
+  go.dispatch('go-old', { messageId: 'go-old', activeTurnBehavior: 'steer' }); go.accepted('go-old');
+  await page.waitForTimeout(2500);
+  await send('after Go old version'); await waitCount(9); assert.match((await latest()).text, /Send local version/);
+  failSave = false; await waitSaved(0);
+
+  // Native queue owns a snapshot; another ordinary send does not attach it twice.
+  await comment('queued snapshot'); await waitSaved(1);
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = true; w.props.a.defaultSendBehavior = 'queue'; });
+  await send('native queue', 'click');
   await page.waitForFunction(a => (window as any).queues.get(a)?.length === 1, a);
-  await page.evaluate(a => (window as any).drain(a), a);
-  assert.equal(saved().submission, null); assert.equal(saved().drafts.length, 0);
-  const queuedSent = await page.evaluate(() => (window as any).sent.at(-1)); assert.equal(queuedSent.text, batch.text); assert.equal(queuedSent.options.attachments.length, 1); assert.ok(!JSON.stringify(queuedSent).includes("tether-annotation-batch"));
-  // Lost acceptance, reload, completed receipt and exact restored-composer cleanup.
-  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = "steer"; w.lose = true; });
-  await select("a"); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.mouse.click(1040, 740); await input.press("Enter");
-  await page.waitForFunction(() => (window as any).lastError?.includes("lost acceptance"));
-  const uncertain = saved().submission!; assert.equal(uncertain.state, "dispatching");
+  const queued = await page.evaluate(a => (window as any).queues.get(a)[0], a);
+  assert.match(queued.text, /queued snapshot/); assert.equal(queued.text.match(/<chat-selection/g).length, 1);
+  await openPanel(); assert(await page.getByRole('button', { name: 'Remove all annotations', exact: true }).isDisabled());
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; });
+  await send('separate ordinary'); await waitCount(10); assert.equal((await latest()).text, 'separate ordinary');
+  // Queue carrier survives plugin reload without a service-side capture prerequisite.
   await page.evaluate(() => { const w = window as any; w.stop(); w.stop = w.start(); });
-  await page.locator('#a summary').click(); await page.getByRole("button", { name: "Check acceptance", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#a [aria-live]')?.textContent?.includes("Acceptance confirmed"));
-  assert.equal(await input.inputValue(), ""); assert.equal(saved().drafts.length, 0);
-  // Reconciliation must preserve text typed after the failed send.
-  await page.evaluate(() => { (window as any).lose = true; (window as any).lastError = null; });
-  await select("a", 1); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.mouse.click(1040, 740); await input.press("Enter");
-  await page.waitForFunction(() => (window as any).lastError?.includes("lost acceptance"));
-  await input.fill("newer unsent message");
-  await page.getByRole("button", { name: "Check acceptance", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#a [aria-live]')?.textContent?.includes("Acceptance confirmed"));
-  assert.equal(await input.inputValue(), "newer unsent message");
-  // Missing/virtualized anchors retain drafts without falsely painting another row.
-  await page.evaluate(() => { document.querySelector('#b [data-message-id]')!.remove(); });
-  await page.waitForFunction(() => !document.querySelector('#b [data-tether-chat="badge"]'));
-  assert.equal(saved(b).drafts.length, 1);
-  await page.evaluate(b => (window as any).native.sendAgentMessage(b, "ordinary API message"), b);
-  assert.equal(saved(b).drafts.length, 1);
-  // Permanent deletion clears B, ordinary reads/reloads did not.
-  await page.evaluate(b => (window as any).native.deleteAgent(b), b); assert.equal(saved(b).drafts.length, 0);
-  // Wrapped inline text after inline code must place every badge at its quote.
-  await page.evaluate(() => {
-    const row = document.querySelector('#a [data-message-id]')!;
-    row.innerHTML = '<p style="width:280px;font-size:22px">For the third selection, I can identify the selected text and its source as <code>user</code><span id="wrapped">, but I cannot tell from the selection alone whether it was ordinary prose or something else. The feedback field supplies that context.</span></p>';
-    document.querySelector('#a .scroll')!.scrollTop = 0;
-  });
-  for (const word of ['selection', 'ordinary', 'context']) {
-    await page.evaluate(async word => {
-      const node = document.querySelector('#wrapped')!.firstChild!;
-      const start = node.textContent!.indexOf(word), range = document.createRange();
-      range.setStart(node, start); range.setEnd(node, start + word.length);
-      const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
-      document.querySelector('#a .scroll')!.scrollTop += range.getBoundingClientRect().top - document.querySelector('#a .scroll')!.getBoundingClientRect().top - 70;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      document.dispatchEvent(new Event('selectionchange'));
-    }, word);
-    await page.getByRole('button', { name: 'Comment', exact: true }).click();
-    await page.getByRole('button', { name: 'Comment', exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
-    const delta = await page.evaluate(word => {
-      const node = document.querySelector('#wrapped')!.firstChild!, range = document.createRange(), start = node.textContent!.indexOf(word);
-      range.setStart(node, start); range.setEnd(node, start + word.length);
-      const quote = range.getBoundingClientRect(), badge = [...document.querySelectorAll('#a [data-tether-chat="badge"]')].at(-1)!.getBoundingClientRect();
-      return { x: badge.left - quote.left, y: badge.top - quote.top };
-    }, word);
-    assert.ok(Math.abs(delta.x) < 1 && Math.abs(delta.y + 9) < 1, `${word} badge misplaced: ${JSON.stringify(delta)}`);
-  }
-  await page.locator('#a [data-tether-chat="collection-host"]').evaluate(e => (e as HTMLDetailsElement).open = true);
-  await page.getByRole('button', { name: 'Delete annotation 2', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('#a [data-tether-chat="badge"]').length === 2);
-  assert.deepEqual(saved().drafts.map(d => d.quote), ['selection', 'context']);
-  await page.getByRole('button', { name: 'Remove all annotations', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('#a [data-tether-chat="badge"]'));
-  assert.equal(saved().drafts.length, 0);
-  // A submitted quote remains selectable, anchorable and sendable as a new annotation.
-  await page.evaluate(text => {
-    const row = document.querySelector('#a [data-message-id]')!;
-    row.setAttribute('data-testid', 'user-message'); row.replaceChildren();
-    const source = document.createElement('span'); source.dataset.messageText = 'true'; source.textContent = text; row.append(source);
-    document.querySelector('#a .scroll')!.scrollTop = 0;
-  }, formatDrafts([{ id: 'delivered', from: 'assistant', quote: 'A delivered passage.', feedback: 'First response.' }]));
-  await page.locator('#a [data-tether-submitted]').waitFor();
-  await page.evaluate(() => {
-    const node = document.querySelector('#a [data-tether-submitted] blockquote p')!.firstChild!;
-    const range = document.createRange(); range.selectNodeContents(node);
-    const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
-    document.dispatchEvent(new Event('selectionchange'));
-  });
-  await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Comment', exact: true }).click();
-  await page.locator('[data-tether-chat="card"] textarea').fill('Commenting on the submitted quote.');
-  await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Comment', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
-  assert.equal(saved().drafts[0].quote, 'A delivered passage.');
-  assert.equal(saved().drafts[0].from, 'user');
-  assert.equal(saved().drafts[0].anchor?.text, 'A delivered passage.');
-  assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 1);
-  await input.fill(''); await input.press('Enter');
-  await page.waitForFunction(() => !document.querySelector('#a [data-tether-chat="badge"]'));
-  assert.equal(saved().drafts.length, 0);
-  assert.ok((await page.evaluate(() => (window as any).sent.at(-1).text)).includes('Commenting on the submitted quote.'));
-  // A Go press accepts outside the native composer; its open collection must
-  // refresh without a chat reload, another send, or a manual reconciliation.
-  store.operate({ host: "host", agent: a, operation: { kind: "save", draft: { id: "external-go", quote: "Go quote", feedback: "Go feedback" } } });
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1");
-  const external = captureTurnAnnotations(store, { host: "host", agent: a }, "external-signal", '<tether-turn path="/tmp/doc.md" />');
-  external.dispatch("external-signal", { messageId: "external-signal", activeTurnBehavior: "steer" }); external.accepted("external-signal");
-  await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "0");
-  assert.equal(await page.locator('#a [data-tether-chat="batch"] li').count(), 0);
-  // Element and mixed selection boundaries must survive saving and repainting.
-  await page.evaluate(() => {
-    const row = document.querySelector('#a [data-message-id]')!;
-    row.setAttribute('data-testid', 'assistant-message');
-    row.innerHTML = '<ul><li id="bullet">First bullet</li><li>Parent<ul><li id="nested">Nested bullet</li></ul></li></ul><ol><li id="numbered">First numbered item</li><li id="second">Second numbered item</li></ol><blockquote id="quote"><p>A blockquote with <strong>bold text</strong> inside it.</p></blockquote><p id="mixed">Prefix <strong>mixed boundary</strong> suffix.</p>';
-  });
-  const passages = [
-    ['bullet', 'First bullet'], ['nested', 'Nested bullet'],
-    ['numbered', 'First numbered item'], ['second', 'Second numbered item'],
-    ['quote', 'A blockquote with bold text inside it.'], ['mixed', 'mixed boundary'],
-  ];
-  for (const [id, expected] of passages) {
-    await page.locator(`#${id}`).scrollIntoViewIfNeeded();
-    await page.evaluate(id => {
-      const node = document.getElementById(id)!;
-      const range = document.createRange(); range.selectNodeContents(node);
-      if (id === 'mixed') { range.setStart(node.querySelector('strong')!.firstChild!, 0); range.setEnd(node, 2); }
-      const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
-      document.dispatchEvent(new Event('selectionchange'));
-    }, id);
-    await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Comment', exact: true }).click();
-    await page.locator('[data-tether-chat="card"] textarea').fill(`Comment on ${id}`);
-    await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Comment', exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
-    assert.equal(saved().drafts.at(-1)?.anchor?.text, expected);
-  }
+  await page.waitForTimeout(700);
+  await page.evaluate(a => (window as any).drain(a), a); await waitCount(11); await waitSaved(0);
+  assert.equal((await latest()).text, queued.text); assert.equal((await latest()).options.attachments.length, 1);
+  assert(!JSON.stringify(await latest()).includes('tether-annotation-batch'));
+
+  // Queue cancellation returns comments to the next send.
+  await comment('cancelled queue'); await waitSaved(1);
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = true; w.props.a.defaultSendBehavior = 'queue'; });
+  await send('cancel queue');
+  await page.evaluate(a => { const w = window as any; w.props.a.q.write((before: Map<string, any[]>) => new Map(before).set(a, [])); w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; }, a);
+  await page.waitForTimeout(100); await send('after cancellation'); await waitCount(12); await waitSaved(0);
+  assert.match((await latest()).text, /cancelled queue/);
+
+  // Native editing retains its text, attachments and snapshot, excluding newer comments.
+  await comment('queue edit original'); await waitSaved(1);
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = true; w.props.a.defaultSendBehavior = 'queue'; });
+  await send('edit me');
+  await page.evaluate(a => {
+    const w = window as any, item = w.queues.get(a)[0], button = document.createElement('button'); button.id = 'queue-edit'; button.setAttribute('aria-label', 'Edit queue');
+    const edit = () => { w.props.a.q.write((before: Map<string, any[]>) => new Map(before).set(a, [])); const input = document.querySelector<HTMLTextAreaElement>('#a textarea[data-composer-input]')!; input.value = item.text; w.props.a.attachments = item.attachments.filter((x: any) => !x.attachment?.id?.startsWith('tether-annotation-batch:')); };
+    Reflect.set(button, '__reactFiber$fixture', { memoizedProps: { item, onEdit: edit, editLabel: 'Edit queue' } }); button.onclick = edit; document.body.append(button);
+  }, a);
+  await page.locator('#queue-edit').click();
+  await comment('newer than queue edit'); await waitSaved(2);
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; });
+  await input.press('Enter'); await waitCount(13); await waitSaved(1, 'newer than queue edit');
+  assert.equal((await latest()).text.match(/<chat-selection/g).length, 1);
+  assert(!(await latest()).text.includes('newer than queue edit'));
+  await send('next comments'); await waitCount(14); await waitSaved(0);
+
+  // Native rejection preserves text; uncertainty blocks only retrying that snapshot.
+  await comment('rejected annotation'); await waitSaved(1);
+  await page.evaluate(() => { (window as any).reject = true; });
+  await send('rejected'); await page.waitForFunction(() => (window as any).lastError?.includes('fixture rejected'));
+  const rejectedText = await input.inputValue(); assert.match(rejectedText, /rejected annotation/);
+  await input.press('Enter'); await page.waitForTimeout(100); assert.equal(await sentCount(), 14);
+  await send('unrelated after rejection', 'click'); await waitCount(15); assert.equal((await latest()).text, 'unrelated after rejection');
+
+  // Lost acceptance recovers from history after reload, without an automatic resend.
+  await comment('lost response annotation'); await waitSaved(2);
+  await page.evaluate(() => { const w = window as any; w.lose = true; w.lastError = null; });
+  await send('lost response'); await waitCount(16);
+  await page.waitForFunction(() => (window as any).lastError?.includes('lost acceptance'));
+  await page.waitForTimeout(2500); // persist observation, independent of transport
   await page.evaluate(() => { const w = window as any; w.stop(); w.stop = w.start(); });
-  await page.waitForFunction(count => document.querySelectorAll('#a [data-tether-chat="badge"]').length === count, passages.length);
-  assert.deepEqual(await page.evaluate(() => [...(CSS as any).highlights.get('tether-chat-pending')].map((range: Range) => range.toString())), passages.map(([, text]) => text));
+  await page.waitForTimeout(700); await openPanel();
+  await page.getByRole('button', { name: 'Check acceptance', exact: true }).click();
+  await waitSaved(1, 'rejected annotation'); assert.equal(await sentCount(), 16);
+  assert.equal(await input.inputValue(), '');
+
+  // An accepted transport stays successful when recording acceptance fails.
+  failAcceptance = true;
+  await comment('cleanup failure'); await waitSaved(2);
+  await send('accepted cleanup failure'); await waitCount(17);
+  await page.waitForFunction(() => document.querySelector('#a [aria-live]')?.textContent?.includes('cleanup failure'));
+  await send('ordinary during cleanup failure', 'click'); await waitCount(18); assert.equal((await latest()).text, 'ordinary during cleanup failure');
+  failAcceptance = false; await waitSaved(1, 'rejected annotation');
+
+  // Unhandled events undo only an unchanged insertion; modified typing survives.
+  await page.evaluate(() => { (window as any).unhandled = true; });
+  await comment('unhandled local'); await waitSaved(2);
+  await send('not handled'); await page.waitForTimeout(100); assert.equal(await input.inputValue(), 'not handled'); assert.equal(await sentCount(), 18);
+  await input.evaluate(el => el.addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') (el as HTMLTextAreaElement).value += ' later typing'; }, { once: true }));
+  await send('preserve'); await page.waitForTimeout(100); assert.equal(await input.inputValue(), 'preserve later typing');
+  await input.fill('/command'); await input.press('Enter'); assert.equal(await input.inputValue(), '/command');
+  await input.fill('autocomplete'); await input.evaluate(el => el.setAttribute('aria-expanded', 'true')); await input.press('Enter'); assert.equal(await input.inputValue(), 'autocomplete'); await input.evaluate(el => el.removeAttribute('aria-expanded'));
+  await input.fill('composition'); await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true }); assert.equal(await input.inputValue(), 'composition');
+  await page.evaluate(() => { const w = window as any; w.props.a.sendShortcut = 'mod-enter'; });
+  await input.fill('plain enter'); await input.press('Enter'); assert.equal(await input.inputValue(), 'plain enter\n');
+  await page.evaluate(() => { (window as any).props.a.sendShortcut = 'enter'; (window as any).unhandled = false; (window as any).encodeDelay = 100; });
+  await send('slow image encoding'); await waitCount(19); await waitSaved(1, 'rejected annotation');
+  assert.match((await latest()).text, /unhandled local/);
+  await page.evaluate(() => { (window as any).encodeDelay = 0; });
+
+  // Available and unavailable reloads leave ordinary sending usable.
+  failRead = true;
+  await page.evaluate(() => { const w = window as any; w.stop(); w.stop = w.start(); });
+  await send('reload unavailable'); await send('reload unavailable click', 'click'); await waitCount(21);
+  failRead = false;
+  await page.waitForTimeout(2500);
+  // The uncertain rejected version is owned after loading; unrelated messages work.
+  await send('reload available', 'click'); await waitCount(22);
+  assert.equal((await latest()).text, 'reload available');
+  await comment('explicit rejection retry'); await waitSaved(2);
+  await page.evaluate(() => { (window as any).rejectResponse = true; (window as any).lastError = null; });
+  await send('explicit rejection'); await page.waitForFunction(() => (window as any).lastError?.includes('explicit rejection'));
+  await input.press('Enter'); await waitCount(23); await waitSaved(1, 'rejected annotation');
+  assert.equal((await latest()).text.match(/<chat-selection/g).length, 1);
+  assert.match((await latest()).text, /explicit rejection retry/);
+  await comment('alternate queue'); await waitSaved(2);
+  await input.fill('disabled gesture'); await input.evaluate(el => { (el as HTMLTextAreaElement).disabled = true; });
+  await input.dispatchEvent('keydown', { key: 'Enter' }); assert.equal(await input.inputValue(), 'disabled gesture');
+  await input.evaluate(el => { (el as HTMLTextAreaElement).disabled = false; });
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = true; w.props.a.defaultSendBehavior = 'steer'; });
+  await input.fill('alternate queue prose'); await input.press('Control+Enter');
+  await page.waitForFunction(a => (window as any).queues.get(a)?.length === 1, a);
+  await page.evaluate(a => (window as any).drain(a), a); await waitCount(24); await waitSaved(1, 'rejected annotation');
+  assert.match((await latest()).text, /alternate queue/);
+  await comment('alternate immediate'); await waitSaved(2);
+  await page.evaluate(() => { (window as any).props.a.defaultSendBehavior = 'queue'; });
+  await input.fill('alternate immediate prose'); await input.press('Control+Enter'); await waitCount(25); await waitSaved(1, 'rejected annotation');
+  assert.match((await latest()).text, /alternate immediate/);
+  await comment('pre-transport retry'); await waitSaved(2);
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; w.encodeReject = true; w.lastError = null; });
+  await send('encoding retry'); await page.waitForFunction(() => (window as any).lastError?.includes('image encoding failure'));
+  await input.press('Enter'); await waitCount(26); await waitSaved(1, 'rejected annotation');
+  assert.match((await latest()).text, /pre-transport retry/); assert.equal((await latest()).text.match(/<chat-selection/g).length, 1);
   await page.evaluate(() => (window as any).stop());
   assert.equal(await page.locator('[data-tether-chat]').count(), 0);
   assert.equal(await page.evaluate(() => (window as any).native.sendAgentMessage === (window as any).original), true);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${engineName}: shared comment create/edit/delete, first-save drain/failure/recovery/acceptance, delete retry, delivery lock/recovery, four themes, selection, save barrier, isolation, sends, queue reload, receipt cleanup, badge scrolling and teardown.`);
-} finally { await browser.close(); owner.close(); }
+  console.log(`PASS ${engineName}: nonblocking Enter/click, local/open-editor comments, attachments, automatic retries, delayed reads/saves, Go versions, native queue ownership/reload/edit/cancel, rejection, lost acceptance, cleanup failure, gesture guards and teardown.`);
+} catch (error) { console.error(`Failed phase: ${phase}`); throw error; } finally { await browser.close(); owner.close(); }

@@ -11,7 +11,8 @@ export const chatCss = `
 [data-tether-chat="badge"] { position:absolute; z-index:5; cursor:pointer; user-select:none; }
 [data-tether-chat="batch"] { margin:-8px -12px; min-width:280px; max-width: min(480px,calc(100vw - 32px)); }
 [data-tether-chat="batch"] ol { margin:0; padding:0; list-style:none; max-height:320px; overflow:auto; }
-[data-tether-chat="batch"] li { display:flex; align-items:center; min-height:32px; margin:0 4px; padding:4px 8px; gap:4px; border-radius:6px; }
+[data-tether-chat="batch"] li { display:flex; flex-wrap:wrap; align-items:center; min-height:32px; margin:0 4px; padding:4px 8px; gap:4px; border-radius:6px; }
+[data-tether-chat="batch"] li > p { flex-basis:100%; margin:4px 0; }
 [data-tether-chat="batch"] li:hover,[data-tether-chat="batch"] li:focus-within { background:var(--colors-surface2); }
 [data-tether-chat="batch"] li button { border:0; background:transparent; padding:0; }
 [data-tether-chat="batch"] .tether-collection-edit { display:flex; align-items:center; gap:8px; flex:1; min-width:0; text-align:left; }
