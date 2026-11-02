@@ -28,7 +28,10 @@ export default function contribute(client: PluginClientContext) {
   const stopReaders = startReaderPanels(client, readerPanelComponent);
   const stopPump = startPump(client);
   const stopButtons = startHeaderButtons(client);
-  const stopChat = startChatAnnotations(client, () => getState().connection?.generation ?? null, createComposerCollections(client));
+  const stopChat = startChatAnnotations(client, () => getState().connection?.generation ?? null, createComposerCollections(client), () => {
+    const connection = getState().connection;
+    return connection ? JSON.stringify([connection.tetherPath, connection.profile, connection.libraryId, connection.sharedOrigin]) : null;
+  });
   return () => {
     for (const removeTheme of removeThemes) removeTheme();
     stopPaseoThemes();

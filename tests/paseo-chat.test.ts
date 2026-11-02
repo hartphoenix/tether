@@ -71,7 +71,7 @@ describe("Paseo chat annotations", () => {
       fail = false;
       await controller.remove("delete");
       await controller.capture("", []);
-      expect(controller.state).toEqual({ drafts: [], submission: null });
+      expect(controller.state).toEqual({ drafts: [], submission: null, removed: ["delete"] });
       await controller.save(draft("locked")); await controller.capture("", []);
       await expect(controller.remove("locked")).rejects.toThrow("awaiting delivery");
       expect(controller.state.drafts.map(d => d.id)).toEqual(["locked"]);

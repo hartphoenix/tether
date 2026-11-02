@@ -3,10 +3,12 @@ export class ChatStateError extends Error {}
 export type Anchor = { messageId: string; text: string; start: number; end: number; prefix: string; suffix: string };
 export type Draft = { id: string; quote: string; feedback: string; from?: "user" | "assistant"; code?: string | boolean; anchor?: Anchor; font?: string };
 export type Submission = { id: string; prose: string; text: string; attachments: unknown[]; draftIds: string[]; messageId: string | null; wire: string | null; state: "prepared" | "dispatching" };
-export type ChatState = { drafts: Draft[]; submission: Submission | null };
+export type LocalBatch = Submission & { drafts: Draft[] };
+export type ChatState = { drafts: Draft[]; submission: Submission | null; batches?: LocalBatch[]; removed?: string[] };
 export type Operation = { kind: "read" } | { kind: "save"; draft: Draft } | { kind: "remove"; id: string } | { kind: "deleteChat" }
   | { kind: "capture"; id: string; prose: string; attachments: unknown[]; suffix?: string }
   | { kind: "dispatch"; id: string; messageId: string; text: string; options: unknown }
+  | { kind: "stageBatch"; batch: LocalBatch } | { kind: "finishBatch"; id: string }
   | { kind: "accepted"; id: string; messageId: string } | { kind: "cancelPrepared"; id: string };
 export type ChatRequest = { generation?: string; host: string; agent: string; operation: Operation };
 export function formatDrafts(drafts: Draft[]): string {
@@ -22,6 +24,16 @@ export function parseChatRequest(value: unknown): ChatRequest {
   let valid = false;
   switch (o.kind) {
     case "read": case "deleteChat": valid = true; break;
+    case "stageBatch": {
+      const b = o.batch;
+      valid = record(b) && id(b.id) && string(b.prose) && string(b.text) && Array.isArray(b.attachments) && b.attachments.length <= 100
+        && Array.isArray(b.drafts) && b.drafts.length <= 1000 && b.drafts.every((draft: unknown) => {
+          try { parseChatRequest({ host: value.host, agent: value.agent, operation: { kind: "save", draft } }); return true; } catch { return false; }
+        }) && Array.isArray(b.draftIds) && JSON.stringify(b.draftIds) === JSON.stringify(b.drafts.map((d: Draft) => d.id))
+        && (b.state === "prepared" || b.state === "dispatching") && (b.messageId === null || id(b.messageId)) && (b.wire === null || string(b.wire, 20_000_000));
+      break;
+    }
+    case "finishBatch": valid = id(o.id); break;
     case "save": {
       const d = o.draft, a = d?.anchor;
       valid = record(d) && id(d.id) && string(d.quote) && !!d.quote && string(d.feedback)

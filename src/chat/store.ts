@@ -1,18 +1,22 @@
 import type { Database } from "bun:sqlite";
-import { ChatStateError, formatDrafts, parseChatRequest, type ChatState, type Submission } from "../../integrations/paseo/chat/model";
+import { ChatStateError, formatDrafts, parseChatRequest, type ChatState, type Submission, type LocalBatch } from "../../integrations/paseo/chat/model";
 
 /** Only the Tether daemon opens these tables, alongside its private document store. */
 export class ChatStore {
   constructor(private db: Database) {
     db.exec(`CREATE TABLE IF NOT EXISTS chat_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,ordinal INTEGER PRIMARY KEY AUTOINCREMENT,UNIQUE(scope,id));
       CREATE TABLE IF NOT EXISTS chat_submissions(scope TEXT PRIMARY KEY,id TEXT NOT NULL,payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_local_batches(scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id));
+      CREATE TABLE IF NOT EXISTS chat_removed_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(scope,id));
       CREATE TABLE IF NOT EXISTS chat_deleted(scope TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS chat_accepted_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(scope,id));`);
   }
   read(scope: string): ChatState {
     const rows = this.db.query("SELECT payload FROM chat_drafts WHERE scope=? ORDER BY ordinal").all(scope) as { payload: string }[];
     const row = this.db.query("SELECT payload FROM chat_submissions WHERE scope=?").get(scope) as { payload: string } | null;
-    return { drafts: rows.map(r => JSON.parse(r.payload)), submission: row ? JSON.parse(row.payload) : null };
+    const batches = (this.db.query("SELECT payload FROM chat_local_batches WHERE scope=?").all(scope) as { payload: string }[]).map(r => JSON.parse(r.payload) as LocalBatch);
+    const removed = (this.db.query("SELECT id FROM chat_removed_drafts WHERE scope=?").all(scope) as { id: string }[]).map(r => r.id);
+    return { drafts: rows.map(r => JSON.parse(r.payload)), submission: row ? JSON.parse(row.payload) : null, ...(batches.length ? { batches } : {}), ...(removed.length ? { removed } : {}) };
   }
   operate(value: unknown): ChatState {
     const { host, agent, operation: op } = parseChatRequest(value);
@@ -26,12 +30,28 @@ export class ChatStore {
       };
       switch (op.kind) {
         case "read": return current;
+        case "stageBatch": {
+          this.db.query("INSERT INTO chat_local_batches VALUES (?,?,?) ON CONFLICT(scope,id) DO UPDATE SET payload=excluded.payload").run(scope, op.batch.id, JSON.stringify(op.batch));
+          for (const draft of op.batch.drafts) {
+            // Remove only the version actually included; another view may have edited it.
+            this.db.query("DELETE FROM chat_drafts WHERE scope=? AND id=? AND payload=?").run(scope, draft.id, JSON.stringify(draft));
+          }
+          break;
+        }
+        case "finishBatch": {
+          if (!current.batches?.some(b => b.id === op.id)) break; // Idempotent acceptance, including lost replies.
+          this.db.query("DELETE FROM chat_local_batches WHERE scope=? AND id=?").run(scope, op.id);
+          break;
+        }
         case "save": case "remove": {
           const id = op.kind === "save" ? op.draft.id : op.id;
           if (op.kind === "save" && this.db.query("SELECT id FROM chat_accepted_drafts WHERE scope=? AND id=?").get(scope, id)) throw new ChatStateError("This annotation was delivered. Create a new annotation for further feedback.");
           if (pending?.draftIds.includes(id)) throw new ChatStateError("This annotation is awaiting delivery. Recover the batch before editing.");
           if (op.kind === "save") this.db.query("INSERT INTO chat_drafts(scope,id,payload) VALUES (?,?,?) ON CONFLICT(scope,id) DO UPDATE SET payload=excluded.payload").run(scope, id, JSON.stringify(op.draft));
-          else this.db.query("DELETE FROM chat_drafts WHERE scope=? AND id=?").run(scope, id);
+          else {
+            this.db.query("DELETE FROM chat_drafts WHERE scope=? AND id=?").run(scope, id);
+            this.db.query("INSERT OR IGNORE INTO chat_removed_drafts VALUES (?,?)").run(scope, id);
+          }
           break;
         }
         case "capture": {
@@ -74,6 +94,7 @@ export class ChatStore {
           this.db.query("INSERT OR IGNORE INTO chat_deleted(scope) VALUES (?)").run(scope);
           this.db.query("DELETE FROM chat_drafts WHERE scope=?").run(scope);
           this.db.query("DELETE FROM chat_submissions WHERE scope=?").run(scope);
+          this.db.query("DELETE FROM chat_local_batches WHERE scope=?").run(scope);
       }
       return this.read(scope);
     })();

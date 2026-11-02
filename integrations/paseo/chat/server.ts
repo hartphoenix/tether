@@ -15,7 +15,12 @@ export function registerChat(server: PluginServerContext, run: (request: ChatReq
     const home = resolve(raw.startsWith("~/") ? `${homedir()}/${raw.slice(2)}` : raw);
     const accepted = !!pending && await hasCompletedReceipt(home, host, agent, pending);
     if (accepted) state = await run({ generation, host, agent, operation: { kind: "accepted", id: pending!.id, messageId: pending!.messageId! } });
-    return { accepted, state };
+    let batchAccepted = false;
+    for (const batch of state.batches ?? []) if (await hasCompletedReceipt(home, host, agent, batch)) {
+      state = await run({ generation, host, agent, operation: { kind: "finishBatch", id: batch.id } });
+      batchAccepted = true;
+    }
+    return { accepted: accepted || batchAccepted, state };
   });
 }
 export async function runChat(run: TetherRunner, input: ChatRequest): Promise<ChatState> {
