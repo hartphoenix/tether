@@ -17,7 +17,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   if (document.querySelector('[data-tether-delivery-probe]') || global[ownership]) { collections.dispose(); return () => {}; }
   const owner = {}; global[ownership] = owner;
   const submitted = startSubmittedAnnotations();
-  type Chat = UiChat & { host: string; agent: string; busy: boolean; pendingDirect: Set<string>; editing?: string; generation: string | null; direct?: string; queue?: QueueWriter; refreshing?: boolean; refreshedAt?: number };
+  type Chat = UiChat & { host: string; agent: string; busy: boolean; pendingDirect: Map<string, symbol>; editing?: string; generation: string | null; direct?: string; queue?: QueueWriter; refreshing?: boolean; refreshedAt?: number };
   const chats = new Map<string, Chat>();
   const behaviors = new Map<string, { value: string; at: number; pending: boolean }>();
   const ui = startChatUi(chats, collections);
@@ -36,7 +36,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           const next = updater(before);
           for (const [key, active] of chats) {
             if (active.host !== c.voiceServerId) continue;
-            const p = [...active.pendingDirect].map(id => active.controller.snapshots.get(id)).find(p => p && (next.get(active.agent) ?? []).some(i => i.attachments.some((a: any) => a?.attachment?.id === `tether-annotation-batch:${p.id}`)));
+            const p = [...active.pendingDirect.keys()].map(id => active.controller.snapshots.get(id)).find(p => p && (next.get(active.agent) ?? []).some(i => i.attachments.some((a: any) => a?.attachment?.id === `tether-annotation-batch:${p.id}`)));
             if (!p) continue;
             const oldIds = new Set((before.get(active.agent) ?? []).map(i => i.id));
             const items = next.get(active.agent) ?? [];
@@ -54,7 +54,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           setTimeout(() => {
             for (const active of chats.values()) {
               for (const [id, snapshot] of active.controller.snapshots) {
-                if (snapshot.released || snapshot.state !== "prepared" || active.pendingDirect.has(id) || active.editing === id) continue;
+                if (!snapshot.queued || snapshot.released || snapshot.state !== "prepared" || active.pendingDirect.has(id) || active.editing === id) continue;
                 if (!(active.queue?.read(active.agent) ?? []).some(i => i.attachments.some((a: any) => a?.attachment?.id === `tether-annotation-batch:${id}`))) active.controller.release(id);
               }
             }
@@ -88,9 +88,11 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
       }
       // No annotation readiness or persistence boundary precedes native sending.
       if (!snapshot) return original.call(c.client, agent, text, carrier.options);
+      const fromComposer = active.pendingDirect.has(snapshot.id);
+      active.pendingDirect.delete(snapshot.id); active.direct = undefined;
       if (snapshot.state === "dispatching") throw new Error("This annotation message is uncertain. Check acceptance before resending it.");
-      active.pendingDirect.delete(snapshot.id); active.direct = undefined; active.editing = undefined;
-      snapshot.queued = false; snapshot.released = false; snapshot.state = "dispatching"; snapshot.messageId = options.messageId;
+      active.editing = undefined;
+      snapshot.queued = !!snapshot.queued && !fromComposer; snapshot.released = false; snapshot.state = "dispatching"; snapshot.messageId = options.messageId;
       snapshot.text = text; snapshot.wire = JSON.stringify({ text, options: carrier.options });
       active.controller.dispatch(snapshot);
       update();
@@ -140,7 +142,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           if (!generation) return Promise.reject(new Error("Tether is not connected yet."));
           return client.rpc(chatRpc, { generation, host: c.voiceServerId, agent: c.voiceAgentId, operation });
         }, update);
-        chat = { controller, input, generation, host: c.voiceServerId, agent: c.voiceAgentId, busy: false, pendingDirect: new Set(), notice: "", ready: Promise.resolve(),
+        chat = { controller, input, generation, host: c.voiceServerId, agent: c.voiceAgentId, busy: false, pendingDirect: new Map(), notice: "", ready: Promise.resolve(),
           refresh: async () => { await controller.sync(true); },
           recover: async () => {
             const p = controller.state.submission, queue = chat!.queue;
@@ -224,6 +226,12 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     const key = scope(c), chat = chats.get(key); if (!chat) return;
     if (input.value.trimStart().startsWith("/") || input.getAttribute("aria-expanded") === "true") return;
     if (input.disabled || input.readOnly || c.disabled || c.readOnly) return;
+    // An earlier gesture may still have its temporary marker in this array.
+    // Native conversion has already copied it; retries need exactly one marker.
+    for (let i = c.attachments.length - 1; i >= 0; i--) {
+      const attachment = c.attachments[i] as { attachment?: { id?: string } };
+      if (attachment?.attachment?.id?.startsWith("tether-annotation-batch:")) c.attachments.splice(i, 1);
+    }
     ui.stage(key);
     const existing = chat.editing && chat.controller.snapshots.get(chat.editing)
       || [...chat.controller.snapshots.values()].find(s => s.text === input!.value && (s.messageId || chat.pendingDirect.has(s.id)));
@@ -232,7 +240,8 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     if (!snapshot) return;
     if (existing) existing.text = before;
     const marker = queuedBatch(snapshot, chat.host, chat.agent).attachments.at(-1)!;
-    chat.pendingDirect.add(snapshot.id); chat.direct = snapshot.id;
+    const gesture = Symbol();
+    chat.pendingDirect.set(snapshot.id, gesture); chat.direct = snapshot.id;
     try {
       if (!existing) replaceText(input, snapshot.text);
       // Paseo converts this native attachment synchronously before image encoding.
@@ -250,7 +259,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     setTimeout(() => {
       const markerIndex = c.attachments.indexOf(marker);
       if (markerIndex >= 0) c.attachments.splice(markerIndex, 1);
-      if (existing || !chat.pendingDirect.has(snapshot.id)) return;
+      if (existing || chat.pendingDirect.get(snapshot.id) !== gesture || snapshot.messageId || snapshot.queued) return;
       const current = input!.value;
       const block = snapshot.text.slice(before.trim().length);
       if (current !== snapshot.text && (!block || !current.includes(block))) return; // Native dispatch may still encode attachments.
