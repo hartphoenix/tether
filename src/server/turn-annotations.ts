@@ -1,4 +1,4 @@
-import { formatDrafts } from "../../integrations/paseo/chat/model";
+import { availableDrafts, formatDrafts } from "../../integrations/paseo/chat/model";
 import type { ChatStore } from "../chat/store";
 
 export type TurnAnnotations = {
@@ -15,11 +15,12 @@ export function captureTurnAnnotations(store: ChatStore, scope: { host: string; 
   if (!scope) return empty;
   const current = store.operate({ ...scope, operation: { kind: "read" } });
   if (current.submission) throw new Error("A chat annotation batch is awaiting delivery. Recover or check acceptance in Paseo first.");
-  if (!current.drafts.length) return empty;
+  const drafts = availableDrafts(current);
+  if (!drafts.length) return empty;
   const captured = store.operate({ ...scope, operation: { kind: "capture", id: signalId, prose: "", attachments: [], suffix: event } });
   const submission = captured.submission!;
   return {
-    annotations: formatDrafts(current.drafts), text: submission.text,
+    annotations: formatDrafts(drafts), text: submission.text,
     dispatch(messageId, options = { messageId }) {
       store.operate({ ...scope, operation: { kind: "dispatch", id: signalId, messageId, text: submission.text, options } });
     },
