@@ -57,10 +57,9 @@ Each saved passage gets a numbered badge. Click a badge or its highlight to edit
 
 Send a message as usual, and your annotations go with it in the order you made them. To send only annotations, press Enter in an empty composer. Paseo's queue, steer and interrupt settings still apply. The sent message shows each quote, labeled with who said it, followed by your feedback, and you can select and annotate that text again for your next turn.
 
-Tether clears annotations once Paseo confirms the message was accepted. Until then, it keeps the batch saved and won't let you send another annotation batch in that chat. If the pill reports a problem:
+Queued annotations belong to that queued message; new annotations accompany your next send. Use Paseo’s queue edit control to revise the combined message. Paseo presents send failures and its retry controls.
 
-- **Check acceptance** asks Paseo whether the message arrived, without resending it.
-- **Restore queued batch** appears after a restart and returns an unsent batch to Paseo's queue. Images attached to that message may not survive the restart; quotes and feedback do.
+If comments cannot load, open the annotations pill and choose **Retry**. If comments could not be attached, use **Copy comments** there to include them yourself.
 
 Unsent annotations stay saved until you send or delete them, including when you archive the chat.
 
