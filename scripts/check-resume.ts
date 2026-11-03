@@ -85,10 +85,10 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     daemon = await startDaemon({ config, web });
     context = await browser.launchPersistentContext(profile, { headless: true });
     const restored = await context.newPage();
-    let bootstraps = 0, leaseFailures = 0;
+    let bootstraps = 0, changeRequests = 0;
     await restored.route("**/api/bootstrap", async route => { bootstraps++; await route.continue(); });
-    await restored.route("**/api/lease", async route => {
-      if (leaseFailures++ === 0) await route.abort(); else await route.continue();
+    await restored.route("**/api/changes", async route => {
+      if (changeRequests++ === 0) await route.abort(); else await route.continue();
     });
     await restored.goto(readerUrl);
     await loaded(restored);
@@ -96,7 +96,9 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     check(await restored.locator("#conflict").isVisible(), "conflicting draft was not flagged");
     check(await restored.evaluate(() => document.querySelector<HTMLElement>(".wm-document-scroll")!.scrollTop) > 1000, "reading position lost during initialization");
     await wake(restored); // Network failure AFTER mounting/recovering the editor.
-    await restored.waitForTimeout(1000);
+    await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));
+    for (let n = 0; n < 100 && changeRequests < 2; n++) await restored.waitForTimeout(50);
+    check(changeRequests >= 2, "post-mount changes failure did not retry");
     check(bootstraps === 1, "post-mount failure reran bootstrap");
     check((await restored.locator(".ProseMirror").innerText()).includes("my recovered edit"), "reconnect replaced dirty editor");
     check(await readFile(path, "utf8") === disk, "recovery overwrote external edits");
@@ -105,24 +107,35 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     // Already-loaded pages recover after service replacement at the saved origin.
     await daemon.stop(); await wake(restored);
     daemon = await startDaemon({ config, web });
+    const reconnected = restored.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/changes") && response.status() === 200);
     await wake(restored); await wake(restoredFolio);
-    await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.startsWith("Disconnected"));
+    await reconnected;
+    await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));
     check(bootstraps === 1, "daemon replacement rebuilt dirty editor");
-    // Reproduce a stale JSON response while the browser retains valid authority.
+    // Legacy JSON pages deliberately remain untouched: shell recovery supersedes
+    // page repair, and a failed script probe never authorizes navigation.
     const stale = await context.newPage();
     await stale.route(readerUrl, route => route.fulfill({ status: 401, contentType: "application/json", body: '{"error":{"code":"unauthorized"}}' }), { times: 1 });
-    const staleResponse = await stale.goto(readerUrl);
-    check(staleResponse?.status() === 401, "stale authorization fixture missing");
-    const cookiePresent = (await context.cookies(readerUrl)).some(cookie => cookie.name === "tether_session");
-    check(cookiePresent, "fixture lost its existing reader cookie");
-    await stale.evaluate(recoveryScript(readerUrl, readerUrl, false));
-    await loaded(stale);
-    check(await stale.evaluate(recoveryScript(readerUrl, readerUrl, false)) === "mounted", "recovery touched a mounted editor");
-    await context.clearCookies();
-    const missing = await context.newPage();
-    check((await missing.goto(readerUrl))?.status() === 401, "missing cookie unexpectedly authorized");
-    check(await missing.evaluate(recoveryScript(readerUrl, readerUrl, false)) === "authorization_required", "missing cookie recovery granted authority");
-    console.log(`${browser.name()}: simulated stale response=401 cookiePresent=${cookiePresent}; authenticated retry=200; missing-cookie retry=401; mounted editor protected.`);
+    check((await stale.goto(readerUrl))?.status() === 401, "stale authorization fixture missing");
+    check((await context.cookies(readerUrl)).some(cookie => cookie.name === "tether_session"), "fixture lost its existing reader cookie");
+    check(await stale.evaluate(recoveryScript(readerUrl, readerUrl, false)) === "unknown_page", "legacy JSON page was eligible for repair");
+    check(await stale.locator(".ProseMirror").count() === 0, "legacy JSON page navigated automatically");
+    check(await restored.evaluate(recoveryScript(readerUrl, readerUrl, false)) === "mounted", "recovery touched a mounted editor");
+    const missingContext = await browser.launchPersistentContext(join(directory, "missing-browser"), { headless: true });
+    try {
+      const missing = await missingContext.newPage();
+      check((await missing.goto(readerUrl))?.status() === 200, "missing cookie did not load the public shell");
+      await missing.getByText("This view no longer has access.", { exact: false }).waitFor();
+      check(await missing.evaluate(async () => (await fetch("api/bootstrap")).status) === 401, "missing cookie unexpectedly authorized bootstrap");
+      check(await missing.locator(".ProseMirror").count() === 0, "missing cookie mounted private content");
+      check(!(await missing.content()).includes(await realpath(path)), "unauthorized shell disclosed the document path");
+      const deniedUrl = missing.url();
+      await missingContext.addCookies((await context.cookies(readerUrl)).filter(cookie => cookie.name === "tether_session"));
+      await missing.getByRole("button", { name: "Retry", exact: true }).click();
+      await loaded(missing);
+      check(missing.url() === deniedUrl, "authorized shell recovery navigated instead of mounting");
+    } finally { await missingContext.close(); }
+    console.log(`${browser.name()}: legacy JSON page untouched; public shell=200, missing-cookie bootstrap=401; restored valid cookie mounts without navigation; mounted editor protected.`);
     console.log(`${browser.name()}: persistent cookies, bootstrap retry, draft/conflict/scroll recovery, cached-page UI, queue, and daemon reconnect passed.`);
   } finally {
     await context?.close(); await daemon?.stop(); await rm(directory, { recursive: true, force: true });
