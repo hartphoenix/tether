@@ -116,7 +116,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   await prepareConfig(config);
   const validate = async () => {
     options.signal?.throwIfAborted();
-    if (options.automatic && await deliberatelyStopped(config)) throw new ControlRequestError("daemon_stopped", "Tether was quit. Run tether or tether daemon start to resume.", 503);
+    if (options.automatic && await deliberatelyStopped(config)) throw new ControlRequestError("daemon_stopped", "Tether was quit. Run tether to resume.", 503);
   };
   await validate();
   const reuse = async (record: DiscoveryRecord) => { await validate(); return record; };

@@ -15,11 +15,13 @@ const old = await Bun.build({ entrypoints: ['src/web/app.ts', 'src/web/index.htm
 assert(old.success);
 const assets = new Map(old.outputs.map(output => [basename(output.path), output]));
 const index = old.outputs.find(output => output.path.endsWith('.html'))!;
-const baseline = createDaemon({ config: resolveConfig({ runtimeDir: join(directory, 'old-runtime'), configDir: join(directory, 'old-config') }), web: request => {
+// Both builds expose document-independent application bytes before bootstrap.
+const baselineWeb = (request: Request) => {
   const pathname = new URL(request.url).pathname;
   const output = pathname.endsWith('/') ? index : assets.get(pathname.split('/').at(-1)!);
   return output ? new Response(output, { headers: { 'content-type': pathname.endsWith('/') ? 'text/html' : pathname.endsWith('.css') ? 'text/css' : 'text/javascript' } }) : new Response(null, { status: 404 });
-} });
+};
+const baseline = createDaemon({ config: resolveConfig({ runtimeDir: join(directory, 'old-runtime'), configDir: join(directory, 'old-config') }), web: baselineWeb, webAssets: baselineWeb });
 const current = createDaemon({ config: resolveConfig({ runtimeDir: join(directory, 'new-runtime'), configDir: join(directory, 'new-config') }), web: await createWebBundleResponder() });
 const measure = (page: Page) => page.evaluate(async () => {
   // Flush the theme's styles before waiting for its fonts, then allow table/CodeMirror layout.
