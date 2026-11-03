@@ -24,3 +24,25 @@ test("chat CLI uses authenticated owning daemon and survives daemon restart", as
     await expect(controlRequest(config, "/control/chat", input)).rejects.toThrow("permanently deleted");
   } finally { await daemon.stop(); await rm(root, { recursive: true, force: true }); }
 });
+
+test("chat invalidation is scoped, survives missed events, and cancels on service shutdown", async () => {
+  const root = await mkdtemp("/tmp/tether-chat-wait-");
+  const config = resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
+  const daemon = createDaemon({ config }); await daemon.ready;
+  const scope = { host: "host", agent: "agent" };
+  const call = (operation: object) => controlRequest<any>(config, "/control/chat", { ...scope, operation }, { start: false, timeoutMs: 25_000 });
+  try {
+    const initial = await call({ kind: "wait" });
+    let complete = false;
+    const waiting = call({ kind: "wait", after: initial.revision }).then(value => { complete = true; return value; });
+    await controlRequest(config, "/control/chat", { host: "host", agent: "other", operation: { kind: "save", draft: { id: "other", quote: "other", feedback: "" } } });
+    await Bun.sleep(20); expect(complete).toBe(false);
+    await call({ kind: "save", draft: { id: "one", quote: "one", feedback: "external" } });
+    const changed = await waiting;
+    expect(changed.revision).not.toBe(initial.revision); expect(changed.drafts[0].feedback).toBe("external");
+    const missed = await call({ kind: "wait", after: initial.revision });
+    expect(missed.revision).toBe(changed.revision);
+    const pending = call({ kind: "wait", after: changed.revision });
+    await Bun.sleep(20); await daemon.stop(); await pending;
+  } finally { await daemon.stop(); await rm(root, { recursive: true, force: true }); }
+});

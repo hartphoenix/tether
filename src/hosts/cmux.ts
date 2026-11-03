@@ -253,13 +253,13 @@ export class CmuxHostAdapter implements HostAdapter {
     }
   }
 
-  recoverViews(views: RecoveryView[] | RecoveryLookup, inspect = false, signal?: AbortSignal, attempted: ReadonlySet<string> = new Set()): Promise<RecoveryReport> {
-    const operation = this.recoveryTail.catch(() => {}).then(() => this.recoverExistingViews(views, inspect, signal, attempted));
+  recoverViews(views: RecoveryView[] | RecoveryLookup, inspect = false, signal?: AbortSignal): Promise<RecoveryReport> {
+    const operation = this.recoveryTail.catch(() => {}).then(() => this.recoverExistingViews(views, inspect, signal));
     this.recoveryTail = operation;
     return operation;
   }
 
-  private async recoverExistingViews(input: RecoveryView[] | RecoveryLookup, inspect: boolean, signal: AbortSignal | undefined, attempted: ReadonlySet<string>): Promise<RecoveryReport> {
+  private async recoverExistingViews(input: RecoveryView[] | RecoveryLookup, inspect: boolean, signal: AbortSignal | undefined): Promise<RecoveryReport> {
     signal?.throwIfAborted();
     const deadline = Date.now() + 15_000;
     if (Array.isArray(input) && (input.length > RECOVERY_INVENTORY_LIMIT || input.some(view => recoveryRoute(view.url)?.id !== view.id))) throw new CmuxHostError("invalid_target", "Invalid recovery inventory.");
@@ -305,7 +305,7 @@ export class CmuxHostAdapter implements HostAdapter {
       if (view && counts.get(route.id) === 1) {
         const destination = view.url + (new URL(surface.url).hash || "");
         try {
-          const result = await this.runJson<{ value?: unknown }>(["--json", "--id-format", "uuids", "browser", "--surface", surface.surfaceId, "eval", recoveryScript(surface.url, destination, inspect, attempted.has(route.id))], surface);
+          const result = await this.runJson<{ value?: unknown }>(["--json", "--id-format", "uuids", "browser", "--surface", surface.surfaceId, "eval", recoveryScript(surface.url, destination, inspect)], surface);
           // Fail closed on unsupported CLI response formats.
           if (typeof result.value === "string") reason = result.value;
         } catch { reason = "probe_unavailable"; }

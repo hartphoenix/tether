@@ -513,7 +513,8 @@ test("folio and recents --url return one-use launches without placing a view", a
     expect((await fetch(url, { redirect: "manual" })).status).toBe(401);
     const final = new URL(exchanged.headers.get("location")!, daemon.origin);
     expect(final.pathname).toMatch(/^\/r\/[^/]+\/$/);
-    expect((await fetch(final)).status).toBe(401);
+    expect((await fetch(final)).status).toBe(200);
+    expect((await fetch(new URL("api/snapshot", final))).status).toBe(401);
     const cookie = exchanged.headers.get("set-cookie")!.split(";")[0]!;
     expect((await fetch(final, { headers: { cookie } })).status).toBe(200);
     expect((await runCli([alias, "--help"])).response).toMatchObject({ data: { usage: expect.stringContaining("--url") } });

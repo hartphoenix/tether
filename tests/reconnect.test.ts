@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { createReconnectLoop } from "../src/web/reconnect";
 
-test("retries failed initialization without concurrent runs and stops on authorization failure", async () => {
+test("retries failed initialization and authorization without concurrent runs", async () => {
   let count = 0, active = 0, maximum = 0;
   const errors: unknown[] = [];
-  const loop = createReconnectLoop({ intervalMs: 20, retryMs: 1, run: async () => {
+  const loop = createReconnectLoop({ intervalMs: 20, retryMs: 1, maxRetryMs: 30, run: async () => {
     maximum = Math.max(maximum, ++active);
     await Bun.sleep(5); active--; count++;
     if (count === 1) throw new Error("offline");
@@ -13,7 +13,7 @@ test("retries failed initialization without concurrent runs and stops on authori
   try {
     loop.wake(); loop.wake(); loop.wake();
     await Bun.sleep(90);
-    expect(count).toBe(3); expect(maximum).toBe(1); expect(errors).toHaveLength(2);
+    expect(count).toBeGreaterThan(3); expect(maximum).toBe(1); expect(errors).toHaveLength(2);
   } finally { loop.dispose(); }
 });
 

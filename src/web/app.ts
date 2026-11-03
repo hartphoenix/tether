@@ -699,7 +699,7 @@ async function postAnnotation(pathname: string, body: Record<string, unknown>, g
   currentLedgerRevision = result.ledgerRevision;
   await refreshAnnotations(generation, path);
 }
-async function openDocument(discardCurrent = false, prefetched?: DocumentResponse): Promise<void> {
+async function openDocument(discardCurrent = false, prefetched?: DocumentResponse, signal?: AbortSignal): Promise<void> {
   const generation = ++documentGeneration;
   if (saveTimer != null) clearTimeout(saveTimer);
   if (crepe && !discardCurrent && !(await save())) throw new Error("Resolve the current file conflict before switching files.");
@@ -935,6 +935,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     nextCrepe.editor.use(resizableTableView).use(columnResizingPlugin).use(tableLayoutsPlugin(() => tableLayouts, layouts => { tableLayouts = layouts; persistPosition(); })).use(headingAnchors).use(diagramViewer).use(codeToolbar).use(footnoteOrdering).use(reviewBarPlugin).use(nextSelectionUi.plugin).use(annotationPlugin).use(incomingDiffPlugins);
     try { await nextCrepe.create(); }
     catch (error) { nextSelectionUi.destroy(); nextAnnotationUi.destroy(); throw error; }
+    if (signal?.aborted || generation !== documentGeneration) { nextSelectionUi.destroy(); nextAnnotationUi.destroy(); await nextCrepe.destroy(); signal?.throwIfAborted(); return; }
     crepe = nextCrepe;
     selectionUi = nextSelectionUi;
     annotationUi = nextAnnotationUi;
@@ -1093,8 +1094,9 @@ async function lease(generation = documentGeneration, path = currentPath, signal
   }
 }
 let folioDrawer: ReturnType<typeof mountFolioDrawer> | undefined;
-async function start(): Promise<void> {
-  const bootstrap = await api<SessionBootstrap>("api/bootstrap");
+async function start(signal: AbortSignal): Promise<void> {
+  const bootstrap = await api<SessionBootstrap>("api/bootstrap", { signal });
+  signal.throwIfAborted();
   sharedReader = bootstrap.sharedReader === true;
   const folioButton = document.getElementById("toggle-folio") as HTMLButtonElement | null;
   if (folioButton && !folioDrawer) folioDrawer = mountFolioDrawer(folioButton, openFolioBrowser, bootstrap.document.documentId,
@@ -1166,7 +1168,8 @@ async function start(): Promise<void> {
     applyAppearance(bootstrap.preferences);
     chrome.setZoom(bootstrap.zoom ?? 100);
 
-    await openDocument(false, bootstrap.document as DocumentResponse);
+    await openDocument(false, bootstrap.document as DocumentResponse, signal);
+    signal.throwIfAborted();
     const draft = bootstrap.draft;
     const recovery = recoverDraft(bootstrap.document, draft);
     if (recovery && crepe) {
@@ -1183,6 +1186,7 @@ async function start(): Promise<void> {
     if (canvas) canvas.scroller.scrollTop = bootstrap.scroll ?? draft?.scroll ?? 0;
     if (location.hash === "#tether-threads") annotationUi?.setRailOpen(true);
     else if (location.hash) scrollToDocumentAnchor(editorRoot, location.hash, false);
+    signal.throwIfAborted();
     initialized = true;
   } finally {
     initializing = false;
@@ -1323,20 +1327,30 @@ const reportSeen = createSeenReporter(
 addEventListener("focus", () => { void reportSeen(); });
 document.addEventListener("visibilitychange", () => { void reportSeen(); });
 addEventListener("tether-host-state", () => { void reportSeen(); });
+const recoveryRetry = document.createElement("button");
+recoveryRetry.textContent = "Retry";
+recoveryRetry.hidden = true;
+recoveryRetry.addEventListener("click", () => { if (viewIsVisible()) connection.refresh(); });
+document.body.append(recoveryRetry);
 const connection = createReconnectLoop({
   intervalMs: 1500,
   run: async signal => {
     if (!viewIsVisible()) return;
     if (!initialized) {
-      try { await start(); }
+      try { await start(signal); }
       catch (error) { if (location.pathname.startsWith("/reader/d/")) await showHistoricalReviews(query => api(`api/history${query ? `?${query}` : ""}`), document.body).catch(() => {}); throw error; }
     }
     else await lease(documentGeneration, currentPath, signal);
     // Retry the latest editor state, not an obsolete failed draft request.
     await persistDraft();
     await reportSeen();
+    recoveryRetry.hidden = true;
   },
-  onError: error => chrome.setNotice(`${initialized ? "Disconnected" : "Startup failed"}: ${(error as Error).message}`, 0),
+  onError: error => {
+    const denied = [401, 403].includes((error as { status?: number }).status ?? 0);
+    chrome.setNotice(denied ? "This view no longer has access. Reopen it from Tether." : "Reconnecting to Tether… If you quit Tether, start it again.", 0);
+    recoveryRetry.hidden = false;
+  },
 });
 addEventListener("pageshow", () => { if (viewIsVisible()) connection.wake(); });
 addEventListener("online", () => { if (viewIsVisible()) connection.wake(); });

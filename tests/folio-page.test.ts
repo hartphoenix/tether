@@ -325,8 +325,9 @@ test("Folio open failures show the shared modal outside the scrolling document l
   const dialog = dom.window.document.querySelector<HTMLDialogElement>("dialog[data-tether-relaunch]")!;
   expect(dialog.open).toBe(true);
   expect(dialog.parentElement).toBe(dom.window.document.body);
-  expect(dialog.querySelector("code")?.textContent).toBe("'/path/mdreview' folio");
-  expect(dialog.querySelector("button")?.textContent).toBe("Copy");
+  expect(dialog.textContent).toContain("Open a cmux terminal");
+  expect(dialog.querySelector("code")).toBeNull();
+  expect(dialog.querySelector("button")?.textContent).toBe("Close");
   expect(dom.window.document.querySelector("#status")?.textContent).toBe("");
   dom.window.close();
 });

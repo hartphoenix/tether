@@ -125,7 +125,8 @@ test("embedded Folios mint directly and route row opens to their own workspace",
     const location = new URL(exchange.headers.get("location")!, daemon.origin);
     expect(location.pathname).toMatch(/^\/r\/[^/]+\/$/);
     const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
-    expect((await fetch(location)).status).toBe(401);
+    expect((await fetch(location)).status).toBe(200);
+    expect((await fetch(new URL("api/snapshot", location))).status).toBe(401);
     const page = await fetch(location, { headers: { cookie } });
     expect(page.status).toBe(200);
     const openUrl = new URL("api/open", location);

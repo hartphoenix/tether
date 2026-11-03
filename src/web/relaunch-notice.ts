@@ -16,28 +16,9 @@ export function renderRelaunchNotice(element: HTMLElement, message: string): boo
   title.textContent = "Reconnect Tether to cmux";
   const instructions = doc.createElement("p");
   instructions.id = "tether-relaunch-instructions";
-  instructions.textContent = "Tether lost its connection to cmux. Copy this command, run it in any cmux terminal, then try again.";
-  const code = doc.createElement("code");
-  code.textContent = match[1]!;
-  const feedback = doc.createElement("p");
-  feedback.setAttribute("role", "status");
+  instructions.textContent = "Open a cmux terminal, then try this action again.";
   const actions = doc.createElement("div");
   actions.className = "tether-dialog-actions";
-  const copy = doc.createElement("button");
-  copy.textContent = "Copy";
-  copy.onclick = async () => {
-    copy.disabled = true;
-    try {
-      const clipboard = doc.defaultView?.navigator.clipboard;
-      if (!clipboard) throw new Error("Clipboard unavailable");
-      await clipboard.writeText(match[1]!);
-      copy.textContent = "Copied";
-      feedback.textContent = "Copied";
-    } catch {
-      copy.textContent = "Copy";
-      feedback.textContent = "Could not copy. Select the command and copy it manually.";
-    } finally { copy.disabled = false; }
-  };
   const close = doc.createElement("button");
   close.textContent = "Close";
   const dismiss = () => {
@@ -46,14 +27,11 @@ export function renderRelaunchNotice(element: HTMLElement, message: string): boo
   };
   close.onclick = dismiss;
   dialog.addEventListener("cancel", event => { event.preventDefault(); dismiss(); });
-  for (const button of [copy, close]) {
-    button.type = "button";
-
-  }
-  actions.append(copy, close);
-  dialog.append(title, instructions, code, feedback, actions);
+  close.type = "button";
+  actions.append(close);
+  dialog.append(title, instructions, actions);
   doc.body.append(dialog);
   dialog.showModal();
-  copy.focus({ preventScroll: true });
+  close.focus({ preventScroll: true });
   return true;
 }

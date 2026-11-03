@@ -1,3 +1,4 @@
+import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostSignal, HostTurns } from "./host-turns";
@@ -95,6 +96,10 @@ export type LocalTurnOptions = {
   /** Whether the hook-recorded agent process still runs. */
   alive?(pid: number, startedAt: number): Promise<boolean>;
   pollMs?: number;
+  /** Cheap runtime capability generation; changes invalidate readiness observations. */
+  capabilityKey?(): Promise<string>;
+  /** Cheap liveness only; actual delivery always validates the recorded start time. */
+  probe?(pid: number): boolean | Promise<boolean>;
 };
 const TICKET_MS = 15_000, RETRY_MS = 10_000;
 type Wait = { turn: { signalId: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string } } | { turn: null; cursor: string };
@@ -122,6 +127,37 @@ export class LocalTurnDelivery {
   private readonly retryAt = new Map<string, number>();
   private readonly observedInput = new Map<string, { at: number; blocker?: "draft" | "dialog" }>();
   private stopped = false;
+  private hookWatcher?: FSWatcher;
+  private capability?: string;
+  private hookGeneration = 0;
+  private readonly observations = new Map<string, { session?: CmuxSession; valid: boolean; queue: boolean }>();
+  private observeHooks(): void {
+    if (this.hookWatcher || this.stopped) return;
+    try {
+      this.hookWatcher = watch(this.options.hookDir, (_event, name) => {
+        if (name && !/^(claude|codex)-hook-sessions\.json$/.test(String(name))) return;
+        this.hookGeneration++;
+        this.observations.clear();
+        void this.drive();
+      });
+      this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); });
+    } catch { /* Hooks may be installed after this service starts. */ }
+  }
+  private async observation(id: string): Promise<{ session?: CmuxSession; valid: boolean; queue: boolean }> {
+    this.observeHooks();
+    let value = this.observations.get(id);
+    if (!value) {
+      // Share identity/capability observations across document subscriptions.
+      const generation = this.hookGeneration;
+      const session = await cmuxSession(this.options.hookDir, id, this.options.alive);
+      const valid = !!session && session.pid !== undefined && session.startedAt !== undefined && await (this.options.alive ?? processAlive)(session.pid, session.startedAt);
+      const queue = valid && id.startsWith("codex:") && !!this.options.codexQueue && !!await this.options.codexReady?.(session!.pid!);
+      value = { session, valid, queue };
+      if (generation === this.hookGeneration) this.observations.set(id, value);
+      else return this.observation(id);
+    }
+    return value;
+  }
   private readonly waiting = new Map<string, number>();
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {}
 
@@ -134,6 +170,7 @@ export class LocalTurnDelivery {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer); this.off?.();
+    this.hookWatcher?.close(); this.observations.clear();
     for (const hostId of LOCAL_HOST_IDS) { const lease = this.turns.lease("local", hostId, this.instance); this.turns.release("local", hostId, lease.token); }
   }
   private renew(): void {
@@ -168,15 +205,28 @@ export class LocalTurnDelivery {
   private async unavailable(hostId: LocalHostId, recipientId: string, documentId: string): Promise<string | undefined> {
     if (this.waiting.has(JSON.stringify([documentId, recipientId]))) return undefined;
     if (hostId !== LOCAL_HOSTS.cmux) return "The agent is not listening; run turn wait";
-    const session = await cmuxSession(this.options.hookDir, recipientId, this.options.alive);
+    const observed = await this.observation(recipientId);
+    const session = observed.session;
     if (!session) return "No cmux surface runs this agent; run cmux hooks setup or turn wait";
-    if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return "The agent's cmux process is not running; run turn wait";
-    if (recipientId.startsWith("codex:") && this.options.codexQueue && await this.options.codexReady?.(session.pid)) return undefined;
+    const probe = this.options.probe ?? (this.options.alive ? (pid: number) => this.options.alive!(pid, session.startedAt!) : (pid: number) => { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code === "EPERM"; } });
+    if (!observed.valid || session.pid === undefined || !await probe(session.pid)) {
+      observed.valid = false; observed.queue = false;
+      return "The agent's cmux process is not running; run turn wait";
+    }
+    if (observed.queue) return undefined;
     if (!await this.options.sendReady()) return "The cmux bridge is unavailable; run turn wait";
     return undefined;
   }
 
   private async pass(): Promise<void> {
+    const relevant = this.turns.snapshot("local", LOCAL_HOSTS.cmux).subscriptions;
+    if (relevant.length && this.options.capabilityKey) {
+      const key = await this.options.capabilityKey();
+      if (key !== this.capability) { this.capability = key; this.observations.clear(); }
+    }
+    const ids = new Set(relevant.map(recipient));
+    for (const id of this.observations.keys()) if (!ids.has(id)) this.observations.delete(id);
+    if (!relevant.length) { this.hookWatcher?.close(); this.hookWatcher = undefined; }
     for (const hostId of LOCAL_HOST_IDS) {
       for (const s of this.turns.snapshot("local", hostId).subscriptions) {
         const reason = await this.unavailable(hostId, recipient(s), s.documentId).catch(() => "Agent delivery could not be checked");
@@ -205,7 +255,8 @@ export class LocalTurnDelivery {
   }
 
   private async cmux(signal: HostSignal): Promise<void> {
-    const session = await cmuxSession(this.options.hookDir, recipient(signal), this.options.alive);
+    if (signal.state === "pending") this.observations.delete(recipient(signal));
+    const session = signal.state === "accepted" ? (await this.observation(recipient(signal))).session : await cmuxSession(this.options.hookDir, recipient(signal), this.options.alive);
     const token = () => this.token(LOCAL_HOSTS.cmux);
     if (signal.state === "accepted") {
       if (!pushed(signal)) return; // turn wait completes it on rearm.
@@ -226,6 +277,9 @@ export class LocalTurnDelivery {
     if (!session.idle || input) return this.note(signal, !session.idle ? "Held until the cmux agent is idle" : "Held until the agent input is clear", wait);
     if ((this.retryAt.get(signal.signalId) ?? 0) > Date.now()) return this.note(signal, signal.reason ?? "Waiting for the agent to be ready");
     if (!queue && !await this.options.sendReady()) return this.note(signal, `The cmux bridge is unavailable; ${pull}`);
+    const verified = await cmuxSession(this.options.hookDir, recipient(signal), this.options.alive);
+    if (!verified || !verified.idle || verified.pid !== session.pid || verified.startedAt !== session.startedAt || verified.surfaceId !== session.surfaceId || verified.workspaceId !== session.workspaceId || verified.updatedAt !== session.updatedAt ||
+      !await (this.options.alive ?? processAlive)(verified.pid!, verified.startedAt!)) return this.note(signal, "The cmux agent changed before delivery; waiting for its current session");
     const current = this.turns.signal(signal.signalId);
     if (current?.state !== "pending") return;
     try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId } }); }

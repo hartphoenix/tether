@@ -54,11 +54,13 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   let terminating = false;
   let restarting = false;
+  let signalled = false;
   let update: string | undefined;
   const abort = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const boundShutdown = () => { deadline ??= setTimeout(() => process.exit(1), 10_000); deadline.unref(); };
   const signal = () => {
+    signalled = true;
     terminating = true; abort.abort(); boundShutdown();
     if (daemon) void daemon.stop().catch(() => process.exit(1));
   };
@@ -71,9 +73,9 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
       if (terminating || restarting || update) return;
       restarting = true;
       boundShutdown(); await daemon!.stop();
-    }, quit: async () => {
+    }, quit: async deliberate => {
       terminating = true; abort.abort(); boundShutdown();
-      try { await stopHostBridges(config); } finally { await daemon!.stop(); }
+      try { if (deliberate) await stopHostBridges(config); } finally { await daemon!.stop(); }
     }, update: async tag => {
       if (terminating || restarting || update) throw new Error("A lifecycle operation is already pending.");
       update = tag;
@@ -84,13 +86,11 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
     if (terminating) await daemon.stop();
     await daemon.closed;
     clearTimeout(deadline); deadline = undefined;
+    if (signalled) process.exitCode = 1;
     if (!terminating && update) {
       await completeManagedUpdate(config, runtimeRoot(), update, { signal: abort.signal });
     } else if (!terminating && restarting) {
       await ensureDaemon({ config, signal: abort.signal });
-    } else {
-      boundShutdown();
-      await stopHostBridges(config);
     }
   } catch (cause) {
     if (startupReport) await writeFile(startupReport, JSON.stringify(diagnostic(cause)), { flag: "wx", mode: 0o600 }).catch(() => {});

@@ -230,7 +230,7 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
   expect(await discoverDaemon(config)).toBeNull();
 }, 30_000);
 
-test("a real idle daemon awaits server closure and exits without spinning", async () => {
+test("a real idle daemon stays resident until explicitly stopped", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-idle-process-"));
   directories.push(directory);
   const config = resolveConfig({ profile: "idle", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
@@ -243,9 +243,12 @@ test("a real idle daemon awaits server closure and exits without spinning", asyn
   });
   const child = Bun.spawn([process.execPath, "src/server/daemon.ts"], { cwd: repository, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   daemonPids.add(child.pid);
-  const exitCode = await Promise.race([child.exited, Bun.sleep(5_000).then(() => -1)]);
-  if (exitCode === -1) throw new Error(`Idle daemon stayed alive: ${await new Response(child.stderr).text()}`);
-  expect(exitCode).toBe(0);
+  await waitUntil(async () => !!await discoverDaemon(config));
+  await Bun.sleep(1100);
+  expect(child.exitCode).toBeNull();
+  const { stopDaemon } = await import("../src/server/lifecycle");
+  await stopDaemon(config, { deliberate: true });
+  expect(await child.exited).toBe(0);
   daemonPids.delete(child.pid);
   expect(await discoverDaemon(config)).toBeNull();
 });

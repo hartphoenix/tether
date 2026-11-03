@@ -262,7 +262,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     };
     const requestControl: typeof controlRequest = async (localConfig, route, input = {}, options) => connection
       ? remoteControl(connection, parsed, route, input as Record<string, unknown>)
-      : controlRequest(localConfig, route, input, options);
+      : controlRequest(localConfig, route, input, { ...options, automatic: options?.automatic ?? (dependencies.env ?? process.env).TETHER_AUTOMATIC === "1" });
     if (connection && ["open", "recents.add", "folio", "recents", "remote.machines"].includes(command)) {
       if (command === "remote.machines") return { response: success(command, await sharedRequest(connection, "machines.list", {})), exitCode: 0 };
       if (command === "folio" || command === "recents") return { response: success(command, { url: `${connection.origin}/folio/`, opened: false }), exitCode: 0 };
@@ -321,15 +321,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "cmux.attach") {
       // Called by the cmux shell hook with that terminal's fresh authority.
       if (!process.env.CMUX_SOCKET_CAPABILITY || !process.env.CMUX_SOCKET_PATH) throw new Error("Run this from a cmux terminal.");
-      if (parsed.flags.has("--automatic")) {
-        // Automatic attachment must never undo Quit Tether.
-        let running = false;
-        for (const delay of [0, 250, 1000, 2000, 4000]) {
-          if (delay) await Bun.sleep(delay);
-          if ((await statusDaemon(config)).running) { running = true; break; }
-        }
-        if (!running) return { response: success(command, { attached: false, reason: "daemon_stopped" }), exitCode: 0 };
-      } else await ensureDaemon({ config, background: true });
+      const automatic = parsed.flags.has("--automatic");
+      if (automatic && await (await import("../server/start-policy")).deliberatelyStopped(config)) return { response: success(command, { attached: false, reason: "daemon_stopped" }), exitCode: 0 };
+      await ensureDaemon({ config, background: true, automatic });
       await startCmuxBridge(config, process.env);
       await refreshCmuxHook(config).catch(() => false);
       return { response: success(command, { attached: true }), exitCode: 0 };
@@ -511,10 +505,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "paseo.chat") {
       const input = JSON.parse(await readBoundedInput(parsed.positionals[0]!, 32 * 1024 * 1024));
-      return { response: success(command, await controlRequest(config, "/control/chat", input)), exitCode: 0 };
+      return { response: success(command, await controlRequest(config, "/control/chat", input, { automatic: true, timeoutMs: 30_000 })), exitCode: 0 };
     }
     if (command === "paseo.theme") {
-      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/theme`, { clientId: parsed.positionals[0], theme: parsed.positionals[1] === "unknown" ? null : parsed.positionals[1] })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/theme`, { clientId: parsed.positionals[0], theme: parsed.positionals[1] === "unknown" ? null : parsed.positionals[1] }, { automatic: true })), exitCode: 0 };
     }
     if (command === "paseo.status") {
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/status`, {}, { start: false }).catch(() => ({ present: false, pending: 0, running: false }))), exitCode: 0 };
@@ -528,10 +522,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const after = Number(optionalFlag(parsed, "--after") ?? 0);
       const folio = Number(optionalFlag(parsed, "--folio") ?? -1);
       if (!Number.isSafeInteger(after) || !Number.isSafeInteger(folio)) usage("--after and --folio must be integers.");
-      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/wait`, { after, folio, timeoutMs: seconds * 1000, ...(optionalFlag(parsed, "--agent-chat-host") ? { agentChatHost: optionalFlag(parsed, "--agent-chat-host") } : {}) }, { timeoutMs: seconds * 1000 + 10_000 })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/wait`, { after, folio, timeoutMs: seconds * 1000, ...(optionalFlag(parsed, "--agent-chat-host") ? { agentChatHost: optionalFlag(parsed, "--agent-chat-host") } : {}) }, { timeoutMs: seconds * 1000 + 10_000, automatic: true })), exitCode: 0 };
     }
     if (command === "paseo.turn-connection") {
-      const discovery = connection ? undefined : await ensureDaemon({ config });
+      const discovery = connection ? undefined : await ensureDaemon({ config, automatic: true, background: true });
       return { response: success(command, connection ? { origin: connection.origin, credentialPath: resolve(connectionPath!), owner: connection.clientId, shared: true }
         : { origin: discovery!.origin, credentialPath: config.controlPath, owner: "local", shared: false }), exitCode: 0 };
     }
@@ -579,7 +573,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, await waitForTurn(config, resolve(parsed.positionals[0]!), requiredFlag(parsed, "--actor"), signature, optionalFlag(parsed, "--label")?.trim(), optionalFlag(parsed, "--after"), seconds * 1000, handoffSession(signature, dependencies.env ?? process.env)?.agentId)), exitCode: 0 };
     }
     if (command === "paseo.ack") {
-      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/ack`, { ids: parsed.positionals })), exitCode: 0 };
+      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/ack`, { ids: parsed.positionals }, { automatic: true })), exitCode: 0 };
     }
     if (argv[0] === "daemon" && argv[1] === "status") return { response: success(command, await statusDaemon(config)), exitCode: 0 };
     if (argv[0] === "daemon" && argv[1] === "stop") {

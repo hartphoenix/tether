@@ -15,28 +15,28 @@ Agent runbook. Run commands under the user's macOS account and `TETHER_PROFILE`.
 
 | Symptom | Action |
 | --- | --- |
-| Reader or Folio can't connect | Run `tether`. Needed after a reboot, cleared browser storage, a quit or a stopped bridge. |
+| Reader or Folio can't connect | Start Tether with `tether` if you quit it. Otherwise leave the pane open; it reconnects automatically. |
 | Saved tab fails: port changed or cookie lost | `tether open /absolute/path/doc.md --resume VIEW_ID --host HOST`, with `VIEW_ID` from the tab's `/s/<view-id>/` URL. The user then closes the old tab. |
-| cmux panes show error pages | `tether resume --inspect` lists them without starting anything; `tether resume` reloads them. If cookies were lost, use `--resume`. |
-| cmux action reports a lost connection | `tether cmux attach` in a cmux terminal. If that fails: `tether daemon stop`, then `tether folio`. |
+| Restored cmux pane shows a native connection error | Start Tether, then reload the failed pane if cmux does not retry it. |
+| cmux action reports a lost connection | Open a cmux terminal, then retry the action. |
 | Paseo plugin not connected | Check `tether paseo status` and Paseo **Settings → Plugins → Tether → ⋯ → Settings**. |
 
-`--resume` keeps the view's draft and conflict base. `tether resume` never creates, focuses, closes or rearranges panes, and skips mounted readers and unidentified pages.
+`--resume` keeps the view's draft and conflict base. A missing, wrong or revoked cookie requires an authorized reopen through Folio or the CLI. Retry never grants access on its own.
 
 ## Service lifecycle
 
 - `tether` or `tether folio` starts the service, and from a cmux terminal it also attaches cmux; only cmux terminals carry cmux's authority.
-- `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until the next explicit `tether` command or login. Automatic attachment never starts a stopped daemon.
-- **Restart service** in Folio keeps a working cmux bridge and stops a broken one.
+- `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until an explicit start or document/Folio operation, or the next login. Status checks, background plugin reconnects and shell attachment leave it stopped.
+- **Restart service** keeps the cmux bridge available through the service gap. Mounted readers retain their editor and unsaved work.
 - The cmux bridge exits when cmux quits or relaunches, or after five minutes of failed reconnect attempts (10–60 second backoff), and logs why in `cmux-bridge.log` in the runtime directory.
 
 ## Activate cmux attachment separately
 
-A code update alone does not provision a shell hook. `tether cmux status` reports `startup.installed`, `startup.wired` and the last recovery report independently of current bridge readiness. The bridge records attachment and recovery counts/reasons in `cmux-bridge.log`; it does not log cookies, capabilities, page contents or document paths.
+A code update alone does not provision a shell hook. `tether cmux status` reports shell wiring and current bridge readiness. The bridge records attachment and connection failures in `cmux-bridge.log`; it does not log cookies, capabilities, page contents or document paths.
 
 For a source checkout or a cmux-only installation, use `tether cmux setup` with the user's permission to configure shell startup. This writes the profile's `cmux-startup.sh` and wires regular shell startup files; it does not register a login service or start/restart Tether. Use `--no-shell` to write only the hook and return the source line for managed dotfiles. Existing opt-outs are preserved. Source the returned hook in an existing cmux terminal to activate that shell immediately; subsequent terminals load it automatically once the source line is installed.
 
-A restored terminal does not attach anything unless its shell actually sources this hook. If the daemon is deliberately stopped, automatic attachment leaves it stopped. If a scoped cookie is missing or invalid, an attached bridge reports `authorization_required`; it cannot recreate that authority.
+A restored terminal does not attach anything unless its shell actually sources this hook. If the daemon is deliberately stopped, automatic attachment leaves it stopped. Readers load independently of the bridge. A missing or invalid scoped cookie requires an authorized reopen; the bridge cannot recreate access.
 
 ## Login startup
 
@@ -50,13 +50,13 @@ If `startup status` reports `login_job_not_loaded`, the user must allow "tether"
 
 `tether startup disable` unregisters the app-owned service before removing its bundle and hook. If the CLI is broken, run the service bundle’s `Contents/MacOS/tether --service LABEL.plist unregister`, using the bundle and label shown by `startup status`; preserve the bundle if unregister fails. Legacy jobs are migrated by installer upgrades, except those disabled in System Settings.
 
-## Retained views and recovery bounds
+## Saved views
 
-Saved views do not expire. Startup does not inspect their files; a valid scoped cookie restores only its requested view. Drafts, conflict bases, positions, zoom and table layouts survive restarts and runtime eviction. Idle reader/Folio runtime objects are released after 15 minutes, checked every 30 seconds; requests and streams pin live views. Saved local views retain the prior daemon lifetime policy even when their runtime objects are evicted.
+Saved views do not expire. Only panes being opened restore their requested views; saved history does not keep historical readers running. Drafts, conflict bases, positions, zoom and table layouts survive service restarts. Reloading a destroyed renderer restores persisted state; it cannot preserve an editor object or edits that were never saved as a draft.
 
-Recovery inventories at most 500 actual browser panels, rejects duplicate IDs, then looks up unique IDs in batches of 100 through the primary-key index. Each pass has a 15-second deadline; automatic recovery runs all five passes (after 0.3, 1, 2, 4 and 8 second delays), even when the first panels are already mounted, to include browser URLs restored later by cmux. The old no-keys control inventory is retained with a 10,000-view compatibility limit. Historical count does not limit the new panel-first flow or inspection.
+Readers and Folio retry temporary connection failures automatically while visible. Returning to a pane or restoring the network retries immediately; a visible pane already backing off may take up to 30 seconds. Use **Retry** to try immediately. A lost-access message requires reopening through an authorized Folio or CLI operation.
 
-Identified stale error pages use existing browser cookies. Same-origin recovery checks authorization before navigation and rechecks location and editor state afterward. Missing cookies require explicit reauthorization. Mounted editors, unknown pages and failed probes are untouched; an uninspectable native browser error page may therefore need a manual reload. `cmux status` exposes the last automatic report, skip reasons and error code without credentials or document contents. The cause of the original first-navigation cookie failure remains unconfirmed.
+If another application occupies the saved listener port, `tether daemon status` reports the collision and verified successor address. Old tabs cannot discover that address automatically; reopen explicitly through Tether, using `--resume` to retain a reader's saved state.
 
 ## Back up and restore
 

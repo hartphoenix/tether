@@ -4,8 +4,8 @@ export type Anchor = { messageId: string; text: string; start: number; end: numb
 export type Draft = { id: string; quote: string; feedback: string; from?: "user" | "assistant"; code?: string | boolean; anchor?: Anchor; font?: string };
 export type Submission = { id: string; prose: string; text: string; attachments: unknown[]; draftIds: string[]; messageId: string | null; wire: string | null; state: "prepared" | "dispatching" };
 export type LocalBatch = Submission & { drafts: Draft[] };
-export type ChatState = { drafts: Draft[]; submission: Submission | null; batches?: LocalBatch[]; removed?: string[] };
-export type Operation = { kind: "read" } | { kind: "save"; draft: Draft } | { kind: "remove"; id: string } | { kind: "deleteChat" }
+export type ChatState = { revision?: string; drafts: Draft[]; submission: Submission | null; batches?: LocalBatch[]; removed?: string[] };
+export type Operation = { kind: "wait"; after?: string } | { kind: "read" } | { kind: "save"; draft: Draft } | { kind: "remove"; id: string } | { kind: "deleteChat" }
   | { kind: "capture"; id: string; prose: string; attachments: unknown[]; suffix?: string }
   | { kind: "dispatch"; id: string; messageId: string; text: string; options: unknown }
   | { kind: "stageBatch"; batch: LocalBatch } | { kind: "finishBatch"; id: string }
@@ -23,6 +23,7 @@ export function parseChatRequest(value: unknown): ChatRequest {
   const o = value.operation;
   let valid = false;
   switch (o.kind) {
+    case "wait": valid = o.after === undefined || string(o.after, 128); break;
     case "read": case "deleteChat": valid = true; break;
     case "stageBatch": {
       const b = o.batch;

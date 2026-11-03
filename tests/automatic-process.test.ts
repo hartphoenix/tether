@@ -29,7 +29,7 @@ test.each(["SIGTERM", "SIGINT", "SIGKILL"] as const)("a daemon ended by %s never
   expect((await ready(config)).pid).toBe(first.pid);
   first.kill(signal); await first.exited;
   if (signal !== "SIGKILL") {
-    expect(first.exitCode).toBe(0);
+    expect(first.exitCode).toBe(1); // launchd retries abnormal exits, including service-manager signals.
     expect(await Bun.file(config.discoveryPath).exists()).toBe(false);
   }
   const second = spawnDaemon(config);

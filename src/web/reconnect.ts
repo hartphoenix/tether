@@ -4,8 +4,10 @@ export function createReconnectLoop(options: {
   onError: (error: unknown) => void;
   intervalMs?: number;
   retryMs?: number;
+  maxRetryMs?: number;
 }) {
   const interval = options.intervalMs ?? 15_000;
+  const cap = options.maxRetryMs ?? 30_000;
   let delay = options.retryMs ?? 500;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
@@ -23,19 +25,18 @@ export function createReconnectLoop(options: {
     if (running) { if (controller?.signal.aborted) wakePending = true; return; }
     clear();
     running = true;
-    let next: number | null = interval;
+    let next = interval;
     try {
       controller = new AbortController();
       await options.run(controller.signal);
       delay = options.retryMs ?? 500;
     } catch (error) {
-      const status = (error as { status?: number } | null)?.status;
-      next = status === 401 || status === 403 ? null : delay;
-      delay = Math.min(Math.max(interval, 15_000), delay * 2);
+      next = Math.min(cap, delay);
+      delay = Math.min(cap, delay * 2);
       if (!disposed && !controller?.signal.aborted) options.onError(error);
     } finally {
       running = false;
-      if (next !== null) schedule(wakePending ? 0 : next);
+      schedule(wakePending ? 0 : next);
       wakePending = false;
     }
   }

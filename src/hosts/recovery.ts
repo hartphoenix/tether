@@ -20,41 +20,14 @@ export function recoveryRoute(raw: string): { id: string; kind: RecoveryView["ki
   } catch { return null; }
 }
 
-/** Rechecks the page after an asynchronous authorization probe before navigation.
- * Unknown/native pages that cannot be positively identified are never reloaded.
- * The return value contains no page contents, credentials, or document paths. */
-export async function recoveryPage(source: string, destination: string, inspect: boolean, attempted = false): Promise<string> {
-  const state = globalThis as typeof globalThis & { __tetherRecoveryPending?: boolean };
-  if (state.__tetherRecoveryPending) return "navigation_pending";
+/** Shells recover themselves. Native navigation failures require host evidence;
+ * JavaScript evaluation cannot positively identify a native connection-error page. */
+export function recoveryPage(source: string): string {
   if (location.href !== source) return "location_changed";
   if (document.querySelector(".ProseMirror, #editor, .folio-scroll")) return "mounted";
   if (document.readyState !== "complete") return "loading";
-  // Only a Tether JSON error document is an affirmative, non-editor state.
-  if (document.contentType !== "application/json") return "unknown_page";
-  let code: unknown;
-  try { code = JSON.parse(document.body?.textContent ?? "").error?.code; } catch { return "unknown_page"; }
-  if (!["unauthorized", "session_expired", "service_unavailable", "service_stopping"].includes(String(code))) return "unknown_page";
-  if (attempted) return ["unauthorized", "session_expired"].includes(String(code)) ? "authorization_required" : "service_unavailable";
-  if (inspect) return "eligible";
-  if (new URL(source).origin === new URL(destination).origin) {
-    // The browser supplies its own cookie. A route never creates authority.
-    let response: Response;
-    try { response = await fetch(destination, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(2000) }); }
-    catch { return "service_unavailable"; }
-    if (response.status === 401 || response.status === 403) return "authorization_required";
-    if (!response.ok) return "service_unavailable";
-    await response.body?.cancel();
-    // The user may have navigated or mounted an editor during the check.
-    if (location.href !== source) return "location_changed";
-    if (document.querySelector(".ProseMirror, #editor, .folio-scroll")) return "mounted";
-    if (document.readyState !== "complete") return "loading";
-    if (state.__tetherRecoveryPending) return "navigation_pending";
-  }
-  state.__tetherRecoveryPending = true;
-  location.replace(destination);
-  return "navigated";
+  return "unknown_page";
 }
-
-export function recoveryScript(source: string, destination: string, inspect: boolean, attempted = false): string {
-  return `(${recoveryPage.toString()})(${JSON.stringify(source)},${JSON.stringify(destination)},${inspect},${attempted})`;
+export function recoveryScript(source: string, _destination: string, _inspect: boolean): string {
+  return `(${recoveryPage.toString()})(${JSON.stringify(source)})`;
 }

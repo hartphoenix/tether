@@ -31,7 +31,7 @@ test("recovery inventory retains view identity without registration or new autho
   expect(JSON.stringify(inventory)).not.toContain(f.path);
   expect(JSON.stringify(inventory)).not.toContain(cookie);
   expect(daemon.service.store.db.query("SELECT * FROM documents").all()).toEqual(before);
-  expect((await fetch(daemon.origin + route)).status).toBe(401);
+  expect((await fetch(daemon.origin + route)).status).toBe(200);
   expect((await fetch(daemon.origin + route, { headers: { cookie } })).status).toBe(200);
 });
 
@@ -59,17 +59,12 @@ test("atomic page repair protects mounted, loading, navigated and unknown pages"
   }
 });
 
-test("page repair uses existing route once and never renews missing authorization", async () => {
-  const source = "http://127.0.0.1:1234/s/reader/", destination = "http://127.0.0.1:5678/s/reader/";
-  const navigations: string[] = [];
-  const context = { URL, location: { href: source, replace: (url: string) => navigations.push(url) }, document: { readyState: "complete", contentType: "application/json", querySelector: () => null, body: { textContent: '{"error":{"code":"unauthorized"}}' } } };
-  expect(await runInNewContext(recoveryScript(source, source, false), { ...context, AbortSignal, fetch: async () => new Response(null, { status: 401 }) })).toBe("authorization_required");
-  expect(await runInNewContext(recoveryScript(source, destination, true), context)).toBe("eligible");
-  expect(navigations).toEqual([]);
-  expect(await runInNewContext(recoveryScript(source, destination, false, true), context)).toBe("authorization_required");
-  expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigated");
-  expect(await runInNewContext(recoveryScript(source, destination, false), context)).toBe("navigation_pending");
-  expect(navigations).toEqual([destination]);
+test("legacy JSON pages and failed script probes never authorize navigation", async () => {
+  const source = "http://127.0.0.1:1234/s/reader/";
+  let navigations = 0, probes = 0;
+  const context = { location: { href: source, replace: () => navigations++ }, fetch: () => { probes++; }, document: { readyState: "complete", contentType: "application/json", querySelector: () => null, body: { textContent: '{"error":{"code":"unauthorized"}}' } } };
+  expect(await runInNewContext(recoveryScript(source, source, false), context)).toBe("unknown_page");
+  expect(navigations).toBe(0); expect(probes).toBe(0);
 });
 
 test("host recovery rejects duplicate view IDs and never creates or focuses a surface", async () => {
@@ -117,24 +112,6 @@ test("host recovery preserves a unique Tether pane whose page cannot be inspecte
   const report = await host.recoverViews(views);
   expect(report.results[0]).toMatchObject({ status: "skipped", reason: "probe_unavailable" });
   expect(commands.some(command => command.includes("navigate"))).toBe(false);
-});
-
- test("same-origin stale authorization uses cookies and rechecks after the asynchronous probe", async () => {
-  const source = "http://127.0.0.1:1234/s/reader/";
-  for (const status of [200, 401, 403]) {
-    let navigations = 0;
-    const context = { URL, AbortSignal, fetch: async (_: string, options: RequestInit) => {
-      expect(options.credentials).toBe("same-origin"); return new Response(null, { status });
-    }, location: { href: source, replace: () => navigations++ }, document: { readyState: "complete", contentType: "application/json", querySelector: () => null, body: { textContent: '{"error":{"code":"unauthorized"}}' } } };
-    expect(await runInNewContext(recoveryScript(source, source, false), context)).toBe(status === 200 ? "navigated" : "authorization_required");
-    expect(navigations).toBe(status === 200 ? 1 : 0);
-    if (status === 200) {
-      delete (context as any).__tetherRecoveryPending;
-      context.fetch = async () => { context.location.href = "https://example.com"; return new Response(null); };
-      expect(await runInNewContext(recoveryScript(source, source, false), context)).toBe("location_changed");
-      expect(navigations).toBe(1);
-    }
-  }
 });
 
 test("panel-first recovery batches only unique IDs, with no historical inventory", async () => {

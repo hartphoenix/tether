@@ -39,7 +39,7 @@ export function resolveTether(configured: string): string {
 // Inherited routing and arbitrary credentials are deliberately absent. Explicit routing
 // below is supplied only by plugin handlers, never copied from the Paseo environment.
 const inheritedNames = ["HOME", "USERPROFILE", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "TETHER_RUNTIME_DIR", "TETHER_CONFIG_DIR", "TETHER_INSTALL_ROOT"];
-const routingNames = ["TETHER_PASEO_WORKSPACE_ID", "TETHER_PASEO_ORIGIN", "TETHER_PASEO_HOST_ID"];
+const routingNames = ["TETHER_AUTOMATIC", "TETHER_PASEO_WORKSPACE_ID", "TETHER_PASEO_ORIGIN", "TETHER_PASEO_HOST_ID"];
 
 export function childEnvironment(profile: string, overrides: Record<string, string> = {}, routing: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -54,6 +54,7 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
 }
 
 const messages: Record<string, string> = {
+  daemon_stopped: "Tether was quit. Start Tether to reconnect.",
   chat_state: "Annotation state changed. Refresh annotations before retrying.",
   usage: "This Tether command is unsupported. Update Tether and reload the plugin.",
   host_not_connected: "Paseo is not connected to Tether. Reopen Folio and try again.",
@@ -92,7 +93,11 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
       // Resolve these once, before queueing, so an invocation never changes target.
       const binary = options.binary();
       const env = childEnvironment(options.profile(), options.env, extra);
-      release = await pool.acquire(args[0] === "paseo" && args[1] === "wait", signal);
+      let chatWait = false;
+      if (args[0] === "paseo" && args[1] === "chat" && stdin) {
+        try { chatWait = JSON.parse(stdin).operation?.kind === "wait"; } catch { /* CLI validates malformed input. */ }
+      }
+      release = await pool.acquire(chatWait ? "chat" : args[0] === "paseo" && args[1] === "wait", signal);
       if (signal.aborted) throw failure;
       const releaseChild = release;
       const result = new Promise<unknown>((resolve, reject) => {

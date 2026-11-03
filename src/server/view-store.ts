@@ -66,7 +66,6 @@ export class ViewStore {
     const row = this.db.query("SELECT * FROM reader_views WHERE id=?").get(id) as Record<string, unknown> | null;
     return row ? this.decode(row) : null;
   }
-  hasAny(): boolean { return !!this.db.query("SELECT 1 FROM reader_views LIMIT 1").get(); }
   list(limit?: number): StoredView[] {
     const rows = limit === undefined ? this.db.query("SELECT * FROM reader_views").all() : this.db.query("SELECT * FROM reader_views LIMIT ?").all(limit);
     return (rows as Record<string, unknown>[]).map(row => this.decode(row));

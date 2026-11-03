@@ -44,6 +44,7 @@ const failure = (cause: unknown): ActionError =>
 
 /** Each surface supplies its authenticated API and workspace state scope. */
 export type FolioOptions = FolioPageOptions & {
+  initialSnapshot?: Record<string, any>;
   /** The reader owns appearance and opens destinations in another tab. */
   drawer?: boolean;
   /** Document displayed by this reader; never shared through workspace view state. */
@@ -759,9 +760,10 @@ export function mountFolio(
     freshness.hidden = true;
     render();
   };
+  let initialSnapshot = options.initialSnapshot;
   const revalidate = async (signal?: AbortSignal) => {
     if (lifecycle.signal.aborted || !viewIsVisible()) return;
-    const response = await fetch(api + "/snapshot", {
+    const response = initialSnapshot ? undefined : await fetch(api + "/snapshot", {
       signal:
         signal instanceof AbortSignal
           ? AbortSignal.any([
@@ -771,11 +773,12 @@ export function mountFolio(
             ])
           : AbortSignal.any([lifecycle.signal, AbortSignal.timeout(10000)]),
     });
-    if (!response.ok)
+    if (response && !response.ok)
       throw Object.assign(new Error("Cannot refresh Folio"), {
         status: response.status,
       });
-    const snapshot = await response.json();
+    const snapshot = initialSnapshot ?? await response!.json();
+    initialSnapshot = undefined;
     supportsHostUpdates = snapshot?.hostUpdates === true;
     if (
       !snapshot ||
@@ -1563,7 +1566,7 @@ export function mountFolio(
       }
     };
   }
-  let lastHostRevision: string | undefined;
+  let lastHostRevision = window.__tetherHostState?.folioRevision;
   let needsSnapshot = true;
   const refreshVisible = async (signal: AbortSignal) => {
     const managed =
@@ -1599,12 +1602,19 @@ export function mountFolio(
       }
     }
   };
+  const recoveryRetry = document.createElement("button");
+  recoveryRetry.textContent = "Retry";
+  recoveryRetry.hidden = true;
+  freshness.after(recoveryRetry);
+  recoveryRetry.onclick = () => { if (viewIsVisible()) connection.refresh(); };
+  disposers.push(() => recoveryRetry.remove());
   const connection = createReconnectLoop({
-    run: refreshVisible,
+    run: async signal => { await refreshVisible(signal); recoveryRetry.hidden = true; },
     intervalMs: 30000,
     onError: (cause) => {
       const error = failure(cause);
       verified = false;
+      recoveryRetry.hidden = false;
       render();
       freshness.hidden = false;
       if (error?.status === 401 || error?.status === 403) {

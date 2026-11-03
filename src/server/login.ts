@@ -16,6 +16,8 @@ export async function loginStart(options: { takeOver?: boolean } = {}): Promise<
   let released = false;
   const release = async () => { if (!released) { released = true; await lock.release(); } };
   try {
+    const { clearDeliberateStop } = await import("./start-policy");
+    await clearDeliberateStop(config);
     const { discoverDaemon } = await import("./lifecycle");
     if (options.takeOver && await discoverDaemon(config)) {
       const { stopDaemon } = await import("./lifecycle");

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DeliveryError, SAFE_TYPED_LINE } from "../server/local-turns";
@@ -29,6 +29,20 @@ export async function codexOnDaemon(pid: number, options: CodexQueueOptions & { 
   const lsof = options.lsof ?? listUnixSockets;
   const [server, client] = await Promise.all([lsof(daemon as number), lsof(pid)]);
   return daemonClient(server, client, join(home, "app-server-control", "app-server-control.sock"));
+}
+
+/** File identity changes when the queue runtime exits or replaces its listener. */
+export async function codexCapabilityKey(): Promise<string> {
+  const home = codexHome(process.env);
+  const values = await Promise.all(["app-server-daemon/daemon.pid", "app-server-control/app-server-control.sock"].map(async name => {
+    try { const info = await stat(join(home, name)); return [info.ino, info.mtimeMs, info.size]; } catch { return null; }
+  }));
+  let daemonAlive = false;
+  try {
+    const { pid } = JSON.parse(await readFile(join(home, "app-server-daemon/daemon.pid"), "utf8"));
+    if (Number.isSafeInteger(pid) && pid > 1) { process.kill(pid, 0); daemonAlive = true; }
+  } catch { /* A stale pid/socket file cannot keep queue readiness alive. */ }
+  return JSON.stringify([values, daemonAlive]);
 }
 
 /** From `lsof -F dn` output: the client holds a socket whose peer is one the daemon accepted on its control socket. */

@@ -9,5 +9,7 @@ const css = await build.outputs.find(output => output.path.endsWith('.css'))!.te
 export function mountFolioPage(dom: JSDOM): void {
   const style = dom.window.document.createElement('style'); style.textContent = css;
   dom.window.document.head.prepend(style);
+  const close = dom.window.close.bind(dom.window);
+  dom.window.close = () => { dom.window.dispatchEvent(new dom.window.PageTransitionEvent("pagehide")); close(); };
   dom.window.eval(javascript);
 }

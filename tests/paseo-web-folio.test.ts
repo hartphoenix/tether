@@ -166,22 +166,14 @@ test("cold concurrent mounts use distinct tickets; a failed older view cannot ev
   expect(guests[2]!.src).toBe(newer);
 });
 
-test("an HTTP 401 on a cached URL gets one fresh launch, then falls back on failure", async () => {
-  const first = mount();
-  await tick();
-  guests[0]!.ready();
-  first.dispose();
-  const retry = mount();
-  guests[1]!.navigate(session, 401);
-  guests[1]!.emit("dom-ready");
-  await tick();
-  expect(retry.launches).toBe(1);
+test("a failed cached navigation retries its scoped session without minting authority", async () => {
+  const first = mount(); await tick(); guests[0]!.ready(); first.dispose();
+  const retry = mount(); guests[1]!.navigate(session, 401);
+  await Bun.sleep(550);
+  expect(retry.launches).toBe(0);
   expect(guests[1]!.removed).toBe(true);
-  guests[2]!.navigate(ticket().url, 401);
-  expect(retry.states.at(-1)).toBe("failed");
-  expect(guests[2]!.listeners.size).toBe(0);
-  await tick();
-  expect(retry.launches).toBe(1);
+  expect(guests[2]!.src).toBe(session);
+  guests[2]!.ready(); expect(retry.states.at(-1)).toBe("ready");
 });
 
 test("subframes and aborted loads do not fail Folio; renderer loss after ready does", async () => {
@@ -197,10 +189,10 @@ test("subframes and aborted loads do not fail Folio; renderer loss after ready d
   expect(current.states.at(-1)).toBe("failed");
   const next = mount();
   await tick();
-  expect(next.launches).toBe(1);
+  expect(next.launches).toBe(0);
 });
 
-test("a later failed reload invalidates the ready session and does not loop", async () => {
+test("a failed reload retains its authorized session for bounded retries", async () => {
   const current = mount();
   await tick();
   const guest = guests[0]!;
@@ -210,7 +202,7 @@ test("a later failed reload invalidates the ready session and does not loop", as
   expect(current.states.at(-1)).toBe("failed");
   const next = mount();
   await tick();
-  expect(next.launches).toBe(1);
+  expect(next.launches).toBe(0);
 });
 
 test("cancelled navigation preserves a ready guest but does not bypass initial-load timeout", async () => {
@@ -437,16 +429,16 @@ test("reader views accept panel launches with a heading and cache the session wi
   fresh.dispose();
 });
 
-test("a saved reader session is tried first and discarded when it fails", async () => {
+test("a saved reader session survives a failed navigation without automatic reauthorization", async () => {
   const sessions: Array<string | undefined> = [];
-  const view = mount({ kind: "reader", cacheKey: "reader-b", saved: `${origin}/s/old/`, launch: async () => ({ url: `${origin}/launch?ticket=new`, expiresAt: Date.now() + 30_000 }), onSession: url => sessions.push(url) });
-  expect(guests[0]!.src).toBe(`${origin}/s/old/`);
+  const view = mount({ kind: "reader", cacheKey: "reader-b", saved: `${origin}/s/old/`, onSession: url => sessions.push(url) });
   guests[0]!.navigate(`${origin}/s/old/`, 401);
-  expect(sessions).toEqual([undefined]);
-  await tick();
-  expect(guests[1]!.src).toBe(`${origin}/launch?ticket=new`);
-  guests[1]!.ready(`${origin}/s/new/`);
-  expect(sessions).toEqual([undefined, `${origin}/s/new/`]);
+  expect(sessions).toEqual([]);
+  await Bun.sleep(550);
+  expect(guests[1]!.src).toBe(`${origin}/s/old/`);
+  expect(view.launches).toBe(0);
+  guests[1]!.ready(`${origin}/s/old/`);
+  expect(sessions).toEqual([`${origin}/s/old/`]);
   view.dispose();
 });
 
