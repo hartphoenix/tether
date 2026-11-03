@@ -112,7 +112,21 @@ export async function startSettingsStage(options: { port?: number; proxyOrigin?:
       html = html.replace("<body>", `<body>${ribbon}<script id="stage-theme" type="application/json">${JSON.stringify(theme).replaceAll("<", "\\u003c")}</script><template id="stage-reader-banners">${readerBanners}</template>`);
       if (flow) html = html.replace("</body>", `<template id="stage-before-settings"><a class="setup-back" href="/${mode}/settings/">← Settings</a></template></body>`);
       if (signIn) html = html.replace("</body>", '<template id="stage-sign-in"><section class="settings-section tether-section"><h3>Sign in to your hub</h3><p>The simulated installation is ready. This stands in for owner passkey enrollment and browser sign-in.</p><button data-stage-action="sign-in">Simulate passkey sign-in</button></section></template></body>');
-      html = html.replace("</body>", '<script type="module">import "/assets/folio.js";for(const id of ["stage-before-settings","stage-sign-in"]){const template=document.getElementById(id);if(template)document.getElementById("general-settings").before(template.content.cloneNode(true));}await import("/stage.js");</script></body>');
+      html = html.replace("</body>", `<script type="module">
+import "/assets/folio.js";
+// Folio first awaits its authenticated snapshot; module evaluation is not a mount signal.
+if (!document.getElementById("general-settings")) await new Promise(resolve => {
+  const observer = new MutationObserver(() => {
+    if (document.getElementById("general-settings")) { observer.disconnect(); resolve(); }
+  });
+  observer.observe(document.getElementById("folio-root"), { childList: true, subtree: true });
+});
+for (const id of ["stage-before-settings", "stage-sign-in"]) {
+  const template = document.getElementById(id);
+  if (template) document.getElementById("general-settings").before(template.content.cloneNode(true));
+}
+await import("/stage.js");
+</script></body>`);
       headers.set("content-type", "text/html"); return new Response(html, { headers });
     } catch (error) { return json({ error: { message: (error as Error).message } }, 400); }
   } });

@@ -5,6 +5,7 @@ import { viewIsVisible } from "./view-activity";
 
 const options: FolioOptions = JSON.parse(document.getElementById("folio-options")!.textContent!);
 const root = document.getElementById("folio-root")!;
+const api = options.apiBase ?? "./api";
 const notice = document.querySelector("#folio-boot p")!;
 const stylesLoaded = () => getComputedStyle(document.documentElement).getPropertyValue("--tether-folio-styles").trim() === "loaded";
 const retry = document.querySelector<HTMLAnchorElement>("#folio-boot a")!;
@@ -13,7 +14,7 @@ let mounted = false;
 let disposeFolio: (() => void) | undefined;
 const connection = createReconnectLoop({
   run: async signal => {
-    const response = await fetch("./api/snapshot", { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    const response = await fetch(`${api}/snapshot`, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
     if (!response.ok) throw Object.assign(new Error("Folio unavailable"), { status: response.status });
     const snapshot = await response.json();
     signal.throwIfAborted();
