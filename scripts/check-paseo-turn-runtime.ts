@@ -1,8 +1,8 @@
 import { mkdtemp, mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
-import { controlRequest } from "../src/server/lifecycle";
-import { resolveConfig } from "../src/server/config";
+import { controlRequest, discoverDaemon, ensureDaemon } from "../src/server/lifecycle";
+import { readDiscovery, resolveConfig } from "../src/server/config";
 import { hasCompletedReceipt } from "../integrations/paseo/chat/receipts";
 import { buildPaseoPlugin } from "./build-paseo-plugin";
 
@@ -60,8 +60,12 @@ const { pathToFileURL } = require("node:url");
       const page = await client.fetchAgentTimeline(process.argv[4],{direction:"tail",limit:128,projection:"canonical"});
       process.stdout.write(JSON.stringify(page.entries.filter(entry=>entry.item.type==="user_message").map(entry=>entry.item))); return;
     }
+    if (process.argv[3] === "connection") {
+      process.stdout.write(JSON.stringify(await client.invokePluginRpc("tether","tether.turn-status",{}))); return;
+    }
     let last;
-    for (let attempt=0; attempt<50; attempt++) {
+    const deadline = Date.now() + Number(process.argv[5] ?? 10000);
+    while (Date.now() < deadline) {
       const state = await client.invokePluginRpc("tether","tether.turn-status",{}).catch(()=>null);
       last = state;
       if (state?.connected && state.connections >= Number(process.argv[2] ?? 1)) { process.stdout.write(JSON.stringify(state)); return; }
@@ -71,8 +75,8 @@ const { pathToFileURL } = require("node:url");
   } finally { await client.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });
 `);
-const inspect = (minimum = 1, mode = "status", agent = "") => run(join(resources, "../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper"),
-  [join(resources, "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"), "node-script", probe, String(minimum), mode, agent],
+const inspect = (minimum = 1, mode = "status", agent = "", timeoutMs = 10_000) => run(join(resources, "../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper"),
+  [join(resources, "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"), "node-script", probe, String(minimum), mode, agent, String(timeoutMs)],
   { ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" });
 try {
   const version = (await run(cli, ["--version"])).trim();
@@ -146,8 +150,25 @@ try {
   await host("plugin", "reload", "tether", "--json");
   assert.equal(JSON.parse(await inspect()).hostId, first.hostId);
   const beforeRestart = JSON.parse(await inspect());
-  await run(resolve("tether"), ["daemon", "stop"]);
+  // A service gap is recoverable automatically; daemon stop is a deliberate quit.
+  await controlRequest(tetherConfig, "/control/stop", { deliberate: false }, { start: false });
   assert.equal(JSON.parse(await inspect(beforeRestart.connections + 1)).hostId, first.hostId);
+  const beforeQuit = JSON.parse(await inspect());
+  await run(resolve("tether"), ["daemon", "stop"]);
+  for (let attempt = 0; attempt < 100 && await readDiscovery(tetherConfig); attempt++) await Bun.sleep(50);
+  assert.equal(await readDiscovery(tetherConfig), null, "Deliberate quit must finish stopping");
+  const stoppedAt = performance.now();
+  while (performance.now() - stoppedAt < 60_000) {
+    assert.equal(await discoverDaemon(tetherConfig), null, "Background Paseo reconnect must not undo deliberate quit");
+    await Bun.sleep(1000);
+  }
+  const stopped = JSON.parse(await inspect(1, "connection"));
+  assert.equal(stopped.connected, false);
+  assert.equal(stopped.connections, beforeQuit.connections, "Stopped profile must not acquire a new turn connection");
+  // Explicit startup clears policy; an already-backed-off adapter may take up to 30 seconds.
+  await ensureDaemon({ config: tetherConfig });
+  assert.equal(JSON.parse(await inspect(beforeQuit.connections + 1, "status", "", 35_000)).hostId, first.hostId);
+  console.log("Isolated Paseo: ordinary service gap reconnects automatically; deliberate quit remains stopped for 60 seconds; explicit start reconnects.");
   await host("daemon", "stop");
   await host("daemon", "start", "--timeout", "30");
   assert.equal(JSON.parse(await inspect()).hostId, first.hostId);
