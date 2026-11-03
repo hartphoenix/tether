@@ -12,7 +12,7 @@ export class LocalChat {
   private legacy = false;
   private finished = new Set<string>();
   constructor(private rpc: (op: Operation) => Promise<ChatState>, private changed: () => void) {}
-  private enqueue(op: Operation) { this.journal.push(structuredClone(op)); void this.sync().catch(() => {}); }
+  private enqueue(op: Operation) { this.journal.push(structuredClone(op)); this.changed(); void this.sync().catch(() => {}); }
   private merge(remote: ChatState) {
     const local = new Map(this.state.drafts.map(d => [d.id, d]));
     for (const id of remote.removed ?? []) if (!this.dirty.has(id)) local.delete(id);
@@ -59,6 +59,7 @@ export class LocalChat {
     })().finally(() => { this.syncing = undefined; });
     return this.syncing;
   }
+  get pending(): boolean { return !!(this.journal.length || this.cleanup.size || this.state.submission?.messageId || [...this.batches.values()].some(batch => batch.messageId)); }
   refresh() { return this.sync(); }
   save(draft: Draft) {
     this.dirty.add(draft.id);

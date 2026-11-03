@@ -128,6 +128,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     render(); refreshMarks();
   }
   function render() {
+    if (stopped || document.hidden) return;
     if (stopped) return;
     syncChatTheme();
     for (const [key, panel] of panels) if (!chats.has(key)) { panel.node.remove(); collections.remove(key); panels.delete(key); }
@@ -182,6 +183,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     }
   }
   function refreshMarks() {
+    if (stopped || document.hidden) return;
     if (stopped) return;
     clearMarks();
     for (const node of observed) if (!node.isConnected) { geometryObserver?.unobserve(node); observed.delete(node); }
@@ -218,6 +220,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   let markTimer: ReturnType<typeof setTimeout> | undefined;
   geometryObserver = new ResizeObserver(() => { clearTimeout(markTimer); markTimer = setTimeout(refreshMarks, 100); });
   const observer = new MutationObserver(records => {
+    if (document.hidden) return;
     if (!records.some(r => !element(r.target).closest(ownSelector) && (r.type === "characterData" || [...r.addedNodes, ...r.removedNodes].some(n => !(n instanceof HTMLElement && n.matches(ownSelector)))))) return;
     clearTimeout(markTimer); markTimer = setTimeout(refreshMarks, 100);
   });

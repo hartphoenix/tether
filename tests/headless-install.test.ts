@@ -18,6 +18,7 @@ describe("headless source installation", () => {
     expect(mac.unit).toContain("&quot;quotes&quot;");
     expect(mac.launcher).toBe(join(input.directory, "tether"));
     expect(mac.unit).toContain("<key>KeepAlive</key><true/>");
+    expect(headlessAssets({ ...input, role: "service", connection: undefined, platform: "darwin" }).unit).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
     const service = headlessAssets({ ...input, role: "service", connection: undefined });
     expect(service.script).toContain("'/source/src/server/login.ts'");
     expect(service.script).not.toContain("'connector'");
@@ -100,7 +101,7 @@ describe("headless source installation", () => {
       expect(current?.instanceId).not.toBe(before.instanceId);
       expect((await fetch(`${current!.origin}/health`)).ok).toBe(true);
       child.kill("SIGTERM");
-      expect(await child.exited).toBe(0);
+      expect(await child.exited).toBe(1);
       expect(await readDiscovery(config)).toBeNull();
     } finally {
       if (child?.exitCode === null) { child.kill("SIGKILL"); await child.exited; }

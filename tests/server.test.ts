@@ -113,7 +113,7 @@ test("shutdown drains in-flight requests before closing the document store", asy
   } });
   daemons.push(daemon); await daemon.ready;
   const session = await exchange(daemon, file.path);
-  const response = sessionFetch(daemon, session.location, session.cookie, "");
+  const response = sessionFetch(daemon, session.location, session.cookie, "drain-test");
   await started;
   let closed = false;
   const closing = daemon.stop().then(() => { closed = true; });
@@ -195,8 +195,10 @@ describe("browser launch authorization", () => {
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await icon.arrayBuffer())).toEqual(Buffer.from(await Bun.file("src/web/favicon.png").arrayBuffer()));
-    const dom = new JSDOM(page, { runScripts: "outside-only", url: daemon.origin });
+    const dom = new JSDOM(page, { runScripts: "outside-only", pretendToBeVisual: true, url: recentsUrl(daemon, location) });
+    Object.assign(dom.window, { fetch: (input: string) => fetch(new URL(input, dom.window.location.href), { headers: { cookie } }) });
     mountFolioPage(dom);
+    for (let n = 0; n < 50 && !dom.window.document.querySelector('.folio-scroll'); n++) await Bun.sleep(10);
     const rendered = dom.window.document.body.innerHTML;
     expect(rendered).toContain("Reveal in Finder");
     expect(rendered.includes("Open in Default App")).toBe(true);
@@ -220,8 +222,10 @@ describe("browser launch authorization", () => {
     daemons.push(daemon); await daemon.ready;
     const session = await exchangeRecents(daemon, file.config);
     const page = await (await fetch(recentsUrl(daemon, session.location), { headers: { cookie: session.cookie } })).text();
-    const dom = new JSDOM(page, { runScripts: "outside-only", url: daemon.origin });
+    const dom = new JSDOM(page, { runScripts: "outside-only", pretendToBeVisual: true, url: recentsUrl(daemon, session.location) });
+    Object.assign(dom.window, { fetch: (input: string) => fetch(new URL(input, dom.window.location.href), { headers: { cookie: session.cookie } }) });
     mountFolioPage(dom);
+    for (let n = 0; n < 50 && !dom.window.document.querySelector('.folio-scroll'); n++) await Bun.sleep(10);
     expect(dom.window.document.title).toBe("Tether Folio");
     expect(dom.window.document.querySelector('[data-view="archive"]')).not.toBeNull();
     expect(dom.window.document.querySelector('#retention-mode')).not.toBeNull();
@@ -651,12 +655,14 @@ test("Recents sessions survive expired presence leases", async () => {
   expect((await fetch(recentsUrl(daemon, location, "api/files"), { headers: { cookie } })).status).toBe(200);
 });
 
-test("idle shutdown resolves the daemon closed promise", async () => {
+test("resident service closes only on explicit teardown", async () => {
   const file = await fixture();
   const daemon = createDaemon({ config: file.config, startupGraceMs: 0, idleMs: 0, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
-  await Promise.race([daemon.closed, Bun.sleep(2_000).then(() => { throw new Error("daemon did not stop"); })]);
+  let closed = false; void daemon.closed.then(() => { closed = true; });
+  await Bun.sleep(1100); expect(closed).toBe(false);
+  await daemon.stop(); await daemon.closed; expect(closed).toBe(true);
 });
 
 test('custom theme writes serialize across views, survive reload, and reject invalid changes atomically', async () => {

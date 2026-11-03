@@ -6,6 +6,8 @@ import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/co
 import { runtimeEntry } from "../runtime-paths";
 import type { HostTarget } from "../hosts/host-adapter";
 
+import { clearDeliberateStop, deliberatelyStopped, setDeliberateStop } from "./start-policy";
+
 const LOOPBACK = "127.0.0.1";
 const WAIT_MS = 100;
 const WAIT_ATTEMPTS = 100;
@@ -21,6 +23,7 @@ export type DaemonStatus = {
   sessions?: number;
   version?: string;
   controlIssue?: Record<string, unknown>;
+  listenerCollision?: unknown;
 };
 
 export class ControlRequestError extends Error {
@@ -42,6 +45,8 @@ export class ControlRequestError extends Error {
 export type EnsureDaemonOptions = {
   /** Background starts (login, cmux attachment) defer retention cleanup until an explicit launch. */
   background?: boolean;
+  /** Reconnect and shell-hook starts respect a persistent user stop. */
+  automatic?: boolean;
   signal?: AbortSignal;
   config?: TetherConfig;
   /** Used by tests and alternate launchers; defaults to this source checkout's daemon entrypoint. */
@@ -109,8 +114,13 @@ function defaultCommand(): string[] {
 export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<DiscoveryRecord> {
   const config = options.config ?? resolveConfig();
   await prepareConfig(config);
-  const validate = async () => { options.signal?.throwIfAborted(); };
+  const validate = async () => {
+    options.signal?.throwIfAborted();
+    if (options.automatic && await deliberatelyStopped(config)) throw new ControlRequestError("daemon_stopped", "Tether was quit. Run tether or tether daemon start to resume.", 503);
+  };
+  await validate();
   const reuse = async (record: DiscoveryRecord) => { await validate(); return record; };
+  if (!options.automatic) await clearDeliberateStop(config);
   const existing = await discoverDaemon(config);
   if (existing) return reuse(existing);
 
@@ -131,6 +141,8 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
 
   let primaryFailure: unknown;
   try {
+    await validate();
+    if (!options.automatic) await clearDeliberateStop(config);
     const winner = await discoverDaemon(config);
     if (winner) return reuse(winner);
     const command = options.command ?? defaultCommand();
@@ -191,7 +203,7 @@ export async function statusDaemon(config = resolveConfig()): Promise<DaemonStat
     const response = await fetch(`${discovery.origin}/control/status`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) });
     if (!response.ok) throw new ControlRequestError("control_failed", "Daemon status could not be read.", response.status);
     const payload = await response.json() as Record<string, unknown>;
-    return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined };
+    return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined, ...(payload.listenerCollision ? { listenerCollision: payload.listenerCollision } : {}) };
   } catch (cause) {
     return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, controlIssue: errorDetails(cause) };
   }
@@ -200,7 +212,8 @@ export async function statusDaemon(config = resolveConfig()): Promise<DaemonStat
 /** `deliberate` marks a user-requested stop, so waiting agents exit instead of reconnecting; restarts omit it. */
 export async function stopDaemon(config = resolveConfig(), options: { deliberate?: boolean } = {}): Promise<{ running: boolean; stopping: boolean }> {
   const { stopHostBridges } = await import("./stop-hosts");
-  const cleanup = stopHostBridges(config);
+  if (options.deliberate) { await prepareConfig(config); await setDeliberateStop(config); }
+  const cleanup = options.deliberate ? stopHostBridges(config) : Promise.resolve();
   // Consume failure now while still stopping the service; report it afterward.
   const helpers = cleanup.then(() => null, cause => cause);
   const discovery = await discoverDaemon(config);
@@ -256,8 +269,8 @@ export function validateControlResponse(pathname: string, payload: unknown): boo
 const readRoutes = new Set(["/control/updates/check", "/control/document/read", "/control/document/outline", "/control/document/context", "/control/document/diff", "/control/review/thread", "/control/review/threads", "/control/review/event", "/control/review/pending", "/control/review/quote-candidates", "/control/review/operation", "/control/folio/list", "/control/folio/export", "/control/turn/wait"]);
 
 /** Authenticated, bounded control client; transport failure never implies rollback. */
-export async function controlRequest<T>(config: TetherConfig, pathname: string, body: Record<string, unknown>, options: { signal?: AbortSignal; timeoutMs?: number; start?: boolean } = {}): Promise<T> {
-  const discovery = options.start === false ? await discoverDaemon(config) : await ensureDaemon({ config });
+export async function controlRequest<T>(config: TetherConfig, pathname: string, body: Record<string, unknown>, options: { signal?: AbortSignal; timeoutMs?: number; start?: boolean; automatic?: boolean } = {}): Promise<T> {
+  const discovery = options.start === false ? await discoverDaemon(config) : await ensureDaemon({ config, automatic: options.automatic, background: options.automatic });
   if (!discovery) throw new ControlRequestError("daemon_unavailable", "Tether is not running.", 503);
   const { readControlToken } = await import("./config");
   const token = await readControlToken(config);

@@ -117,9 +117,30 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
   const kind = options.kind ?? "folio";
   let disposed = false;
   let stopAttempt = () => {};
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 500;
+  let paneVisible = true;
+  let retryPending = false;
+  let retrySession: string | undefined;
+  const scheduleRetry = () => {
+    clearTimeout(retryTimer);
+    if (disposed || !paneVisible || !retryPending) return;
+    retryTimer = setTimeout(() => {
+      retryPending = false;
+      begin(retrySession);
+    }, retryDelay);
+    retryDelay = Math.min(30_000, retryDelay * 2);
+  };
+  const stopPaneVisibility = observePaneVisibility(container, value => {
+    paneVisible = value;
+    if (!value) clearTimeout(retryTimer);
+    else if (retryPending && !disposed) { clearTimeout(retryTimer); retryPending = false; begin(retrySession); }
+  });
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    clearTimeout(retryTimer);
+    stopPaneVisibility();
     stopAttempt();
     mounts.delete(dispose);
   };
@@ -176,13 +197,14 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     stopAttempt = stop;
     const fail = () => {
       if (!live()) return;
-      const failedUrl = committedUrl ?? cached;
-      if (failedUrl && sessions.get(options.cacheKey) === failedUrl) sessions.delete(options.cacheKey);
-      if (failedUrl) options.onSession?.(undefined);
+      // Reuse a committed scoped session after renderer/navigation failure.
+      // A shell awaiting authorization owns its retries; never relaunch it to
+      // obtain new authority. Unconsumed launch attempts always get a new ticket.
+      retrySession = committedUrl ?? cached;
       stop();
-      // Only a failed cached session gets one automatic fresh launch.
-      if (cached) begin();
-      else options.onState("failed");
+      options.onState("failed");
+      retryPending = true;
+      scheduleRetry();
     };
     timer = setTimeout(fail, cached ? options.loadTimeoutMs ?? (sharedOrigin ? 120_000 : 5_000) : options.launchTimeoutMs ?? 15_000);
 
@@ -213,6 +235,8 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         const ready = () => {
           if (!live() || !domReady || !finalUrl) return;
           clearTimeout(timer);
+          retryDelay = 500;
+          retryPending = false;
           if (!sharedOrigin) sessions.set(options.cacheKey, finalUrl);
           committedUrl = finalUrl;
           options.onSession?.(finalUrl);

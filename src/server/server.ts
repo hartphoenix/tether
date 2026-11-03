@@ -15,7 +15,7 @@ import { imageResponse, ImageAssets } from "../documents/image-assets";
 import { ChatStateError } from "../../integrations/paseo/chat/model";
 import { ChatStore } from "../chat/store";
 import { HostThemes, isThemeClient } from "./host-themes";
-import { themedReaderHtml } from "./reader-theme";
+import { setDeliberateStop } from "./start-policy";
 import { linkFragment } from '../shared/link-fragment';
 import { version as sourceVersion } from "../../package.json";
 import { diagnosticText, diagnosticValue, errorDetails } from "../shared/diagnostics";
@@ -61,7 +61,7 @@ import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../hosts/cmux-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
 import { homedir } from "node:os";
-import { codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
+import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
 import { isSupportedCmuxVersion } from "../hosts/cmux";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
 import { chooseImportDirectory, chooseMoveDirectory } from "./directory-picker";
@@ -73,8 +73,6 @@ import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, r
 
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_TICKET_MS = 30_000;
-const DEFAULT_STARTUP_GRACE_MS = 30_000;
-const DEFAULT_IDLE_MS = 5_000;
 
 export type Clock = () => number;
 export type Ticket = { ticket: string; url: string; expiresAt: number };
@@ -95,13 +93,15 @@ export type DaemonOptions = {
   leaseMs?: number;
   /** Runtime only: durable views never expire. Defaults to 15 minutes. */
   sessionIdleMs?: number;
+  /** Deprecated embedding options; service lifetime is always explicit. */
   startupGraceMs?: number;
   idleMs?: number;
   /** An embedding service owns this daemon's lifetime, even before its first reader. */
   keepAlive?: boolean;
   actor?: string;
   restart?: () => Promise<void>;
-  quit?: () => Promise<void>;
+  quit?: (deliberate: boolean) => Promise<void>;
+  listenerCollisionPort?: number;
   background?: boolean;
   publishStartup?: (publish: () => Promise<void>) => Promise<void>;
   update?: (tag: string) => Promise<void>;
@@ -117,7 +117,7 @@ export type DaemonOptions = {
   /** cmux agent-hook state (`~/.cmuxterm`), which maps agent sessions to terminal surfaces. */
   cmuxHookDir?: string;
   /** Host delivery for agents outside Paseo; defaults use the cmux bridge. */
-  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "inputBlocker" | "alive" | "pollMs" | "codexQueue" | "codexReady">>;
+  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "inputBlocker" | "alive" | "pollMs" | "codexQueue" | "codexReady" | "capabilityKey" | "probe">>;
 };
 
 export type TetherDaemon = {
@@ -290,8 +290,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const now = options.now ?? Date.now;
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
-  const startupGraceMs = options.startupGraceMs ?? Number(process.env.TETHER_STARTUP_GRACE_MS ?? DEFAULT_STARTUP_GRACE_MS);
-  const idleMs = options.idleMs ?? Number(process.env.TETHER_IDLE_MS ?? DEFAULT_IDLE_MS);
   const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"));
   const service = options.service ?? new DocumentService({ now, store: privateStore });
   const agentReads = new AgentReads(privateStore);
@@ -343,6 +341,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     inputBlocker: target => cmuxInputBlocker(config, target),
     codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
     codexReady,
+    capabilityKey: codexCapabilityKey,
     ...options.localTurns,
   });
   localTurns.start();
@@ -368,7 +367,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const stopBodyWatcher = turns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
   const turnLifetime = new AbortController();
   let deliberateStop = false;
-  const markDeliberateStop = () => { deliberateStop = true; turns.close(true); };
+  const markDeliberateStop = async () => { await setDeliberateStop(config); deliberateStop = true; turns.close(true); };
   const stoppingError = () => deliberateStop ? error("service_stopped", "Tether was stopped.", 503) : error("service_stopping", "Tether is restarting.", 503);
   const tickets = new Map<string, { grant: DocumentSession; expiresAt: number; target?: HostTarget; resumeId?: string }>();
   const recentsTickets = new Map<string, { expiresAt: number; target?: HostTarget }>();
@@ -441,7 +440,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return headers;
   };
   const startedAt = now();
-  let emptySince = 0;
   let stopped = false;
   let stopping: Promise<void> | undefined;
   let initialization: Promise<void> = Promise.resolve();
@@ -699,8 +697,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (body.action !== "restart" && body.action !== "quit") throw invalidRequest("Unknown service action.");
       if (body.action === "restart" && !options.restart) throw invalidRequest("Restart is unavailable in this embedded test service.");
       if (body.action === "restart") await prepareCmuxBridgeRestart(config, instanceId);
-      if (body.action === "quit") markDeliberateStop();
-      setTimeout(() => { void (body.action === "restart" ? options.restart!() : quit()).catch(() => {}); }, 250);
+      if (body.action === "quit") await markDeliberateStop();
+      setTimeout(() => { void (body.action === "restart" ? options.restart!() : quit(true)).catch(() => {}); }, 250);
       return { restarting: body.action === "restart", quitting: body.action === "quit" };
     }
     throw invalidRequest("Unknown Folio action.");
@@ -1656,13 +1654,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const appearance = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         const appearanceRevision = new Bun.CryptoHasher("sha256").update(JSON.stringify(appearance)).digest("hex");
         if (!sessions.has(session.id)) return error("session_expired", "Session revoked.", 401);
-        emptySince = 0;
         return json({ ...revisions, acknowledgementRevision: privateStore.acknowledgementRevision({ documentId: session.grant.documentId }), appearanceRevision, identityRevision: privateStore.identities.revision(), ...(body.appearanceRevision === appearanceRevision ? {} : { preferences: appearance }) }, { headers: { "cache-control": "no-store" } });
       }
       if (apiPath === "/lease" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.clientId !== "string" || !body.clientId) return error("invalid_client", "A lease clientId is required.", 400);
-        emptySince = 0;
         const read = await service.read(session.grant);
         return json({ path: read.path, bodyRevision: read.bodyRevision, ledgerRevision: read.ledgerRevision, revision: read.bodyRevision });
       }
@@ -1863,6 +1859,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       headers.set("location", `${root}?instance=${encodeURIComponent(daemon.instanceId)}${url.searchParams.get("embedded") === "1" ? "&embedded=1" : ""}`); headers.set("cache-control", "no-store"); headers.set("referrer-policy", "no-referrer");
       return new Response(null, { status: 302, headers });
     }
+    const shell = /^\/(?:r\/[^/]+|s\/[^/]+\/folio)\/(settings)?$/.exec(pathname);
+    if (request.method === "GET" && shell) {
+      return new Response(folioHtml({ settingsOnly: shell[1] === "settings", embedded: url.searchParams.get("embedded") === "1" }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (request.method === "GET" && /^\/s\/[^/]+\/$/.test(pathname)) {
+      const assets = options.webAssets ?? options.web?.assets;
+      return assets ? assets(request) : new Response(fallbackHtml, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
     const readerFolio = /^\/s\/([^/]+)\/folio\/(.*)$/.exec(pathname);
     if (pathname.startsWith("/r/") || readerFolio) {
       const match = readerFolio ?? /^\/r\/([^/]+)\/(.*)$/.exec(pathname);
@@ -1888,10 +1892,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (request.method === "POST" && suffix.startsWith("/api/fly/")) {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "Local-owner Settings requires the daemon origin.", 403);
         try { return json(await localFlySettings(daemon, suffix.slice("/api/fly/".length), await requestJson(request))); } catch (cause) { return controlError(cause); }
-      }
-      if (request.method === "GET" && (suffix === "/" || suffix === "/settings")) {
-        const prefs = await hostThemes.preferences(themeClient(request, session.target), await preferences());
-        return new Response(folioHtml({ ...folioOptions(session.target), settingsOnly: suffix === "/settings", embedded: url.searchParams.get("embedded") === "1", uiScale: prefs.uiScale, defaultDocumentZoom: prefs.defaultDocumentZoom, commentTextSize: prefs.commentTextSize, theme: prefs.theme, design: prefs.customThemes?.find(theme => theme.id === prefs.theme) }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
       if (request.method === 'GET' && suffix === '/api/preferences') {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
@@ -1929,7 +1929,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (request.method === "GET" && (suffix === "/api/snapshot" || suffix === "/api/presence")) {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         recents.keepFolioActive();
-        return json({ ...(suffix === "/api/snapshot" ? await recents.cachedFolioSnapshot() : {}), instanceId, hostUpdates: true,
+        return json({ ...(suffix === "/api/snapshot" ? { ...await recents.cachedFolioSnapshot(), options: folioOptions(session.target) } : {}), instanceId, hostUpdates: true,
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
       }
       if (request.method === "GET" && suffix === "/api/events") return recentsEventStream(request, themeClient(request, session.target));
@@ -2021,7 +2021,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json(await localFlySettings(daemon, pathname.slice("/control/shared/".length), await requestJson(request)));
         }
         if (pathname === "/control/chat" && request.method === "POST") {
-          try { return json(chatStore.operate(await requestJson(request))); }
+          try { const body = await requestJson(request); return json((body.operation as { kind?: string })?.kind === "wait" ? await chatStore.wait(body, request.signal) : chatStore.operate(body)); }
           catch (cause) { if (cause instanceof ChatStateError) return error("chat_state", cause.message, 409); throw cause; }
         }
         if (pathname === "/control/activate" && request.method === "POST") { maintenanceEnabled = true; return json({ activated: true }); }
@@ -2214,12 +2214,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           return json(await documentOperation(pathname, body));
           }
-        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion });
+        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: "The saved Tether port is occupied. Reopen through Tether to use this verified service." } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
           // A deliberate stop tells waiting agents to exit; a takeover or relocation restart lets them reconnect.
           const body = await requestJson(request).catch(() => ({} as Record<string, unknown>));
-          if (body.deliberate === true) markDeliberateStop();
-          setTimeout(() => { void quit().catch(() => {}); }, 50); return json({ stopping: true }); }
+          if (body.deliberate === true) await markDeliberateStop();
+          setTimeout(() => { void quit(body.deliberate === true).catch(() => {}); }, 50); return json({ stopping: true }); }
       } catch (cause) { return controlError(cause); }
       return error("not_found", "Control endpoint not found.", 404);
     }
@@ -2242,9 +2242,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (updateResponse) return updateResponse;
       if (suffix.startsWith("/api/")) return sessionApi(request, session, pathname);
       if (options.web) {
-        const response = await options.web(request, session);
-        if (suffix !== "/" || !response.headers.get("content-type")?.includes("text/html")) return response;
-        return themedReaderHtml(response, await hostThemes.preferences(themeClient(request, session.target), await preferences()));
+        return options.web(request, session);
       }
       if (suffix === "/" || suffix === "") return new Response(fallbackHtml, { headers: { "content-type": "text/html; charset=utf-8" } });
       return error("not_found", "Session resource not found.", 404);
@@ -2253,9 +2251,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
 
   const requests = new Set<Promise<Response>>();
-  async function quit(): Promise<void> {
-    if (options.quit) return options.quit();
-    try { await stopHostBridges(config); } finally { await daemon.stop(); }
+  async function quit(deliberate: boolean): Promise<void> {
+    if (options.quit) return options.quit(deliberate);
+    try { if (deliberate) await stopHostBridges(config); } finally { await daemon.stop(); }
   }
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
@@ -2356,6 +2354,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       turnLifetime.abort();
       turns.close();
       localTurns.stop();
+      chatStore.close();
       stopping = (async () => {
       stopBodyHost(); stopBodyWatcher();
       await bodyAttribution.flush();
@@ -2431,11 +2430,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           }
         }
         for (const [ticket, pending] of recentsTickets) if (pending.expiresAt <= current) recentsTickets.delete(ticket);
-        const active = options.keepAlive || (options.persistentViews && views.hasAny()) || sessions.size > 0 || recentsSessions.size > 0 || tickets.size > 0 || recentsTickets.size > 0 || pullQueue.anyPresent() || turns.waiting() || hostTurns.subscriptions().length > 0;
-        if (active) { emptySince = 0; return; }
-        if (emptySince === 0) emptySince = current;
-        const grace = current - startedAt < startupGraceMs ? startupGraceMs : idleMs;
-        if (current - emptySince >= grace) void daemon.stop();
       }, 500);
       settleReady();
     } catch (cause) { settleReady(cause); void daemon.stop(); }
@@ -2473,7 +2467,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
     if (options.port !== undefined || !port || (cause as NodeJS.ErrnoException).code !== "EADDRINUSE") throw cause;
     // A saved address is a preference, not authority to contact its new owner.
     // Restore the same grants on a fresh listener; explicit launches use discovery.
-    daemon = createDaemon({ ...configured, port: 0 });
+    daemon = createDaemon({ ...configured, port: 0, listenerCollisionPort: port });
   }
   try {
     // Complete synchronous listener bookkeeping before async initialization

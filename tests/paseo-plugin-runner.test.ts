@@ -143,3 +143,16 @@ test("descendant-held pipes retain capacity until output completes without killi
   // The fixture exits itself; plugin cancellation must not take ownership of it.
   await until(async () => { try { process.kill(pid, 0); return false; } catch { return true; } });
 });
+
+
+test("chat invalidation long polls cannot occupy hub or interactive capacity", async () => {
+  const pool = new ProcessPool([1, 1, 1]);
+  const controller = new AbortController();
+  const chat = await pool.acquire("chat", controller.signal);
+  const hub = await pool.acquire(true, controller.signal);
+  const interactive = await pool.acquire(false, controller.signal);
+  let queued = false;
+  const next = pool.acquire("chat", controller.signal).then(release => { queued = true; release(); });
+  await Bun.sleep(10); expect(queued).toBe(false);
+  interactive(); hub(); chat(); await next; expect(queued).toBe(true);
+});

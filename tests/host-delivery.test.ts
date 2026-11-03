@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { createDaemon } from "../src/server/server";
@@ -28,7 +28,7 @@ async function fixture() {
   const queued: { threadId: string; text: string }[] = [];
   let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
   let blocker: "draft" | "dialog" | undefined;
-  let observations = 0;
+  let observations = 0, identityChecks = 0, queueChecks = 0, capability = 0;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
   const redeem = async (ticket: string, kind: string) => {
     const response = await fetch(`${daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" }, body: JSON.stringify({ ticket, kind }) });
@@ -36,7 +36,9 @@ async function fixture() {
     return await response.json() as any;
   };
   const daemon = createDaemon({ config, startupGraceMs: 600_000, cmuxHookDir: hooks, localTurns: {
-    pollMs: 20, sendReady: async () => bridge, alive: async pid => alive && pid === 4242,
+    pollMs: 20, sendReady: async () => bridge, alive: async pid => { identityChecks++; return alive && pid === 4242; },
+    probe: async pid => alive && pid === 4242,
+    capabilityKey: async () => String(capability),
     inputBlocker: async () => { observations++; return blocker; },
     send: async ticket => {
       tickets.push(ticket);
@@ -44,7 +46,7 @@ async function fixture() {
       if (refuse) throw refuse;
       sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text, via: value.via, agent: value.agent });
     },
-    codexReady: async (pid: number) => pid === 4242 && codexDaemon,
+    codexReady: async (pid: number) => { queueChecks++; return pid === 4242 && codexDaemon; },
     codexQueue: async (threadId, text) => { if (refuse) throw refuse; queued.push({ threadId, text }); },
   } });
   await daemon.ready;
@@ -75,9 +77,10 @@ async function fixture() {
     };
   }
   return { directory, path, config, daemon, agents, hook, reader, sent, tickets, redeem, grant, queued,
-    setCodexDaemon: (value: boolean) => { codexDaemon = value; },
+    setCodexDaemon: (value: boolean) => { codexDaemon = value; capability++; },
     setInputBlocker: (value?: "draft" | "dialog") => { blocker = value; },
     observations: () => observations,
+    checks: () => ({ identityChecks, queueChecks }),
     setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
@@ -104,6 +107,8 @@ test("recents add for Codex exposes Go only while its actual delivery path can r
     f.setAlive(false);
     await until(async () => /process is not running/.test((await r.turns())[0]?.reason ?? ""));
     f.setAlive(true);
+    // A new hook event records the replacement process; a dead identity never revives from PID liveness alone.
+    await writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), await Bun.file(join(f.directory, "cmuxterm", "codex-hook-sessions.json")).text());
     await until(async () => (await r.turns())[0]?.state === "ready");
     await r.press("codex:new-thread");
     await until(() => f.sent.length === 1);
@@ -562,5 +567,45 @@ test("a refreshed dead hook cannot hide the live Codex replacement on the same c
     await until(() => f.sent.length === 1);
     expect(f.sent[0]).toMatchObject({ target: { surfaceId: SURFACE, workspaceId: WORKSPACE }, agent: "codex" });
     expect(f.queued).toEqual([]);
+  } finally { await f.close(); }
+});
+
+
+test("readiness shares observations across documents, uses no idle identity/queue probes, and watches atomic hook replacement", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("idle-agent", "idle");
+    await f.agents.cmux("idle-agent")(["recents", "add", f.path]);
+    const r = await f.reader(CMUX);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    await Bun.sleep(100); // Let registration and its hook event settle before sampling steady idle.
+    const before = f.checks(); await Bun.sleep(160);
+    expect(f.checks()).toEqual(before);
+    const hook = join(f.directory, "cmuxterm", "claude-hook-sessions.json");
+    const next = JSON.parse(await Bun.file(hook).text());
+    next.activeSessionsBySurface[SURFACE].sessionId = "replacement";
+    const temporary = hook + ".next";
+    await writeFile(temporary, JSON.stringify(next)); await rename(temporary, hook);
+    await until(async () => (await r.turns())[0]?.state === "unavailable");
+    await r.press("claude:idle-agent"); await Bun.sleep(100);
+    expect(f.sent).toHaveLength(0); expect(f.queued).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+test("queue capability loss updates readiness and is revalidated before delivery", async () => {
+  const f = await fixture();
+  try {
+    const hook = join(f.directory, "cmuxterm", "codex-hook-sessions.json");
+    await writeFile(hook, JSON.stringify({ sessions: { q: { sessionId: "queue-agent", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: "idle", updatedAt: Date.now() / 1000, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+    f.setBridge(false);
+    await f.agents.cmuxCodex("queue-agent")(["recents", "add", f.path]);
+    const r = await f.reader(CMUX);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    await Bun.sleep(100); // Let registration and its hook event settle before sampling steady idle.
+    const before = f.checks(); await Bun.sleep(160); expect(f.checks()).toEqual(before);
+    f.setCodexDaemon(false);
+    await until(async () => (await r.turns())[0]?.state === "unavailable");
+    await r.press("codex:queue-agent"); await Bun.sleep(100);
+    expect(f.queued).toHaveLength(0); expect(f.sent).toHaveLength(0);
   } finally { await f.close(); }
 });

@@ -222,17 +222,17 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 
 ## Workspace recovery and startup
 
-- `tether resume --inspect`: list existing cmux panes that would be reloaded, without starting a stopped daemon or navigating.
-- `tether resume`: start the service, attach cmux, and reload existing Tether panes that show an error page, using their saved cookies.
+- `tether resume --inspect`: inspect existing cmux panes, without starting a stopped daemon or navigating.
+- `tether resume`: start the service, attach cmux, and inspect existing Tether panes. Shared shells recover independently; this command does not reload mounted readers or legacy error pages.
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
 - `tether startup enable`: start Tether at login for the current packaged installation, install the cmux shell hook, and activate it in supported regular shell startup files. Reports wiring/attachment readiness; preserves managed files. Safe to repeat.
 - `tether startup disable`: remove the login job and the shell hook. Running processes keep running; `tether daemon stop` stops them.
 - `tether cmux setup [--no-shell]`: explicitly provision automatic attachment for a source checkout or packaged installation without starting or registering a service; managed shell files are preserved and reported.
-- `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which briefly waits for a running daemon and never reverses a deliberate quit.
+- `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which starts or reuses an available profile and never reverses a deliberate quit.
 
 See [recovery](../guide/recovery.md) for limits and host constraints. Packaged `setup --host cmux` provisions startup unless explicitly disabled.
 
-The authenticated `/control/recovery/views` endpoint accepts `{keys: [{id, kind}]}` with at most 100 entries (`kind` is `document` or `folio`). It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` retains the compatibility inventory, capped at 10,000 views; in-repository recovery callers use panel-first lookup. `cmux status` includes the last automatic recovery report or error code.
+The authenticated `/control/recovery/views` endpoint accepts `{keys: [{id, kind}]}` with at most 100 entries (`kind` is `document` or `folio`). It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` retains the compatibility inventory, capped at 10,000 views; in-repository recovery callers use panel-first lookup. There is no automatic pane scan; each restored shell requests its own indexed record.
 
 ## Folio reader metadata
 

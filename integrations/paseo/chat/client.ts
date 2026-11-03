@@ -1,3 +1,4 @@
+import { subscribeState } from '../client/state';
 import { turnBehaviorRpc } from '../shared/contracts';
 import type { CollectionHost } from './collections';
 import type { PluginClientContext } from '@getpaseo/plugin/client';
@@ -15,7 +16,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   const global = globalThis as unknown as Record<symbol, object | undefined>;
   if (document.querySelector('[data-tether-delivery-probe]') || global[ownership]) { collections.dispose(); return () => {}; }
   const owner = {}; global[ownership] = owner;
-  type Chat = UiChat & { host: string; agent: string; direct?: LocalBatch; editing?: LocalBatch; queue?: QueueWriter; refreshing: boolean; refreshedAt: number; behavior?: string };
+  type Chat = UiChat & { host: string; agent: string; direct?: LocalBatch; editing?: LocalBatch; queue?: QueueWriter; behavior?: string };
   const chats = new Map<string, Chat>();
   const storageScopes = new Map<string, Map<string, Chat>>();
   let storageScope = getStorageScope();
@@ -25,7 +26,8 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   let stopped = false;
   const update = () => {
     for (const chat of chats.values()) if (chat.notice === 'Comments weren’t attached' && !chat.controller.state.drafts.length) chat.notice = '';
-    ui.render(); ui.refreshMarks();
+    if (!stopped && !document.hidden) { ui.render(); ui.refreshMarks(); }
+    queueMicrotask(() => { if (!stopped) for (const chat of chats.values()) if (chat.controller.pending) reconcilePending(chat); });
   };
   const selectStorage = () => {
     const next = getStorageScope();
@@ -92,8 +94,57 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     c.client.sendAgentMessage = wrapper; if (deleteWrapper) c.client.deleteAgent = deleteWrapper;
     patched.set(c.client, { original, wrapper, deleteOriginal, deleteWrapper });
   };
+  const natives = new Map<Chat, Composer>();
+  const reconciling = new Set<Chat>();
+  const retryTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  const delayRetry = (delay: number) => new Promise<void>(resolve => { const timer = setTimeout(() => { retryTimers.delete(timer); resolve(); }, delay); retryTimers.set(timer, resolve); });
+  const reconcilePending = (chat: Chat) => {
+    const native = natives.get(chat), generation = getGeneration(), scope = storageScope;
+    if (stopped || !native || !generation || reconciling.has(chat)) return;
+    reconciling.add(chat);
+    void (async () => {
+      let delay = 500;
+      while (!stopped && generation === getGeneration() && scope === getStorageScope() && chat.controller.pending) {
+        try { await chat.controller.reconcile(() => client.rpc(reconcileRpc, { generation, host: chat.host, agent: chat.agent }), native.client, chat.agent); } catch { /* Local work stays pending; native sending never waits. */ }
+        if (stopped || generation !== getGeneration() || scope !== getStorageScope() || !chat.controller.pending) break;
+        await delayRetry(delay); delay = Math.min(30_000, delay * 2);
+      }
+    })().finally(() => reconciling.delete(chat));
+  };
+  const watches = new Map<Chat, { generation: string; scope: string | null }>();
+  const watchChat = (chat: Chat, native: Composer) => {
+    natives.set(chat, native);
+    if (chat.controller.pending) reconcilePending(chat);
+    const generation = getGeneration();
+    const previous = watches.get(chat);
+    if (!generation || previous?.generation === generation && previous.scope === storageScope) return;
+    const owner = { generation, scope: storageScope };
+    watches.set(chat, owner);
+    void (async () => {
+      let after: string | undefined;
+      let delay = 500;
+      while (!stopped && getGeneration() === generation && getStorageScope() === owner.scope && (!document.hidden && chat.input.isConnected || chat.controller.pending)) {
+        try {
+          const state = await client.rpc(chatRpc, { generation, host: chat.host, agent: chat.agent, operation: { kind: "wait", after } });
+          if (stopped || getGeneration() !== generation || getStorageScope() !== owner.scope) return;
+          if (state.revision !== after || chat.controller.pending) {
+            await chat.refresh();
+          }
+          after = state.revision;
+          delay = 500;
+          // Old daemons without invalidation must not create a tight RPC loop.
+          if (!after) break;
+        } catch {
+          if (stopped || generation !== getGeneration() || owner.scope !== getStorageScope() || document.hidden && !chat.controller.pending) return;
+          await delayRetry(delay);
+          delay = Math.min(30_000, delay * 2);
+        }
+      }
+    })().finally(() => { if (watches.get(chat) === owner) watches.delete(chat); });
+  };
+  let activated = false;
   const scan = () => {
-    if (stopped) return;
+    if (stopped || document.hidden) return;
     selectStorage();
     for (const input of inputs()) {
       const c = composer(input); if (!c) continue;
@@ -107,7 +158,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           if (!generation) return Promise.reject(Error('Tether is unavailable'));
           return client.rpc(chatRpc, { generation, host: c.voiceServerId, agent: c.voiceAgentId, operation });
         }, update);
-        chat = { controller, input, host: c.voiceServerId, agent: c.voiceAgentId, notice: '', refreshing: false, refreshedAt: 0,
+        chat = { controller, input, host: c.voiceServerId, agent: c.voiceAgentId, notice: '',
           refresh: async () => {
             try { await controller.refresh(); chat!.notice = ''; }
             catch (error) { console.warn('[Tether chat] Load failed', error); if (error instanceof Error && error.message === 'Couldn’t load comments') chat!.notice = 'Couldn’t load comments'; }
@@ -121,15 +172,11 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
         chat.behavior = `${generation}:${c.defaultSendBehavior}`;
         void client.rpc(turnBehaviorRpc, { generation, hostId: c.voiceServerId, agentId: c.voiceAgentId, behavior: c.defaultSendBehavior as 'steer' | 'interrupt' | 'queue' }).catch(() => {});
       }
-      if (!chat.refreshing && Date.now() - chat.refreshedAt >= 2_000) {
-        const active = chat; active.refreshing = true; active.refreshedAt = Date.now();
-        void active.refresh().then(async () => {
-          if (!getGeneration() || !active.controller.state.submission?.messageId && ![...active.controller.batches.values()].some(b => b.messageId)) return;
-          await active.controller.reconcile(() => client.rpc(reconcileRpc, { generation: getGeneration()!, host: active.host, agent: active.agent }), c.client, active.agent);
-        }).catch(error => console.warn('[Tether chat] Confirmation deferred', error)).finally(() => { active.refreshing = false; });
-      }
+      watchChat(chat, c);
+      if (activated) void chat.refresh();
     }
-    submitted.refresh(); ui.render();
+    activated = false;
+    if (!document.hidden) { submitted.refresh(); ui.render(); }
   };
   const intercept = (event: Event) => {
     if (stopped || event.defaultPrevented) return;
@@ -182,9 +229,32 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     } catch (error) { console.warn('[Tether chat] Attachment failed', error); chat.notice = 'Comments weren’t attached'; update(); }
   };
   document.addEventListener('keydown', intercept, true); document.addEventListener('click', intercept, true);
-  const timer = setInterval(scan, 500); scan();
+  let scanTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleScan = () => {
+    if (stopped || document.hidden || scanTimer) return;
+    scanTimer = setTimeout(() => { scanTimer = undefined; scan(); }, 50);
+  };
+  const own = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest('[data-tether-chat],[data-tether-submitted],[data-tether-submitted-source],style');
+  const observer = new MutationObserver(records => {
+    if (records.some(record => !own(record.target) && (record.type === "attributes" || [...record.addedNodes, ...record.removedNodes].some(node => !own(node))))) scheduleScan();
+  });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-composer-input", "data-testid", "hidden", "aria-disabled"] });
+  const offState = subscribeState(scheduleScan);
+  const activate = () => { if (!document.hidden) { activated = true; scheduleScan(); } };
+  document.addEventListener("visibilitychange", activate);
+  window.addEventListener("online", activate);
+  document.addEventListener("input", scheduleScan, true);
+  document.addEventListener("focusin", scheduleScan, true);
+  document.addEventListener("click", scheduleScan, true);
+  scan();
   return () => {
-    stopped = true; clearInterval(timer);
+    stopped = true; clearTimeout(scanTimer); observer.disconnect(); offState();
+    for (const [timer, done] of retryTimers) { clearTimeout(timer); done(); } retryTimers.clear();
+    document.removeEventListener("visibilitychange", activate);
+    window.removeEventListener("online", activate);
+    document.removeEventListener("input", scheduleScan, true);
+    document.removeEventListener("focusin", scheduleScan, true);
+    document.removeEventListener("click", scheduleScan, true);
     document.removeEventListener('keydown', intercept, true); document.removeEventListener('click', intercept, true);
     ui.dispose(); submitted.dispose();
     for (const [native, patch] of patched) {
@@ -192,6 +262,6 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
       if (patch.deleteWrapper && native.deleteAgent === patch.deleteWrapper) native.deleteAgent = patch.deleteOriginal;
     }
     for (const [queue, patch] of queues) if (queue.write === patch.wrapper) queue.write = patch.original;
-    chats.clear(); if (global[ownership] === owner) delete global[ownership];
+    natives.clear(); chats.clear(); if (global[ownership] === owner) delete global[ownership];
   };
 }

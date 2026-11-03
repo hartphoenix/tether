@@ -9,7 +9,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { HostTarget, OpenViewRequest } from "./host-adapter";
 import { controlRequest } from "../server/lifecycle";
-import type { RecoveryReport, RecoveryView } from "./recovery";
 
 await registerMacIdentity();
 const config = resolveConfig();
@@ -66,47 +65,6 @@ const instanceId = crypto.randomUUID();
 let stopped = false;
 const eventAbort = new AbortController();
 let eventTask: Promise<void> | undefined;
-let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
-let recoveryTask: Promise<void> = Promise.resolve();
-const attempted = new Set<string>();
-let recovering = false;
-let recoveryDirty = false;
-let recoveryPasses = 0;
-let recoveryStatus: { report?: RecoveryReport; error?: { code: string }; passes: number } = { passes: 0 };
-function scheduleRecovery(): void {
-  if (stopped) return;
-  recoveryDirty = true;
-  if (recoveryTimer || recovering) return;
-  recoveryTimer = setTimeout(() => {
-    recoveryTimer = undefined;
-    recovering = true; recoveryDirty = false;
-    recoveryTask = (async () => {
-      if (stopped) return;
-      if (!await currentDaemon()) return;
-      const report = await host.recoverViews(async keys => {
-        const result = await controlRequest<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys }, { start: false });
-        return result.views;
-      }, false, eventAbort.signal, attempted);
-      recoveryStatus = { report, passes: ++recoveryPasses };
-      const reasons: Record<string, number> = {};
-      for (const result of report.results) reasons[result.reason] = (reasons[result.reason] ?? 0) + 1;
-      await logBridge("recovery", JSON.stringify({ pass: recoveryPasses, inspected: report.inspected, reasons }));
-      // cmux restores browser URLs incrementally. A mounted first panel does
-      // not mean the remaining saved panels have entered the inventory yet.
-      recoveryDirty = recoveryPasses < 5;
-      for (const result of report.results) if (result.status === "navigated" && result.viewId) attempted.add(result.viewId);
-    })().catch(async cause => {
-      recoveryStatus = { error: { code: issue(cause).code }, passes: ++recoveryPasses };
-      recoveryDirty = recoveryPasses < 5;
-      await logBridge("recovery_failed", JSON.stringify(recoveryStatus));
-    }).finally(() => {
-      recovering = false;
-      if (recoveryDirty && !stopped) scheduleRecovery();
-    });
-
-  }, recoveryPasses ? Math.min(8000, 1000 * 2 ** (recoveryPasses - 1)) : 300);
-}
-
 let resolveClosed!: () => void;
 const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
 const authorized = (request: Request) => request.headers.get("authorization") === `Bearer ${token}`;
@@ -212,10 +170,7 @@ async function currentDaemon(): Promise<boolean> {
     if (status.service !== SERVICE_ID || status.protocol !== PROTOCOL_VERSION || status.instanceId !== current.instanceId ||
         status.pid !== current.pid || status.origin !== current.origin) return false;
     discovery = current;
-    attempted.clear();
-    recoveryPasses = 0;
     await publishRecord();
-    scheduleRecovery();
     return true;
   })();
   try { return await refreshing; }
@@ -240,7 +195,6 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
         cmuxCommit,
         cmuxSocketFingerprint,
         cmuxReady: true,
-        recovery: recoveryStatus,
       });
     } catch (cause) {
       const error = issue(cause);
@@ -375,11 +329,9 @@ async function shutdown(reason = "stop requested"): Promise<void> {
   const deadline = setTimeout(() => process.exit(1), 10_000);
   deadline.unref();
   clearInterval(timer);
-  clearTimeout(recoveryTimer);
   eventAbort.abort();
   server.stop(true);
   await eventTask?.catch(() => {});
-  await recoveryTask.catch(() => {});
   await Promise.allSettled([...workspaceChains.values()]);
   await publication.catch(() => {});
   await removeCmuxBridge(config, instanceId);
@@ -413,7 +365,7 @@ const timer = setInterval(async () => {
     if (relaunched()) { await shutdown("cmux relaunched"); return; }
     if (!eventsActive) {
       if (Date.now() < nextProbeAt) return;
-      if (await sameHost()) { failures = 0; disconnectedAt = 0; watch(); scheduleRecovery(); }
+      if (await sameHost()) { failures = 0; disconnectedAt = 0; watch(); }
       else {
         disconnectedAt ||= Date.now();
         nextProbeAt = Date.now() + Math.min(60_000, 10_000 * 2 ** Math.min(failures++, 3));
@@ -448,7 +400,6 @@ function publishRecord(): Promise<void> {
 await publishRecord();
 published = true;
 await logBridge("attached", JSON.stringify({ daemonInstanceId: discovery.instanceId }));
-scheduleRecovery();
 // The bridge lives exactly as long as this cmux process. Event streams can end
 // while cmux stays up (sleep, idle); the timer re-watches once cmux answers.
 // Fresh authority after cmux exits comes from the next cmux terminal.

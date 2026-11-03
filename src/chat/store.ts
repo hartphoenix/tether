@@ -3,6 +3,26 @@ import { ChatStateError, formatDrafts, parseChatRequest, type ChatState, type Su
 
 /** Only the Tether daemon opens these tables, alongside its private document store. */
 export class ChatStore {
+  private readonly instance = crypto.randomUUID();
+  private readonly revisions = new Map<string, number>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  close(): void { for (const listeners of this.listeners.values()) for (const listener of [...listeners]) listener(); }
+  private revision(scope: string) { return `${this.instance}:${this.revisions.get(scope) ?? 0}`; }
+  async wait(value: unknown, signal: AbortSignal): Promise<ChatState> {
+    const { host, agent, operation } = parseChatRequest(value);
+    if (operation.kind !== "wait") throw new ChatStateError("Invalid wait operation.");
+    const scope = JSON.stringify([host, agent]);
+    if (this.revision(scope) === operation.after && !signal.aborted) {
+      await new Promise<void>(resolve => {
+        const finish = () => { clearTimeout(timer); listeners.delete(finish); if (!listeners.size) this.listeners.delete(scope); signal.removeEventListener("abort", finish); resolve(); };
+        const listeners = this.listeners.get(scope) ?? new Set<() => void>();
+        this.listeners.set(scope, listeners); listeners.add(finish);
+        const timer = setTimeout(finish, 20_000);
+        signal.addEventListener("abort", finish, { once: true });
+      });
+    }
+    return { ...this.read(scope), revision: this.revision(scope) };
+  }
   constructor(private db: Database) {
     db.exec(`CREATE TABLE IF NOT EXISTS chat_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,ordinal INTEGER PRIMARY KEY AUTOINCREMENT,UNIQUE(scope,id));
       CREATE TABLE IF NOT EXISTS chat_submissions(scope TEXT PRIMARY KEY,id TEXT NOT NULL,payload TEXT NOT NULL);
@@ -21,15 +41,15 @@ export class ChatStore {
   operate(value: unknown): ChatState {
     const { host, agent, operation: op } = parseChatRequest(value);
     const scope = JSON.stringify([host, agent]);
-    return this.db.transaction(() => {
-      if (op.kind !== "read" && op.kind !== "deleteChat" && this.db.query("SELECT scope FROM chat_deleted WHERE scope=?").get(scope)) throw new ChatStateError("This chat was permanently deleted.");
+    const result = this.db.transaction(() => {
+      if (op.kind !== "read" && op.kind !== "wait" && op.kind !== "deleteChat" && this.db.query("SELECT scope FROM chat_deleted WHERE scope=?").get(scope)) throw new ChatStateError("This chat was permanently deleted.");
       const current = this.read(scope), pending = current.submission;
       const requirePending = (id: string): Submission => {
         if (!pending || pending.id !== id) throw new ChatStateError("Submission identity mismatch.");
         return pending;
       };
       switch (op.kind) {
-        case "read": return current;
+        case "read": case "wait": return current;
         case "stageBatch": {
           this.db.query("INSERT INTO chat_local_batches VALUES (?,?,?) ON CONFLICT(scope,id) DO UPDATE SET payload=excluded.payload").run(scope, op.batch.id, JSON.stringify(op.batch));
           for (const draft of op.batch.drafts) {
@@ -98,5 +118,9 @@ export class ChatStore {
       }
       return this.read(scope);
     })();
+    if (op.kind === "read" || op.kind === "wait") return result;
+    this.revisions.set(scope, (this.revisions.get(scope) ?? 0) + 1);
+    for (const listener of [...this.listeners.get(scope) ?? []]) listener();
+    return this.read(scope);
   }
 }

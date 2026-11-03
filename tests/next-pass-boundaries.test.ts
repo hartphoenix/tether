@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
-import { controlLaunch } from "../src/server/lifecycle";
+import { controlLaunch, statusDaemon } from "../src/server/lifecycle";
 import { runCli } from "../src/cli/main";
 
 test("usage correction includes the recognized command without echoing unknown arguments", async () => {
@@ -29,7 +29,8 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     const page = await fetch(daemon.origin + route, { headers: { cookie } });
     expect(page.status).toBe(200); expect(page.headers.get("referrer-policy")).toBe("no-referrer");
     expect((await fetch(daemon.origin + route, { headers: { cookie, host: "unexpected.invalid" } })).status).toBe(403);
-    expect((await fetch(daemon.origin + route)).status).toBe(401);
+    expect((await fetch(daemon.origin + route)).status).toBe(200);
+    expect((await fetch(daemon.origin + route + "api/bootstrap")).status).toBe(401);
     const revision = (await daemon.service.read(grant)).bodyRevision;
     expect((await fetch(daemon.origin + route + "api/draft", { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved", baseRevision: revision, scroll: 55 }) })).status).toBe(200);
     const port = daemon.port;
@@ -38,6 +39,7 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     occupant = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => { contacts++; return Response.json({ service: "tether", protocol: 1 }); } });
     daemon = await startDaemon({ config, web: () => new Response("reader") });
     expect(daemon.port).not.toBe(port);
+    expect((await statusDaemon(config)).listenerCollision).toMatchObject({ code: "listener_port_occupied", previousPort: port, origin: daemon.origin });
     const restored = await fetch(daemon.origin + route + "api/bootstrap", { headers: { cookie } });
     expect(restored.status).toBe(200);
     expect((await restored.json() as any).draft.body).toBe("Unsaved");

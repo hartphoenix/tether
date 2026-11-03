@@ -50,16 +50,19 @@ try {
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
   await page.route("http://localhost/chat", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }));
   await page.goto("http://localhost/chat");
+  const rpcCounts: Record<string, number> = {};
+  const waits = new AbortController();
   let failSave = false, failRemove = false, failRead = false;
   let failSaveFeedback: string | undefined;
   await page.exposeFunction("chatRpc", async (raw: unknown) => {
     const request = parseChatRequest(raw);
+    rpcCounts[request.operation.kind] = (rpcCounts[request.operation.kind] ?? 0) + 1;
     const selectedScope = await page.evaluate(() => (window as any).storageScope);
     if (selectedScope && selectedScope !== 'original') request.host = `host-${selectedScope}`;
     if (request.operation.kind === "read" && failRead) throw Error("fixture load failure");
     if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave || request.operation.draft.feedback === failSaveFeedback) throw Error("fixture disk failure"); }
     if (request.operation.kind === "remove" && failRemove) throw Error("fixture delete failure");
-    return store.operate(request);
+    return request.operation.kind === "wait" ? store.wait(request, waits.signal) : store.operate(request);
   });
   await page.exposeFunction("receiptRpc", async ({ host, agent }: { host: string; agent: string }) => {
     const state = store.read(JSON.stringify([host, agent])), pending = state.submission;
@@ -221,6 +224,7 @@ try {
     if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-pill-badges.png`) });
   }
   await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 3);
+  for (let n = 0; n < 100 && saved().drafts.length; n++) await page.waitForTimeout(20);
   assert.equal(saved(b).drafts.length, 1); assert.equal(saved().drafts.length, 0);
   // Save failure stays invisible; the completed local comment remains editable and sendable.
   failSave = true; await select("a"); await page.getByRole("button", { name: "Comment", exact: true }).click();
@@ -293,7 +297,9 @@ try {
   await select("a"); await page.getByRole("button", { name: "Comment", exact: true }).click(); await card.locator('textarea').fill('lost response feedback'); await input.fill('lost prose'); await input.press("Enter");
   await page.waitForFunction(() => (window as any).lastError?.includes("lost acceptance"));
   await input.fill("newer unsent message");
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
   await page.waitForTimeout(2500);
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => false }); document.dispatchEvent(new Event("visibilitychange")); });
   assert.equal(await input.inputValue(), "newer unsent message");
   assert.equal(await page.getByRole('button', { name: /Check acceptance|Restore queued batch|Check status/ }).count(), 0);
   assert.equal(saved().drafts.length, 0);
@@ -439,11 +445,16 @@ try {
   await page.waitForFunction(() => (window as any).sent.at(-1).text === 'plain in other profile');
   await page.waitForTimeout(600);
   assert.equal(await page.locator('#a [data-tether-chat="badge"]').count(), 0);
-  await page.evaluate(() => { (window as any).storageScope = 'original'; });
+  await page.evaluate(() => { (window as any).storageScope = 'original'; document.dispatchEvent(new Event('focusin')); });
   await page.waitForFunction(count => document.querySelectorAll('#a [data-tether-chat="badge"]').length === count, passages.length);
+  await page.waitForTimeout(200);
+  const beforeIdle = { ...rpcCounts };
+  await page.waitForTimeout(1000);
+  assert.equal(rpcCounts.read, beforeIdle.read, "idle visible chats do not refresh on a fixed scan");
+  assert.equal(rpcCounts.wait, beforeIdle.wait, "idle invalidation stays in its long poll");
   await page.evaluate(() => (window as any).stop());
   assert.equal(await page.locator('[data-tether-chat]').count(), 0);
   assert.equal(await page.evaluate(() => (window as any).native.sendAgentMessage === (window as any).original), true);
   assert.deepEqual(errors, []);
   console.log(`PASS ${engineName}: shared comment create/edit/delete, silent background save failure/recovery, four themes, selection, local send, isolation, native queue edit, receipt cleanup, finished-comment Go, badge scrolling and teardown.`);
-} finally { await browser.close(); owner.close(); }
+} finally { store.close(); await browser.close(); owner.close(); }

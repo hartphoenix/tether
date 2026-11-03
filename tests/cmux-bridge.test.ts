@@ -405,8 +405,8 @@ esac
   expect(await readCmuxBridge(config)).toMatchObject({ instanceId: replacementRecord!.instanceId, daemonInstanceId: unplanned.instanceId });
   const diagnostics = await readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8");
   expect(diagnostics).toContain("attached:");
-  expect(diagnostics).toContain("recovery:");
-  expect(diagnostics).toContain('"inspected":');
+  expect(diagnostics).not.toContain("recovery:");
+  expect(diagnostics).not.toContain('"inspected":');
   expect(diagnostics).not.toContain(bridgeEnv.CMUX_SOCKET_CAPABILITY);
   expect(diagnostics).not.toContain(controlToken);
   expect(diagnostics).not.toContain(readerUrl);
@@ -431,7 +431,7 @@ test("a relaunched cmux socket gets a new fingerprint", async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("automatic recovery includes panels restored after an initially mounted inventory", async () => {
+test("bridge leaves initial and late-restored panes to the shared shell", async () => {
   const { config } = await fixture("delayed-panels");
   const daemon = createDaemon({ config, startupGraceMs: 600_000 });
   daemons.push(daemon); await daemon.ready;
@@ -478,17 +478,9 @@ esac
     CMUX_SOCKET_PATH: join(bin, "cmux.sock"), CMUX_SOCKET_CAPABILITY: "in-memory-only",
     CMUX_WORKSPACE_ID: workspace, CMUX_SURFACE_ID: surface,
   }, { cmuxVersion: MINIMUM_CMUX_VERSION, cmuxBuild: SUPPORTED_CMUX_BUILD, cmuxCommit: SUPPORTED_CMUX_COMMIT });
-  const diagnostics = () => readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8").catch(() => "");
-  const until = async (predicate: () => Promise<boolean>) => {
-    const deadline = Date.now() + 22_000;
-    while (!await predicate()) { if (Date.now() >= deadline) throw new Error("Recovery did not reach the expected pass"); await Bun.sleep(50); }
-  };
-  await until(async () => (await diagnostics()).includes('"pass":1,"inspected":1,"reasons":{"mounted":1}'));
+  await Bun.sleep(600);
   await writeFile(treeFile, tree(true));
-  await until(async () => (await diagnostics()).includes('"pass":5'));
-  expect(await diagnostics()).toContain('"inspected":2,"reasons":{"mounted":1,"authorization_required":1}');
-  expect(await readFile(evaluations, "utf8")).toContain("late");
-  // A completed window stays bounded even while the host remains connected.
-  await Bun.sleep(1500);
-  expect((await diagnostics()).match(/recovery:/g)).toHaveLength(5);
-}, 30_000);
+  await Bun.sleep(1100);
+  expect(await Bun.file(evaluations).exists()).toBe(false);
+  expect(await readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8")).not.toContain("recovery:");
+}, 10_000);
