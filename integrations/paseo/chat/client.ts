@@ -127,7 +127,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
         try {
           const state = await client.rpc(chatRpc, { generation, host: chat.host, agent: chat.agent, operation: { kind: "wait", after } });
           if (stopped || getGeneration() !== generation || getStorageScope() !== owner.scope) return;
-          if (state.revision !== after || chat.controller.pending) {
+          if (after === undefined || state.revision !== after || chat.controller.pending) {
             await chat.refresh();
           }
           after = state.revision;
