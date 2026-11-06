@@ -91,7 +91,7 @@ describe("pending index", () => {
     const text = '😀 \\"\n'.repeat(3000);
     const { store, reads } = fixture(text);
     const page = reads.pending(path, body, { maxBytes: 2048 });
-    expect(page.events).toEqual([{ id: "comment-1", seq: 1, type: "comment", actor: "hart", threadId: "comment-1" }]);
+    expect(page.events).toMatchObject([{ id: "comment-1", seq: 1, type: "comment", actor: "hart", threadId: "comment-1" }]);
     expect(page.continuation).toBeNull();
     expect(page.throughSequence).toBe(1);
     expect(size(page)).toBeLessThanOrEqual(2048);
@@ -190,11 +190,76 @@ test("thread reads budget emitted metadata, not unused escaped summary text", ()
   do {
     const page = reads.thread(path, body, "comment-1", { maxBytes: 2048, continuation });
     expect(size(page)).toBeLessThanOrEqual(2048);
-    expect(page.thread).toEqual({ id: "comment-1", status: "open", sequence: 1 });
+    expect(page.thread).toMatchObject({ id: "comment-1", status: "open", sequence: 1 });
     const fragment = (page.messages[0] as any).fragment;
     expect(fragment.offset).toBe(joined.length); joined += fragment.text;
     continuation = page.continuation ?? undefined;
   } while (continuation);
   expect(JSON.parse(joined)).toMatchObject({ body: "\u0001".repeat(160), actor: events[0]!.actor });
   store.close();
+});
+
+
+describe("selection metadata", () => {
+  test("list-item selections retain current and last-known locations across reads", () => {
+    const {store, reads} = fixture();
+    const source = "# Choices\n\n- First item\n- Second item\n";
+    const projection = "Choices\nFirst item\nSecond item";
+    const anchor = createAnchor(projection, projection.indexOf("Second"), projection.length, bodyRevision(source));
+    const events = store.events(path);
+    (events[0] as any).anchor = anchor;
+    store.db.query("DELETE FROM annotation_events").run(); store.replaceEvents(path, events);
+    const expected = {text: "Second item", truncated: false, status: "located", projectionStart: anchor.projectionStart, projectionEnd: anchor.projectionEnd};
+    expect(reads.pending(path,source).events[0]).toMatchObject({selection: expected});
+    expect(reads.threads(path,source).threads[0]).toMatchObject({selection: expected});
+    const thread = reads.thread(path,source,"comment-1");
+    expect(thread.thread.selection).toEqual(expected);
+    expect(thread.messages[0]).toMatchObject({selectedText: expected.text});
+    const moved = "Intro\n\n" + source;
+    expect(reads.thread(path,moved,"comment-1").thread.selection).toMatchObject({status:"located",projectionStart:anchor.projectionStart+6});
+    const orphan = {...expected,status:"orphaned",projectionStart:null,projectionEnd:null, lastKnown:{bodyRevision:anchor.bodyRevision,projectionStart:anchor.projectionStart,projectionEnd:anchor.projectionEnd}};
+    expect(reads.pending(path,"Removed").events[0]).toMatchObject({selection:orphan});
+    expect(reads.threads(path,"Removed").threads[0]).toMatchObject({selection:orphan});
+    expect(reads.thread(path,"Removed","comment-1").thread.selection).toEqual(orphan);
+    expect(reads.thread(path,null,"comment-1").thread.selection).toMatchObject({text:"Second item",status:"unavailable",projectionStart:null});
+    store.close();
+  });
+  test("repeated quotes use stored offsets only for the matching revision", () => {
+    const {store,reads}=fixture(); const source="Same Same", events=store.events(path);
+    if (events[0]?.type !== "comment") throw new Error("Expected comment");
+    events[0].anchor={...createAnchor(source,5,9,bodyRevision(source)),prefix:"",suffix:""};
+    store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
+    expect(reads.thread(path,source,"comment-1").thread.selection).toMatchObject({status:"located",projectionStart:5});
+    expect(reads.thread(path,source+"!","comment-1").thread.selection).toMatchObject({status:"ambiguous",projectionStart:null,text:"Same"});
+    store.close();
+  });
+  test("latest reanchors replace thread selections without rewriting comment events", () => {
+    const {store,reads}=fixture(); const events=store.events(path);
+    events.push({type:"reanchor",id:"new-anchor",seq:2,actor:"hart",createdAt:new Date().toISOString(),threadId:"comment-1",
+      anchor:createAnchor("Heading\nA unique passage.",0,7,revision)});
+    store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
+    expect(reads.threads(path,body).threads[0]?.selection?.text).toBe("Heading");
+    expect(reads.thread(path,body,"comment-1").messages[0]).toMatchObject({selectedText:"Heading"});
+    expect(reads.pending(path,body).events[0]).toMatchObject({selection:{text:"A unique passage"}});
+    store.close();
+  });
+  test("long selections are compact in indexes and lossless through thread fragments", () => {
+    const {store,reads}=fixture(); const text='😀 \"\n'.repeat(3000), source="- "+text;
+    const events=store.events(path); (events[0] as any).anchor=createAnchor(text,0,text.length,bodyRevision(source));
+    store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
+    const pending=reads.pending(path,source,{maxBytes:2048});
+    expect(size(pending)).toBeLessThanOrEqual(2048);
+    expect(pending.events[0]).toMatchObject({selection:{truncated:true}});
+    expect(reads.threads(path,source,{maxBytes:2048}).threads[0]?.selection?.truncated).toBe(true);
+    let continuation: string|undefined, joined="";
+    do {
+      const page=reads.thread(path,"Removed","comment-1",{maxBytes:2048,continuation});
+      expect(size(page)).toBeLessThanOrEqual(2048);
+      const fragment=(page.messages[0] as any).fragment;
+      expect(fragment.offset).toBe(joined.length);joined+=fragment.text;
+      continuation=page.continuation??undefined;
+    } while(continuation);
+    expect(JSON.parse(joined).selectedText).toBe(text);
+    store.close();
+  });
 });

@@ -1,5 +1,5 @@
 import { visualStatus } from "./visual-evidence";
-import type { AnnotationAnchor } from "../core/annotation-ledger";
+import { resolveAnchor, type AnnotationAnchor } from "../core/annotation-ledger";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from 'remark-gfm';
@@ -60,6 +60,26 @@ function fitText(text: string, maxBytes: number): string {
     if (lo > 0 && /[\uD800-\uDBFF]/.test(text[lo - 1]!))
         lo--;
     return text.slice(0, lo);
+}
+/** Saved text survives orphaning; current offsets are rendered-projection UTF-16 offsets. */
+function selection(anchor: AnnotationAnchor, body: string | null) {
+    const text = fitText(anchor.exact, 240);
+    const revision = body === null ? null : bodyRevision(body);
+    let status = "unavailable", start: number | null = null, end: number | null = null;
+    if (body !== null) {
+        if (anchor.visual) {
+            const details = markdownProjectionDetails(body);
+            const block = locateVisualBlock(anchor, details.projection, details.blocks, revision!);
+            status = block ? "located" : "orphaned";
+            start = block?.start ?? null; end = block?.end ?? null;
+        } else {
+            const resolved = resolveAnchor(anchor, markdownProjection(body), revision!);
+            status = resolved.status === "resolved" ? "located" : resolved.reason === "ambiguous" ? "ambiguous" : "orphaned";
+            if (resolved.status === "resolved") { start = resolved.projectionStart; end = resolved.projectionEnd; }
+        }
+    }
+    return { text, truncated: text.length < anchor.exact.length, status, projectionStart: start, projectionEnd: end,
+        ...(status !== "located" ? { lastKnown: { bodyRevision: anchor.bodyRevision, projectionStart: anchor.projectionStart, projectionEnd: anchor.projectionEnd } } : {}) };
 }
 /** Agent DTOs deliberately omit the browser snapshot and historic aliases. All reads require an already authorized path/body. */
 export class AgentReads {
@@ -157,6 +177,7 @@ export class AgentReads {
             const source = JSON.parse(this.payload(doc.id, ref.id)) as ReviewEvent;
             const event = { id: source.id, seq: source.seq, type: source.type, actor: source.actor,
                 threadId: source.type === "comment" ? source.id : source.threadId,
+                ...(source.type === "comment" ? { selection: selection(source.anchor, body) } : {}),
                 ...("targetId" in source ? { targetId: source.targetId } : {}),
                 ...("anchor" in source && source.anchor.visual ? { anchorKind: source.anchor.visual.kind, verification: "unverified", retrieval: "visual" } : {}) };
             const json = JSON.stringify(event);
@@ -184,7 +205,7 @@ export class AgentReads {
         const continuation = more ? this.continuation(path, { ...state, after, fragmentOffset }) : null;
         return { ...base, events, cursor, throughSequence: after, continuation };
     }
-    private summary(documentId: string, id: string, snapshot: number) {
+    private summary(documentId: string, id: string, snapshot: number, body: string | null) {
         const result = this.store.db.query(`SELECT c.id,substr(c.actor,1,128) AS actor,c.created_at AS createdAt,
       substr(COALESCE((SELECT e.body FROM annotation_events e WHERE e.document_id=c.document_id AND e.target_id=c.id AND e.type='edit' AND e.seq<=? ORDER BY e.seq DESC LIMIT 1),c.body),1,160) AS excerpt,
       CASE COALESCE((SELECT s.type FROM annotation_events s WHERE s.document_id=c.document_id AND s.thread_id=c.id AND s.type IN ('resolve','reopen') AND s.seq<=? ORDER BY s.seq DESC LIMIT 1),'reopen') WHEN 'resolve' THEN 'resolved' ELSE 'open' END AS status,
@@ -202,7 +223,7 @@ export class AgentReads {
         if (!result) return result;
         const anchorRow = this.store.db.query("SELECT anchor_json FROM annotation_events WHERE document_id=? AND (id=? OR thread_id=?) AND type IN ('comment','reanchor') AND seq<=? ORDER BY seq DESC LIMIT 1").get(documentId,id,id,snapshot) as {anchor_json:string}|null;
         const anchor = anchorRow ? JSON.parse(anchorRow.anchor_json) as AnnotationAnchor : undefined;
-        return { ...result, ...(anchor?.visual ? { anchorKind: anchor.visual.kind, visualRevision: anchor.visual.layoutRevision, verification: 'unverified', retrieval: 'visual' } : {}) };
+        return { ...result, ...(anchor ? { selection: selection(anchor, body) } : {}), ...(anchor?.visual ? { anchorKind: anchor.visual.kind, visualRevision: anchor.visual.layoutRevision, verification: 'unverified', retrieval: 'visual' } : {}) };
     }
     threads(path: DocumentReference, body: string | null, options: AgentPageOptions & {
         status?: "open" | "resolved";
@@ -219,7 +240,7 @@ export class AgentReads {
             latest: number;
         }[];
         for (const ref of refs) {
-            const summary = this.summary(doc.id, ref.id, state.snapshot)!;
+            const summary = this.summary(doc.id, ref.id, state.snapshot, body)!;
             if (options.status && summary.status !== options.status) {
                 after = ref.latest;
                 continue;
@@ -242,10 +263,10 @@ export class AgentReads {
         const maxBytes = budget(options), limit = bound(options.limit, 50, 1, 200), doc = this.document(path);
         const before = bound(options.beforeSequence, Number.MAX_SAFE_INTEGER, 1, Number.MAX_SAFE_INTEGER);
         const state = this.state(path, body, "thread", JSON.stringify([threadId, before]), options, 0);
-        const summary = this.summary(doc.id, threadId, state.snapshot);
+        const summary = this.summary(doc.id, threadId, state.snapshot, body);
         if (!summary)
             fail("Annotation thread not found.");
-        const thread = { id: summary.id, status: summary.status, sequence: summary.sequence, ...(summary.anchorKind ? { anchorKind: summary.anchorKind, visualRevision: summary.visualRevision, verification: summary.verification, retrieval: "visual" } : {}) };
+        const thread = { id: summary.id, status: summary.status, sequence: summary.sequence, selection: summary.selection, ...(summary.anchorKind ? { anchorKind: summary.anchorKind, visualRevision: summary.visualRevision, verification: summary.verification, retrieval: "visual" } : {}) };
         const refs = this.store.db.query(`SELECT m.id,m.seq FROM annotation_events m WHERE m.document_id=? AND (m.id=? OR m.thread_id=?) AND m.type IN ('comment','reply') AND m.seq>? AND m.seq<? AND m.seq<=?
       AND NOT EXISTS(SELECT 1 FROM annotation_events d WHERE d.document_id=m.document_id AND d.target_id=m.id AND d.type='delete' AND d.seq<=?) ORDER BY m.seq LIMIT ?`).all(doc.id, threadId, threadId, state.after, before, state.snapshot, state.snapshot, limit + 1) as EventRef[];
         const messages: unknown[] = [];
@@ -256,10 +277,12 @@ export class AgentReads {
                 break;
             }
             const row = this.store.db.query(`SELECT m.id,m.seq,m.type,m.actor,m.created_at AS createdAt,COALESCE((SELECT e.body FROM annotation_events e WHERE e.document_id=m.document_id AND e.target_id=m.id AND e.type='edit' AND e.seq<=? ORDER BY e.seq DESC LIMIT 1),m.body) AS body FROM annotation_events m WHERE m.document_id=? AND m.id=?`).get(state.snapshot, doc.id, ref.id);
-            const json = JSON.stringify(row);
-            if (!fragmentOffset && bytes(row) + 1 <= available) {
-                messages.push(row);
-                available -= bytes(row) + 1;
+            const anchorRow = ref.id === threadId ? this.store.db.query("SELECT anchor_json FROM annotation_events WHERE document_id=? AND (id=? OR thread_id=?) AND type IN ('comment','reanchor') AND seq<=? ORDER BY seq DESC LIMIT 1").get(doc.id,threadId,threadId,state.snapshot) as {anchor_json:string} | null : null;
+            const message = { ...row as object, ...(anchorRow ? { selectedText: (JSON.parse(anchorRow.anchor_json) as AnnotationAnchor).exact } : {}) };
+            const json = JSON.stringify(message);
+            if (!fragmentOffset && bytes(message) + 1 <= available) {
+                messages.push(message);
+                available -= bytes(message) + 1;
                 after = ref.seq;
                 continue;
             }

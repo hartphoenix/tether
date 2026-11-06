@@ -1352,7 +1352,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (pathname === "/control/document/read") {
         const doc = await service.read(grant);
-        return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision };
+        return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
       }
       if (pathname === "/control/document/save") {
         if (typeof body.body !== "string" || typeof body.expectedBodyRevision !== "string") throw invalidRequest("Document save requires body and expectedBodyRevision.");

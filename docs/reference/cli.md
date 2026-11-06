@@ -39,6 +39,14 @@ If you retry an annotation change, keep the same operation ID and identical inpu
 
 Use `--expected-thread-sequence` to reject stale replies, edits, deletions, resolutions, or reopenings. Both `edit` and `delete` take a thread ID and the original comment or reply ID. They append private review events; `delete` leaves the Markdown file alone.
 
+### Selected passages
+
+`pending` comment events, `threads` summaries and `thread.thread` include `selection: {text, truncated, status, projectionStart, projectionEnd, lastKnown}`. `text` is the saved selected text, excerpted to 240 JSON-encoded bytes in these compact views. `status` is `located`, `orphaned`, `ambiguous`, or `unavailable` (history without the current body). Current offsets are null unless located; otherwise they are UTF-16 offsets into the rendered text projection, not Markdown source offsets. `lastKnown`, present when the selection is not located, retains the stored `{bodyRevision, projectionStart, projectionEnd}`. Orphaned selections retain their last-known text.
+
+`thread` also includes the complete selection in its root comment message's `selectedText`, using the latest reanchor captured by that read. Follow continuations and reconstruct JSON message fragments when present to retrieve long selections without truncation. Pending comment events describe their original selection; thread reads describe the latest anchor. Existing visual retrieval fields remain available for visual anchors.
+
+`document read` adds `review`, a bounded first page with the same `{bodyRevision, threads, continuation}` contract as `threads`. Continue it with `threads --continuation TOKEN`; use `thread` for full selected text.
+
 ### Agent identity
 
 Review, turn and save commands sign their work with an agent ID, which never changes. The CLI takes it from `--agent-id`, then `PASEO_AGENT_ID` (as `paseo:ID`), then `CLAUDE_CODE_SESSION_ID` (as `claude:ID`). Without any of these, the daemon issues an ID at the first command and returns it as `agent: {id, name, issued: true, next}`; pass it with `--agent-id` on every later command. An issued ID whose command failed is discarded.

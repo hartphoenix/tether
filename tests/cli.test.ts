@@ -401,8 +401,12 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   expect(read.exitCode).toBe(0);
   expect(read.response).toMatchObject({ protocol: 1, ok: true, command: "document.read", data: { body: "Review target\n", bodyRevision: initial.bodyRevision } });
 
+  const selection = { text: "Review", truncated: false, status: "located", projectionStart: 0, projectionEnd: 6 };
+  expect(read.response).toMatchObject({data:{review:{threads:[{id:threadId,selection}],continuation:null}}});
+  expect((await runCli(["threads",path],{config})).response).toMatchObject({data:{threads:[{selection}]}});
+  expect((await runCli(["thread",path,threadId],{config})).response).toMatchObject({data:{thread:{selection},messages:[{selectedText:"Review"}]}});
   const pending = await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config });
-  expect(pending.response).toMatchObject({ ok: true, command: "pending", data: { events: [{ id: threadId, type: "comment" }], throughSequence: 1 } });
+  expect(pending.response).toMatchObject({ ok: true, command: "pending", data: { events: [{ id: threadId, type: "comment", selection }], throughSequence: 1 } });
   expect(JSON.stringify(pending.response)).not.toContain('"thread"');
   expect(JSON.stringify(pending.response)).not.toContain("Review target");
   const cursor = (pending.response as { data: { cursor: string } }).data.cursor;
@@ -423,6 +427,7 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   });
   expect(saved.response).toMatchObject({ ok: true, command: "document.save", data: { bodyRevision: bodyRevision("Revised by agent.\n\nMultiline body.\n") } });
   expect(await readFile(path, "utf8")).toBe("Revised by agent.\n\nMultiline body.\n");
+  expect((await runCli(["document","read",path],{config})).response).toMatchObject({data:{review:{threads:[{selection:{text:"Review",status:"orphaned",projectionStart:null,lastKnown:{projectionStart:0,projectionEnd:6}}}]}}});
 
   expect((await runCli(["acknowledge", path, "--actor", "assistant", "--agent-id", "assistant", "--cursor", cursor, "--operation-id", "ack-1"], { config })).response).toMatchObject({ ok: true, command: "acknowledge", data: { mutation: { operationId: "ack-1", appliedSequence: 1, replayed: false } } });
   expect((await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config })).response).toMatchObject({ ok: true, data: { events: [] } });
