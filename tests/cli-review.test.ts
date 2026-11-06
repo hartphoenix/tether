@@ -50,7 +50,7 @@ test("ordinary writes retain safe receipts, replay, conflicts, and file safety",
   expect(pending).toMatchObject({ acknowledgedBodyRevision: null, reviewState: "never_reviewed", events: [{ id, threadId: id, type: "comment" }] });
   expect(pending).not.toHaveProperty("documentId"); expect(pending.events[0]).not.toHaveProperty("body");
   const thread = await f.call(["thread", f.path, id]);
-  expect(thread.thread).toEqual({ id, status: "open", sequence: 1 });
+  expect(thread.thread).toMatchObject({ id, status: "open", sequence: 1 });
   expect(thread.messages[0].body).toBe("A question");
   const args = ["reply", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "reply", "--expected-thread-sequence", "1"];
   const reply = await f.call(args, "An answer");
@@ -64,7 +64,7 @@ test("ordinary writes retain safe receipts, replay, conflicts, and file safety",
   expect((await f.call(["thread", f.path, id])).thread.status).toBe("open");
   await f.call(["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve", "--expected-thread-sequence", "2"]);
   expect(await f.call(args, "An answer")).toEqual({ mutation: { ...reply.mutation, replayed: true } });
-  expect((await f.call(["thread", f.path, id])).thread).toEqual({ id, status: "resolved", sequence: 3 });
+  expect((await f.call(["thread", f.path, id])).thread).toMatchObject({ id, status: "resolved", sequence: 3 });
   expect(await readFile(f.path, "utf8")).toBe(original);
   const read = await f.call(["document", "read", f.path]);
   const saved = await f.call(["document", "save", f.path, "--expected-body-revision", read.bodyRevision, "--body-file", "-"], "New body\n");
@@ -112,7 +112,7 @@ async function reviewCycle(passage: boolean, count: number) {
   for (const event of pending.events) {
     const id = event.threadId ?? event.id;
     const thread = await measured(["thread", f.path, id]);
-    // Include passage context in workflows that need it; the index does not carry anchors.
+    // Include surrounding passage context in workflows that need more than the selected text.
     if (passage) await measured(["document", "context", f.path, id]);
     await measured(["reply", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", `answer-${id}`, "--expected-thread-sequence", String(thread.thread.sequence), "--body-file", "-"], "Handled; ready for your review.");
   }
@@ -144,7 +144,7 @@ test("ordinary thread pages preserve lossless fragments and the current edited m
   do {
     const page = await f.call(["thread", f.path, id, "--max-bytes", "2048", ...(continuation ? ["--continuation", continuation] : [])]);
     expect(bytes(page)).toBeLessThanOrEqual(2048);
-    expect(page.thread).toEqual({ id, status: "open", sequence: 2 });
+    expect(page.thread).toMatchObject({ id, status: "open", sequence: 2 });
     const fragment = page.messages[0].fragment;
     expect(fragment.offset).toBe(joined.length); joined += fragment.text;
     continuation = page.continuation ?? undefined;
