@@ -83,9 +83,9 @@ test("control requests refuse a foreign Origin and accept none", async () => {
   const control = (pathname: string, body: Record<string, unknown>, headers: Record<string, string> = {}) => fetch(`${daemon.origin}${pathname}`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
   });
-  const comment = await (await control("/control/review/comment", { path: file.path, actor: "assistant", body: "A note", quote: "Target" })).json() as { mutation: { appliedEventId: string } };
+  const comment = await (await control("/control/review/comment", { path: file.path, actor: "assistant", body: "A note", quote: "Target", operationId: "origin-comment" })).json() as { mutation: { appliedEventId: string } };
   const ledger = async () => JSON.stringify((await daemon.service.read(await daemon.service.open(file.path))).annotations);
-  const reply = { path: file.path, actor: "assistant", threadId: comment.mutation.appliedEventId, body: "An answer" };
+  const reply = { path: file.path, actor: "assistant", threadId: comment.mutation.appliedEventId, body: "An answer", operationId: "origin-reply" };
   const refused = await control("/control/review/reply", reply, { origin: "http://unrelated.invalid" });
   expect(refused.status).toBe(403);
   expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("origin_mismatch");
