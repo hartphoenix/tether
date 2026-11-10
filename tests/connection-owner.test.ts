@@ -72,10 +72,12 @@ test.each([accounts, unavailableAccounts])("account refusal precedes Host checki
   const daemon = await startDaemon({ config: resolveConfig({ profile: "test", runtimeDir: join(dir, "runtime"), configDir: join(dir, "config") }),
     accountCheck, connectionOwnerReader: { owner: () => (process.getuid?.() ?? 501) + 1 }, web: () => new Response("reader") });
   try {
-    const response = await fetch(`${daemon.origin}/s/view/`, { headers: { host: "wrong.invalid" } });
-    expect(response.status).toBe(403);
-    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(await response.text()).toBe("This Tether belongs to another account on this Mac.");
+    for (const [path, method] of [["/s/view/", "GET"], ["/mcp", "POST"]]) {
+      const response = await fetch(`${daemon.origin}${path}`, { method, headers: { host: "wrong.invalid" } });
+      expect(response.status).toBe(403);
+      expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(await response.text()).toBe("This Tether belongs to another account on this Mac.");
+    }
   } finally { await daemon.stop(); await rm(dir, { recursive: true, force: true }); }
 });
 
