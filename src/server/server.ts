@@ -41,6 +41,7 @@ import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
 import { AgentReads } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
+import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
 import { AnnotationLedgerError } from "../core/index";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
@@ -1259,9 +1260,66 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
 
   async function documentOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
-    if (/^\/control\/(?:review\/(?:pending|comment|reply|resolve|reopen|edit|delete|reanchor|acknowledge)|document\/save)$/.test(pathname)) return signed(body, () => unsignedOperation(pathname, body));
+    const table = operationRoute(pathname)?.command;
+    if (table ? commandSigned(table) : /^\/control\/(?:review\/(?:edit|delete|reanchor)|document\/save)$/.test(pathname)) return signed(body, () => unsignedOperation(pathname, body));
     return unsignedOperation(pathname, body);
   }
+
+  async function controlRecord(body: Record<string, unknown>): Promise<{ documentId: string }> {
+    const reference = typeof body.documentId === "string" ? {documentId:body.documentId} : typeof body.path === "string" ? body.path : undefined;
+    if (!reference) throw invalidRequest("A registered document ID or local path is required.");
+    return { documentId: (await folioRecord(reference)).id };
+  }
+
+  function readSource<T>(body: Record<string, unknown>, read: (document: { documentId: string }, source: string) => T): Promise<T> {
+    return withControlDocument(body, async grant => read({ documentId: grant.documentId! }, await service.exportExact(grant)));
+  }
+
+  function appendReview(grant: DocumentSession, body: Record<string, unknown>, action: string) {
+    const type = action === "acknowledge" ? "ack" : action;
+    return service.appendEvent({
+      session: grant,
+      expectedBodyRevision: expectedBodyRevision(body), evidenceData: body.evidenceData, currentVisualRevision: body.currentVisualRevision,
+      event: selectEvent({ ...body, type, ...(type === "edit" ? { body: textBody(body) } : {}) }, type),
+      cursor: typeof body.cursor === "string" ? body.cursor : undefined,
+      consumer: typeof body.consumer === "string" ? body.consumer : undefined,
+      operationId: typeof body.operationId === "string" ? body.operationId : undefined,
+      expectedThreadSequence: typeof body.expectedThreadSequence === "number" ? body.expectedThreadSequence : undefined,
+      expectedLedgerRevision: typeof body.expectedLedgerRevision === "string" ? body.expectedLedgerRevision : undefined,
+    }).then(mutationSummary);
+  }
+
+  // Operation-table HTTP routes. checkOperationInput has verified the fields each one requires.
+  type OperationBody = Record<string, any>;
+  const review = (action: string) => (body: OperationBody) => withControlDocument(body, grant => appendReview(grant, body, action));
+  const operationHandlers: Record<string, (body: OperationBody) => Promise<unknown>> = {
+    "/control/review/pending": body => readSource(body, (document, source) => agentReads.pending(document, source, { ...body, consumer: body.consumer ?? body.actor })),
+    "/control/review/thread": body => readSource(body, (document, source) => agentReads.thread(document, source, body.threadId, body)),
+    "/control/review/event": async body => agentReads.event(await controlRecord(body), body.eventId, body),
+    "/control/review/quote-candidates": body => readSource(body, (_, source) => quoteCandidates(source, body.quote, body)),
+    "/control/document/outline": body => readSource(body, (document, source) => agentReads.outline(document, source, body)),
+    "/control/document/context": body => readSource(body, (document, source) => agentReads.context(document, source, body.threadId, body)),
+    "/control/document/diff": body => readSource(body, (document, source) => agentReads.diff(document, source, body.fromRevision, body)),
+    "/control/document/read": body => withControlDocument(body, async grant => {
+      const doc = await service.read(grant);
+      return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
+    }),
+    "/control/review/comment": body => withControlDocument(body, async grant => {
+      const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
+      if (typeof body.operationId === "string") {
+        const replay = await service.mutationReceipt(grant, body.operationId, requestFingerprint);
+        if (replay) return mutationSummary(replay);
+      }
+      const doc = await service.read(grant);
+      if ((body.candidateId || body.expectedBodyRevision) && body.expectedBodyRevision !== doc.bodyRevision) throw new DocumentConflictError("The quote candidate requires the current body revision.", { currentBodyRevision: doc.bodyRevision });
+      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, typeof body.candidateId === "string" ? body.candidateId : undefined);
+      return mutationSummary(await service.appendComment({ session: grant, actor: body.actor, body: body.body, requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined }));
+    }),
+    "/control/review/reply": review("reply"),
+    "/control/review/resolve": review("resolve"),
+    "/control/review/reopen": review("reopen"),
+    "/control/review/acknowledge": review("acknowledge"),
+  };
 
   async function unsignedOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
     if (pathname === "/control/document/create") {
@@ -1301,106 +1359,34 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await recents.refresh();
       return result;
      }
-    if (pathname === "/control/review/operation" || pathname === "/control/review/event") {
-      const reference = typeof body.documentId === "string" ? {documentId:body.documentId} : typeof body.path === "string" ? body.path : undefined;
-      if (!reference) throw invalidRequest("A registered document ID or local path is required.");
-      const record = await folioRecord(reference), identity = {documentId:record.id};
-      if (pathname.endsWith("/operation")) {
-        if (typeof body.operationId !== "string") throw invalidRequest("An operation ID is required.");
-        const result = privateStore.lookupMutation(identity,body.operationId);
-        return { ...result, receipt: result.receipt ? agentReceipt(result.receipt) : null };
-      }
-      if (typeof body.eventId !== "string") throw invalidRequest("An event ID is required.");
-      return agentReads.event(identity,body.eventId,body);
+    if (pathname === "/control/review/operation") {
+      if (typeof body.operationId !== "string") throw invalidRequest("An operation ID is required.");
+      const result = privateStore.lookupMutation(await controlRecord(body), body.operationId);
+      return { ...result, receipt: result.receipt ? agentReceipt(result.receipt) : null };
     }
-    const result = await withControlDocument(body, async (grant) => {
+    const table = operationRoute(pathname)?.command;
+    if (table) checkOperationInput(table, body);
+    const handler = operationHandlers[pathname];
+    const result = handler ? await handler(body) : await withControlDocument(body, async (grant) => {
       if (pathname === "/control/review/visual") {
         if (typeof body.threadId !== "string") throw invalidRequest("Visual retrieval requires threadId.");
         return service.visual(grant, body.threadId, (body.mode ?? "overview") as "overview", Number(body.offset ?? 0), body.history === undefined ? undefined : Number(body.history));
       }
-      const actionName = pathname.split("/").at(-1)!;
-      if (["outline", "context", "diff", "pending", "threads", "thread", "event", "quote-candidates", "operation"].includes(actionName)) {
-        const source = await service.exportExact(grant);
-        if (actionName === "outline") return agentReads.outline({ documentId: grant.documentId! }, source, body);
-        if (actionName === "context") {
-          if (typeof body.threadId !== "string") throw invalidRequest("Context requires threadId.");
-          return agentReads.context({ documentId: grant.documentId! }, source, body.threadId, body);
-        }
-        if (actionName === "diff") {
-          if (typeof body.fromRevision !== "string") throw invalidRequest("Diff requires fromRevision.");
-          return agentReads.diff({ documentId: grant.documentId! }, source, body.fromRevision, body);
-        }
-        if (actionName === "pending") {
-          if (typeof body.actor !== "string") throw invalidRequest("Pending requires actor.");
-          return agentReads.pending({ documentId: grant.documentId! }, source, { ...body, actor: body.actor, consumer: typeof body.consumer === "string" ? body.consumer : body.actor });
-        }
-        if (actionName === "threads") return agentReads.threads({ documentId: grant.documentId! }, source, body);
-        if (actionName === "thread") {
-          if (typeof body.threadId !== "string") throw invalidRequest("A thread ID is required.");
-          return agentReads.thread({ documentId: grant.documentId! }, source, body.threadId, body);
-        }
-        if (actionName === "event") {
-          if (typeof body.eventId !== "string") throw invalidRequest("An event ID is required.");
-          return agentReads.event({ documentId: grant.documentId! }, body.eventId, body);
-        }
-        if (actionName === "operation") {
-          if (typeof body.operationId !== "string") throw invalidRequest("An operation ID is required.");
-          return privateStore.lookupMutation({ documentId: grant.documentId! }, body.operationId);
-        }
-        if (typeof body.quote !== "string") throw invalidRequest("A quote is required.");
-        return quoteCandidates(source, body.quote, body);
-      }
-      if (pathname === "/control/document/read") {
-        const doc = await service.read(grant);
-        return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
-      }
+      if (pathname === "/control/review/threads") return agentReads.threads({ documentId: grant.documentId! }, await service.exportExact(grant), body);
       if (pathname === "/control/document/save") {
         if (typeof body.body !== "string" || typeof body.expectedBodyRevision !== "string") throw invalidRequest("Document save requires body and expectedBodyRevision.");
         await bodyAttribution.flush();
         const saved = await service.saveBody({ session: grant, body: body.body, authorId: typeof body.actor === "string" ? body.actor : null, expectedBodyRevision: body.expectedBodyRevision, expectedLocationVersion: typeof body.expectedLocationVersion === "number" ? body.expectedLocationVersion : undefined });
         return { documentId: saved.documentId, machineId: saved.machineId, locationVersion: saved.locationVersion, path: saved.path, bodyRevision: saved.bodyRevision };
       }
-      if (pathname === "/control/review/comment") {
-        if (typeof body.actor !== "string" || !textBody(body) || typeof body.quote !== "string") throw invalidRequest("A comment needs actor, body and quote.");
-        const requestFingerprint = { type: "comment", actor: body.actor, body: textBody(body), quote: body.quote, ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
-        if (typeof body.operationId === "string") {
-          const replay = await service.mutationReceipt(grant, body.operationId, requestFingerprint);
-          if (replay) return mutationSummary(replay);
-        }
-        const doc = await service.read(grant);
-        if ((body.candidateId || body.expectedBodyRevision) && body.expectedBodyRevision !== doc.bodyRevision) throw new DocumentConflictError("The quote candidate requires the current body revision.", { currentBodyRevision: doc.bodyRevision });
-        const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, typeof body.candidateId === "string" ? body.candidateId : undefined);
-        return mutationSummary(await service.appendComment({ session: grant, actor: body.actor, body: textBody(body), requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined }));
-      }
-      const action = /^\/control\/review\/(reply|resolve|reopen|edit|delete|reanchor|acknowledge)$/.exec(pathname)?.[1];
+      const action = /^\/control\/review\/(edit|delete|reanchor)$/.exec(pathname)?.[1];
       if (!action) throw invalidRequest("Control endpoint not found.");
       if (typeof body.actor !== "string" || !body.actor.trim()) throw invalidRequest(`Review ${action} requires actor.`);
-      let event: AnnotationEventInput;
-      if (action === "edit" || action === "delete") {
-        if (typeof body.threadId !== "string" || typeof body.targetId !== "string" || (action === "edit" && !textBody(body))) throw invalidRequest("Edit/delete requires threadId, targetId, and edit text.");
-        event = selectEvent({ ...body, type: action, ...(action === "edit" ? { body: textBody(body) } : {}) }, action);
-      } else if (action === "reply") {
-        if (typeof body.threadId !== "string" || !textBody(body)) throw invalidRequest("A reply needs threadId and body.");
-        event = selectEvent({ ...body, type: "reply", body: textBody(body) }, "reply");
-      } else if (action === "acknowledge") {
-        if (typeof body.cursor !== "string" || !body.cursor) throw invalidRequest("An acknowledgement needs the cursor returned by pending.");
-        event = selectEvent({ ...body, type: "ack" }, "ack");
-      } else {
-        if (typeof body.threadId !== "string" || !body.threadId) throw invalidRequest(`A ${action} event needs threadId.`);
-        event = selectEvent({ ...body, type: action }, action);
-      }
-      return mutationSummary(await service.appendEvent({
-        session: grant,
-        expectedBodyRevision: expectedBodyRevision(body), evidenceData: body.evidenceData, currentVisualRevision: body.currentVisualRevision,
-        event,
-        cursor: typeof body.cursor === "string" ? body.cursor : undefined,
-        consumer: typeof body.consumer === "string" ? body.consumer : undefined,
-        operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-        expectedThreadSequence: typeof body.expectedThreadSequence === "number" ? body.expectedThreadSequence : undefined,
-        expectedLedgerRevision: typeof body.expectedLedgerRevision === "string" ? body.expectedLedgerRevision : undefined,
-      }));
+      if (action !== "reanchor" && (typeof body.threadId !== "string" || typeof body.targetId !== "string" || (action === "edit" && !textBody(body)))) throw invalidRequest("Edit/delete requires threadId, targetId, and edit text.");
+      if (action === "reanchor" && (typeof body.threadId !== "string" || !body.threadId)) throw invalidRequest("A reanchor event needs threadId.");
+      return appendReview(grant, body, action);
     });
-    if (pathname.startsWith("/control/review/") && !["pending", "thread", "threads", "event", "quote-candidates", "operation", "visual"].includes(pathname.split("/").at(-1)!)) await recents.refresh();
+    if (pathname.startsWith("/control/review/") && (table ? !commandReadsOnly(table) : !["threads", "visual"].includes(pathname.split("/").at(-1)!))) await recents.refresh();
     return result;
   }
 

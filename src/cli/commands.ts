@@ -11,6 +11,8 @@ export function usage(message?: string): never {
   throw new CliUsageError(message ? `${message} ${usageText}` : usageText);
 }
 
+import { cliSpec, operationCommand } from "../shared/operations";
+
 type FlagSpec = { value?: true };
 type CommandSpec = {
   name: string;
@@ -29,10 +31,11 @@ export type ParsedCommand = {
 };
 
 const focusFlags = { "--focus": {}, "--no-focus": {}, "--host": { value: true } } as const;
-const actorFlags = { "--actor": { value: true }, "--agent-id": { value: true }, "--consumer": { value: true } } as const;
 const budgetFlags = { "--max-bytes": { value: true }, "--continuation": { value: true } } as const;
 const mutationActorFlags = { "--actor": { value: true }, "--agent-id": { value: true } } as const;
 const operationFlags = { "--operation-id": { value: true }, "--expected-thread-sequence": { value: true } } as const;
+// Commands for agent-facing operations come from the operation table.
+const tableSpec = (name: string): CommandSpec => cliSpec(operationCommand(name)!);
 export const commandSpecs: Record<string, CommandSpec> = {
   "relocate.prepare": { name: "relocate.prepare", usage: "tether relocate prepare --output <backup-directory> --destination <machine> [--attempt <id>] --confirm", min: 0, max: 0, flags: { "--output": { value: true }, "--destination": { value: true }, "--attempt": { value: true }, "--confirm": {} }, required: ["--output", "--destination", "--confirm"] },
   "relocate.release": { name: "relocate.release", usage: "tether relocate release --output <private-receipt> --confirm", min: 0, max: 0, flags: { "--output": { value: true }, "--confirm": {} }, required: ["--output", "--confirm"] },
@@ -75,7 +78,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   open: { name: "open", usage: "mdreview open <file> [--focus|--no-focus] [--resume <view-id>] [--open-threads]", min: 1, max: 1, flags: { ...focusFlags, "--resume": { value: true }, "--open-threads": {} } },
   recent: { name: "recent", usage: "mdreview recent <1|2|3> [--focus|--no-focus]", min: 1, max: 1, flags: focusFlags },
   recents: { name: "recents", usage: "mdreview recents [--url] [--host auto|browser|cmux|paseo] [--focus|--no-focus]", min: 0, max: 0, flags: { ...focusFlags, "--url": {} } },
-  "recents.add": { name: "recents.add", usage: "mdreview recents add <file>", min: 1, max: 1 },
+  "recents.add": tableSpec("recents.add"),
   "daemon.status": { name: "daemon.status", usage: "mdreview daemon status", min: 0, max: 0 },
   "daemon.stop": { name: "daemon.stop", usage: "mdreview daemon stop", min: 0, max: 0 },
   "cmux.status": { name: "cmux.status", usage: "mdreview cmux status", min: 0, max: 0 },
@@ -97,27 +100,27 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "paseo.ack": { name: "paseo.ack", usage: "tether paseo ack <intent-id>...", min: 1, max: Infinity },
   "wave.uninstall": { name: "wave.uninstall", usage: "mdreview wave uninstall", min: 0, max: 0 },
   "document.move": { name: "document.move", usage: "mdreview document move <source> <destination>", min: 2, max: 2 },
-  "document.outline": { name: "document.outline", usage: "mdreview document outline <file> [--offset <count>] [--max-bytes <bytes>]", min: 1, max: 1, flags: { "--max-bytes": { value: true }, "--offset": { value: true } } },
-  "document.context": { name: "document.context", usage: "mdreview document context <file> <thread-id> [--max-bytes <bytes>]", min: 2, max: 2, flags: { "--max-bytes": { value: true } } },
-  "document.diff": { name: "document.diff", usage: "mdreview document diff <file> --from-revision <revision> [--max-bytes <bytes>]", min: 1, max: 1, flags: { "--max-bytes": { value: true }, "--from-revision": { value: true } }, required: ["--from-revision"] },
+  "document.outline": tableSpec("document.outline"),
+  "document.context": tableSpec("document.context"),
+  "document.diff": tableSpec("document.diff"),
   edit: { name: "edit", usage: "mdreview edit <file> <thread-id> <target-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]", min: 3, max: 3, flags: { ...mutationActorFlags, ...operationFlags, "--body-file": { value: true } }, required: ["--actor", "--body-file", "--operation-id"] },
   delete: { name: "delete", usage: "mdreview delete <file> <thread-id> <target-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]", min: 3, max: 3, flags: { ...mutationActorFlags, ...operationFlags }, required: ["--actor", "--operation-id"] },
-  "quote-candidates": { name: "quote-candidates", usage: "mdreview quote-candidates <file> --quote <text> [--limit <count>] [--max-bytes <bytes>]", min: 1, max: 1, flags: { "--quote": { value: true }, "--limit": { value: true }, "--max-bytes": { value: true } }, required: ["--quote"] },
+  "quote-candidates": tableSpec("quote-candidates"),
   operation: { name: "operation", usage: "mdreview operation <file> --operation-id <id>", min: 1, max: 1, flags: { "--operation-id": { value: true } }, required: ["--operation-id"] },
-  event: { name: "event", usage: "mdreview event <file> <event-id> [--offset <count>] [--max-bytes <bytes>]", min: 2, max: 2, flags: { "--offset": { value: true }, "--max-bytes": { value: true } } },
+  event: tableSpec("event"),
   "folio.sync": { name: "folio.sync", usage: "mdreview folio sync", min: 0, max: 0 },
-  "document.read": { name: "document.read", usage: "mdreview document read <file>", min: 1, max: 1 },
+  "document.read": tableSpec("document.read"),
   "document.create": { name: "document.create", usage: "mdreview document create <file> --body-file <file|-> [--name <role>] [--icon <icon>] [--agent-id <id>] [--host-id <id>]", min: 1, max: 1, flags: { "--body-file": { value: true }, "--name": { value: true }, "--icon": { value: true }, "--agent-id": { value: true }, "--host-id": { value: true } }, required: ["--body-file"] },
   "document.save": { name: "document.save", usage: "mdreview document save <file> --expected-body-revision <revision> --body-file <file|-> [--actor <name>] [--agent-id <id>]", min: 1, max: 1, flags: { "--expected-body-revision": { value: true }, "--body-file": { value: true }, "--actor": { value: true }, "--agent-id": { value: true } }, required: ["--expected-body-revision", "--body-file"] },
-  pending: { name: "pending", usage: "mdreview pending <file> --actor <name> [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]", min: 1, max: 1, flags: { ...actorFlags, ...budgetFlags, "--limit": { value: true }, "--continuation": { value: true } }, required: ["--actor"] },
+  pending: tableSpec("pending"),
   visual: { name: "visual", usage: "tether visual <file> <thread-id> [--mode overview|crop|clean] [--offset <count>] [--history <index>]", min: 2, max: 2, flags: { "--history": { value: true }, "--mode": { value: true }, "--offset": { value: true } } },
-  thread: { name: "thread", usage: "mdreview thread <file> <thread-id> [--before-sequence <seq>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]", min: 2, max: 2, flags: { ...budgetFlags, "--before-sequence": { value: true }, "--limit": { value: true } } },
+  thread: tableSpec("thread"),
   threads: { name: "threads", usage: "mdreview threads <file> [--status <open|resolved>] [--before-sequence <seq>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]", min: 1, max: 1, flags: { ...budgetFlags, "--status": { value: true }, "--before-sequence": { value: true }, "--limit": { value: true } } },
-  reply: { name: "reply", usage: "mdreview reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]", min: 2, max: 2, flags: { ...mutationActorFlags, ...operationFlags, "--body-file": { value: true } }, required: ["--actor", "--body-file", "--operation-id"] },
-  resolve: { name: "resolve", usage: "mdreview resolve <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]", min: 2, max: 2, flags: { ...mutationActorFlags, ...operationFlags }, required: ["--actor", "--operation-id"] },
-  reopen: { name: "reopen", usage: "mdreview reopen <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]", min: 2, max: 2, flags: { ...mutationActorFlags, ...operationFlags }, required: ["--actor", "--operation-id"] },
-  acknowledge: { name: "acknowledge", usage: "mdreview acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]", min: 1, max: 1, flags: { ...actorFlags, "--cursor": { value: true }, "--operation-id": { value: true } }, required: ["--actor", "--cursor", "--operation-id"] },
-  comment: { name: "comment", usage: "mdreview comment <file> --actor <name> [--agent-id <id>] --quote <exact text> --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]", min: 1, max: 1, flags: { "--candidate-id": { value: true }, "--expected-body-revision": { value: true }, "--actor": { value: true }, "--agent-id": { value: true }, "--quote": { value: true }, "--body-file": { value: true }, "--operation-id": { value: true } }, required: ["--actor", "--quote", "--body-file", "--operation-id"] },
+  reply: tableSpec("reply"),
+  resolve: tableSpec("resolve"),
+  reopen: tableSpec("reopen"),
+  acknowledge: tableSpec("acknowledge"),
+  comment: tableSpec("comment"),
   folio: { name: "folio", usage: "mdreview folio [--url] [--host auto|browser|cmux|paseo] [--focus|--no-focus]", min: 0, max: 0, flags: { ...focusFlags, "--url": {} } },
   "folio.list": { name: "folio.list", usage: "mdreview folio list [--view <active|archive|all>] [--sort <sort>] [--open-threads] [--missing] [--query <text>] [--directory <path>] [--repository <path>] [--agent-id <session-id>] [--role-id <role-id>]", min: 0, max: 0, flags: { "--role-id": { value: true }, "--agent-id": { value: true }, "--view": { value: true }, "--sort": { value: true }, "--open-threads": {}, "--needs-attention": {}, "--missing": {}, "--query": { value: true }, "--directory": { value: true }, "--repository": { value: true } } },
   "folio.add": { name: "folio.add", usage: "mdreview folio add <file>...", min: 1, max: Infinity },
