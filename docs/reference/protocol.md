@@ -1,8 +1,8 @@
 # CLI protocol details
 
-[CLI workflow](cli.md)
+[CLI workflow](cli.md) · [HTTP API](http-api.md)
 
-Use this reference to read paginated results, work out what succeeded after an error, or build a CLI client.
+Use this reference to read the CLI's paginated results, work out what succeeded after an error, or build a client on the CLI. Agents with Tether's MCP tools get whole items instead of fragments; the [HTTP API](http-api.md) describes those tools and the daemon's routes.
 
 ## Responses and diagnostics
 
@@ -62,35 +62,16 @@ Use `document diff <file> --from-revision <revision>` to get a bounded change fr
 
 If a revision is unavailable, the result includes `revision_unavailable` and a bounded outline instead of the full document. Large changes report how many characters were omitted. Context results describe anchors as located, ambiguous, or orphaned against the current rendered text. Use the returned `nextOffset` for another outline page.
 
-### Reader body attribution
-
-The authenticated reader endpoint `GET api/revisions?from=BODY_REVISION` returns `{base, revisions}`. `base` contains `bodyRevision` and `body`; each subsequent revision contains `bodyRevision`, `parentRevision`, `authorId`, `savedAt` (Unix milliseconds), `body`, and `open`. Revisions run oldest first through the current disk body. An unavailable base returns `{base:null,revisions:[]}`; the reader uses neutral attribution.
-
-The private database retains body history across restarts and document moves. Signed `document save` calls record the caller's stable role ID, including after takeover; reader saves record the human. Direct disk changes are attributed to the sole active Go turn on that document. This is an inference from turn activity, not proof of which process wrote the file. Overlapping turns, writes outside a turn, and changes first observed after a restart are neutral.
-
-Unpublished disk observations within one turn coalesce into an open revision. Turn completion captures the final body and closes it. A body already returned to a reader remains available as a base, so a turn may contain more than one retained checkpoint. Explicit saves are separate revisions. The daemon observes disk bodies on reads and turn transitions; it does not preserve every intermediate filesystem write.
-
-`POST api/reviewed` with `{bodyRevision}` marks a completed reader review. The daemon retains that version, its 50 predecessors, and every later revision; failed or unfinished reviews do not advance retention. `GET api/identities?ids=…` resolves revision authors to current names, icons and colors, and `identityRevision` in reader change responses invalidates cached identities after renaming. These endpoints also work through authenticated shared readers.
-
-Use `quote-candidates <file> --quote <text>` to get bounded surrounding text and candidate IDs tied to a body revision. Pass your chosen `--candidate-id` and `--expected-body-revision` to `comment`, without calculating rendered offsets. You can use a unique quote directly. Tether always enforces a body precondition if you supply one.
+When a quote repeats, pass `--prefix` or `--suffix` to `comment` with the text just before or after the occurrence you mean; two or three words usually suffice. If the quote is still ambiguous, the error lists candidates, each with a suggested `prefix` and `suffix`. Alternatively, use `quote-candidates <file> --quote <text>` to get bounded surrounding text and candidate IDs tied to a body revision, then pass your chosen `--candidate-id` and `--expected-body-revision` to `comment`, without calculating rendered offsets. You can use a unique quote directly. Tether always enforces a body precondition if you supply one.
 
 ## Limits and write guarantees
 
 Input limits are 256 KiB for review text, 64 KiB for quotes, 16 MiB for Markdown, and 32 MiB for packages in aggregate. HTTP also limits serialized requests before parsing JSON, so escaped characters use some of that allowance. Identifiers have size limits, and revisions must use `sha256:<64 lowercase hex characters>`. Tether rejects oversized input explicitly.
 
-Annotation changes and their operation receipts commit together in SQLite. Receipts last for the conversation's lifetime; Tether removes expired review observations and continuations. Body saves require `--expected-body-revision` and `--body-file` and don't use annotation operation IDs. If a save's outcome is uncertain, read the current body and revision before retrying. Check Folio state before retrying an uncertain mutation there, too; not every operation is safe to repeat blindly.
+Annotation changes and their operation receipts commit together in SQLite. Receipts last for the conversation's lifetime; Tether removes expired review observations and continuations. Body saves require `--expected-body-revision` and `--body-file`; `document edit` replaces one unique occurrence of `--old` with `--new` and takes an optional `--expected-body-revision`. Neither uses annotation operation IDs. If a save's outcome is uncertain, read the current body and revision before retrying. Check Folio state before retrying an uncertain mutation there, too; not every operation is safe to repeat blindly.
 
 Body reads use no-follow descriptors and check canonical paths and parent identity. Ordinary atomic file replacement by an editor is supported. A body save rechecks the file’s contents and path immediately before replacement. It also syncs the temporary file and parent directory.
 
 OS advisory locks coordinate cooperating Tether profiles even if they use different runtime directories. The locks release when the process exits. External editors don't participate, so an external write can still race with the final check and rename. Durability depends on the filesystem and hardware; a Markdown write and a SQLite change aren't one atomic transaction.
 
 Agent read results differ from browser snapshots. Pending returns one `events` list, threads returns summaries, and thread messages arrive in pages. Use `appliedEventId` and `appliedSequence`. Smaller results use less context, but provider cache hits still need evidence from the specific harness.
-
-
-## Reader attention and unreceived threads
-
-The authenticated document session accepts `POST api/seen` with `{bodyRevision, threadSequence, focused: true, visible: true}`. Readers send the displayed revision and annotation sequence only when `document.hasFocus()` and `viewIsVisible()` both hold. Other focus/visibility values return `saved: false`. The daemon validates known body revisions and sequence bounds, serializes the update with document mutations, and advances each axis monotonically. The marker is private, keyed by document ID, and survives moves and restarts; it neither grants document access nor changes agent acknowledgement or change-review state. Folio publishes the marker as `seen` and the resulting `unread` flag.
-
-Derived browser threads include `unreceived`: the root message belongs to the human, the thread is not deleted, nobody has replied, and no agent acknowledgement covers the root sequence. Both legacy ledger acknowledgements and private consumer cursors count; human acknowledgements do not. A deleted reply does not make a thread unreceived again. `api/changes` supplies `acknowledgementRevision` separately from the body and conversation revisions, so readers refresh thread flags after acknowledgement-only changes. The file response's ETag includes that revision too.
-
-For local Paseo readers, `GET api/agent-chat?roleId=…` reports `{available}`; `POST api/agent-chat` with `{roleId}` queues an `agent-chat` intent for that document and workspace when a capable plugin is present. Both operations use the reader session's document scope. The role must have a local durable registration whose current receiver belongs to the announced Paseo host. Execution resolves the role again, so takeover after enqueue does not navigate to the previous receiver. Other hosts and unsupported plugin versions report unavailable. The menu consuming this endpoint is separate from this contract.

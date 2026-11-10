@@ -1,8 +1,8 @@
 # Tether CLI reference
 
-[Documentation](../README.md) · [Protocol details](protocol.md)
+[Documentation](../README.md) · [Protocol details](protocol.md) · [HTTP API](http-api.md)
 
-Use `tether` from an installed package, or `./tether` and `./mdreview` from a source checkout. Run commands under the same OS account and `TETHER_PROFILE` as the reader. To install the optional review skill, see [agent setup](../guide/agent-setup.md).
+Use `tether` from an installed package, or `./tether` and `./mdreview` from a source checkout. Run commands under the same OS account as the reader. Agents with Tether's MCP tools review through those tools, described in the [HTTP API](http-api.md); they use the CLI for setup, document creation, Go and the commands below that have no tool. To set up agents, see [agent setup](../guide/agent-setup.md).
 
 Start with `tether --help` to find a command group, then use focused help such as `tether reply --help` for its exact flags. Replace the uppercase ID placeholders in these examples with the values Tether returns.
 
@@ -34,6 +34,14 @@ Acknowledgement records what the agent has reviewed. Resolution records whether 
 tether reply /path/to/doc.md THREAD_ID --actor "Go button review" --body-file /tmp/reply.txt --operation-id UNIQUE_ID --expected-thread-sequence THREAD_SEQUENCE
 tether acknowledge /path/to/doc.md --actor "Go button review" --cursor REVIEWED_CURSOR --operation-id ANOTHER_UNIQUE_ID
 ```
+
+Start a thread on a passage with `comment`. The quote is rendered text, without Markdown syntax. When it repeats in the document, add the words just before it with `--prefix` or just after it with `--suffix`:
+
+```sh
+tether comment /path/to/doc.md --actor "Go button review" --quote "the limit" --suffix " is 20 MB" --body-file /tmp/comment.txt --operation-id UNIQUE_ID
+```
+
+If the quote is still ambiguous, the error lists candidates, each with a suggested `prefix` and `suffix`.
 
 If you retry an annotation change, keep the same operation ID and identical inputs. Look up its receipt with `tether operation <file> --operation-id <id>`. A missing receipt means `outcome_unknown`; the change may still have happened. A replayed receipt's `appliedSequence` is historical; refresh the thread before another guarded write.
 
@@ -99,8 +107,6 @@ For a pulled turn, `turn wait` returns a `pull:` cursor. Rerunning it with `--af
 
 Takeover retires outstanding invitations without replaying them. It does not stop work already begun by the previous session or transfer that session's private memory. Registrations owned by another connection cannot be taken over; preserve the configured Fly receiver. Future mention tokens can continue to target the unchanged role ID.
 
-`GET api/turn-prompt` returns `{prompt, host}`, where `host` is the reader's embedding host: `paseo`, `cmux`, `browser`, or `unknown` for an unrecognized or unsupported version. The prompt is the same for every host; the agent's own session decides delivery. The endpoint returns an empty-slot assignment prompt; `?agentId=ROLE_ID` returns a role takeover prompt. The Go context menu’s **Add another agent** action uses `?add=1` to copy an assignment prompt that permits an additional registration and confirms the copy. This flow refuses a caller already registered on the document; existing roles remain assigned. Each contains one sentence and a command with a handoff reference. References expire after seven days and survive daemon restarts. They select an operation; the existing control credential still authorizes it. Local prompts retain the profile and executable; shared prompts use the agent's configured connection.
-
 `assign` and handoff-based `takeover` require a connected Paseo turn adapter. Assignment atomically checks the empty slot, preserves an existing caller identity or creates one using the document title, available icon and color rotation. Optional `--name` and `--icon` apply to new identities. Both commands return identity, registrations, document text, a bounded pending page and up to three thread pages in `context`. `context.next` contains CLI argument arrays for remaining pages; use the same executable, profile and connection. Review the content before acknowledging its cursor.
 
 The daemon stores the mutation and handoff receipt together. Repeating the same command verifies the current receiver and retrieves context without repeating assignment. The CLI automatically retries once after an uncertain response. If setup succeeds but context retrieval fails, the result reports `outcome: applied`, an `onboarding_incomplete` warning and `resume` arguments. `turn resume` only verifies the receipt and reads context. A different caller, expired reference or subsequently changed assignment is refused.
@@ -114,7 +120,7 @@ Connection failures distinguish unverified access from stale assignments. A netw
 | `working` | The host accepted the message, or an armed watcher received the press; turn completion is pending. |
 | `unavailable` | Delivery or completion could not be confirmed; `reason` explains why. No automatic replay. |
 
-`POST api/turn` accepts `{agentId, operationId}`; reuse the operation ID when checking an uncertain request. Host delivery returns `{signalId, agentId, state, reason?}`; watcher delivery also includes `cursor` and `sequence`. `GET api/turns` returns agent state, the effective busy-agent behavior, reason, signal ID and acceptance time. `GET api/turn-events` streams those snapshots to the reader. Repeated operation IDs return the original signal; a different target with the same ID is rejected.
+The reader's Go routes (`api/turn`, `api/turns`, `api/turn-events` and `api/turn-prompt`) are described in the [HTTP API](http-api.md#go).
 
 Paseo's server plugin owns delivery, independently of the app and model. Subscriptions bind a document UUID, file machine, agent ID, Paseo daemon ID and connection. Registration infers the local daemon ID from `TETHER_PASEO_HOST_ID` or `PASEO_HOME/server-id`; use `--host-id` for an explicit binding. Fly accepts `id:UUID --connection FILE`, with `--receiver CLIENT_ID` when the plugin has its own enrolled connection. Agent credentials can register and inspect; they cannot send turns. A human can send through the hub's local CLI.
 
@@ -140,7 +146,13 @@ In a local Paseo agent session, this also registers its Go button and adds the d
 
 Creation refuses existing files, symlinks and retained Tether records, including missing files with an existing record. A disconnected Paseo adapter fails before file creation. If later setup fails, `created: true`, `outcome: partially_applied`, warnings and `resume` arguments explain what remains; preserve the created file and finish assignment with the same CLI/profile. After a lost response, inspect `document read` and `turn status` before doing anything else; repeating creation never overwrites a file. A Claude Code or Codex creator is assigned like a Paseo creator, with [delivery](#handoffs-and-delivery) from its own host. Without an agent session, creation succeeds with `go: {registered: false, reason: "agent_session_required"}`. Shared connections are not supported for creation; use a local profile on the file machine. Adding an existing file gives an agent its Go button as described under [Register finished documents](#register-finished-documents); importing never does.
 
-Use `document context`, `outline`, or `diff` to read just what you need. When you need the full body and its revision, use `tether document read /path/to/doc.md`. Save a replacement body with:
+Use `document context`, `outline`, or `diff` to read just what you need. When you need the full body and its revision, use `tether document read /path/to/doc.md`. Replace one unique passage with:
+
+```sh
+tether document edit /path/to/doc.md --old "exact text" --new "replacement" --expected-body-revision BODY_REVISION
+```
+
+The edit fails with `edit_not_found` or `edit_ambiguous` unless `--old` occurs exactly once. Save a whole replacement body with:
 
 ```sh
 tether document save /path/to/doc.md --expected-body-revision BODY_REVISION --body-file /tmp/revised.md
@@ -224,7 +236,7 @@ The command checks that the installed and proposed instructions still match the 
 
 ## Profiles and failures
 
-The default profile is `preview`, with `default` as an alias. Use the same `TETHER_PROFILE` value across commands when isolating work. The `TETHER_CONFIG_DIR` and `TETHER_RUNTIME_DIR` overrides name the exact private directories, not just profile names.
+Tether picks the profile from `TETHER_PROFILE`, then the default profile `tether setup` recorded, then `preview`; `default` is an alias for `preview`. Set `TETHER_PROFILE` only to isolate work, and use the same value across commands. The `TETHER_CONFIG_DIR` and `TETHER_RUNTIME_DIR` overrides name the exact private directories, not just profile names.
 
 Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, individual item results, and warnings. An error can arrive after some work has succeeded. See [protocol details](protocol.md) for pagination, diagnostics, mutation receipts, and durability limits.
 
@@ -239,8 +251,6 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 - `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which starts or reuses an available profile and never reverses a deliberate quit.
 
 See [recovery](../guide/recovery.md) for limits and host constraints. Packaged `setup --host cmux` provisions startup unless explicitly disabled.
-
-The authenticated `/control/recovery/views` endpoint accepts `{keys: [{id, kind}]}` with at most 100 entries (`kind` is `document` or `folio`). It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` retains the compatibility inventory, capped at 10,000 views; in-repository recovery callers use panel-first lookup. There is no automatic pane scan; each restored shell requests its own indexed record.
 
 ## Folio reader metadata
 
@@ -283,7 +293,5 @@ The installer runs `tether setup --release-notes`, which also copies the current
 `tether visual <file> <thread-id> [--mode overview|crop|clean] [--offset <count>] [--history <index>]` retrieves a private PNG artifact. The default overview contains at most 12 numbered regions, with a longest side of 1200 pixels. `regions` maps each number to `threadId`, a bounded comment excerpt and the normalized `{x,y,width,height}` rectangle. Grouping uses block occurrence and saved visual revision, not image content alone. `nextOffset` is null at the end of the group. `--history 0` retrieves the oldest retained anchor for that thread.
 
 The result includes `status`, `artifact` (an absolute local path), `mimeType`, `mode`, `visualRevision`, `evidence`, original `width`/`height`, `attachment` and `verification`. `attachment` is `located`, `stale` or `orphaned`; `verification: unverified` explicitly distinguishes a saved capture from a verified current rendering. Load `artifact` using the agent's image tool. Use `--mode crop` for the selected pixels or `--mode clean` for the unmarked base visual. No detail derivative is generated by `pending`, `thread`, or the default overview. Missing evidence and invalid or oversized exports return errors.
-
-The browser's annotation endpoint also accepts `type: reanchor`, with `threadId`, `anchor`, `expectedBodyRevision`, `expectedThreadSequence` and `operationId`. It retains the original comment and derives the effective anchor from subsequent events. Visual creation and replacement additionally require `evidenceData` (base64 PNG) and `currentVisualRevision`; local image anchors carry the revision recorded when their pixels were served. Evidence and the event commit in one private-store transaction. A stale body, thread sequence or loaded local-image revision rejects the mutation; operation receipts make retries idempotent.
 
 Visual anchors extend quote locators with a versioned `visual` record: kind, source identity, original occurrence count, layout revision, evidence hash, pixel dimensions, optional SVG viewBox and normalized rectangle. Package version 2 carries retained events and their referenced evidence; version 1 remains supported for text reviews. Unknown package versions and visual-anchor versions are rejected.

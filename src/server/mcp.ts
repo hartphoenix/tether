@@ -7,6 +7,17 @@ type ObjectValue = Record<string, any>;
 type Dispatch = (route: string, body: ObjectValue) => Promise<any>;
 const object = (value: unknown): value is ObjectValue => !!value && typeof value === "object" && !Array.isArray(value);
 const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
+/** Review mechanics for agents; the tether-review skill keeps only judgment. */
+export const mcpInstructions = [
+  "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` (review_start, reply, set_status, comment, acknowledge) need the same role name every time. When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on every later call to those tools; when `agent.name` differs from your actor, the human renamed you: use that name.",
+  "Start with review_start. Pages hold whole items. Each `next` entry is a complete call: make each one before acknowledging. A long message arrives cut, with `truncated: true`; its `next` entry reads the rest.",
+  "Thread messages carry current text. For more, read `context` for a thread's passage, `outline` for headings, or `diff` with `from`; read `body` only when you need the whole document. When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when it is `never_reviewed`, read the relevant content.",
+  "reply, set_status and comment take `operation_id`: choose a unique one before calling, and if the result is lost or uncertain, retry with the same ID and identical arguments, never a new one. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. After an uncertain edit, read the body before retrying; folio_add and acknowledge are safe to repeat.",
+  "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the two or three words just before it as `prefix` or just after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
+  "edit replaces one exact occurrence of `old`. On `edit_not_found`, `edit_ambiguous` or `conflict`, read again before retrying.",
+  "acknowledge takes the `cursor` of the last review_start page you fully handled, including every thread and any body review. Continuation tokens are not cursors. Reading never acknowledges; never start a fresh review_start only to get a newer cursor.",
+  "Errors set `isError` and `error.code`; `error.details.outcome`, when present, says whether anything applied.",
+].join("\n");
 export const mcpTools = operations.map(operation => ({
   name: operation.name, description: operation.description,
   inputSchema: { type: "object", properties: Object.fromEntries(operation.arguments.map(name => [name, operationArguments[name]!.schema])), required: operation.required, additionalProperties: false },
@@ -73,7 +84,7 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   if (!object(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string" || message.id !== undefined && typeof message.id !== "string" && typeof message.id !== "number") return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } }, { status: 400 });
   if (message.id === undefined) return new Response(null, { status: 202 });
   const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
-  const server = { serverInfo: { name: "tether", version }, capabilities: { tools: {} } };
+  const server = { serverInfo: { name: "tether", version }, capabilities: { tools: {} }, instructions: mcpInstructions };
   if (message.method === "initialize") return reply({ ...server, protocolVersion: versions.includes(message.params?.protocolVersion) ? message.params.protocolVersion : versions.at(-1) });
   if (message.method === "server/discover") return reply({ ...server, protocolVersion: "2026-07-28", tools: mcpTools });
   if (message.method === "ping") return reply({});
