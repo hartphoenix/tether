@@ -751,6 +751,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       ? (cause as { code: string }).code
       : undefined;
     const code = usageError ? "usage" : coded ?? (cause instanceof ControlRequestError ? cause.code : "command_failed");
+    if (command === "doctor" && coded === "default_profile_invalid") {
+      return { response: success(command, { defaultProfile: { path: (cause as Error & { path: string }).path, error: (cause as Error).message } }), exitCode: 0 };
+    }
     const uncertain = cause && typeof cause === "object" && (cause as { details?: { outcome?: string } }).details?.outcome === "outcome_unknown";
     let reported = completed.length ? operationError(cause, { outcome: uncertain ? "outcome_unknown" : "partially_applied", completed }) : cause;
     if (["turn.takeover", "turn.assign", "turn.resume"].includes(command)) reported = operationError(reported, {

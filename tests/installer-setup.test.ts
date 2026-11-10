@@ -300,3 +300,29 @@ test("fallback removal deletes the Tether table only with a receipt and preserve
   await removeHarnesses(config, { home, run: async () => { throw new Error("No native removal for a direct entry"); } });
   expect(Bun.TOML.parse(await readFile(file, "utf8"))).toEqual({ model: "test", mcp_servers: { other: { url: "https://example.com" } } });
 });
+
+test("malformed saved defaults name the file on normal commands and remain diagnosable by doctor", async () => {
+  const home = await temporary(), root = process.platform === "darwin" ? join(home, "Library/Application Support/tether/config") : join(home, ".config/tether");
+  await mkdir(root, { recursive: true }); const path = join(root, "default-profile.json");
+  for (const content of ["{", '{"profile":"../bad"}', '{}']) {
+    await writeFile(path, content);
+    const child = Bun.spawn([process.execPath, "-e", `import {runCli} from './src/cli/main'; console.log(JSON.stringify(await runCli(['daemon','status']))); console.log(JSON.stringify(await runCli(['doctor'], {harnessSetup:{which:()=>null}})));`], { cwd: join(import.meta.dir, ".."), env: { ...process.env, HOME: home, TETHER_PROFILE: undefined, XDG_CONFIG_HOME: join(home, ".config"), TETHER_CONFIG_DIR: join(home, "profile"), TETHER_RUNTIME_DIR: join(home, "runtime") }, stdout: "pipe", stderr: "pipe" });
+    const [normal, doctor] = (await new Response(child.stdout).text()).trim().split("\n").map(line => JSON.parse(line));
+    expect(await child.exited).toBe(0); expect(normal.exitCode).toBe(1); expect(normal.response.error.message).toContain(path);
+    expect(doctor.exitCode).toBe(0); expect(doctor.response.data.defaultProfile.path).toBe(path); expect(doctor.response.data.defaultProfile.error).toContain(path);
+  }
+});
+
+test("doctor reports plugin versions only when an installed plugin is behind", async () => {
+  const { setupHarnesses, harnessDoctor } = await import("../src/cli/harness-setup");
+  const home = await temporary(), config = resolveConfig({ configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
+  await mkdir(config.runtimeDir, { recursive: true }); await writeFile(join(config.runtimeDir, "listener.json"), '{"port":45210}');
+  const options = { home, which: () => null }; const installed = await setupHarnesses(config, options);
+  for (const host of ["claude", "codex"]) await writeFile(join(installed.directory, host, `tether/.${host}-plugin/plugin.json`), '{"version":"1.1.0"}');
+  const file = join(home, ".codex/config.toml"); await writeFile(file, '[mcp_servers.tether]\nurl="http://127.0.0.1:45210/mcp"\n');
+  for (const version of [undefined, "1.1.0", "1.2.0", "1.0.0"]) {
+    const lines = await harnessDoctor(config, { home, which: name => name, run: async (exe) => JSON.stringify(exe === "claude" ? version ? [{ id: "tether@tether", enabled: true, version, mcpServers: { tether: { url: "http://127.0.0.1:45210/mcp" } } }] : [] : { installed: [] }) });
+    expect(lines.filter(line => line.includes("Tether plugin"))).toEqual(version === "1.0.0" ? ["Claude Code: Tether plugin 1.0.0 installed, 1.1.0 available. Run tether setup to update it."] : []);
+    expect(lines[1]).toBe("Codex: Tether server set up at http://127.0.0.1:45210/mcp.");
+  }
+});
