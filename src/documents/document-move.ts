@@ -66,14 +66,13 @@ export class DocumentMoves {
     if (await realpath(dirname(move.source)) !== dirname(move.source) || await realpath(dirname(move.target)) !== dirname(move.target)) throw conflict("A move parent directory changed.");
     if (!target) { await link(move.source, move.target); await syncDirectory(dirname(move.target)); target = await info(move.target); }
     if (!same(target)) throw conflict("The move destination changed.");
-    const targetParent = await lstat(dirname(move.target));
     // Exclusive hard-link creation prevents overwrite; both names may briefly exist.
     this.store.db.transaction(() => {
       const record = this.store.db.query("SELECT path FROM documents WHERE id=?").get(move.document_id) as { path: string } | null;
       if (!record || ![move.source, move.target].includes(record.path)) throw conflict("The conversation changed during move recovery.");
       this.store.db.query("UPDATE documents SET path=?,location_version=location_version+CASE WHEN path=? THEN 0 ELSE 1 END WHERE id=?").run(move.target, move.target, move.document_id);
       const views = this.store.db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='reader_views'").get();
-      if (views) this.store.db.query("UPDATE reader_views SET path=?,parent_dev=?,parent_ino=? WHERE path=?").run(move.target, targetParent.dev, targetParent.ino, move.source);
+      if (views) this.store.db.query("UPDATE reader_views SET path=? WHERE path=?").run(move.target, move.source);
     }).immediate();
     source = await info(move.source);
     if (source) {
