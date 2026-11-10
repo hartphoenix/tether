@@ -37,6 +37,8 @@ export type OperationCommand = {
   required: readonly string[];
   /** MCP argument values that select this command within its operation. */
   select?: Record<string, string>;
+  /** Auxiliary CLI/HTTP commands are not direct MCP calls. */
+  mcp?: false;
   readOnly?: boolean;
   result: (value: Result) => boolean;
   /** The CLI's rendering of the result, where it differs from the route's. */
@@ -76,8 +78,8 @@ export const operationArguments: Record<string, OperationArgument> = {
   from: { schema: string("Body revision to diff from."), field: "fromRevision", cli: "--from-revision" },
   event: { schema: string("Event ID, for event."), field: "eventId", cli: 1 },
   offset: { schema: integer("Start offset, for outline or a cut event.", 0), field: "offset", cli: "--offset", kind: "integer" },
-  old: { schema: string("Exact text to replace; must occur once.") },
-  new: { schema: string("Replacement text.") },
+  old: { schema: string("Exact text to replace; must occur once."), field: "old", cli: "--old" },
+  new: { schema: string("Replacement text."), field: "new", cli: "--new" },
   cursor: { schema: string("The cursor review_start returned."), field: "cursor", cli: "--cursor" },
   caller: { kind: "caller" },
   paths: { schema: { type: "array", items: { type: "string" }, minItems: 1, description: "Markdown paths to add to Folio." }, field: "paths", cli: 0, kind: "paths" },
@@ -85,7 +87,7 @@ export const operationArguments: Record<string, OperationArgument> = {
   consumer: { field: "consumer", cli: "--consumer" },
   limit: { field: "limit", cli: "--limit", kind: "integer" },
   max_bytes: { field: "maxBytes", cli: "--max-bytes", kind: "integer" },
-  continuation: { field: "continuation", cli: "--continuation" },
+  continuation: { schema: string("Continue the previous page."), field: "continuation", cli: "--continuation" },
   candidate_id: { field: "candidateId", cli: "--candidate-id" },
 };
 
@@ -106,7 +108,7 @@ export const operations: readonly Operation[] = [
     name: "review_start",
     description: "Start reviewing a document: its pending comments and the first threads.",
     readOnly: true,
-    arguments: ["doc", "actor", "agent_id"],
+    arguments: ["doc", "actor", "agent_id", "continuation"],
     required: ["doc", "actor"],
     commands: [{
       name: "pending", httpRoute: "/control/review/pending",
@@ -119,7 +121,7 @@ export const operations: readonly Operation[] = [
     name: "thread",
     description: "Read one thread: status, selection and messages.",
     readOnly: true,
-    arguments: ["doc", "id", "before"],
+    arguments: ["doc", "id", "before", "continuation"],
     required: ["doc", "id"],
     commands: [{
       name: "thread", httpRoute: "/control/review/thread",
@@ -163,7 +165,7 @@ export const operations: readonly Operation[] = [
         result: isMutationReceipt,
       },
       {
-        name: "quote-candidates", httpRoute: "/control/review/quote-candidates", readOnly: true,
+        name: "quote-candidates", mcp: false, httpRoute: "/control/review/quote-candidates", readOnly: true,
         usage: "mdreview quote-candidates <file> --quote <text> [--limit <count>] [--max-bytes <bytes>]",
         arguments: ["doc", "quote", "limit", "max_bytes"], required: ["doc", "quote"],
         result: value => isString(value.bodyRevision) && typeof value.omitted === "boolean" && Array.isArray(value.candidates) && value.candidates.every(item => isObject(item) && isString(item.candidateId) && isString(item.before) && isString(item.after)),
@@ -205,13 +207,17 @@ export const operations: readonly Operation[] = [
     ],
   },
   {
-    // 2b adds the HTTP route. Whole-body save stays a CLI command outside this table.
     name: "edit",
     description: "Replace one unique occurrence of text in the document body.",
     readOnly: false,
     arguments: ["doc", "old", "new", "expected_revision"],
     required: ["doc", "old", "new"],
-    commands: [],
+    commands: [{
+      name: "document.edit", httpRoute: "/control/document/edit",
+      usage: "mdreview document edit <file> --old <text> --new <text> [--expected-body-revision <revision>]",
+      arguments: ["doc", "old", "new", "expected_revision"], required: ["doc", "old", "new"],
+      result: value => isString(value.path) && isString(value.bodyRevision),
+    }],
   },
   {
     name: "acknowledge",
@@ -295,7 +301,29 @@ export function checkOperationInput(command: OperationCommand, body: Record<stri
     const value = body[field];
     const valid = schema?.type === "array" ? Array.isArray(value) && value.length > 0
       : schema?.type === "integer" ? Number.isSafeInteger(value)
-      : typeof value === "string" && value.trim() !== "";
+      : typeof value === "string" && (name === "new" || (name === "old" ? value.length > 0 : value.trim() !== ""));
     if (!valid) throw invalidRequest(`${command.name} requires ${field}.`);
   }
+}
+
+export function checkOperationArguments(name: string, args: unknown): Record<string, any> {
+  const operation = operations.find(item => item.name === name);
+  if (!operation) throw invalidRequest("Unknown tool.");
+  if (!isObject(args)) throw invalidRequest("Tool arguments must be an object.");
+  for (const required of operation.required) if (!(required in args)) throw invalidRequest(`${name} requires ${required}.`);
+  for (const [key, value] of Object.entries(args)) {
+    if (!operation.arguments.includes(key)) throw invalidRequest(`Unknown argument: ${key}.`);
+    const schema = operationArguments[key]!.schema!;
+    const valid = schema.type === "integer" ? Number.isSafeInteger(value) && Number(value) >= Number(schema.minimum)
+      : schema.type === "array" ? Array.isArray(value) && value.length > 0 && value.every(item => typeof item === "string" && item.trim())
+      : typeof value === schema.type;
+    if (!valid || Array.isArray(schema.enum) && !schema.enum.includes(value)) throw invalidRequest(`Invalid ${key}.`);
+  }
+  return args;
+}
+
+export function mcpCommand(operation: Operation, args: Record<string, unknown>): OperationCommand {
+  const command = operation.commands.find(item => item.mcp !== false && (!item.select || Object.entries(item.select).every(([key, value]) => args[key] === value)));
+  if (!command) throw invalidRequest("No command matches the operation arguments.");
+  return command;
 }
