@@ -1,5 +1,5 @@
-import { operations, operationArguments, checkOperationInput, checkOperationArguments, mcpCommand } from "../shared/operations";
-import { invalidRequest, validateControlInput, INPUT_LIMITS } from "../shared/control-input";
+import { operations, operationArguments, checkOperationArguments, mcpCommand } from "../shared/operations";
+import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
 import { reviewContext } from "./review-context";
 
@@ -9,7 +9,7 @@ const object = (value: unknown): value is ObjectValue => !!value && typeof value
 const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 /** Review mechanics for agents; the tether-review skill keeps only judgment. */
 export const mcpInstructions = [
-  "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` (review_start, reply, set_status, comment, acknowledge) need the same role name every time. When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on every later call to those tools; when `agent.name` differs from your actor, the human renamed you: use that name.",
+  "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` (review_start, reply, set_status, comment, acknowledge) need the same role name every time. Pass the agent_id that turn assign or takeover returned (recipientId). When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on every later call to those tools; when `agent.name` differs from your actor, the human renamed you: use that name.",
   "Start with review_start. Pages hold whole items. Each `next` entry is a complete call: make each one before acknowledging. A long message arrives cut, with `truncated: true`; its `next` entry reads the rest.",
   "Thread messages carry current text. For more, read `context` for a thread's passage, `outline` for headings, or `diff` with `from`; read `body` only when you need the whole document. When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when it is `never_reviewed`, read the relevant content.",
   "reply, set_status and comment take `operation_id`: choose a unique one before calling, and if the result is lost or uncertain, retry with the same ID and identical arguments, never a new one. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. After an uncertain edit, read the body before retrying; folio_add and acknowledge are safe to repeat.",
@@ -39,9 +39,13 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
     if (caller) body.agentId = `paseo:${caller}`;
     else if (!body.agentId) body.issueAgentId = true;
   }
-  checkOperationInput(command, body);
-  validateControlInput(body, command.httpRoute);
-  const run = async (route: string, value: ObjectValue) => dispatch(route, { ...value });
+  const run = async (route: string, value: ObjectValue) => {
+    const result = await dispatch(route, { ...value });
+    if (result?.agent?.next) result.agent.next = result.agent.issued
+      ? `Pass agent_id "${result.agent.id}" on every later Tether tool call.`
+      : `The human named you "${result.agent.name}"; use that actor on later Tether tool calls.`;
+    return result;
+  };
   if (name === "review_start") {
     const { pending, ...context } = await reviewContext(run, body, "whole", read => {
       if (read.kind === "thread") return { tool: "thread", arguments: { doc: args.doc, id: read.id, ...(read.continuation ? { continuation: read.continuation } : {}) } };
@@ -51,7 +55,7 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
     if (!command.result(pending)) throw new Error("Operation returned an invalid result.");
     return { ...pending, ...context };
   }
-  const result = await run(command.httpRoute, { ...body, ...(operation.readOnly ? { pageMode: "whole" } : {}), ...(name === "read" && args.mode === "body" ? { offset: args.offset } : {}) });
+  const result = await run(command.httpRoute, { ...body, ...(operation.readOnly ? { pageMode: "whole" } : {}) });
   if (!command.result(result)) throw new Error("Operation returned an invalid result.");
   if (name === "reply" && args.resolve) {
     const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, expectedThreadSequence: undefined, operationId: `resolve:${createHash("sha256").update(body.operationId).digest("hex")}` });
@@ -95,7 +99,10 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   catch (cause) {
     isError = true;
     const error = cause as Error & { code?: string; details?: unknown };
-    result = { error: { code: error.code ?? "internal_error", message: error.message, ...(error.details ? { details: error.details } : {}) } };
+    const message = error.code === "agent_name_taken"
+      ? "This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor."
+      : error.message.replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
+    result = { error: { code: error.code ?? "internal_error", message, ...(error.details ? { details: error.details } : {}) } };
   }
   return reply({ structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });
 }

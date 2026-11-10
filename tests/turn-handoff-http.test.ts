@@ -43,6 +43,7 @@ test("one copied assignment command creates identity, retrieves review context, 
     const applied = await f.cli(["turn", "assign", handoff]);
     expect(applied.ok).toBe(true);
     expect(applied.data.identity.name).toBe("Garden editor");
+    expect(applied.data.instructions).toContain(`Pass agent_id "${applied.data.recipientId}" on every Tether tool call.`);
     expect(applied.data.identity.icon).toBeTruthy();
     expect(applied.data.identity.colorSlot).toBeGreaterThan(0);
     expect(applied.data.context.document.body).toContain("# Garden editor");
@@ -89,6 +90,7 @@ test("short takeover is global, preserves identity, and stale/replayed handoffs 
     const applied = await f.cli(["turn", "takeover", a.handoff], "new");
     expect(applied.ok).toBe(true);
     expect(applied.data.identity.name).toBe("Original");
+    expect(applied.data.instructions).toContain(`Pass agent_id "${applied.data.recipientId}" on every Tether tool call.`);
     expect(applied.data.identity.icon).toBe("flame");
     expect(applied.data.registrations).toHaveLength(2);
     expect((await f.cli(["turn", "takeover", a.handoff], "new")).ok).toBe(true);
@@ -362,5 +364,48 @@ test('Go-docs cannot remove a conversation and immediate archive requires confir
     expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files).toHaveLength(1);
     await menu('archive', true);
     expect((await f.cli(['folio', 'list', '--view', 'all'])).data.files).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+test("assignment and takeover recipient IDs keep MCP review under the Go role", async () => {
+  const f = await fixture();
+  try {
+    f.lease();
+    const { handoff } = await f.prompt();
+    const assigned = await f.cli(["turn", "assign", handoff, "--name", "Doc agent"], "original");
+    expect(assigned.ok).toBe(true);
+    const role = assigned.data.identity.id;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await fetch(`${f.daemon.origin}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc: f.path, ...args } } }) });
+      return (await response.json() as any).result;
+    };
+    const note = await call("comment", { actor: "Human", agent_id: "human-note", quote: "Review this", text: "Please review" });
+    expect(note.isError).toBeUndefined();
+    const threadId = note.structuredContent.mutation.appliedEventId;
+    const missing = await call("review_start", { actor: "Doc agent" });
+    expect(missing.structuredContent.error).toMatchObject({ code: "agent_name_taken", message: "This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor." });
+    const review = async (recipientId: string) => {
+      const signature = { actor: "Doc agent", agent_id: recipientId };
+      const start = await call("review_start", signature);
+      expect(start.isError).toBeUndefined();
+      const reply = await call("reply", { ...signature, id: threadId, text: "Reviewed" });
+      expect(reply.isError).toBeUndefined();
+      const ack = await call("acknowledge", { ...signature, cursor: start.structuredContent.cursor });
+      expect(ack.isError).toBeUndefined();
+      const thread = await call("thread", { id: threadId });
+      expect(thread.structuredContent.messages.at(-1).actor).toBe(role);
+      const grant = await f.daemon.service.open(f.path);
+      expect(f.daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
+      f.daemon.service.close(grant);
+    };
+    await review(assigned.data.recipientId);
+    const takeover = await f.prompt(role);
+    const taken = await f.cli(["turn", "takeover", takeover.handoff], "replacement");
+    expect(taken.ok).toBe(true);
+    expect(taken.data.recipientId).not.toBe(role);
+    expect(taken.data.instructions).toContain(`Pass agent_id "${taken.data.recipientId}" on every Tether tool call.`);
+    await review(taken.data.recipientId);
+    const retired = await call("review_start", { actor: "Doc agent", agent_id: role });
+    expect(retired.structuredContent.error.code).toBe("agent_role_reassigned");
   } finally { await f.close(); }
 });

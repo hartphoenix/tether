@@ -77,7 +77,7 @@ export const operationArguments: Record<string, OperationArgument> = {
   thread: { schema: string("Thread ID, for context."), field: "threadId", cli: 1 },
   from: { schema: string("Body revision to diff from."), field: "fromRevision", cli: "--from-revision" },
   event: { schema: string("Event ID, for event."), field: "eventId", cli: 1 },
-  offset: { schema: integer("Start offset, for outline or a cut event.", 0), field: "offset", cli: "--offset", kind: "integer" },
+  offset: { schema: integer("Start offset, for a body page, outline or a cut event.", 0), field: "offset", cli: "--offset", kind: "integer" },
   old: { schema: string("Exact text to replace; must occur once."), field: "old", cli: "--old" },
   new: { schema: string("Replacement text."), field: "new", cli: "--new" },
   cursor: { schema: string("The cursor review_start returned."), field: "cursor", cli: "--cursor" },
@@ -181,7 +181,7 @@ export const operations: readonly Operation[] = [
     commands: [
       {
         name: "document.read", httpRoute: "/control/document/read", select: { mode: "body" },
-        usage: "mdreview document read <file>", arguments: ["doc"], required: ["doc"],
+        usage: "mdreview document read <file>", arguments: ["doc", "offset"], required: ["doc"],
         result: value => isString(value.path) && isString(value.body) && isString(value.bodyRevision),
       },
       {

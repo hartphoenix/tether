@@ -45,7 +45,7 @@ test("review loop returns identities, resolves, acknowledges and rejects foreign
   expect(comment.selection.projectionStart).toBeNumber();
   const id = comment.mutation.appliedEventId;
   const start = (await call("review_start", { doc, actor: "Reviewer" }, "?callerAgentId=")).structuredContent;
-  expect(start.agent.issued).toBe(true); expect(start.document.path).toBe(doc); expect(start.threads[0].messages[0].body).toBe("Question");
+  expect(start.agent.issued).toBe(true); expect(start.agent.next).toBe(`Pass agent_id "${start.agent.id}" on every later Tether tool call.`); expect(start.document.path).toBe(doc); expect(start.threads[0].messages[0].body).toBe("Question");
   const reply = await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent");
   expect(reply.isError).toBeUndefined(); expect(reply.structuredContent.mutation.operationId).toBeString();
   const replay = (await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent")).structuredContent;
@@ -137,4 +137,24 @@ test("items without resumable bodies terminate and long reply IDs can resolve", 
   const reply = await call("reply", { doc, actor: "Reviewer", id: comment.mutation.appliedEventId, text: "Answer", resolve: true, operation_id: "r".repeat(8192) }, "?callerAgentId=long-id");
   expect(reply.isError).toBeUndefined();
   expect(reply.structuredContent.status.mutation.operationId.length).toBeLessThan(256);
+});
+
+test("a Codex Go role signs MCP review with its recipient ID", async () => {
+  const { daemon, doc, call } = await fixture();
+  const grant = await daemon.service.open(doc), role = "codex:review-thread";
+  daemon.service.store.identities.claim(role, "Codex reviewer");
+  daemon.hostTurns.register({ documentId: grant.documentId, machineId: grant.machineId, path: grant.path, agentId: role, recipientId: role, hostId: "test-host", owner: "local", behavior: "steer" });
+  const comment = await call("comment", { doc, actor: "Human", agent_id: "human-note", quote: "unique", text: "Review" });
+  const id = comment.structuredContent.mutation.appliedEventId;
+  const missing = await call("review_start", { doc, actor: "Codex reviewer" });
+  expect(missing.structuredContent.error.message).toBe("This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor.");
+  expect(missing.structuredContent.error.message).not.toContain(role);
+  const signature = { doc, actor: "Codex reviewer", agent_id: role };
+  const start = await call("review_start", signature);
+  expect(start.isError).toBeUndefined();
+  expect((await call("reply", { ...signature, id, text: "Reviewed" })).isError).toBeUndefined();
+  expect((await call("acknowledge", { ...signature, cursor: start.structuredContent.cursor })).isError).toBeUndefined();
+  expect((await call("thread", { doc, id })).structuredContent.messages.at(-1).actor).toBe(role);
+  expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
+  daemon.service.close(grant);
 });
