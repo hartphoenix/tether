@@ -52,7 +52,7 @@ An agent without plugin support can still use Tether through the `tether` CLI, d
 tether setup --agent-directory /absolute/path/to/skills --skills tetherball --no-open
 ```
 
-`--skills tetherball` installs both bundled skills; `--skills tether-review` installs the review skill alone, which is also the default. Agents: if the user already agreed during setup, don't ask again. If you can't determine your skills directory, ask the user. This command never prompts for input, and it won't overwrite installed instructions that differ from the bundled copy.
+`--skills tetherball` installs both bundled skills; `--skills tether-review` installs the review skill alone, which is also the default. Agents: if the user already agreed during setup, don't ask again. If you can't determine your skills directory, ask the user. Run from a terminal, setup first asks about the plugin, as described above; an agent's noninteractive run skips that question and doesn't wait for input. Setup won't overwrite installed instructions that differ from the bundled copy.
 
 ## Tetherball
 

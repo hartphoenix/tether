@@ -68,7 +68,7 @@ An `initialize` request:
 
 No tool sends a turn: only the human can press Go.
 
-**Arguments.** `doc` is a Markdown path or `id:UUID`. Tools that read review state or write take `actor`, the agent's role name, and `agent_id`, as the CLI's `--actor` and `--agent-id`. Review mutations take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt, so a retry can reuse it.
+**Arguments.** `doc` is a Markdown path or `id:UUID`. `review_start`, `reply`, `set_status`, `comment` and `acknowledge` take `actor`, the agent's role name, and `agent_id`, as the CLI's `--actor` and `--agent-id`. `reply`, `set_status` and `comment` take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt. A caller that may need to retry should supply its own, since a lost response also loses the generated ID. `acknowledge` generates its own operation ID. `edit` and `folio_add` return no receipt: after an uncertain `edit`, read the body before retrying; `folio_add` is safe to repeat.
 
 **Identity.** When the request URL carries a nonempty `callerAgentId` query parameter, the daemon signs the caller's work as `paseo:CALLER_AGENT_ID`. The Claude Code plugin sets it from `PASEO_AGENT_ID`. Otherwise the first signed call issues an ID, returned as `agent: {id, name, issued: true}`, which the agent passes as `agent_id` from then on.
 

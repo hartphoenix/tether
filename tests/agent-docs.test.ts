@@ -37,5 +37,5 @@ test("the HTTP API's initialize example returns the documented result", async ()
 test("the review skill stays judgment-only and short", async () => {
   const skill = await readFile("integrations/agents/tether-review/SKILL.md", "utf8");
   expect(skill.trimEnd().split("\n").length).toBeLessThan(60);
-  expect(skill).not.toMatch(/```sh|--(?!help)[a-z]/);
+  expect(skill).not.toMatch(/```sh|--(?!help`)[a-z]|`tether (?!--help`)/);
 });
