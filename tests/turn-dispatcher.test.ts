@@ -104,6 +104,36 @@ test("event replay, stale lifecycle notifications and idle reconnects cause no d
     expect(f.sends).toHaveLength(2); expect(f.service.agents("doc")[0]!.state).toBe("working");
   } finally { f.close(); }
 });
+for (const lost of [false, true]) {
+  test(`confirmed delivery completes after timeline replacement (lost response: ${lost})`, async () => {
+    const f = fixture();
+    try {
+      f.set({ lost });
+      const signal = f.press(); await f.settle();
+      expect(f.service.signal(signal.signalId)?.state).toBe("accepted");
+      let reads = 0;
+      f.handle.timeline.refetch = async () => {
+        reads++;
+        return { entries: [], epoch: "replacement", endCursor: null, startCursor: null, hasOlder: false, hasNewer: false };
+      };
+      // Replayed durable acceptance must survive loss of the original timeline.
+      f.dispatcher.update(f.service.snapshot("owner", "host")); await f.settle();
+      expect(f.service.agents("doc")[0]?.state).toBe("working");
+      f.set({ status: "idle", permissions: [{}] }); await f.settle();
+      expect(f.service.signal(signal.signalId)?.state).toBe("accepted");
+      f.set({ permissions: [] }); await f.settle();
+      expect(f.service.signal(signal.signalId)?.state).toBe("completed");
+      expect(f.service.agents("doc")[0]?.state).toBe("ready");
+      expect(reads).toBe(0);
+      expect(f.sends).toHaveLength(1);
+      f.set({ lost: false });
+      f.press("next"); await f.settle();
+      expect(f.sends).toHaveLength(2);
+      expect(f.service.agents("doc")[0]?.state).toBe("working");
+    } finally { f.close(); }
+  });
+}
+
 test("busy agents preserve steer, interrupt and queue; permissions stay visible", async () => {
   for (const behavior of ["steer", "interrupt", "queue"] as const) {
     const f = fixture(behavior);
@@ -138,6 +168,20 @@ test("lost send response recovers from the input log; absence alone never resend
     expect(f.service.signal(second.signalId)?.state).toBe("completed"); expect(f.sends).toHaveLength(2);
   } finally { f.close(); }
 });
+test("idle after timeline replacement cannot confirm or resend an uncertain delivery", async () => {
+  const f = fixture();
+  try {
+    f.set({ lost: true, log: false });
+    const signal = f.press(); await f.settle();
+    expect(f.service.signal(signal.signalId)?.state).toBe("uncertain");
+    f.handle.timeline.refetch = async () => ({ entries: [], epoch: "replacement", endCursor: null, startCursor: null, hasOlder: false, hasNewer: false });
+    f.set({ status: "idle" }); await f.settle();
+    f.dispatcher.update(f.service.snapshot("owner", "host")); await f.settle();
+    expect(f.service.signal(signal.signalId)?.state).toBe("uncertain");
+    expect(f.sends).toHaveLength(1);
+  } finally { f.close(); }
+});
+
 test("recipient search crosses later inputs within its bounded pre-send range", async () => {
   const f = fixture();
   try {

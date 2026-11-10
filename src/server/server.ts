@@ -669,8 +669,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const entry = (await recents.folioSnapshot({view:"all"})).files.find(file => file.id === existing.id)!;
       if (existing.machine_id === privateStore.localMachineId) {
         if (machineId === privateStore.localMachineId) {
-          const parent = await stat(dirname(entry.path));
-          privateStore.db.query("UPDATE reader_views SET path=?,parent_dev=?,parent_ino=? WHERE path=?").run(entry.path,parent.dev,parent.ino,existing.path);
+          privateStore.db.query("UPDATE reader_views SET path=? WHERE path=?").run(entry.path,existing.path);
         } else views.forgetPath(existing.path);
       }
       return entry;
@@ -785,13 +784,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       let grant: DocumentSession | undefined;
       try {
         if (!view.path || await realpath(view.path) !== view.path) return;
-        const parent = await stat(dirname(view.path));
-        if (view.parent && (parent.dev !== view.parent.dev || parent.ino !== view.parent.ino)) return;
+        // Saved authorization follows the canonical path across restarts. Device
+        // numbers are mount-local; fresh grants enforce live filesystem checks.
         grant = await service.open(view.path, { existingReader: true });
         const current = views.get(view.id);
         if (stopped || generation !== viewGeneration || !current || current.verifier !== view.verifier || current.path !== view.path) { service.close(grant); return; }
         const session: Session = { id: view.id, grant, cookie: "", verifier: view.verifier, createdAt: view.createdAt, lastSeen: now(), target: view.target };
-        if (!view.parent) views.put({ ...view, parent: { dev: parent.dev, ino: parent.ino } });
         sessions.set(view.id, session);
         return session;
       } catch { if (grant) service.close(grant); return; }

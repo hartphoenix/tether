@@ -100,18 +100,30 @@ test('quote anchoring ignores Markdown decorations and rejects ambiguous quotati
 });
 
 
-test('restored viewer grants reject file symlinks and parent-directory replacement', async () => {
-  for (const replacement of ['symlink', 'parent']) {
+test('restored viewers follow authorized paths across device and parent changes but reject symlinks', async () => {
+  for (const replacement of ['device', 'parent', 'symlink', 'parent-symlink']) {
     const f = await fixture();
     const docs = join(f.directory, 'docs'); await mkdir(docs);
     const path = await realpath(docs) + '/nested.md'; await writeFile(path, 'Original');
     let daemon = await startDaemon({config: f.config, web: () => new Response('reader')}); daemons.push(daemon);
-    const view = await launch(daemon, path); await daemon.stop();
+    const view = await launch(daemon, path);
+    if (replacement === 'device') {
+      // Simulate a saved device number from before a reboot/remount.
+      daemon.service.store.db.exec('ALTER TABLE reader_views ADD COLUMN parent_dev INTEGER; ALTER TABLE reader_views ADD COLUMN parent_ino INTEGER;');
+      daemon.service.store.db.query('UPDATE reader_views SET parent_dev=-1, parent_ino=-1 WHERE path=?').run(path);
+    }
+    await daemon.stop();
     if (replacement === 'symlink') { await unlink(path); await symlink(f.path, path); }
-    else { await rename(docs, join(f.directory, 'old-docs')); await mkdir(docs); await writeFile(path, 'Redirected'); }
+    else if (replacement === 'parent-symlink') { const moved = join(f.directory, 'old-docs'); await rename(docs, moved); await symlink(moved, docs); }
+    else if (replacement === 'parent') { await rename(docs, join(f.directory, 'old-docs')); await mkdir(docs); await writeFile(path, 'Replacement at authorized path'); }
     daemon = await startDaemon({config: f.config, web: () => new Response('reader')}); daemons.push(daemon);
     const response = await fetch(new URL('api/bootstrap', daemon.origin + view.location), {headers: {cookie: view.cookie}});
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(replacement.includes('symlink') ? 401 : 200);
+    if (!replacement.includes('symlink')) {
+      const data = await response.json() as any;
+      expect(data.document.body).toBe(replacement === 'parent' ? 'Replacement at authorized path' : 'Original');
+    }
+    expect((await fetch(new URL('api/bootstrap', daemon.origin + view.location))).status).toBe(401);
   }
 });
 
@@ -131,6 +143,21 @@ test('default document zoom is captured once and leaves saved reader zoom unchan
  expect((await bootstrap(second)).zoom).toBe(125);
  expect((await bootstrap(await launch(daemon,f.path))).zoom).toBe(75);
  expect((await setDefault(176)).status).toBe(400);
+});
+
+test('saved views ignore legacy parent identity columns when reading and updating', () => {
+  const db = new Database(':memory:');
+  try {
+    let store = new ViewStore(db);
+    const view = { id: 'legacy', kind: 'document' as const, path: '/unmounted/document.md', verifier: 'v', createdAt: 1 };
+    store.put(view);
+    db.exec('ALTER TABLE reader_views ADD COLUMN parent_dev INTEGER; ALTER TABLE reader_views ADD COLUMN parent_ino INTEGER;');
+    db.query('UPDATE reader_views SET parent_dev=123, parent_ino=456').run();
+    store = new ViewStore(db);
+    expect(store.get(view.id)).toEqual(view);
+    store.put({ ...view, verifier: 'updated' });
+    expect(store.list()).toEqual([{ ...view, verifier: 'updated' }]);
+  } finally { db.close(); }
 });
 
 test('a restored view keeps the launch surface that decides how its reader opens links', () => {

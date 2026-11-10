@@ -2,8 +2,6 @@ import { validTableLayouts, type TableLayout } from '../shared/table-layout';
 import type { Database } from "bun:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { HostTarget } from "../hosts/host-adapter";
-import { statSync } from "node:fs";
-import { dirname } from "node:path";
 
 export type StoredView = {
   id: string;
@@ -12,7 +10,6 @@ export type StoredView = {
   verifier: string;
   createdAt: number;
   target?: HostTarget;
-  parent?: { dev: number; ino: number };
 };
 export type ViewDraft = { body: string; baseRevision: string; scroll: number; updatedAt: number };
 
@@ -42,24 +39,19 @@ export class ViewStore {
     ); CREATE TABLE IF NOT EXISTS reader_zoom (
       view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, zoom REAL NOT NULL
     );`);
-    const columns = db.query("PRAGMA table_info(reader_views)").all() as { name: string }[];
-    if (!columns.some(column => column.name === "parent_dev")) db.exec("ALTER TABLE reader_views ADD COLUMN parent_dev INTEGER; ALTER TABLE reader_views ADD COLUMN parent_ino INTEGER;");
   }
   put(view: StoredView): void {
-    let parent = view.parent;
-    if (!parent && view.path) { const info = statSync(dirname(view.path)); parent = { dev: info.dev, ino: info.ino }; }
     const target = view.target ? Object.fromEntries(Object.entries(view.target).filter(([key]) =>
       ["host", "hostId", "windowId", "workspaceId", "tabId", "blockId", "surfaceId", "socketPath", "version", "build", "commit", "surface"].includes(key))) : undefined;
-    this.db.query(`INSERT INTO reader_views (id,kind,path,verifier,created_at,target,parent_dev,parent_ino) VALUES (?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET verifier=excluded.verifier, path=excluded.path, target=excluded.target,parent_dev=excluded.parent_dev,parent_ino=excluded.parent_ino`)
-      .run(view.id, view.kind, view.path, view.verifier, view.createdAt, target ? JSON.stringify(target) : null, parent?.dev ?? null, parent?.ino ?? null);
+    this.db.query(`INSERT INTO reader_views (id,kind,path,verifier,created_at,target) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET verifier=excluded.verifier, path=excluded.path, target=excluded.target`)
+      .run(view.id, view.kind, view.path, view.verifier, view.createdAt, target ? JSON.stringify(target) : null);
   }
   private decode(row: Record<string, unknown>): StoredView {
     return {
       id: row.id as string, kind: row.kind as StoredView["kind"], path: row.path as string | null,
       verifier: row.verifier as string, createdAt: row.created_at as number,
       ...(row.target ? { target: JSON.parse(row.target as string) as HostTarget } : {}),
-      ...(typeof row.parent_dev === "number" && typeof row.parent_ino === "number" ? { parent: { dev: row.parent_dev, ino: row.parent_ino } } : {}),
     };
   }
   get(id: string): StoredView | null {
