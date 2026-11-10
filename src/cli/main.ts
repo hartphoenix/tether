@@ -22,7 +22,7 @@ import type { HostAdapter } from "../hosts/host-adapter";
 import { PASEO_HOST, PaseoHostAdapter, paseoLaunchTarget } from "../hosts/paseo";
 import type { ProtocolResponse } from "../shared/contracts";
 import { removeWaveWidgets, uninstallWave, type WaveCleanupOptions } from "../hosts/wave-cleanup";
-import { confirmHarnessSetup, setupHarnesses, harnessDoctor, type HarnessSetupOptions } from "./harness-setup";
+import { confirmHarnessSetup, setupHarnesses, removeHarnesses, harnessDoctor, type HarnessSetupOptions } from "./harness-setup";
 import { agentSetupGuidance, hostPreference, readHostPreference, releaseNotesDocument, saveHostPreference, seedReleaseNotes, seedWelcome, type HostPreference } from "./setup";
 import { backupState, restoreState } from "./backup";
 import { installVerifiedRelease } from "../releases/verified-update";
@@ -362,6 +362,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         const target = await readlink(command.path).catch(() => null);
         if (target === null || await realpath(resolve(dirname(command.path), target)) !== await realpath(command.target)) throw new Error(`Command has changed; preserved: ${command.path}`);
       }
+      await removeHarnesses(config, dependencies.harnessSetup);
       const hosts = await discoverHosts();
       if (await removeManagedPaseo(hosts.find(host => host.id === "paseo")!)) completed.push({ step: "paseo_plugin_removed" });
       if ((await removeWaveWidgets(dependencies.waveCleanup)).length) completed.push({ step: "wave_launchers_removed" });
@@ -391,15 +392,20 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const daemon = await statusDaemon(config);
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
         agentSkillReviews: await pendingAgentSkillReviews(config),
-        configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, harnesses: await harnessDoctor(config, {}, daemon.origin ? Number(new URL(daemon.origin).port) : undefined),
+        configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, harnesses: await harnessDoctor(config, dependencies.harnessSetup, daemon.origin ? Number(new URL(daemon.origin).port) : undefined),
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };
     }
     if (command === "setup") {
-      if (!await confirmHarnessSetup(parsed.flags.has("--yes"))) return { response: success(command, { cancelled: true }), exitCode: 0 };
-      await ensureDaemon({ config });
-      const harnesses = await setupHarnesses(config, dependencies.harnessSetup);
-      completed.push({ step: "harnesses_configured", path: harnesses.directory });
+      let harnesses: Awaited<ReturnType<typeof setupHarnesses>> | { warnings: string[] } = {
+        warnings: ["Harness setup skipped. Run tether setup --yes after agreeing to the harness configuration changes."],
+      };
+      if (await confirmHarnessSetup(parsed.flags.has("--yes"))) {
+        await ensureDaemon({ config });
+        const configured = await setupHarnesses(config, dependencies.harnessSetup);
+        completed.push({ step: "harnesses_configured", path: configured.directory });
+        harnesses = configured;
+      }
       if (parsed.flags.has("--host")) { await saveHostPreference(config, selectedHost); completed.push({ step: "host_preference_saved", path: resolve(config.configDir, "launch.json") }); }
       const skillDirectory = optionalFlag(parsed, "--agent-directory");
       const agents = skillDirectory ? await installSelectedAgentSkills(skillDirectory, config, optionalFlag(parsed, "--skills"), runtimeRoot(), path => completed.push({ step: "agent_skill_installed", path })) : [];

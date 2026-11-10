@@ -1,3 +1,4 @@
+import { refreshHarnessPlugin, type HarnessSetupOptions } from "./harness-config";
 import { createHash } from "node:crypto";
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -99,7 +100,7 @@ export async function updateAgentSkills(config: TetherConfig, root = runtimeRoot
           entry.proposal = proposal;
           const release = await readFile(join(root, "release.json"), "utf8").then(JSON.parse).catch(() => null);
           entry.releaseNotes = typeof release?.version === "string" && /^\d+\.\d+\.\d+$/.test(release.version) ? `https://github.com/hartphoenix/tether/releases/tag/v${release.version}` : undefined;
-          warnings.push(`Tether skill update needs review: ${entry.path}. Choose Review agent instructions in Tether to compare and approve changes.`);
+          warnings.push(`${entry.harness ? "Tether skill update needs review" : "Customized Tether skill preserved"}: ${entry.path}. Choose Review agent instructions in Tether to compare and approve changes.`);
           continue;
         }
         const mode = (await lstat(entry.path)).mode & 0o777;
@@ -163,7 +164,7 @@ export async function readAgentSkillReview(config: TetherConfig, id: unknown): P
 }
 
 /** Apply only the content the user compared, to a registered destination only. */
-export async function decideAgentSkillReview(config: TetherConfig, input: { id?: unknown; revision?: unknown; action?: unknown; merged?: string }, refreshPlugin?: (host: "claude" | "codex", text: string) => Promise<void>): Promise<void> {
+export async function decideAgentSkillReview(config: TetherConfig, input: { id?: unknown; revision?: unknown; action?: unknown; merged?: string }, harnessOptions: HarnessSetupOptions = {}): Promise<void> {
   if (!["replace", "keep", "merge"].includes(String(input.action))) throw new Error("Choose how to handle the skill update.");
   await withPathLock(registryPath(config), async () => {
     const entries = await registry(config);
@@ -178,8 +179,7 @@ export async function decideAgentSkillReview(config: TetherConfig, input: { id?:
       // Cooperating updates share the registry lock; also detect edits made during the read.
       if (hash(await regularFile(entry.path)) !== hash(review.current)) throw new Error("The installed skill changed. Refresh the comparison before approving.");
       if (entry.harness) {
-        const refresh = refreshPlugin ?? ((host, text) => import("./harness-setup").then(module => module.refreshHarnessPlugin(config, host, text)));
-        await refresh(entry.harness, content!);
+        await refreshHarnessPlugin(config, entry.harness, content!, harnessOptions);
       }
       await atomicWrite(entry.path, content!, mode);
       // Keep a merged copy customized relative to the bundled version, not eligible for blind replacement.
@@ -258,5 +258,12 @@ export async function registerHarnessSkill(config: TetherConfig, path: string, h
     const existing = entries.find(entry => entry.path === path);
     if (existing) return;
     await atomicWrite(registryPath(config), JSON.stringify([...entries, { skill: "tether-review", harness, path, sha256: hash(content) }]) + "\n");
+  });
+}
+
+export async function unregisterHarnessSkills(config: TetherConfig): Promise<void> {
+  await withPathLock(registryPath(config), async () => {
+    const entries = await registry(config);
+    await atomicWrite(registryPath(config), JSON.stringify(entries.filter(entry => !entry.harness)) + "\n");
   });
 }

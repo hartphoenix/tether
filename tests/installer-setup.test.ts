@@ -197,14 +197,20 @@ test("bare CLI reads the saved default profile, with explicit and environment ov
   expect(await new Response(child.stdout).text()).toBe('["main","chosen"]\nenvironment\n'); expect(await child.exited).toBe(0);
 });
 
-test("setup requires consent before any harness edits in a noninteractive fake home", async () => {
-  const home = await temporary();
-  const child = Bun.spawn([process.execPath, "src/cli/main.ts", "setup", "--no-open"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, HOME: home, TETHER_PROFILE: "isolated", TETHER_CONFIG_DIR: join(home, "config"), TETHER_RUNTIME_DIR: join(home, "runtime") }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const output = await new Response(child.stdout).text();
-  expect(output).toContain("Continue? [y/N]"); expect(await child.exited).toBe(1);
-  expect(await Bun.file(join(home, ".claude/settings.json")).exists()).toBe(false);
-  expect(await Bun.file(join(home, ".codex/config.toml")).exists()).toBe(false);
-  expect(parseCommand(["setup", "--yes"]).flags.has("--yes")).toBe(true);
+test("noninteractive setup skips only harness edits and finishes onboarding in a fake home", async () => {
+  const { runCli } = await import("../src/cli/main");
+  const { createDaemon } = await import("../src/server/server");
+  const home = await temporary(), config = resolveConfig({ profile: "isolated", configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
+  const daemon = createDaemon({ config, web: () => new Response("test") }); await daemon.ready;
+  try {
+    const result = await runCli(["setup", "--no-open"], { config, harnessSetup: { home, run: async () => { throw new Error("Must not run"); } } });
+    expect(result.exitCode).toBe(0);
+    expect(JSON.stringify(result.response)).toContain("Run tether setup --yes");
+    expect(result.response.ok && await Bun.file((result.response.data as {path: string}).path).exists()).toBe(true);
+    expect(await Bun.file(join(home, ".claude/settings.json")).exists()).toBe(false);
+    expect(await Bun.file(join(home, ".codex/config.toml")).exists()).toBe(false);
+    expect(parseCommand(["setup", "--yes"]).flags.has("--yes")).toBe(true);
+  } finally { await daemon.stop(); }
 });
 
 test("plugin skill updates require review even without customizations, preserve the active skill, and reinstall only after approval", async () => {
@@ -223,12 +229,11 @@ test("plugin skill updates require review even without customizations, preserve 
   await writeFile(source, "Proposed instructions"); await writeFile(join(root, "release.json"), '{"version":"1.1.0"}');
   await updateAgentSkills(config, root); await updateHarnessPlugins(config, options);
   expect(calls.length).toBe(count); expect(await readFile(skill, "utf8")).toBe("Approved instructions");
-  expect(await harnessDoctor(config, options)).toContain("Claude Code plugin: installed 1.0.0; available 1.1.0.");
+  expect(await harnessDoctor(config, options)).toContain("Claude Code: Tether plugin 1.0.0 installed, 1.1.0 available. Run tether setup to update it.");
   const [review] = await listAgentSkillReviews(config); const proposal = await readAgentSkillReview(config, review!.id);
   expect(proposal.current).toBe("Approved instructions"); expect(proposal.proposed).toBe("Proposed instructions");
-  await expect(decideAgentSkillReview(config, { id: proposal.id, revision: "stale", action: "replace" }, async () => { throw new Error("Must not run"); })).rejects.toThrow("changed");
-  const refresh = async (host: "claude" | "codex", text: string) => { await refreshHarnessPlugin(config, host, text, options); };
-  await decideAgentSkillReview(config, { id: proposal.id, revision: proposal.revision, action: "replace" }, refresh);
+  await expect(decideAgentSkillReview(config, { id: proposal.id, revision: "stale", action: "replace" }, { ...options, run: async () => { throw new Error("Must not run"); } })).rejects.toThrow("changed");
+  await decideAgentSkillReview(config, { id: proposal.id, revision: proposal.revision, action: "replace" }, options);
   expect(await readFile(skill, "utf8")).toBe("Proposed instructions"); expect(calls.at(-1)).toEqual(["claude", "plugin", "update", "tether@tether", "--scope", "user"]);
   expect(await listAgentSkillReviews(config)).toEqual([]);
 });
@@ -247,4 +252,51 @@ test("saved-port collision reports the same notice to status and Folio", async (
     const folio = await fetch(`${daemon.origin}/control/folio/list`, { method: "POST", headers, body: "{}" }).then(r => r.json());
     expect(folio.listenerCollision).toBe(notice);
   } finally { await daemon.stop(); }
+});
+
+test("Claude allow edits preserve symlinks and target permissions, and reruns skip unchanged settings", async () => {
+  const { setupHarnesses } = await import("../src/cli/harness-setup");
+  const { chmod, lstat, stat, readlink } = await import("node:fs/promises");
+  const home = await temporary(), config = resolveConfig({ profile: "isolated", configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
+  await mkdir(config.runtimeDir, { recursive: true }); await mkdir(join(home, ".claude"));
+  await writeFile(join(config.runtimeDir, "listener.json"), '{"port":45200}');
+  const target = join(home, "dotfiles-settings.json"), link = join(home, ".claude/settings.json");
+  await writeFile(target, '{"permissions":{"allow":["Read"],"deny":["Bash(rm *)"]},"other":42}'); await chmod(target, 0o640); await symlink(target, link);
+  const options = { home, which: (name: string) => name === "claude" ? name : null, run: async () => "{}" };
+  await setupHarnesses(config, options);
+  expect((await lstat(link)).isSymbolicLink()).toBe(true); expect(await readlink(link)).toBe(target); expect((await stat(target)).mode & 0o777).toBe(0o640);
+  expect(await Bun.file(target).json()).toEqual({ permissions: { allow: ["Read", "mcp__plugin_tether_tether__*"], deny: ["Bash(rm *)"] }, other: 42 });
+  const before = await stat(target); await setupHarnesses(config, options);
+  expect((await stat(target)).mtimeMs).toBe(before.mtimeMs); expect((await stat(target)).ino).toBe(before.ino);
+});
+
+test("removal uses the setup receipt and native CLIs, preserving unrelated configuration", async () => {
+  const { setupHarnesses, removeHarnesses, CLAUDE_TETHER_ALLOW } = await import("../src/cli/harness-setup");
+  const home = await temporary(), config = resolveConfig({ profile: "isolated", configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
+  await mkdir(config.runtimeDir, { recursive: true }); await mkdir(join(home, ".claude"));
+  await writeFile(join(config.runtimeDir, "listener.json"), '{"port":45201}');
+  const file = join(home, ".claude/settings.json");
+  await writeFile(file, '{"permissions":{"allow":["Read","mcp__other__*"],"deny":["Bash(rm *)"]},"enabledPlugins":{"other@other":true}}');
+  const calls: string[][] = [];
+  const options = { home, which: (name: string) => name, run: async (exe: string, args: string[]) => { calls.push([exe, ...args]); return "{}"; } };
+  await setupHarnesses(config, options); calls.length = 0;
+  await removeHarnesses(config, options);
+  expect(calls).toEqual([["claude", "plugin", "uninstall", "tether@tether", "--scope", "user"], ["claude", "plugin", "marketplace", "remove", "tether"], ["codex", "plugin", "remove", "tether@tether"], ["codex", "plugin", "marketplace", "remove", "tether"]]);
+  expect(await Bun.file(file).json()).toEqual({ permissions: { allow: ["Read", "mcp__other__*"], deny: ["Bash(rm *)"] }, enabledPlugins: { "other@other": true } });
+  expect(await Bun.file(join(config.configDir, "harness-plugins.json")).exists()).toBe(false);
+  expect(await Bun.file(join(config.configDir, "agent-skills.json")).json()).toEqual([]);
+  await removeHarnesses(config, options); expect(calls).toHaveLength(4);
+  expect((await Bun.file(file).json()).permissions.allow).not.toContain(CLAUDE_TETHER_ALLOW);
+});
+
+test("fallback removal deletes the Tether table only with a receipt and preserves other servers", async () => {
+  const { removeHarnesses } = await import("../src/cli/harness-setup");
+  const home = await temporary(), config = resolveConfig({ configDir: join(home, "config") });
+  await mkdir(config.configDir, { recursive: true }); await mkdir(join(home, ".codex"));
+  const file = join(home, ".codex/config.toml"), content = 'model = "test"\n[mcp_servers.tether]\nurl = "http://127.0.0.1:45202/mcp"\n[mcp_servers.other]\nurl = "https://example.com"\n';
+  await writeFile(file, content);
+  await removeHarnesses(config, { home }); expect(await readFile(file, "utf8")).toBe(content);
+  await writeFile(join(config.configDir, "harness-plugins.json"), '{"codex":"direct"}');
+  await removeHarnesses(config, { home, run: async () => { throw new Error("No native removal for a direct entry"); } });
+  expect(Bun.TOML.parse(await readFile(file, "utf8"))).toEqual({ model: "test", mcp_servers: { other: { url: "https://example.com" } } });
 });

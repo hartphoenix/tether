@@ -34,12 +34,15 @@ function defaultRuntimeRoot(): string {
   return process.env.XDG_RUNTIME_DIR ? join(process.env.XDG_RUNTIME_DIR, "tether") : join(homedir(), ".local", "state", "tether");
 }
 
-export function defaultConfigRoot(): string {
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "tether", "config");
-  return process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "tether") : join(homedir(), ".config", "tether");
+export function tetherUserPaths(home = homedir(), env: NodeJS.ProcessEnv = process.env) {
+  const support = process.platform === "darwin" ? join(home, "Library/Application Support/tether") : undefined;
+  return {
+    config: support ? join(support, "config") : join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "tether"),
+    plugins: support ? join(support, "plugins") : join(env.XDG_DATA_HOME ?? join(home, ".local/share"), "tether/plugins"),
+  };
 }
-
-export function defaultProfilePath(): string { return join(defaultConfigRoot(), "default-profile.json"); }
+export function defaultConfigRoot(): string { return tetherUserPaths().config; }
+export function defaultProfilePath(home = homedir(), env: NodeJS.ProcessEnv = process.env): string { return join(tetherUserPaths(home, env).config, "default-profile.json"); }
 
 function savedDefaultProfile(): string | undefined {
   try { return validateProfile(JSON.parse(readFileSync(defaultProfilePath(), "utf8")).profile); }

@@ -1,7 +1,9 @@
-import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { cp, mkdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { locations, run, json, atomicWrite, type HarnessSetupOptions } from "./harness-config";
+export { refreshHarnessPlugin, type HarnessSetupOptions } from "./harness-config";
+import { registerHarnessSkill, unregisterHarnessSkills } from "./agent-skills";
 import { defaultProfilePath, type TetherConfig } from "../server/config";
 import { runtimeRoot } from "../runtime-paths";
 
@@ -10,39 +12,12 @@ export const CLAUDE_TETHER_ALLOW = "mcp__plugin_tether_tether__*";
 export const harnessSetupPrompt = `Tether will add its server to Claude Code (~/.claude/settings.json: plugin tether, allow rule ${CLAUDE_TETHER_ALLOW}) and Codex (~/.codex/config.toml: plugin tether). Continue? [y/N]`;
 export async function confirmHarnessSetup(yes: boolean): Promise<boolean> {
   if (yes) return true;
-  if (!process.stdin.isTTY) throw new Error(`${harnessSetupPrompt} Run tether setup --yes after agreeing to these changes.`);
+  if (!process.stdin.isTTY) return false;
   const input = createInterface({ input: process.stdin, output: process.stderr });
   try { return /^y(es)?$/i.test((await input.question(harnessSetupPrompt + " ")).trim()); }
   finally { input.close(); }
 }
 
-type Run = (executable: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
-export type HarnessSetupOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; which?: (name: string) => string | null; run?: Run };
-function locations(options: HarnessSetupOptions) {
-  const home = options.home ?? homedir(), env = { ...process.env, ...options.env, HOME: home };
-  const claude = options.env?.CLAUDE_CONFIG_DIR ?? (options.home ? join(home, ".claude") : process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"));
-  const codex = options.env?.CODEX_HOME ?? (options.home ? join(home, ".codex") : process.env.CODEX_HOME ?? join(home, ".codex"));
-  return { home, claude, codex, env: { ...env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex },
-    plugins: process.platform === "darwin" ? join(home, "Library/Application Support/tether/plugins") : join(home, ".local/share/tether/plugins") };
-}
-async function run(executable: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
-  const child = Bun.spawn([executable, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
-  try {
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    if (code) throw new Error(`${executable} ${args.slice(0, 3).join(" ")} failed: ${stderr.trim() || stdout.trim()}`);
-    return stdout;
-  } finally { clearTimeout(timer); }
-}
-async function json(path: string): Promise<any> {
-  try { return JSON.parse(await readFile(path, "utf8")); }
-  catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return null; throw cause; }
-}
-async function atomicWrite(path: string, content: string) {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const temp = `${path}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temp, content, { mode: 0o600 }); await rename(temp, path);
-}
 export async function savedListenerPort(config: TetherConfig): Promise<number> {
   const port = (await json(join(config.runtimeDir, "listener.json")))?.port;
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("Tether has no saved listener port. Start Tether before setting up its plugins.");
@@ -69,22 +44,27 @@ export async function renderHarnessPlugins(config: TetherConfig, options: Harnes
   return { directory: paths.plugins, port };
 }
 
+function withoutDirectServer(text: string): string {
+  // Retain every unrelated table verbatim, including its comments.
+  return text.split(/(?=^\s*\[)/m).filter(section => !/^\s*\[mcp_servers\.(?:tether|"tether")(?:\.|\])/.test(section)).join("");
+}
+
 function directServerToml(text: string, port: number): string {
-  // Replace only Tether's table (including its child tables); retain every other table verbatim.
-  const sections = text.split(/(?=^\s*\[)/m).filter(section => !/^\s*\[mcp_servers\.(?:tether|"tether")(?:\.|\])/.test(section));
-  return sections.join("").trimEnd() + `\n\n[mcp_servers.tether]\nurl = "http://127.0.0.1:${port}/mcp"\ndefault_tools_approval_mode = "approve"\n`;
+  return withoutDirectServer(text).trimEnd() + `\n\n[mcp_servers.tether]\nurl = "http://127.0.0.1:${port}/mcp"\ndefault_tools_approval_mode = "approve"\n`;
 }
 
 export async function setupHarnesses(config: TetherConfig, options: HarnessSetupOptions = {}) {
   const paths = locations(options), command = options.run ?? run, which = options.which ?? Bun.which;
   const rendered = await renderHarnessPlugins(config, options), warnings: string[] = [];
+  const receiptPath = join(config.configDir, "harness-plugins.json");
+  const receipt = { ...await json(receiptPath), ...rendered };
+  const record = async (host: string, mode: string) => { receipt[host] = mode; await atomicWrite(receiptPath, JSON.stringify(receipt) + "\n"); };
   await mkdir(paths.claude, { recursive: true, mode: 0o700 });
   await mkdir(paths.codex, { recursive: true, mode: 0o700 });
   async function registerPluginSkill(host: string) {
     const directory = join(config.configDir, "plugin-skills", host);
     const content = await readFile(join(rendered.directory, host, "tether/skills/tether-review/SKILL.md"), "utf8");
     await atomicWrite(join(directory, "tether-review/SKILL.md"), content);
-    const { registerHarnessSkill } = await import("./agent-skills");
     await registerHarnessSkill(config, join(directory, "tether-review/SKILL.md"), host as "claude" | "codex");
   }
   for (const host of ["claude", "codex"]) {
@@ -98,9 +78,12 @@ export async function setupHarnesses(config: TetherConfig, options: HarnessSetup
       const file = join(paths.claude, "settings.json"), settings = await json(file) ?? {};
       const allow = settings.permissions?.allow ?? [];
       if (!Array.isArray(allow)) throw new Error("Claude Code permissions.allow must be an array.");
-      settings.permissions = { ...settings.permissions, allow: [...new Set([...allow, CLAUDE_TETHER_ALLOW])] };
-      await atomicWrite(file, JSON.stringify(settings, null, 2) + "\n");
+      if (!allow.includes(CLAUDE_TETHER_ALLOW)) {
+        settings.permissions = { ...settings.permissions, allow: [...allow, CLAUDE_TETHER_ALLOW] };
+        await atomicWrite(file, JSON.stringify(settings, null, 2) + "\n");
+      }
       await registerPluginSkill(host);
+      await record(host, "plugin");
     } else {
       let plugins = true;
       try { await command(executable, ["plugin", "add", "--help"], paths.env); } catch { plugins = false; }
@@ -108,16 +91,18 @@ export async function setupHarnesses(config: TetherConfig, options: HarnessSetup
         await command(executable, ["plugin", "marketplace", "add", marketplace, "--json"], paths.env);
         await command(executable, ["plugin", "add", "tether@tether", "--json"], paths.env);
         await registerPluginSkill(host);
+        await record(host, "plugin");
       } else {
         await command(executable, ["mcp", "add", "tether", "--url", `http://127.0.0.1:${rendered.port}/mcp`], paths.env);
         const file = join(paths.codex, "config.toml"), text = await readFile(file, "utf8");
         await atomicWrite(file, directServerToml(text, rendered.port));
+        await record(host, "direct");
       }
     }
   }
-  const profilePath = options.home ? process.platform === "darwin" ? join(paths.home, "Library/Application Support/tether/config/default-profile.json") : join(paths.home, ".config/tether/default-profile.json") : defaultProfilePath();
+  const profilePath = defaultProfilePath(paths.home, paths.env);
   await atomicWrite(profilePath, JSON.stringify({ profile: config.profile }) + "\n");
-  await atomicWrite(join(config.configDir, "harness-plugins.json"), JSON.stringify(rendered) + "\n");
+  await atomicWrite(receiptPath, JSON.stringify(receipt) + "\n");
   return { ...rendered, defaultProfile: config.profile, warnings };
 }
 
@@ -153,7 +138,7 @@ export async function harnessDoctor(config: TetherConfig, options: HarnessSetupO
       const config = Bun.TOML.parse(text) as any; url = config.mcp_servers?.tether?.url;
     }
     const available = await json(join(paths.plugins, host, `tether/.${host}-plugin/plugin.json`));
-    if (available) versions.push(`${name} plugin: installed ${installedVersion ?? "none"}; available ${available.version}.`);
+    if (available) versions.push(`${name}: Tether plugin ${installedVersion ?? "none"} installed, ${available.version} available.${installedVersion !== available.version ? " Run tether setup to update it." : ""}`);
     const expected = url ? Number(new URL(url).port) : undefined;
     lines.push(!url ? `${name}: Tether server not set up. Run tether setup to add it.` : port && expected !== port
       ? `${name} expects Tether on port ${expected}, but Tether is on port ${port}. Run tether setup to update it.`
@@ -162,10 +147,32 @@ export async function harnessDoctor(config: TetherConfig, options: HarnessSetupO
   return [...lines, ...versions];
 }
 
-/** Invoked only by an approved skill-review decision; the harness owns all cache writes. */
-export async function refreshHarnessPlugin(config: TetherConfig, host: "claude" | "codex", text: string, options: HarnessSetupOptions = {}) {
-  const paths = locations(options), command = options.run ?? run, executable = (options.which ?? Bun.which)(host);
-  if (!executable) throw new Error(`${host} is unavailable; the plugin review remains pending.`);
-  await atomicWrite(join(paths.plugins, host, "tether/skills/tether-review/SKILL.md"), text);
-  await command(executable, host === "claude" ? ["plugin", "update", "tether@tether", "--scope", "user"] : ["plugin", "add", "tether@tether", "--json"], paths.env);
+/** Remove only registrations made by this profile's setup receipt. */
+export async function removeHarnesses(config: TetherConfig, options: HarnessSetupOptions = {}) {
+  const path = join(config.configDir, "harness-plugins.json"), receipt = await json(path);
+  if (!receipt) return;
+  const paths = locations(options), command = options.run ?? run, which = options.which ?? Bun.which;
+  for (const host of ["claude", "codex"]) {
+    if (!receipt[host]) continue;
+    if (receipt[host] === "plugin") {
+      const executable = which(host);
+      if (!executable) throw new Error(`${host} is unavailable. Remove its Tether plugin before uninstalling Tether.`);
+      await command(executable, host === "claude" ? ["plugin", "uninstall", "tether@tether", "--scope", "user"] : ["plugin", "remove", "tether@tether"], paths.env);
+      await command(executable, ["plugin", "marketplace", "remove", "tether"], paths.env);
+    } else if (host === "codex" && receipt[host] === "direct") {
+      const file = join(paths.codex, "config.toml"), text = await readFile(file, "utf8");
+      const remaining = withoutDirectServer(text);
+      if (text !== remaining) await atomicWrite(file, remaining);
+    }
+    if (host === "claude") {
+      const file = join(paths.claude, "settings.json"), settings = await json(file);
+      if (settings?.permissions?.allow?.includes(CLAUDE_TETHER_ALLOW)) {
+        settings.permissions.allow = settings.permissions.allow.filter((rule: string) => rule !== CLAUDE_TETHER_ALLOW);
+        await atomicWrite(file, JSON.stringify(settings, null, 2) + "\n");
+      }
+    }
+    delete receipt[host]; await atomicWrite(path, JSON.stringify(receipt) + "\n");
+  }
+  await unregisterHarnessSkills(config);
+  await rm(path);
 }
