@@ -182,9 +182,15 @@ function controlError(cause: unknown): Response {
   return error("internal_error", "The operation failed unexpectedly. Check storage availability before retrying.", 500, { outcome: "outcome_unknown", ...evidence });
 }
 
-export function sameOrigin(request: Request, origin: string): boolean {
+/** True when a present Origin names another site. Requests without Origin (CLI, agent harnesses) are not foreign. */
+export function foreignOrigin(request: Request, origin: string): boolean {
   const value = request.headers.get("origin");
-  if (value !== null) return value === origin;
+  return value !== null && value !== origin;
+}
+
+/** Behind the request gate's foreignOrigin check, this adds only the Referer requirement when Origin is absent. */
+export function sameOrigin(request: Request, origin: string): boolean {
+  if (request.headers.has("origin")) return !foreignOrigin(request, origin);
   const referer = request.headers.get("referer");
   return referer !== null && (referer === `${origin}/` || referer.startsWith(`${origin}/`));
 }
@@ -1782,6 +1788,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const url = new URL(request.url);
     const pathname = url.pathname;
     if (pathname === "/health" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId });
+    if (request.method !== "GET" && request.method !== "HEAD" && foreignOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
     // The listener exists before SQLite views are reconstructed. A restored
     // browser must not mistake that interval for revoked authorization.
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
