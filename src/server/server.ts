@@ -1,3 +1,4 @@
+import { handleMcp } from "./mcp";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
@@ -39,7 +40,7 @@ import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID } from "../shared/agent-identi
 import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
-import { AgentReads } from "../documents/agent-reads";
+import { AgentReads, selection } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
 import { AnnotationLedgerError } from "../core/index";
@@ -1306,20 +1307,26 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     "/control/document/outline": body => readSource(body, (document, source) => agentReads.outline(document, source, body)),
     "/control/document/context": body => readSource(body, (document, source) => agentReads.context(document, source, body.threadId, body)),
     "/control/document/diff": body => readSource(body, (document, source) => agentReads.diff(document, source, body.fromRevision, body)),
+    "/control/document/edit": body => withControlDocument(body, async grant => {
+      await bodyAttribution.flush();
+      const saved = await service.editBody(grant, body.old, body.new, body.expectedBodyRevision);
+      return { documentId: saved.documentId, machineId: saved.machineId, locationVersion: saved.locationVersion, path: saved.path, bodyRevision: saved.bodyRevision };
+    }),
     "/control/document/read": body => withControlDocument(body, async grant => {
       const doc = await service.read(grant);
-      return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
+      return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, title: privateStore.documentById(grant.documentId)?.title ?? basename(doc.path), body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
     }),
     "/control/review/comment": body => withControlDocument(body, async grant => {
       const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.prefix !== undefined ? { prefix: body.prefix } : {}), ...(body.suffix !== undefined ? { suffix: body.suffix } : {}), ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
       if (typeof body.operationId === "string") {
         const replay = await service.mutationReceipt(grant, body.operationId, requestFingerprint);
-        if (replay) return mutationSummary(replay);
+        if (replay) return { ...mutationSummary(replay), selection: agentReads.thread({ documentId: grant.documentId }, replay.body, replay.mutation.appliedEventId!).thread.selection };
       }
       const doc = await service.read(grant);
       if ((body.candidateId || body.expectedBodyRevision) && body.expectedBodyRevision !== doc.bodyRevision) throw new DocumentConflictError("The quote candidate requires the current body revision.", { currentBodyRevision: doc.bodyRevision });
       const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix, candidateId: body.candidateId });
-      return mutationSummary(await service.appendComment({ session: grant, actor: body.actor, body: body.body, requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined }));
+      const saved = await service.appendComment({ session: grant, actor: body.actor, body: body.body, requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined });
+      return { ...mutationSummary(saved), selection: selection(anchor, saved.body) };
     }),
     "/control/review/reply": review("reply"),
     "/control/review/resolve": review("resolve"),
@@ -1793,6 +1800,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     // browser must not mistake that interval for revoked authorization.
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
     if (stopped || deliberateStop) return stoppingError();
+    if (pathname === "/mcp") return handleMcp(request, (route, body) => route === "/control/folio/add" ? folioOperation("add", body) : documentOperation(route, body), releaseVersion);
     if (pathname === "/favicon.png" && request.method === "GET") {
       return new Response(await readFile(resolve(runtimeRoot(), process.env.TETHER_INSTALL_ROOT ? "dist/favicon.png" : "src/web/favicon.png")), {
         headers: { "content-type": "image/png", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" },

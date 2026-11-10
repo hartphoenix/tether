@@ -109,6 +109,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   operation: { name: "operation", usage: "mdreview operation <file> --operation-id <id>", min: 1, max: 1, flags: { "--operation-id": { value: true } }, required: ["--operation-id"] },
   event: tableSpec("event"),
   "folio.sync": { name: "folio.sync", usage: "mdreview folio sync", min: 0, max: 0 },
+  "document.edit": tableSpec("document.edit"),
   "document.read": tableSpec("document.read"),
   "document.create": { name: "document.create", usage: "mdreview document create <file> --body-file <file|-> [--name <role>] [--icon <icon>] [--agent-id <id>] [--host-id <id>]", min: 1, max: 1, flags: { "--body-file": { value: true }, "--name": { value: true }, "--icon": { value: true }, "--agent-id": { value: true }, "--host-id": { value: true } }, required: ["--body-file"] },
   "document.save": { name: "document.save", usage: "mdreview document save <file> --expected-body-revision <revision> --body-file <file|-> [--actor <name>] [--agent-id <id>]", min: 1, max: 1, flags: { "--expected-body-revision": { value: true }, "--body-file": { value: true }, "--actor": { value: true }, "--agent-id": { value: true } }, required: ["--expected-body-revision", "--body-file"] },

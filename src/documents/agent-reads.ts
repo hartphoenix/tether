@@ -10,6 +10,7 @@ import { markdownProjection, markdownProjectionDetails } from "../server/quote-a
 import { locateVisualBlock } from "../core/visual-anchor";
 import { PrivateStore, PrivateStoreConflictError, PrivateStoreDocumentNotFoundError, REVIEW_CURSOR_LIFETIME_MS, type DocumentReference } from "../storage/private-store";
 export type AgentPageOptions = {
+    pageMode?: "whole";
     limit?: number;
     maxBytes?: number;
     continuation?: string;
@@ -61,8 +62,35 @@ function fitText(text: string, maxBytes: number): string {
         lo--;
     return text.slice(0, lo);
 }
+/** Whole objects on MCP; only oversized string fields are cut, never JSON encoded fragments. */
+export function wholeItem(item: Record<string, any>, maxBytes: number, offset = 0): Record<string, any> {
+    const result = structuredClone(item);
+    const original = typeof result.body === "string" ? result.body : undefined;
+    if (offset > (original?.length ?? 0)) fail("Offset is beyond this item.");
+    if (original !== undefined) result.body = original.slice(offset);
+    if (bytes(result) <= maxBytes && offset === 0) return result;
+    const strings: Array<{ parent: Record<string, any>; key: string }> = [];
+    const visit = (value: Record<string, any>) => {
+        for (const [key, child] of Object.entries(value)) {
+            if (typeof child === "string" && ["body", "selectedText", "exact", "before", "after", "text"].includes(key)) strings.push({ parent: value, key });
+            else if (child && typeof child === "object") visit(child);
+        }
+    };
+    visit(result);
+    result.truncated = true;
+    result.offset = offset;
+    for (const { parent, key } of strings.sort((a, b) => b.parent[b.key].length - a.parent[a.key].length)) {
+        const excess = bytes(result) - maxBytes + 100;
+        if (excess <= 0) break;
+        parent[key] = fitText(parent[key], Math.max(2, bytes(parent[key]) - excess));
+    }
+    if (original !== undefined) result.offset = offset + result.body.length < original.length ? offset + result.body.length : null;
+    if (bytes(result) > maxBytes) fail("The response budget is too small for this item.");
+    return result;
+}
+
 /** Saved text survives orphaning; current offsets are rendered-projection UTF-16 offsets. */
-function selection(anchor: AnnotationAnchor, body: string | null) {
+export function selection(anchor: AnnotationAnchor, body: string | null) {
     const text = fitText(anchor.exact, 240);
     const revision = body === null ? null : bodyRevision(body);
     let status = "unavailable", start: number | null = null, end: number | null = null;
@@ -191,6 +219,13 @@ export class AgentReads {
                 more = true;
                 break;
             }
+            if (options.pageMode === "whole") {
+                events.push(wholeItem(event, available - 1));
+                after = ref.seq;
+                fragmentOffset = 0;
+                more = refs.length > 1;
+                break;
+            }
             const fragment = this.fragment(ref, json, fragmentOffset, available);
             events.push(fragment);
             fragmentOffset = fragment.fragment.nextOffset ?? 0;
@@ -290,6 +325,13 @@ export class AgentReads {
                 more = true;
                 break;
             }
+            if (options.pageMode === "whole") {
+                messages.push(wholeItem(message, available - 1));
+                after = ref.seq;
+                fragmentOffset = 0;
+                more = refs.length > 1;
+                break;
+            }
             const fragment = this.fragment(ref, json, fragmentOffset, available);
             messages.push(fragment);
             fragmentOffset = fragment.fragment.nextOffset ?? 0;
@@ -303,8 +345,10 @@ export class AgentReads {
     event(path: DocumentReference, eventId: string, options: {
         offset?: number;
         maxBytes?: number;
+        pageMode?: "whole";
     } = {}) {
         const maxBytes = budget(options), offset = bound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER), doc = this.document(path), json = this.payload(doc.id, eventId);
+        if (options.pageMode === "whole") return { event: wholeItem(JSON.parse(json), maxBytes - 200, offset), maxBytes };
         if (offset > json.length)
             fail("Offset is beyond this event.");
         if (offset === 0 && Buffer.byteLength(json) < maxBytes - 200)

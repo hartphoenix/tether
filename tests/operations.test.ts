@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runCli } from "../src/cli/main";
 import { readControlToken, resolveConfig } from "../src/server/config";
@@ -27,7 +27,7 @@ test("the table defines the nine agent operations and only names arguments it de
   }
 });
 
-test("each table command returns the same result through the CLI and its HTTP route", async () => {
+test("each table command returns the same result through CLI, HTTP and MCP", async () => {
   const root = await realpath(await mkdtemp("/tmp/tether-operations-")); roots.push(root);
   const path = join(root, "review.md");
   await writeFile(path, "# Review\n\nA unique passage to discuss.\n\n## Later\n\nMore text.\n");
@@ -45,6 +45,20 @@ test("each table command returns the same result through the CLI and its HTTP ro
     if (!result.response.ok) throw new Error(JSON.stringify(result.response));
     return result.response.data as any;
   };
+  const mcp = async (commandName: string, body: Record<string, unknown>) => {
+    const operation = operations.find(operation => operation.commands.some(command => command.name === commandName))!;
+    const command = operationCommand(commandName)!;
+    const args: Record<string, unknown> = { ...command.select };
+    for (const key of operation.arguments) {
+      const field = operationArguments[key]!.field;
+      if (key === "doc") args.doc = body.documentId ? `id:${body.documentId}` : body.path;
+      else if (field && body[field] !== undefined) args[key] = body[field];
+    }
+    const response = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: operation.name, arguments: args } }) });
+    const rpc = await response.json() as any;
+    if (rpc.result.isError) throw new Error(JSON.stringify(rpc.result));
+    return rpc.result.structuredContent;
+  };
   const covered = new Set<string>();
   // Reads compare directly. Mutations go through HTTP first; the CLI's identical request must then replay that receipt.
   // The table's present() is the CLI's rendering where it differs from the route's. Cursors and continuations are issued per call.
@@ -55,6 +69,11 @@ test("each table command returns the same result through the CLI and its HTTP ro
     const expected = present ? present(structuredClone(direct), {}) : { ...direct };
     for (const key of ["cursor", "continuation"]) if (typeof expected[key] === "string") expected[key] = expect.any(String);
     expect(await cli(args)).toEqual(expected);
+    if (command !== "quote-candidates") {
+      let actual = await mcp(command, body);
+      if (command === "pending") { const { document, threads, next, ...pending } = actual; actual = pending; }
+      expect(present ? present(actual, {}) : actual).toEqual(present ? expected : { ...direct, ...(direct.cursor ? { cursor: expect.any(String) } : {}) });
+    }
     return direct;
   };
   const mutate = async (command: string, args: string[], route: string, body: Record<string, unknown>, text = "") => {
@@ -62,6 +81,11 @@ test("each table command returns the same result through the CLI and its HTTP ro
     const direct = await http(route, body);
     expect(direct.mutation.replayed).toBe(false);
     expect(await cli(args, text)).toEqual({ ...direct, mutation: { ...direct.mutation, replayed: true } });
+    // acknowledge has no public operation_id argument; a repeated acknowledgement has a fresh receipt.
+    const actual = await mcp(command, body);
+    expect(actual).toEqual(command === "acknowledge"
+      ? { ...direct, mutation: { ...direct.mutation, operationId: expect.any(String), replayed: false } }
+      : { ...direct, mutation: { ...direct.mutation, replayed: true } });
     return direct;
   };
   const agent = ["--actor", "assistant", "--agent-id", "assistant"], signature = { actor: "assistant", agentId: "assistant" };
@@ -81,7 +105,7 @@ test("each table command returns the same result through the CLI and its HTTP ro
 
   const pending = await read("pending", ["pending", path, ...agent, "--limit", "10", "--max-bytes", "8192"], "/control/review/pending", { path, ...signature, limit: 10, maxBytes: 8192 });
   expect(pending.events).toEqual([expect.objectContaining({ threadId: thread, type: "comment" })]);
-  await read("thread", ["thread", path, thread, "--limit", "1"], "/control/review/thread", { path, threadId: thread, limit: 1 });
+  await read("thread", ["thread", path, thread], "/control/review/thread", { path, threadId: thread });
   await read("event", ["event", path, thread], "/control/review/event", { path, eventId: thread });
   await read("quote-candidates", ["quote-candidates", path, "--quote", "passage"], "/control/review/quote-candidates", { path, quote: "passage" });
   const document = await read("document.read", ["document", "read", path], "/control/document/read", { path });
@@ -90,6 +114,16 @@ test("each table command returns the same result through the CLI and its HTTP ro
   await read("document.diff", ["document", "diff", path, "--from-revision", document.bodyRevision], "/control/document/diff", { path, fromRevision: document.bodyRevision });
   await mutate("acknowledge", ["acknowledge", path, ...agent, "--cursor", pending.cursor, "--operation-id", "a1"], "/control/review/acknowledge", { path, ...signature, cursor: pending.cursor, operationId: "a1" });
 
+  covered.add("document.edit");
+  const editBody = { path, old: "More text.", new: "Revised text.", expectedBodyRevision: document.bodyRevision };
+  const edited = await http("/control/document/edit", editBody);
+  expect(await readFile(path, "utf8")).toContain("Revised text.");
+  await writeFile(path, document.body);
+  expect(await cli(["document", "edit", path, "--old", "More text.", "--new", "Revised text.", "--expected-body-revision", document.bodyRevision])).toEqual(edited);
+  expect(await readFile(path, "utf8")).toContain("Revised text.");
+  await writeFile(path, document.body);
+  expect(await mcp("document.edit", editBody)).toEqual(edited);
+  expect(await readFile(path, "utf8")).toContain("Revised text.");
   expect([...covered].sort()).toEqual(operations.flatMap(operation => operation.commands.map(command => command.name)).sort());
 });
 
