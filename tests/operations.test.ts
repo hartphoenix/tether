@@ -15,6 +15,7 @@ afterEach(async () => {
 test("the table defines the nine agent operations and only names arguments it defines", () => {
   expect(operations.map(operation => operation.name)).toEqual(["review_start", "thread", "reply", "set_status", "comment", "read", "edit", "acknowledge", "folio_add"]);
   expect(operations.filter(operation => operation.readOnly).map(operation => operation.name)).toEqual(["review_start", "thread", "read"]);
+  for (const name of ["review_start", "reply", "set_status", "comment", "acknowledge"]) expect(operations.find(operation => operation.name === name)!.arguments).toEqual(expect.arrayContaining(["actor", "agent_id"]));
   for (const operation of operations) {
     expect(operation.description.length).toBeLessThan(100);
     for (const name of operation.arguments) expect(operationArguments[name]?.schema).toBeDefined();

@@ -133,8 +133,8 @@ export const operations: readonly Operation[] = [
     name: "reply",
     description: "Reply in a thread, optionally resolving it.",
     readOnly: false,
-    arguments: ["doc", "id", "text", "resolve", "expected_sequence", "operation_id"],
-    required: ["doc", "id", "text"],
+    arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "expected_sequence", "operation_id"],
+    required: ["doc", "actor", "id", "text"],
     commands: [mutation("reply", "mdreview reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]",
       [...review, "text", "operation_id", "expected_sequence"], ["doc", "id", "actor", "text", "operation_id"])],
   },
@@ -142,8 +142,8 @@ export const operations: readonly Operation[] = [
     name: "set_status",
     description: "Resolve or reopen a thread.",
     readOnly: false,
-    arguments: ["doc", "id", "status", "expected_sequence", "operation_id"],
-    required: ["doc", "id", "status"],
+    arguments: ["doc", "actor", "agent_id", "id", "status", "expected_sequence", "operation_id"],
+    required: ["doc", "actor", "id", "status"],
     commands: (["resolved", "open"] as const).map(status => {
       const name = status === "resolved" ? "resolve" : "reopen";
       return mutation(name, `mdreview ${name} <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]`,
@@ -154,8 +154,8 @@ export const operations: readonly Operation[] = [
     name: "comment",
     description: "Start a thread on an exact passage of the document.",
     readOnly: false,
-    arguments: ["doc", "quote", "text", "prefix", "suffix", "expected_revision", "operation_id"],
-    required: ["doc", "quote", "text"],
+    arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "expected_revision", "operation_id"],
+    required: ["doc", "actor", "quote", "text"],
     commands: [
       {
         name: "comment", httpRoute: "/control/review/comment",
@@ -218,8 +218,8 @@ export const operations: readonly Operation[] = [
     name: "acknowledge",
     description: "Record that you have handled the pending comments up to a cursor.",
     readOnly: false,
-    arguments: ["doc", "cursor", "agent_id"],
-    required: ["doc", "cursor"],
+    arguments: ["doc", "actor", "agent_id", "cursor"],
+    required: ["doc", "actor", "cursor"],
     commands: [mutation("acknowledge", "mdreview acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
       ["doc", "actor", "agent_id", "cursor", "operation_id", "consumer"], ["doc", "actor", "cursor", "operation_id"])],
   },
