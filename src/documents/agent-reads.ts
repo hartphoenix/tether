@@ -78,7 +78,7 @@ export function wholeItem(item: Record<string, any>, maxBytes: number, offset = 
     };
     visit(result);
     result.truncated = true;
-    result.offset = offset;
+    result.offset = null;
     for (const { parent, key } of strings.sort((a, b) => b.parent[b.key].length - a.parent[a.key].length)) {
         const excess = bytes(result) - maxBytes + 100;
         if (excess <= 0) break;
@@ -355,6 +355,10 @@ export class AgentReads {
             return { event: JSON.parse(json), maxBytes };
         const event = JSON.parse(json) as EventRef;
         return { ...this.fragment({ id: event.id, seq: event.seq }, json, offset, maxBytes - 200), maxBytes };
+    }
+    body(document: Record<string, unknown> & { body: string }, options: { offset?: number; maxBytes?: number } = {}) {
+        const offset = bound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+        return wholeItem(document, budget(options) - 400, offset);
     }
     outline(path: DocumentReference, body: string, options: {
         offset?: number;

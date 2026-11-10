@@ -1,3 +1,4 @@
+import { wholeItem } from "../src/documents/agent-reads";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -96,4 +97,44 @@ test("MCP rejects invalid arguments and exposes no turn-sending operation", asyn
   const invalid = await fetch(`${daemon.origin}/mcp`, { method: "POST", body: "[" });
   expect(invalid.status).toBe(400);
   expect((await invalid.json() as any).error.code).toBe(-32700);
+});
+
+test("body pages exclude the review index and retain useful body capacity", async () => {
+  const { doc, call } = await fixture();
+  const body = "# Review\n\n" + "A long body. ".repeat(5000);
+  await writeFile(doc, body);
+  for (let i = 0; i < 40; i++) {
+    const result = await call("comment", { doc, actor: "Reviewer", quote: "Review", text: "Question ".repeat(50) }, "?callerAgentId=body-test");
+    expect(result.isError).toBeUndefined();
+  }
+  let review = (await call("review_start", { doc, actor: "Body reader" })).structuredContent;
+  const events = new Set<string>();
+  for (;;) {
+    expect(review.threads.length).toBeLessThanOrEqual(3);
+    for (const event of review.events) events.add(event.id);
+    const next = review.next.find((entry: any) => entry.tool === "review_start");
+    if (!next) break;
+    review = (await call(next.tool, next.arguments)).structuredContent;
+  }
+  expect(events.size).toBe(40);
+  let result = (await call("read", { doc, mode: "body" })).structuredContent;
+  expect(result.review).toBeUndefined();
+  expect(result.body.length).toBeGreaterThan(10000);
+  let recovered = result.body;
+  while (result.offset !== null) {
+    const next = result.next[0];
+    result = (await call(next.tool, next.arguments)).structuredContent;
+    expect(result.review).toBeUndefined();
+    recovered += result.body;
+  }
+  expect(recovered).toBe(body);
+});
+
+test("items without resumable bodies terminate and long reply IDs can resolve", async () => {
+  expect(wholeItem({ selectedText: "x".repeat(10000) }, 2048)).toMatchObject({ truncated: true, offset: null });
+  const { doc, call } = await fixture();
+  const comment = (await call("comment", { doc, actor: "Reviewer", quote: "unique", text: "Question" }, "?callerAgentId=long-id")).structuredContent;
+  const reply = await call("reply", { doc, actor: "Reviewer", id: comment.mutation.appliedEventId, text: "Answer", resolve: true, operation_id: "r".repeat(8192) }, "?callerAgentId=long-id");
+  expect(reply.isError).toBeUndefined();
+  expect(reply.structuredContent.status.mutation.operationId.length).toBeLessThan(256);
 });

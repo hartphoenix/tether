@@ -1,6 +1,7 @@
-import { operations, operationArguments, checkOperationInput } from "../shared/operations";
+import { operations, operationArguments, checkOperationInput, checkOperationArguments, mcpCommand } from "../shared/operations";
 import { invalidRequest, validateControlInput, INPUT_LIMITS } from "../shared/control-input";
-import { wholeItem } from "../documents/agent-reads";
+import { createHash } from "node:crypto";
+import { reviewContext } from "./review-context";
 
 type ObjectValue = Record<string, any>;
 type Dispatch = (route: string, body: ObjectValue) => Promise<any>;
@@ -12,25 +13,9 @@ export const mcpTools = operations.map(operation => ({
   annotations: { readOnlyHint: operation.readOnly },
 }));
 
-function argumentsFor(name: string, args: unknown): ObjectValue {
-  const operation = operations.find(item => item.name === name);
-  if (!operation) throw invalidRequest("Unknown tool.");
-  if (!object(args)) throw invalidRequest("Tool arguments must be an object.");
-  for (const required of operation.required) if (!(required in args)) throw invalidRequest(`${name} requires ${required}.`);
-  for (const [key, value] of Object.entries(args)) {
-    if (!operation.arguments.includes(key)) throw invalidRequest(`Unknown argument: ${key}.`);
-    const schema = operationArguments[key]!.schema!;
-    const valid = schema.type === "integer" ? Number.isSafeInteger(value) && value >= Number(schema.minimum)
-      : schema.type === "array" ? Array.isArray(value) && value.length > 0 && value.every(item => typeof item === "string" && item.trim())
-      : typeof value === schema.type;
-    if (!valid || Array.isArray(schema.enum) && !schema.enum.includes(value)) throw invalidRequest(`Invalid ${key}.`);
-  }
-  return args;
-}
-
 async function callTool(name: string, input: unknown, caller: string | null, dispatch: Dispatch) {
-  const args = argumentsFor(name, input), operation = operations.find(item => item.name === name)!;
-  const command = operation.commands.find(item => item.select ? Object.entries(item.select).every(([key, value]) => args[key] === value) : item.name !== "quote-candidates")!;
+  const args = checkOperationArguments(name, input), operation = operations.find(item => item.name === name)!;
+  const command = mcpCommand(operation, args);
   const body: ObjectValue = {};
   for (const key of command.arguments) {
     const argument = operationArguments[key]!;
@@ -46,33 +31,25 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
   checkOperationInput(command, body);
   validateControlInput(body, command.httpRoute);
   const run = async (route: string, value: ObjectValue) => dispatch(route, { ...value });
-  const result = await run(command.httpRoute, { ...body, ...(operation.readOnly ? { pageMode: "whole" } : {}), ...(name === "review_start" ? { maxBytes: 4096 } : {}) });
-  if (!command.result(result)) throw new Error("Operation returned an invalid result.");
   if (name === "review_start") {
-    const { documentId, path, title, bodyRevision } = await run("/control/document/read", body);
-    const document = { documentId, path, title, bodyRevision };
-    const ids = [...new Set<string>(result.events.map((event: ObjectValue) => event.threadId).filter(Boolean))];
-    const threads = [], next: ObjectValue[] = [];
-    const identity = result.agent?.id ?? body.agentId;
-    for (const id of ids.slice(0, 3)) {
-      const thread = await run("/control/review/thread", { ...body, threadId: id, pageMode: "whole", maxBytes: 3072 });
-      threads.push(thread);
-      for (const message of thread.messages) if (message.truncated && message.offset !== null) next.push({ tool: "read", arguments: { doc: args.doc, mode: "event", event: message.id, offset: message.offset } });
-      if (thread.continuation) next.push({ tool: "thread", arguments: { doc: args.doc, id, continuation: thread.continuation } });
-    }
-    for (const id of ids.slice(3)) next.push({ tool: "thread", arguments: { doc: args.doc, id } });
-    if (result.continuation) next.push({ tool: name, arguments: { ...args, ...(identity ? { agent_id: identity } : {}), continuation: result.continuation } });
-    return { ...result, document, threads, next };
+    const { pending, ...context } = await reviewContext(run, body, "whole", read => {
+      if (read.kind === "thread") return { tool: "thread", arguments: { doc: args.doc, id: read.id, ...(read.continuation ? { continuation: read.continuation } : {}) } };
+      if (read.kind === "event") return { tool: "read", arguments: { doc: args.doc, mode: "event", event: read.id, offset: read.offset } };
+      return { tool: name, arguments: { ...args, ...(read.agentId ? { agent_id: read.agentId } : {}), continuation: read.continuation } };
+    });
+    if (!command.result(pending)) throw new Error("Operation returned an invalid result.");
+    return { ...pending, ...context };
   }
+  const result = await run(command.httpRoute, { ...body, ...(operation.readOnly ? { pageMode: "whole" } : {}), ...(name === "read" && args.mode === "body" ? { offset: args.offset } : {}) });
+  if (!command.result(result)) throw new Error("Operation returned an invalid result.");
   if (name === "reply" && args.resolve) {
-    const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, expectedThreadSequence: undefined, operationId: `${body.operationId}:resolve` });
+    const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, expectedThreadSequence: undefined, operationId: `resolve:${createHash("sha256").update(body.operationId).digest("hex")}` });
     return { ...result, status };
   }
   const next: ObjectValue[] = [];
   if (name === "read" && args.mode === "body") {
-    const page = wholeItem(result, 16000, args.offset ?? 0);
-    if (page.truncated && page.offset !== null) next.push({ tool: name, arguments: { ...args, offset: page.offset } });
-    return next.length ? { ...page, next } : page;
+    if (result.truncated && result.offset !== null) next.push({ tool: name, arguments: { ...args, offset: result.offset } });
+    return next.length ? { ...result, next } : result;
   }
   if (name === "read" && args.mode === "event" && result.event?.truncated && result.event.offset !== null) next.push({ tool: name, arguments: { ...args, offset: result.event.offset } });
   if (name === "thread") {

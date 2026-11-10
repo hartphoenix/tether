@@ -1,3 +1,4 @@
+import { reviewContext } from "./review-context";
 import { handleMcp } from "./mcp";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
@@ -1087,19 +1088,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         ] };
       try {
         await bodyAttribution.sync();
-        const document = await unsignedOperation("/control/document/read", { documentId: grant.documentId });
-        const pending = await unsignedOperation("/control/review/pending", { documentId: grant.documentId, actor: receipt.roleId, limit: 10, maxBytes: 8192 }) as { events: Array<{ threadId?: string }>; continuation: string | null };
-        const next: string[][] = [];
-        const threadIds = [...new Set(pending.events.map(e => e.threadId).filter((id): id is string => !!id))];
-        const threads = [];
-        for (const id of threadIds.slice(0, 3)) {
-          const thread = await unsignedOperation("/control/review/thread", { documentId: grant.documentId, threadId: id, maxBytes: 8192 }) as { continuation: string | null };
-          threads.push(thread);
-          if (thread.continuation) next.push(["thread", reference, id, "--continuation", thread.continuation]);
-        }
-        for (const id of threadIds.slice(3)) next.push(["thread", reference, id]);
-        if (pending.continuation) next.push(["pending", reference, "--actor", identity.name, "--continuation", pending.continuation]);
-        return { ...result, context: { document, pending, threads, next } };
+        const context = await reviewContext(unsignedOperation, { documentId: grant.documentId, actor: receipt.roleId }, "fragments", read => {
+          if (read.kind === "thread") return ["thread", reference, read.id, ...(read.continuation ? ["--continuation", read.continuation] : [])];
+          if (read.kind === "event") return ["event", reference, read.id, "--offset", String(read.offset)];
+          return ["pending", reference, "--actor", identity.name, "--continuation", read.continuation];
+        });
+        return { ...result, context };
       } catch (cause) {
         return { ...result, warnings: [{ code: "onboarding_incomplete", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) }],
           resume: ["turn", "resume", handoff.id], instructions: [...result.instructions, "Assignment succeeded; use the resume arguments with the same CLI/profile to retrieve context without repeating assignment."] };
@@ -1314,7 +1308,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }),
     "/control/document/read": body => withControlDocument(body, async grant => {
       const doc = await service.read(grant);
-      return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, title: privateStore.documentById(grant.documentId)?.title ?? basename(doc.path), body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
+      const document = { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, title: privateStore.documentById(grant.documentId)?.title ?? basename(doc.path), body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision };
+      return body.pageMode === "whole" ? agentReads.body(document, body) : { ...document, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
     }),
     "/control/review/comment": body => withControlDocument(body, async grant => {
       const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.prefix !== undefined ? { prefix: body.prefix } : {}), ...(body.suffix !== undefined ? { suffix: body.suffix } : {}), ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };

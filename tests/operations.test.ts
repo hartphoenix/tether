@@ -72,7 +72,8 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
     if (command !== "quote-candidates") {
       let actual = await mcp(command, body);
       if (command === "pending") { const { document, threads, next, ...pending } = actual; actual = pending; }
-      expect(present ? present(actual, {}) : actual).toEqual(present ? expected : { ...direct, ...(direct.cursor ? { cursor: expect.any(String) } : {}) });
+      const { review, ...bodyResult } = direct;
+      expect(present ? present(actual, {}) : actual).toEqual(present ? expected : { ...(command === "document.read" ? bodyResult : direct), ...(direct.cursor ? { cursor: expect.any(String) } : {}) });
     }
     return direct;
   };

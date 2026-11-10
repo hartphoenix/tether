@@ -37,6 +37,8 @@ export type OperationCommand = {
   required: readonly string[];
   /** MCP argument values that select this command within its operation. */
   select?: Record<string, string>;
+  /** Auxiliary CLI/HTTP commands are not direct MCP calls. */
+  mcp?: false;
   readOnly?: boolean;
   result: (value: Result) => boolean;
   /** The CLI's rendering of the result, where it differs from the route's. */
@@ -163,7 +165,7 @@ export const operations: readonly Operation[] = [
         result: isMutationReceipt,
       },
       {
-        name: "quote-candidates", httpRoute: "/control/review/quote-candidates", readOnly: true,
+        name: "quote-candidates", mcp: false, httpRoute: "/control/review/quote-candidates", readOnly: true,
         usage: "mdreview quote-candidates <file> --quote <text> [--limit <count>] [--max-bytes <bytes>]",
         arguments: ["doc", "quote", "limit", "max_bytes"], required: ["doc", "quote"],
         result: value => isString(value.bodyRevision) && typeof value.omitted === "boolean" && Array.isArray(value.candidates) && value.candidates.every(item => isObject(item) && isString(item.candidateId) && isString(item.before) && isString(item.after)),
@@ -302,4 +304,26 @@ export function checkOperationInput(command: OperationCommand, body: Record<stri
       : typeof value === "string" && (name === "new" || (name === "old" ? value.length > 0 : value.trim() !== ""));
     if (!valid) throw invalidRequest(`${command.name} requires ${field}.`);
   }
+}
+
+export function checkOperationArguments(name: string, args: unknown): Record<string, any> {
+  const operation = operations.find(item => item.name === name);
+  if (!operation) throw invalidRequest("Unknown tool.");
+  if (!isObject(args)) throw invalidRequest("Tool arguments must be an object.");
+  for (const required of operation.required) if (!(required in args)) throw invalidRequest(`${name} requires ${required}.`);
+  for (const [key, value] of Object.entries(args)) {
+    if (!operation.arguments.includes(key)) throw invalidRequest(`Unknown argument: ${key}.`);
+    const schema = operationArguments[key]!.schema!;
+    const valid = schema.type === "integer" ? Number.isSafeInteger(value) && Number(value) >= Number(schema.minimum)
+      : schema.type === "array" ? Array.isArray(value) && value.length > 0 && value.every(item => typeof item === "string" && item.trim())
+      : typeof value === schema.type;
+    if (!valid || Array.isArray(schema.enum) && !schema.enum.includes(value)) throw invalidRequest(`Invalid ${key}.`);
+  }
+  return args;
+}
+
+export function mcpCommand(operation: Operation, args: Record<string, unknown>): OperationCommand {
+  const command = operation.commands.find(item => item.mcp !== false && (!item.select || Object.entries(item.select).every(([key, value]) => args[key] === value)));
+  if (!command) throw invalidRequest("No command matches the operation arguments.");
+  return command;
 }
