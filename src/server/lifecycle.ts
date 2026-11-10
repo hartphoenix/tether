@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { diagnostic, errorDetails, operationError } from "../shared/diagnostics";
+import type { AccountCheck } from "./account-check";
 import { readDiscovery, acquireStartupLock, prepareConfig, removeStaleRuntime, resolveConfig, type TetherConfig } from "./config";
 import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/contracts";
 import { runtimeEntry } from "../runtime-paths";
@@ -24,6 +25,7 @@ export type DaemonStatus = {
   version?: string;
   controlIssue?: Record<string, unknown>;
   listenerCollision?: unknown;
+  accountCheck?: AccountCheck;
 };
 
 export class ControlRequestError extends Error {
@@ -203,7 +205,7 @@ export async function statusDaemon(config = resolveConfig()): Promise<DaemonStat
     const response = await fetch(`${discovery.origin}/control/status`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) });
     if (!response.ok) throw new ControlRequestError("control_failed", "Daemon status could not be read.", response.status);
     const payload = await response.json() as Record<string, unknown>;
-    return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined, ...(payload.listenerCollision ? { listenerCollision: payload.listenerCollision } : {}) };
+    return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined, ...(payload.listenerCollision ? { listenerCollision: payload.listenerCollision } : {}), ...(payload.accountCheck ? { accountCheck: payload.accountCheck as AccountCheck } : {}) };
   } catch (cause) {
     return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, controlIssue: errorDetails(cause) };
   }
