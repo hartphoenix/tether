@@ -8,6 +8,13 @@ import { LocalTurnDelivery, cmuxSession, deliveryOf, isSessionIdentity, type Loc
 import { PaseoRoute } from "./paseo";
 import { PullRoute } from "./pull";
 
+/** Eligibility errors precede route selection; they are not delivery instructions. */
+export const sessionRequirements = {
+  registration: "Automatic Go delivery requires an agent session: Paseo, Claude Code or Codex.",
+  assignment: "Go assignment requires your own agent session: Paseo, Claude Code or Codex.",
+  creation: "Automatic Go delivery requires an agent session: Paseo, Claude Code or Codex. Use the document's assignment prompt to add one.",
+};
+
 export type TurnRouteOptions = {
   cmuxHookDir?: string;
   localTurns?: Partial<Omit<LocalTurnOptions, "hookDir">>;
@@ -23,7 +30,7 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
   const paseo = new PaseoRoute(turns, capture);
   const routes = [paseo, ...local.routes];
   return {
-    local, routes,
+    local,
     async request(documentId: string, agentId: string, operationId: string): Promise<HostSignal> {
       const signal = turns.prepare(documentId, agentId, operationId);
       if (paseo.supports(signal.recipientId ?? signal.agentId, signal.hostId)) return (await paseo.deliver(signal)).signal;

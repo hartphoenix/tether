@@ -1,2 +1,2 @@
-// Compatibility exports for existing host integrations. Delivery lives with the routes.
+// Compatibility exports only for unchanged host-delivery and wave-cleanup tests.
 export * from "../hosts/routes/local";

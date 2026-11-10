@@ -7,7 +7,7 @@ import { delimiter, join, resolve } from "node:path";
 import { readControlToken, readDiscovery, type TetherConfig } from "../server/config";
 import { runtimeEntry } from "../runtime-paths";
 import type { OpenLocalFileRequest, OpenViewRequest, OpenViewResult } from "./host-adapter";
-import { DeliveryError } from "../server/local-turns";
+import { DeliveryError } from "./routes/local";
 import {
   createCmuxHost,
   isSupportedCmuxVersion,

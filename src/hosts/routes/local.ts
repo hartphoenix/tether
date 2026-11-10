@@ -192,13 +192,8 @@ export class LocalTurnDelivery {
     await this.cmux(current);
     return receiptOf(this.turns.signal(signal.signalId) ?? current);
   }
-  async route(recipientId: string, hostId: string): Promise<TurnRoute> {
-    const candidates = this.routes.filter(route => route.supports(recipientId, hostId));
-    if (hostId === LOCAL_HOSTS.cmux && recipientId.startsWith("codex:")) {
-      const observed = await this.observation(recipientId);
-      return candidates.find(route => route.id === (observed.queue ? "codex-queue" : "cmux-type"))!;
-    }
-    return candidates[0] ?? this.routes[this.routes.length - 1]!;
+  route(recipientId: string, hostId: string): TurnRoute {
+    return this.routes.find(route => route.supports(recipientId, hostId)) ?? this.routes[this.routes.length - 1]!;
   }
 
   start(): void {
@@ -279,7 +274,7 @@ export class LocalTurnDelivery {
       }
       for (const signal of this.turns.snapshot("local", hostId).signals) {
         if (signal.handoff || this.stopped) continue;
-        await (await this.route(recipient(signal), hostId)).deliver(signal);
+        await this.route(recipient(signal), hostId).deliver(signal);
       }
     }
   }

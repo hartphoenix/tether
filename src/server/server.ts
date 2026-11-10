@@ -63,8 +63,8 @@ import { createBrowserHost } from "../hosts/browser";
 import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
-import { registerTurnRoutes, type TurnRouteOptions } from "../hosts/routes/registration";
-import { isLocalHost, isSessionIdentity } from "./local-turns";
+import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
+import { isLocalHost, isSessionIdentity } from "../hosts/routes/local";
 import { NOT_CHECKED, checkAccounts, needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
 import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { readerHost, readerPlacement, nativeFileTarget } from "../hosts/reader-policy";
@@ -564,7 +564,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
 
   /**
-   * Handoffs are host-neutral: any signed agent session (Paseo, Claude Code, Codex) can run the
+   * Handoffs are host-neutral: any signed agent session can run the
    * copied command, and its own host decides delivery. The reader's host is reported, not guessed.
    */
   function agentPrompt(query: URLSearchParams, documentId: string, path: string, target?: HostTarget): Response {
@@ -952,7 +952,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const refuse = (reason: string, message: string): AgentGo => ({ registered: false, reason, message });
     try {
       const recipientId = validAgentId(caller.agentId);
-      if (!isSessionIdentity(recipientId)) return refuse("agent_session_required", "Automatic Go delivery requires an agent session: Paseo, Claude Code or Codex.");
+      if (!isSessionIdentity(recipientId)) return refuse("agent_session_required", sessionRequirements.registration);
       const paseo = recipientId.startsWith("paseo:");
       if (paseo ? typeof caller.hostId !== "string" || isLocalHost(caller.hostId) : !isLocalHost(caller.hostId)) return refuse("turn_host_unknown", paseo ? "The agent's Paseo host could not be identified." : "The agent session's host could not be identified.");
       if (!paseo && owner !== "local") return refuse("turn_host_unavailable", "A shared connection delivers Go only to Paseo sessions.");
@@ -992,7 +992,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * itself (local push or terminal pull). Never inferred as Paseo for another runtime.
    */
   function recipientHost(recipientId: string, hostId: unknown, owner: string): string {
-    if (!isSessionIdentity(recipientId)) throw invalidRequest("Go assignment requires your own agent session: Paseo, Claude Code or Codex.");
+    if (!isSessionIdentity(recipientId)) throw invalidRequest(sessionRequirements.assignment);
     if (recipientId.startsWith("paseo:")) {
       if (isLocalHost(hostId)) throw invalidRequest("A Paseo session receives Go through its Paseo daemon.");
       return turnIdentifier(hostId, "Paseo daemon ID");
@@ -1325,7 +1325,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return { documentId: grant.documentId, path, bodyRevision: doc.bodyRevision };
         });
         const registration = await recents.record(path);
-        if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "agent_session_required", message: "Automatic Go delivery requires an agent session: Paseo, Claude Code or Codex. Use the document's assignment prompt to add one." }, hostSynchronized: registration.hostSynchronized };
+        if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "agent_session_required", message: sessionRequirements.creation }, hostSynchronized: registration.hostSynchronized };
         const assigned = await handoffOperation("assign", { ...body, handoff }, "local");
         return { ...document, ...assigned, created: true, go: { registered: true }, hostSynchronized: registration.hostSynchronized };
       } catch (cause) {
@@ -2156,7 +2156,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (typeof body.actor !== "string" || !body.actor.trim() || body.actor.length > 200) throw invalidRequest("A turn wait needs --actor.");
           if (isHumanId(body.actor)) throw invalidRequest(`"${HUMAN_ID}" is the human reader, not an agent.`);
           if (body.label !== undefined && (typeof body.label !== "string" || body.label.length > MAX_LABEL_LENGTH)) throw invalidRequest(`A label must be ${MAX_LABEL_LENGTH} characters or fewer.`);
-          // A Codex thread otherwise signs with an issued ID; it signs as itself only for a role Tether delivers to it.
+          // A pull session may sign as itself only for a role Tether already delivers to it.
           if (body.agentId === undefined && turnRoutes.signedPullSession(body.session) &&
             hostTurns.subscriptions().some(s => s.recipientId === body.session && isLocalHost(s.hostId))) { body.agentId = body.session; delete body.issueAgentId; }
           delete body.session;

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { deliveryOf, isLocalHost } from "./local-turns";
+import { deliveryOf, isLocalHost } from "../hosts/routes/local";
 
 import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
@@ -135,18 +135,24 @@ export class HostTurns {
   request(documentId: string, agentId: string, operationId: string, capture?: (s: HostSignal) => string): HostSignal {
     return this.enqueue(this.prepare(documentId, agentId, operationId), capture);
   }
-  /** Build an invitation; publishing it remains a separate durable operation. */
-  prepare(documentId: string, agentId: string, operationId: string): HostSignal {
+  private requestContext(documentId: string, agentId: string, operationId: string): { existing: HostSignal } | { subscription: HostSubscription } {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
       if (signal.documentId !== documentId || signal.agentId !== agentId) throw fail("Operation ID was already used for a different turn.");
-      return signal;
+      return { existing: signal };
     }
     const subscription = this.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
     if (!subscription) throw fail("This agent is not registered on the document.");
     const previous = subscription.signalId && this.signal(subscription.signalId);
     if (previous && !["completed", "failed"].includes(previous.state)) throw fail("The previous turn still needs completion or delivery review.");
+    return { subscription };
+  }
+  /** Build an invitation; publishing it remains a separate durable operation. */
+  prepare(documentId: string, agentId: string, operationId: string): HostSignal {
+    const context = this.requestContext(documentId, agentId, operationId);
+    if ("existing" in context) return context.existing;
+    const { subscription } = context;
     const signalId = crypto.randomUUID();
     const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const signal: HostSignal = { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
@@ -155,16 +161,9 @@ export class HostTurns {
   }
   /** Publish a prepared invitation once; routes never overwrite a claimed receipt. */
   enqueue(signal: HostSignal, capture?: (s: HostSignal) => string): HostSignal {
-    const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(signal.operationId) as { payload: string } | null;
-    if (prior) {
-      const existing = JSON.parse(prior.payload) as HostSignal;
-      if (existing.documentId !== signal.documentId || existing.agentId !== signal.agentId) throw fail("Operation ID was already used for a different turn.");
-      return existing;
-    }
-    const subscription = this.subscriptions().find(s => s.documentId === signal.documentId && s.agentId === signal.agentId);
-    if (!subscription) throw fail("This agent is not registered on the document.");
-    const previous = subscription.signalId && this.signal(subscription.signalId);
-    if (previous && !["completed", "failed"].includes(previous.state)) throw fail("The previous turn still needs completion or delivery review.");
+    const context = this.requestContext(signal.documentId, signal.agentId, signal.operationId);
+    if ("existing" in context) return context.existing;
+    const { subscription } = context;
     this.db.transaction(() => {
       if (capture) signal.text = capture(signal);
       this.saveSignal(signal);
