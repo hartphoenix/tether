@@ -133,6 +133,10 @@ export class HostTurns {
     return true;
   }
   request(documentId: string, agentId: string, operationId: string, capture?: (s: HostSignal) => string): HostSignal {
+    return this.enqueue(this.prepare(documentId, agentId, operationId), capture);
+  }
+  /** Build an invitation; publishing it remains a separate durable operation. */
+  prepare(documentId: string, agentId: string, operationId: string): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
@@ -147,11 +151,25 @@ export class HostTurns {
     const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const signal: HostSignal = { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
       text: `<tether-turn path="${xml(subscription.path)}" document-id="${xml(documentId)}" signal-id="${signalId}" />` };
+    return signal;
+  }
+  /** Publish a prepared invitation once; routes never overwrite a claimed receipt. */
+  enqueue(signal: HostSignal, capture?: (s: HostSignal) => string): HostSignal {
+    const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(signal.operationId) as { payload: string } | null;
+    if (prior) {
+      const existing = JSON.parse(prior.payload) as HostSignal;
+      if (existing.documentId !== signal.documentId || existing.agentId !== signal.agentId) throw fail("Operation ID was already used for a different turn.");
+      return existing;
+    }
+    const subscription = this.subscriptions().find(s => s.documentId === signal.documentId && s.agentId === signal.agentId);
+    if (!subscription) throw fail("This agent is not registered on the document.");
+    const previous = subscription.signalId && this.signal(subscription.signalId);
+    if (previous && !["completed", "failed"].includes(previous.state)) throw fail("The previous turn still needs completion or delivery review.");
     this.db.transaction(() => {
       if (capture) signal.text = capture(signal);
       this.saveSignal(signal);
-      subscription.signalId = signalId;
-      this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify(subscription), key(documentId, agentId));
+      subscription.signalId = signal.signalId;
+      this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify(subscription), key(signal.documentId, signal.agentId));
     })();
     this.changed();
     return signal;

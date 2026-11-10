@@ -63,13 +63,11 @@ import { createBrowserHost } from "../hosts/browser";
 import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
-import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../hosts/cmux-bridge";
-import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
+import { registerTurnRoutes, type TurnRouteOptions } from "../hosts/routes/registration";
+import { isLocalHost, isSessionIdentity } from "./local-turns";
 import { NOT_CHECKED, checkAccounts, needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
 import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
-import { homedir } from "node:os";
-import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
-import { isSupportedCmuxVersion } from "../hosts/cmux";
+import { readerHost, readerPlacement, nativeFileTarget } from "../hosts/reader-policy";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
 import { chooseImportDirectory, chooseMoveDirectory } from "./directory-picker";
 import { requireFolioFile } from "../recents/file-availability";
@@ -88,7 +86,7 @@ export type AgentGo = { registered: boolean; changed?: boolean; identity?: unkno
 export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget; shared?: boolean };
 type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget };
 
-export type DaemonOptions = {
+export type DaemonOptions = TurnRouteOptions & {
   config?: TetherConfig;
   port?: number;
   /** Startup account list; startDaemon fills it when absent. */
@@ -124,10 +122,6 @@ export type DaemonOptions = {
   trashFile?: (path: string) => Promise<void>;
   pickFiles?: () => Promise<string[]>;
   pickMoveDirectory?: () => Promise<string | null>;
-  /** cmux agent-hook state (`~/.cmuxterm`), which maps agent sessions to terminal surfaces. */
-  cmuxHookDir?: string;
-  /** Host delivery for agents outside Paseo; defaults use the cmux bridge. */
-  localTurns?: Partial<Pick<LocalTurnOptions, "send" | "sendReady" | "inputBlocker" | "alive" | "pollMs" | "codexQueue" | "codexReady" | "capabilityKey" | "probe">>;
 };
 
 export type TetherDaemon = {
@@ -351,18 +345,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     },
   });
   const hostTurns = new HostTurns(privateStore.db, now);
-  const cmuxHookDir = options.cmuxHookDir ?? join(homedir(), ".cmuxterm");
-  const codexReady = options.localTurns?.codexReady ?? ((pid: number) => codexOnDaemon(pid));
-  const localTurns = new LocalTurnDelivery(hostTurns, {
-    hookDir: cmuxHookDir,
-    send: ticket => sendThroughCmuxBridge(config, ticket),
-    sendReady: () => cmuxBridgeHealthy(config),
-    inputBlocker: target => cmuxInputBlocker(config, target),
-    codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
-    codexReady,
-    capabilityKey: codexCapabilityKey,
-    ...options.localTurns,
-  });
+  const turnRoutes = registerTurnRoutes(hostTurns, config, options, signal =>
+    captureTurnAnnotations(chatStore, { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) }, signal.signalId, signal.text).text);
+  const localTurns = turnRoutes.local;
   localTurns.start();
   const turnHandoffs = new TurnHandoffs(privateStore.db, now);
   const bodyAttribution = new BodyAttribution(service, () => {
@@ -578,10 +563,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     } });
   }
 
-  /** The reader's embedding host, explicit when stale or unrecognized; never assumed to be Paseo. */
-  const readerHost = (target?: HostTarget): "paseo" | "cmux" | "browser" | "unknown" =>
-    !target ? "browser" : target.host === PASEO_HOST ? "paseo"
-      : target.host === "cmux" ? (isSupportedCmuxVersion(target.version) ? "cmux" : "unknown") : "unknown";
   /**
    * Handoffs are host-neutral: any signed agent session (Paseo, Claude Code, Codex) can run the
    * copied command, and its own host decides delivery. The reader's host is reported, not guessed.
@@ -714,7 +695,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (action === "service") {
       if (body.action !== "restart" && body.action !== "quit") throw invalidRequest("Unknown service action.");
       if (body.action === "restart" && !options.restart) throw invalidRequest("Restart is unavailable in this embedded test service.");
-      if (body.action === "restart") await prepareCmuxBridgeRestart(config, instanceId);
+      if (body.action === "restart") await turnRoutes.prepareRestart(instanceId);
       if (body.action === "quit") await markDeliberateStop();
       setTimeout(() => { void (body.action === "restart" ? options.restart!() : quit(true)).catch(() => {}); }, 250);
       return { restarting: body.action === "restart", quitting: body.action === "quit" };
@@ -949,9 +930,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const document = privateStore.documentById(documentId);
     const subscription = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
     if (document && subscription && (subscription.path !== document.path || subscription.machineId !== document.machine_id)) hostTurns.register({ ...subscription, path: document.path, machineId: document.machine_id });
-    return hostTurns.request(documentId, agentId, operationId, signal =>
-      // Paseo chat holds annotation drafts; other hosts receive the plain event.
-      (signal.recipientId ?? signal.agentId).startsWith("paseo:") ? captureTurnAnnotations(chatStore, { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) }, signal.signalId, signal.text).text : signal.text);
+    return turnRoutes.request(documentId, agentId, operationId);
   };
   /** Name a new role after its document; explicit names fail on collision, generated ones get a deterministic suffix. */
   function claimDocumentRole(roleId: string, title: string, name?: string, icon?: string): void {
@@ -1010,7 +989,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   /**
    * The host that delivers to a signed agent session: its Paseo daemon, or one Tether drives
-   * itself (cmux push or terminal pull). Never inferred as Paseo for another runtime.
+   * itself (local push or terminal pull). Never inferred as Paseo for another runtime.
    */
   function recipientHost(recipientId: string, hostId: unknown, owner: string): string {
     if (!isSessionIdentity(recipientId)) throw invalidRequest("Go assignment requires your own agent session: Paseo, Claude Code or Codex.");
@@ -1022,20 +1001,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (owner !== "local") throw handoffFailure("turn_host_unavailable", "A shared connection delivers Go only to Paseo sessions.");
     return hostId;
   }
-  /** How Go reaches this recipient, in words the agent can act on. */
-  async function deliveryReport(hostId: string, recipientId: string, reference: string, name: string) {
-    const mode = deliveryOf(hostId);
-    if (mode === "paseo") return { mode, instruction: "A <tether-turn> requests your next turn." };
-    const found = mode === "cmux" ? await cmuxSession(cmuxHookDir, recipientId) : undefined;
-    const surface = found && { ...found, codex: recipientId.startsWith("codex:") };
-    if (surface?.codex && surface.pid !== undefined && await codexReady(surface.pid)) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a queued user message (through `codex queue`, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference). If this Codex stops using its shared app-server, presses wait for `turn wait` instead." };
-    if (surface?.codex) return { mode: "cmux" as const, instruction: "Go presses are typed into this cmux terminal as the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`, only while you are idle and cmux reads your prompt as empty; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference). A press that can't be typed safely waits for `turn wait`." };
-    if (surface) return { mode: "cmux" as const, instruction: "Go presses arrive while you are idle as a cmux agent message (a system reminder, never typed into your terminal) containing the line `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`; each requests your next turn on that document (use id:DOCUMENT_ID as the document reference)." };
-    const wait = ["turn", "wait", reference, "--actor", name];
-    return { mode: "pull" as const, wait,
-      ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
-      instruction: `Go presses arrive through turn wait: keep \`tether ${wait.map(arg => /^[\w:./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}\` running in the background with the same CLI and profile. Each returned turn requests your next turn; afterwards rerun it with --after and the returned cursor.` };
-  }
+  const deliveryReport = turnRoutes.report;
 
   async function handoffOperation(operation: string, body: Record<string, unknown>, owner: string) {
     const handoff = turnHandoffs.read(body.handoff);
@@ -1455,7 +1421,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const agentId = typeof body.agentId === "string" ? body.agentId : body.actor;
       if (typeof agentId !== "string" || !agentId.trim()) throw invalidRequest("A turn needs the agent's ID.");
       if (hostTurns.agents(document.id).some(s => s.agentId === agentId)) {
-        const signal = hostPress(document.id, agentId, body.operationId === undefined ? crypto.randomUUID() : turnIdentifier(body.operationId, "operation ID"));
+        const signal = await hostPress(document.id, agentId, body.operationId === undefined ? crypto.randomUUID() : turnIdentifier(body.operationId, "operation ID"));
         return json({ signalId: signal.signalId, agentId, ...hostTurns.agents(document.id).find(s => s.agentId === agentId) });
       }
       const press = turns.request(document.path, agentId);
@@ -1749,7 +1715,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (session.grant.machineId === privateStore.localMachineId) {
           const path = await service.resolveWikilink(session.grant.path,body.target,body.format);
           if (![".md", ".markdown"].includes(extname(path).toLowerCase())) {
-            if (session.target?.host === "cmux") {
+            if (nativeFileTarget(session.target)) {
               if (!hostAdapter.openLocalFile) throw invalidRequest("Native local-file opening is unavailable in this host.");
               await hostAdapter.openLocalFile({path,sourceUrl,target:session.target});
               return json({path,resolvedPath:path,opened:true});
@@ -1761,7 +1727,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const grant = await service.resolveLink(session.grant,body.target,body.format === "markdown" ? "markdown" : "wikilink",{restoreArchived:body.restoreArchived === true});
         const ticket = mintTicket(grant, session.target);
         try { await hostAdapter.openView({ url: ticket.url + linkFragment(body.target, body.format as 'markdown' | 'wikilink' | undefined), path: grant.realPath, documentId: grant.documentId, machineId: grant.machineId, kind: "document", focus: true, target: session.target,
-          ...(session.target?.host === "cmux" ? { targetPolicy: "source-pane" as const, sourceUrl } : {}),
+          ...readerPlacement(session.target, "source-pane", sourceUrl),
         }); }
         catch (cause) { discardTicket(ticket.ticket); throw cause; }
         return json({ path: grant.path, resolvedPath: grant.realPath, opened: true });
@@ -1980,7 +1946,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
               kind: "document",
               focus: true,
               allowFocusedFallback: true,
-              ...(session.target?.host === "cmux" ? { targetPolicy: "focused-workspace" as const } : {}),
+              ...readerPlacement(session.target, "focused-workspace"),
               target: session.target,
             });
           }
@@ -2098,8 +2064,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         // Bridges redeem single-use tickets; they never choose what to type or where.
         if (pathname === "/control/delivery/redeem" && request.method === "POST") {
           const body = await requestJson(request);
-          if (body.kind !== "cmux-send") throw invalidRequest("Unknown delivery kind.");
-          return json(localTurns.redeem(body.ticket, body.kind));
+          return json(localTurns.redeemRequest(body.ticket, body.kind));
         }
         if (pathname.startsWith("/control/hosts/") && request.method === "POST") {
           const [host, operation] = pathname.slice("/control/hosts/".length).split("/");
@@ -2192,7 +2157,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (isHumanId(body.actor)) throw invalidRequest(`"${HUMAN_ID}" is the human reader, not an agent.`);
           if (body.label !== undefined && (typeof body.label !== "string" || body.label.length > MAX_LABEL_LENGTH)) throw invalidRequest(`A label must be ${MAX_LABEL_LENGTH} characters or fewer.`);
           // A Codex thread otherwise signs with an issued ID; it signs as itself only for a role Tether delivers to it.
-          if (body.agentId === undefined && isSessionIdentity(body.session) && body.session.startsWith("codex:") &&
+          if (body.agentId === undefined && turnRoutes.signedPullSession(body.session) &&
             hostTurns.subscriptions().some(s => s.recipientId === body.session && isLocalHost(s.hostId))) { body.agentId = body.session; delete body.issueAgentId; }
           delete body.session;
           // Authorize the path and sign the agent, then release the grant so a long wait never extends file access.
@@ -2204,7 +2169,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             return { path };
           }) as { path: string; agent?: unknown };
           if (isHumanId(agentId)) throw invalidRequest("The human reader cannot register an agent turn.");
-          // A role Tether delivers itself (cmux, terminal) waits on its durable registration.
+          // A role Tether delivers itself (local push or pull) waits on its durable registration.
           if (pathname === "/control/turn/wait" && session && hostTurns.subscriptions().some(s => s.documentId === documentId && s.agentId === agentId && (s.recipientId ?? s.agentId) === session && isLocalHost(s.hostId))) {
             const waited = await localTurns.pull({ documentId, roleId: agentId, recipientId: session, after: body.after as string | undefined, timeoutMs, abort: AbortSignal.any([request.signal, turnLifetime.signal]) });
             await bodyAttribution.sync();
