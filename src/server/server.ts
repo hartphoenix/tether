@@ -1311,14 +1311,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
     }),
     "/control/review/comment": body => withControlDocument(body, async grant => {
-      const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
+      const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.prefix !== undefined ? { prefix: body.prefix } : {}), ...(body.suffix !== undefined ? { suffix: body.suffix } : {}), ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
       if (typeof body.operationId === "string") {
         const replay = await service.mutationReceipt(grant, body.operationId, requestFingerprint);
         if (replay) return mutationSummary(replay);
       }
       const doc = await service.read(grant);
       if ((body.candidateId || body.expectedBodyRevision) && body.expectedBodyRevision !== doc.bodyRevision) throw new DocumentConflictError("The quote candidate requires the current body revision.", { currentBodyRevision: doc.bodyRevision });
-      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, typeof body.candidateId === "string" ? body.candidateId : undefined);
+      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix, candidateId: body.candidateId });
       return mutationSummary(await service.appendComment({ session: grant, actor: body.actor, body: body.body, requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined }));
     }),
     "/control/review/reply": review("reply"),
