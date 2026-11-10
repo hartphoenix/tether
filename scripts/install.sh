@@ -8,13 +8,15 @@ bin_directory="${TETHER_BIN_DIR:-$HOME/.local/bin}"
 archive_path=
 expected_sha=
 open_setup=1
+setup_yes=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version) release_version="${2:?Missing version}"; shift 2 ;;
     --archive) archive_path="${2:?Missing archive}"; shift 2 ;;
     --sha256) expected_sha="${2:?Missing checksum}"; shift 2 ;;
+    --yes) setup_yes=1; shift ;;
     --no-open) open_setup=0; shift ;;
-    --help) echo 'Usage: bash install.sh [--version vX.Y.Z] [--archive file --sha256 hash] [--no-open]'; exit 0 ;;
+    --help) echo 'Usage: bash install.sh [--version vX.Y.Z] [--archive file --sha256 hash] [--no-open] [--yes]'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -95,4 +97,7 @@ if [ -f "$install_root/paseo-installation.json" ]; then
   echo 'Paseo plugin updated on disk. Reload Tether in Paseo Settings > Plugins when ready; disabled plugins remain disabled.'
 fi
 case ":$PATH:" in *":$bin_directory:"*) ;; *) echo "To use tether in this shell: export PATH=\"$bin_directory:\$PATH\"" ;; esac
-if [ "$open_setup" = 1 ]; then "$install_root/current/tether" setup --release-notes; fi
+if [ "$open_setup" = 1 ]; then
+  if [ "$setup_yes" = 1 ]; then "$install_root/current/tether" setup --release-notes --yes
+  else "$install_root/current/tether" setup --release-notes; fi
+fi

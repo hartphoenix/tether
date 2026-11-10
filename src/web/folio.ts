@@ -34,6 +34,7 @@ type Preferences = ReturnType<typeof folioTheme> & {
   commentTextSize?: number;
 };
 type Snapshot = FolioSnapshot & {
+  listenerCollision?: string;
   instanceId?: string;
   preferences?: Preferences;
   hostUpdates?: boolean;
@@ -737,6 +738,9 @@ export function mountFolio(
       lastSequence = -1;
     if (typeof snapshot.instanceId === "string")
       lastInstance = snapshot.instanceId;
+    const collision = $("#listener-collision");
+    collision.textContent = snapshot.listenerCollision ?? "";
+    collision.hidden = !snapshot.listenerCollision;
     if (snapshot.sequence < lastSequence) return;
     lastSequence = snapshot.sequence;
     const content = JSON.stringify([

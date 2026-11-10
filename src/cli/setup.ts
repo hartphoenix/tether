@@ -26,3 +26,5 @@ export async function saveHostPreference(config: TetherConfig, host: HostPrefere
 }
 
 export const agentSetupGuidance = "Offer the optional tether-review skill for document/comment handling and tetherball for sustained inquiry through a shared document. Tetherball includes tether-review. Both stay current with package updates. After consent, identify your own skills directory and run tether setup --agent-directory <skills-directory> --skills tether-review or --skills tetherball --no-open for them. Ask if the directory is uncertain; do not guess. Customized skills are preserved for review during updates. Do not ask again if the user already accepted or declined in this setup.";
+
+export { setupHarnesses, harnessDoctor, renderHarnessPlugins, updateHarnessPlugins } from "./harness-setup";

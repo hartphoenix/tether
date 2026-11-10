@@ -1,6 +1,7 @@
 import { operationError } from "../shared/diagnostics";
 import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { acquireFileLock } from "../documents/path-lock";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DiscoveryRecord } from "../shared/contracts";
@@ -33,15 +34,22 @@ function defaultRuntimeRoot(): string {
   return process.env.XDG_RUNTIME_DIR ? join(process.env.XDG_RUNTIME_DIR, "tether") : join(homedir(), ".local", "state", "tether");
 }
 
-function defaultConfigRoot(): string {
+export function defaultConfigRoot(): string {
   if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "tether", "config");
   return process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "tether") : join(homedir(), ".config", "tether");
+}
+
+export function defaultProfilePath(): string { return join(defaultConfigRoot(), "default-profile.json"); }
+
+function savedDefaultProfile(): string | undefined {
+  try { return validateProfile(JSON.parse(readFileSync(defaultProfilePath(), "utf8")).profile); }
+  catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw cause; }
 }
 
 export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "runtimeDir" | "configDir">> = {}): TetherConfig {
   // Normal launches share the existing user's data. Keep explicit isolated
   // profiles for development; `default` is an alias, not another user store.
-  const requestedProfile = validateProfile(input.profile ?? process.env.TETHER_PROFILE ?? "preview");
+  const requestedProfile = validateProfile(input.profile ?? process.env.TETHER_PROFILE ?? savedDefaultProfile() ?? "preview");
   const profile = requestedProfile === "default" ? "preview" : requestedProfile;
   // Explicit overrides name the directory itself. Defaults are namespaced by
   // profile below the platform's per-user roots.

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tether": {
+      "url": "http://127.0.0.1:PORT/mcp",
+      "default_tools_approval_mode": "approve"
+    }
+  }
+}
