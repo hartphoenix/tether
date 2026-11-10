@@ -62,6 +62,8 @@ import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../hosts/cmux-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
+import { NOT_CHECKED, checkAccounts, needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
+import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { homedir } from "node:os";
 import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
 import { isSupportedCmuxVersion } from "../hosts/cmux";
@@ -86,6 +88,9 @@ type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt
 export type DaemonOptions = {
   config?: TetherConfig;
   port?: number;
+  /** Startup account list; startDaemon fills it when absent. */
+  accountCheck?: AccountCheck;
+  connectionOwnerReader?: ConnectionOwnerReader;
   service?: DocumentService;
   recents?: RecentsRegistry;
   hostAdapter?: HostAdapter;
@@ -306,6 +311,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const pickFiles = options.pickFiles ?? (process.platform === "darwin" ? pickMarkdownFiles : undefined);
   const pickMoveDirectory = options.pickMoveDirectory ?? (process.platform === 'darwin' ? chooseMoveDirectory : undefined);
   const pullQueue = new PullQueue({ now, ttlMs: ticketMs });
+  const accountCheck = options.accountCheck ?? NOT_CHECKED;
+  const accountAllows = connectionAccountGate(accountCheck, options.connectionOwnerReader);
   const browserHost = createBrowserHost({ open: options.opener });
   const chatStore = new ChatStore(privateStore.db);
   const paseoHost = new PaseoHostAdapter({ origin: "user", fallback: browserHost, enqueue: async (intent) => pullQueue.enqueue(PASEO_HOST, intent) });
@@ -2206,7 +2213,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           return json(await documentOperation(pathname, body));
           }
-        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: "The saved Tether port is occupied. Reopen through Tether to use this verified service." } } : {}) });
+        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: "The saved Tether port is occupied. Reopen through Tether to use this verified service." } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
           // A deliberate stop tells waiting agents to exit; a takeover or relocation restart lets them reconnect.
           const body = await requestJson(request).catch(() => ({} as Record<string, unknown>));
@@ -2249,7 +2256,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
-  try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: (request: Request) => {
+  try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: async (request: Request, server) => {
+    if (needsConnectionOwnerCheck(accountCheck)) {
+      const peer = server.requestIP(request);
+      if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
+    }
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
     if (stopped || deliberateStop) return stoppingError();
     const viewId = /^\/(?:s|r)\/([^/]+)\//.exec(new URL(request.url).pathname)?.[1];
@@ -2447,7 +2458,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
       if (Number.isSafeInteger(saved.port) && saved.port > 0 && saved.port < 65536) port = saved.port;
     } catch { /* First launch allocates a port and remembers it. */ }
   }
-  let configured = { ...options, config, port, keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
+  let configured = { ...options, config, port, accountCheck: options.accountCheck ?? await checkAccounts(), keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
   if (!configured.web) {
     const { createWebBundleResponder } = await import("../web/bundle");
     const responder = await createWebBundleResponder(join(config.runtimeDir, "web-assets"));

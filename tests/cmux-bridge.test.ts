@@ -20,6 +20,7 @@ import { controlRecentsLaunch } from "../src/server/lifecycle";
 import { createBrowserHost } from "../src/hosts/browser";
 import { HostGateway } from "../src/hosts/host-gateway";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { checkAccounts } from "../src/server/account-check";
 import { SUPPORTED_CMUX_BUILD, SUPPORTED_CMUX_COMMIT, MINIMUM_CMUX_VERSION } from "../src/hosts/cmux";
 
 const directories: string[] = [];
@@ -240,7 +241,8 @@ test.each([
   const directory = await mkdtemp(join("/tmp", "tether-cmux-bridge-process-"));
   directories.push(directory);
   const config = resolveConfig({ profile: "process", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web"), restart: async () => { await daemon.stop(); } });
+  const accountCheck = await checkAccounts();
+  const daemon = createDaemon({ config, accountCheck, startupGraceMs: 600_000, web: () => new Response("web"), restart: async () => { await daemon.stop(); } });
   daemons.push(daemon);
   await daemon.ready;
 
@@ -363,7 +365,7 @@ esac
     await expect(openThroughCmuxBridge(config, {
       url: `${oldOrigin}/launch?ticket=during-restart`, kind: "document", focus: false, target,
     })).rejects.toMatchObject({ code: "bridge_relaunch_required" });
-    current = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web"), restart: async () => { await current.stop(); } });
+    current = createDaemon({ config, accountCheck, startupGraceMs: 600_000, web: () => new Response("web"), restart: async () => { await current.stop(); } });
     daemons.push(current);
     await current.ready;
     // Opening immediately must renew the binding without waiting for a timer.
