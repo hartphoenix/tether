@@ -1,3 +1,4 @@
+import { readerContentSecurityPolicy } from "../server/csp";
 import { SharedAccessError, SharedAuth, sharedJson, type SharedClient } from "./shared-auth";
 import { escapeHtml, page } from "./pages";
 import type { ReaderBackend, ReaderConnection } from "./contracts";
@@ -59,17 +60,17 @@ export class SharedGateway {
     if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
     headers.set("referrer-policy", "no-referrer"); headers.set("x-content-type-options", "nosniff"); headers.set("x-frame-options", "DENY");
     headers.set("strict-transport-security", "max-age=31536000");
-    let body: BodyInit | null = response.body, scriptPolicy = "'self'";
+    let body: BodyInit | null = response.body, scriptNonce: string | undefined;
     const path = request ? new URL(request.url).pathname : "";
     const themeClient = request ? new URL(request.url).searchParams.get("themeClient") : null;
     if (themeClient && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(themeClient) && /^(?:\/(?:folio|settings)\/?|\/reader\/d\/[^/]+\/)$/.test(path)) headers.append("set-cookie", `__Host-tether-shared-theme=${themeClient}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000`);
     // Only trusted application shells contain generated inline modules. Never nonce document content or asset responses.
-    if ((/^\/(?:folio|settings)\/?$/.test(path) || /^\/reader\/d\/[^/]+\/$/.test(path)) && headers.get("content-type")?.startsWith("text/html")) {
+    if (!headers.has("content-security-policy") && (/^\/(?:folio|settings)\/?$/.test(path) || /^\/reader\/d\/[^/]+\/$/.test(path)) && headers.get("content-type")?.startsWith("text/html")) {
       const nonce = randomBytes(24).toString("base64url");
       body = (await response.text()).replaceAll('<script type="module">', `<script type="module" nonce="${nonce}">`);
-      scriptPolicy += ` 'nonce-${nonce}'`; headers.delete("content-length");
+      scriptNonce = nonce; headers.delete("content-length");
     }
-    if (!headers.has("content-security-policy")) headers.set("content-security-policy", `default-src 'none'; script-src ${scriptPolicy}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+    if (!headers.has("content-security-policy")) headers.set("content-security-policy", readerContentSecurityPolicy(scriptNonce));
     return new Response(body, { status: response.status, headers });
   }
   async handle(request: Request): Promise<Response> {

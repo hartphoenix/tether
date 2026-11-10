@@ -1,3 +1,4 @@
+import { secureReaderHtml } from "./csp";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
@@ -2269,7 +2270,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const count = (activeViews.get(viewId) ?? 1) - 1;
       if (count) activeViews.set(viewId, count); else activeViews.delete(viewId);
     };
-    const pending = requestHandler(request).then(response => {
+    const pending = requestHandler(request).then(secureReaderHtml).then(response => {
       if (response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
         const reader = response.body.getReader();
         const body = new ReadableStream<Uint8Array>({
