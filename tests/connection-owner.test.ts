@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { MacConnectionOwnerReader, connectionAccountGate, ownerFromTcpTable, type ClientConnection } from "../src/server/connection-owner";
+import { checkAccounts, type AccountCheck } from "../src/server/account-check";
 import { resolveConfig } from "../src/server/config";
 import { startDaemon } from "../src/server/server";
 
@@ -14,7 +15,7 @@ function records(c: ClientConnection, uid: number, handle: bigint) {
   const pcb = Buffer.alloc(104), socket = Buffer.alloc(104);
   pcb.writeUInt32LE(104); pcb.writeUInt32LE(0x10, 4); pcb.writeBigUInt64LE(handle, 8);
   pcb.writeUInt16BE(c.serverPort, 16); pcb.writeUInt16BE(c.port, 18);
-  pcb[44] = 1; // inp_ip_p is unused (zero) for these TCP sockets.
+  pcb[44] = 1; // inp_vflag: INP_IPV4.
   pcb.writeUInt32BE(0x7f000001, 60); pcb.writeUInt32BE(0x7f000001, 76);
   socket.writeUInt32LE(104); socket.writeUInt32LE(1, 4); socket.writeBigUInt64LE(handle, 28);
   socket.writeUInt32LE(6, 36); socket.writeUInt32LE(2, 40); socket.writeUInt32LE(uid, 64);
@@ -64,10 +65,12 @@ test("missing, failing and ambiguous ownership fail closed", async () => {
   expect(ownerFromTcpTable(valid, { ...connection, address: "127.0.0.2" })).toBeUndefined();
 });
 
-test("account refusal precedes Host checking and returns the specified reader text", async () => {
+const unavailableAccounts: AccountCheck = { status: "unavailable", accounts: [], several: false };
+
+test.each([accounts, unavailableAccounts])("account refusal precedes Host checking and returns the specified reader text (%j)", async accountCheck => {
   const dir = await mkdtemp("/tmp/tether-owner-");
   const daemon = await startDaemon({ config: resolveConfig({ profile: "test", runtimeDir: join(dir, "runtime"), configDir: join(dir, "config") }),
-    accountCheck: accounts, connectionOwnerReader: { owner: () => (process.getuid?.() ?? 501) + 1 }, web: () => new Response("reader") });
+    accountCheck, connectionOwnerReader: { owner: () => (process.getuid?.() ?? 501) + 1 }, web: () => new Response("reader") });
   try {
     const response = await fetch(`${daemon.origin}/s/view/`, { headers: { host: "wrong.invalid" } });
     expect(response.status).toBe(403);
@@ -102,4 +105,20 @@ test.skipIf(process.platform !== "darwin" || !Bun.which("node"))("real kernel re
       server.url.href], { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5000 });
     expect(await child.exited).toBe(0);
   } finally { await server.stop(true); }
+});
+
+
+test("failed account enumeration requires ownership on every request and fails closed", async () => {
+  const unavailable = await checkAccounts({ platform: "darwin", list: async () => { throw Error("dscl failed"); } });
+  let reads = 0;
+  let owner: number | undefined = 501;
+  const gate = connectionAccountGate(unavailable, { owner: () => { reads++; return owner; } }, 501);
+  expect(await gate(connection)).toBe(true);
+  owner = 502;
+  expect(await gate(connection)).toBe(false);
+  owner = undefined;
+  expect(await gate(connection)).toBe(false);
+  expect(reads).toBe(3);
+  expect(await gate(null)).toBe(false);
+  expect(await connectionAccountGate(unavailable, { owner: () => { throw Error("kernel unavailable"); } }, 501)(connection)).toBe(false);
 });

@@ -1,4 +1,4 @@
-import type { AccountCheck } from "./account-check";
+import { needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
 
 /** Endpoints observed by Bun, never supplied by HTTP headers. The listener is IPv4 loopback. */
 export type ClientConnection = { address: string; port: number; serverPort: number };
@@ -64,19 +64,14 @@ async function openTcpTable() {
 export class MacConnectionOwnerReader implements ConnectionOwnerReader {
   private read?: ReturnType<typeof openTcpTable>;
   async owner(connection: ClientConnection): Promise<number | undefined> {
-    if (process.platform !== "darwin") return undefined;
-    try {
-      this.read ??= openTcpTable();
-      return (await this.read)(connection);
-    } catch {
-      return undefined;
-    }
+    this.read ??= openTcpTable();
+    return (await this.read)(connection);
   }
 }
 
 export function connectionAccountGate(accounts: AccountCheck, reader: ConnectionOwnerReader = new MacConnectionOwnerReader(), uid = process.getuid?.()) {
   return async (connection: ClientConnection | null): Promise<boolean> => {
-    if (!accounts.several) return true;
+    if (!needsConnectionOwnerCheck(accounts)) return true;
     if (!connection || uid === undefined) return false;
     try { return await reader.owner(connection) === uid; } catch { return false; }
   };

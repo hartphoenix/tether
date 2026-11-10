@@ -60,7 +60,7 @@ import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../hosts/cmux-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
-import { NOT_CHECKED, checkAccounts, type AccountCheck } from "./account-check";
+import { NOT_CHECKED, checkAccounts, needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
 import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { homedir } from "node:os";
 import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
@@ -2265,7 +2265,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
   try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: async (request: Request, server) => {
-    if (accountCheck.several) {
+    if (needsConnectionOwnerCheck(accountCheck)) {
       const peer = server.requestIP(request);
       if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
     }

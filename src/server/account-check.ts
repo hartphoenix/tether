@@ -1,7 +1,7 @@
 /**
  * Account check, tier one: the daemon lists the Mac's human accounts once at startup.
- * With one account nothing more is checked per connection. With several accounts,
- * connection-owner.ts checks the client socket UID on every request.
+ * With one account nothing more is checked per connection. With several accounts or
+ * failed enumeration, connection-owner.ts checks the client socket UID on every request.
  */
 
 export type MacAccount = { name: string; uid: number };
@@ -13,6 +13,11 @@ export type AccountCheck = {
 };
 
 export const NOT_CHECKED: AccountCheck = { status: "not_checked", accounts: [], several: false };
+
+/** An unavailable account list cannot establish that this is a single-account Mac. */
+export function needsConnectionOwnerCheck(accounts: AccountCheck): boolean {
+  return accounts.several || accounts.status === "unavailable";
+}
 
 const DSCL = "/usr/bin/dscl";
 const FIRST_HUMAN_UID = 501;
