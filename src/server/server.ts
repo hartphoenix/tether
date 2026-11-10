@@ -1280,7 +1280,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return service.appendEvent({
       session: grant,
       expectedBodyRevision: expectedBodyRevision(body), evidenceData: body.evidenceData, currentVisualRevision: body.currentVisualRevision,
-      event: selectEvent({ ...body, type, ...(type === "reply" || type === "edit" ? { body: textBody(body) } : {}) }, type),
+      event: selectEvent({ ...body, type, ...(type === "edit" ? { body: textBody(body) } : {}) }, type),
       cursor: typeof body.cursor === "string" ? body.cursor : undefined,
       consumer: typeof body.consumer === "string" ? body.consumer : undefined,
       operationId: typeof body.operationId === "string" ? body.operationId : undefined,
