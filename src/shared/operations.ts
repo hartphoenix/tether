@@ -68,9 +68,8 @@ export const operationArguments: Record<string, OperationArgument> = {
   expected_sequence: { schema: integer("Fail if the thread has moved past this sequence."), field: "expectedThreadSequence", cli: "--expected-thread-sequence", kind: "integer" },
   operation_id: { schema: string("Reuse to retry a mutation safely; generated when absent."), field: "operationId", cli: "--operation-id" },
   quote: { schema: string("Exact passage text to anchor the comment to."), field: "quote", cli: "--quote" },
-  // 2a adds the CLI flags and server behavior for prefix and suffix.
-  prefix: { schema: string("Text just before the quote, to choose among repeats."), field: "prefix" },
-  suffix: { schema: string("Text just after the quote, to choose among repeats."), field: "suffix" },
+  prefix: { schema: string("Text just before the quote, to choose among repeats."), field: "prefix", cli: "--prefix" },
+  suffix: { schema: string("Text just after the quote, to choose among repeats."), field: "suffix", cli: "--suffix" },
   expected_revision: { schema: string("Fail if the body has changed from this revision."), field: "expectedBodyRevision", cli: "--expected-body-revision" },
   mode: { schema: { type: "string", enum: ["body", "outline", "context", "diff", "event"], description: "What to read." } },
   thread: { schema: string("Thread ID, for context."), field: "threadId", cli: 1 },
@@ -159,8 +158,8 @@ export const operations: readonly Operation[] = [
     commands: [
       {
         name: "comment", httpRoute: "/control/review/comment",
-        usage: "mdreview comment <file> --actor <name> [--agent-id <id>] --quote <exact text> --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
-        arguments: ["doc", "actor", "agent_id", "quote", "text", "operation_id", "candidate_id", "expected_revision"], required: ["doc", "actor", "quote", "text", "operation_id"],
+        usage: "mdreview comment <file> --actor <name> [--agent-id <id>] --quote <exact text> [--prefix <text>] [--suffix <text>] --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
+        arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "operation_id", "candidate_id", "expected_revision"], required: ["doc", "actor", "quote", "text", "operation_id"],
         result: isMutationReceipt,
       },
       {

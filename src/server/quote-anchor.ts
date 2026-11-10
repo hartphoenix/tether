@@ -40,33 +40,51 @@ function candidateId(revision: string, quote: string, start: number): string {
   return `q-${createHash("sha256").update(JSON.stringify([revision, quote, start])).digest("hex")}`;
 }
 
-export function quoteCandidates(body: string, quote: string, options: { maxBytes?: unknown; limit?: unknown } = {}) {
+type QuoteContext = { prefix?: string; suffix?: string };
+
+function matchesContext(projection: string, quote: string, start: number, options: QuoteContext): boolean {
+  return (options.prefix === undefined || projection.slice(Math.max(0, start - options.prefix.length), start) === options.prefix)
+    && (options.suffix === undefined || projection.startsWith(options.suffix, start + quote.length));
+}
+
+export function quoteCandidates(body: string, quote: string, options: QuoteContext & { maxBytes?: unknown; limit?: unknown } = {}) {
   if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request", status: 400 });
   const revision = bodyRevision(body);
   const projection = markdownProjection(body);
   const maxBytes = Math.max(2048, Math.min(typeof options.maxBytes === "number" ? options.maxBytes : 8192, 65536));
   const limit = Math.max(1, Math.min(typeof options.limit === "number" ? options.limit : 10, 100));
-  const candidates: Array<{ candidateId: string; before: string; after: string }> = [];
+  const candidates: Array<{ candidateId: string; before: string; after: string; prefix: string; suffix: string }> = [];
   let omitted = false;
   let start = projection.indexOf(quote);
   const result = { bodyRevision: revision, candidates, omitted, maxBytes };
   while (start >= 0) {
-    const candidate = { candidateId: candidateId(revision, quote, start), before: projection.slice(Math.max(0, start - 120), start), after: projection.slice(start + quote.length, start + quote.length + 120) };
-    candidates.push(candidate);
-    if (candidates.length > limit || Buffer.byteLength(JSON.stringify(result)) > maxBytes - 100) { candidates.pop(); omitted = true; break; }
+    if (matchesContext(projection, quote, start, options)) {
+      const candidate = { candidateId: candidateId(revision, quote, start), before: projection.slice(Math.max(0, start - 120), start), after: projection.slice(start + quote.length, start + quote.length + 120) };
+      candidates.push({ ...candidate, prefix: candidate.before, suffix: candidate.after });
+      if (candidates.length > limit || Buffer.byteLength(JSON.stringify(result)) > maxBytes - 100) { candidates.pop(); omitted = true; break; }
+    }
     start = projection.indexOf(quote, start + 1);
   }
   return { ...result, omitted };
 }
 
-export function anchorForQuote(body: string, quote: string, revision: string, selectedCandidate?: string): AnnotationAnchor {
+export function anchorForQuote(body: string, quote: string, revision: string, options: QuoteContext & { candidateId?: string } = {}): AnnotationAnchor {
   if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request" });
   const projection = markdownProjection(body);
   let start = projection.indexOf(quote);
   if (start < 0) throw Object.assign(new Error("The quote is not in the current document."), { code: "quote_not_found" });
-  if (selectedCandidate) {
-    while (start >= 0 && candidateId(revision, quote, start) !== selectedCandidate) start = projection.indexOf(quote, start + 1);
-    if (start < 0) throw Object.assign(new Error("The quote candidate is unavailable. Read candidates again."), { code: "quote_candidate_stale", status: 409 });
-  } else if (projection.indexOf(quote, start + 1) >= 0) throw Object.assign(new Error("The quote occurs more than once. Read quote-candidates or include more surrounding text."), { code: "quote_ambiguous", details: quoteCandidates(body, quote) });
-  return createAnchor(projection, start, start + quote.length, revision as `sha256:${string}`);
+  let selected = -1;
+  while (start >= 0) {
+    if ((!options.candidateId || candidateId(revision, quote, start) === options.candidateId)
+      && matchesContext(projection, quote, start, options)) {
+      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Supply prefix or suffix, or read quote-candidates."), { code: "quote_ambiguous", details: quoteCandidates(body, quote, options) });
+      selected = start;
+    }
+    start = projection.indexOf(quote, start + 1);
+  }
+  if (selected < 0) {
+    if (options.candidateId) throw Object.assign(new Error("The quote candidate is unavailable. Read candidates again."), { code: "quote_candidate_stale", status: 409 });
+    throw Object.assign(new Error("The quote with its context is not in the current document."), { code: "quote_not_found" });
+  }
+  return createAnchor(projection, selected, selected + quote.length, revision as `sha256:${string}`);
 }
