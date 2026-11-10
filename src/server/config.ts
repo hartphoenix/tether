@@ -23,7 +23,7 @@ export type TetherConfig = {
 const PROFILE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export function validateProfile(profile: string): string {
-  if (!PROFILE_RE.test(profile) || profile === "." || profile === "..") {
+  if (typeof profile !== "string" || !PROFILE_RE.test(profile) || profile === "." || profile === "..") {
     throw new Error("TETHER_PROFILE must contain 1–64 letters, numbers, underscores, or hyphens.");
   }
   return profile;
@@ -38,15 +38,19 @@ export function tetherUserPaths(home = homedir(), env: NodeJS.ProcessEnv = proce
   const support = process.platform === "darwin" ? join(home, "Library/Application Support/tether") : undefined;
   return {
     config: support ? join(support, "config") : join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "tether"),
-    plugins: support ? join(support, "plugins") : join(env.XDG_DATA_HOME ?? join(home, ".local/share"), "tether/plugins"),
+    plugins: join(home, "Library/Application Support/tether/plugins"),
   };
 }
 export function defaultConfigRoot(): string { return tetherUserPaths().config; }
 export function defaultProfilePath(home = homedir(), env: NodeJS.ProcessEnv = process.env): string { return join(tetherUserPaths(home, env).config, "default-profile.json"); }
 
 function savedDefaultProfile(): string | undefined {
-  try { return validateProfile(JSON.parse(readFileSync(defaultProfilePath(), "utf8")).profile); }
-  catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw cause; }
+  const path = defaultProfilePath();
+  try { return validateProfile(JSON.parse(readFileSync(path, "utf8")).profile); }
+  catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw Object.assign(new Error(`Cannot read Tether's default profile at ${path}: ${(cause as Error).message}`, { cause }), { code: "default_profile_invalid", path });
+  }
 }
 
 export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "runtimeDir" | "configDir">> = {}): TetherConfig {

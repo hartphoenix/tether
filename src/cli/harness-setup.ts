@@ -1,3 +1,4 @@
+import { versionAtLeast } from "../hosts/version";
 import { cp, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -69,7 +70,7 @@ export async function setupHarnesses(config: TetherConfig, options: HarnessSetup
   }
   for (const host of ["claude", "codex"]) {
     const executable = which(host);
-    if (!executable) { warnings.push(`${host === "claude" ? "Claude Code" : "Codex"} is not installed.`); continue; }
+    if (!executable) { warnings.push(`${host === "claude" ? "Claude Code" : "Codex"} isn't installed, so setup skipped it.`); continue; }
     const marketplace = join(rendered.directory, host);
     if (host === "claude") {
       await command(executable, ["plugin", "marketplace", "add", marketplace], paths.env);
@@ -138,7 +139,7 @@ export async function harnessDoctor(config: TetherConfig, options: HarnessSetupO
       const config = Bun.TOML.parse(text) as any; url = config.mcp_servers?.tether?.url;
     }
     const available = await json(join(paths.plugins, host, `tether/.${host}-plugin/plugin.json`));
-    if (available) versions.push(`${name}: Tether plugin ${installedVersion ?? "none"} installed, ${available.version} available.${installedVersion !== available.version ? " Run tether setup to update it." : ""}`);
+    if (installedVersion && available && installedVersion !== available.version && versionAtLeast(available.version, installedVersion)) versions.push(`${name}: Tether plugin ${installedVersion} installed, ${available.version} available. Run tether setup to update it.`);
     const expected = url ? Number(new URL(url).port) : undefined;
     lines.push(!url ? `${name}: Tether server not set up. Run tether setup to add it.` : port && expected !== port
       ? `${name} expects Tether on port ${expected}, but Tether is on port ${port}. Run tether setup to update it.`
