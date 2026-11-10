@@ -159,7 +159,9 @@ export class TurnDispatcher {
       }
       if (signal.state === "accepted") {
         snapshot = (await agent.refresh())?.agent;
-        if (snapshot?.status === "idle" && !snapshot.pendingPermissions?.length && await findTurnInput(agent, signal)) {
+        // Acceptance is durable; timeline recovery is only for uncertain delivery.
+        // Paseo's direct send acknowledges startup or steering before returning.
+        if (snapshot?.status === "idle" && !snapshot.pendingPermissions?.length) {
           await this.receipt(signal, snapshot.lastError ? "failed" : "completed", snapshot.lastError ? { reason: "Paseo reported a failed turn. Review the agent conversation." } : {});
         }
       }
