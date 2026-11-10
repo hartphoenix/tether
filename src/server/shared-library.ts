@@ -1,3 +1,4 @@
+import { secureReaderHtml } from "./csp";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DocumentService, DocumentSession } from "../documents/document-service";
@@ -189,7 +190,7 @@ export function createSharedLibrary(options: Options) {
     if (url.pathname === "/" || url.pathname === "/folio") return new Response(null, { status: 303, headers: { location: "/folio/" } });
     if (["/folio/", "/settings/"].includes(url.pathname) && request.method === "GET") {
       const prefs = await options.preferences(sharedThemeClient(request));
-      return new Response(folioHtml({ settingsOnly: url.pathname === "/settings/", embedded: url.searchParams.get("embedded") === "1", apiBase: "/folio/api", stateKey: "tether.folio.view.v2:shared", shared: true, pickerAvailable: true, locateFiles: true, importPackages: false, exportPackages: true, serviceControls: false, ...prefs }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return secureReaderHtml(new Response(folioHtml({ settingsOnly: url.pathname === "/settings/", embedded: url.searchParams.get("embedded") === "1", apiBase: "/folio/api", stateKey: "tether.folio.view.v2:shared", shared: true, pickerAvailable: true, locateFiles: true, importPackages: false, exportPackages: true, serviceControls: false, ...prefs }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }));
     }
     if (!url.pathname.startsWith("/folio/api/")) return null;
     const action = url.pathname.slice("/folio/api/".length);

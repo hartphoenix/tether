@@ -278,7 +278,11 @@ test("native reader links require explicit same-origin restoration and preserve 
   const exchange = await fetch(ticket.url,{redirect:"manual"}), root = exchange.headers.get("location")!, cookie = exchange.headers.get("set-cookie")!.split(";",1)[0]!;
   const url = new URL("api/link?target=archived&format=wikilink&locationVersion=1&restoreArchived=true",f.daemon.origin+root);
   const prompt = await fetch(url,{headers:{cookie},redirect:"manual"});
-  expect(prompt.status).toBe(409); expect(await prompt.text()).toContain("This document has been archived. Restore it?");
+  expect(prompt.status).toBe(409);
+  const nonce = /'nonce-([^']+)'/.exec(prompt.headers.get("content-security-policy")!)![1];
+  const promptHtml = await prompt.text();
+  expect(promptHtml).toContain("This document has been archived. Restore it?");
+  expect(promptHtml).toContain(`<script nonce="${nonce}">`);
   expect(f.service.store.documentById(target.documentId)!.active).toBe(0);
   const body = JSON.stringify({target:"archived",format:"wikilink",restoreArchived:true});
   const wrongOrigin = await fetch(url,{method:"POST",headers:{cookie,origin:"https://unrelated.invalid","content-type":"application/json"},body});
@@ -335,6 +339,8 @@ test("shared reader Folio uses the shared library capabilities and row-scoped ag
     const options = await (await request(reader, "api/folio-options")).json();
     expect(options).toMatchObject({ apiBase: "/folio/api", shared: true, serviceControls: false, importPackages: false, exportPackages: true });
     const page = await f.library.page(new Request("https://shared.example/folio/"));
+    expect(page!.headers.get("content-security-policy")).toContain("https://fonts.googleapis.com");
+    expect(page!.headers.get("content-security-policy")).toContain("https://fonts.gstatic.com");
     const html = await page!.text();
     expect(html).toContain('"stateKey":"tether.folio.view.v2:shared"');
     const scoped = (action: string, body?: Record<string, unknown>) => f.library.page(new Request(`https://shared.example/folio/api/${action}`, { method: body ? "POST" : "GET", ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }));

@@ -58,6 +58,31 @@ function recentsUrl(daemon: TetherDaemon, location: string, pathname = ""): stri
   return new URL(pathname, `${daemon.origin}${location}`).href;
 }
 
+test("every local HTML shell and link error carries the reader policy", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config });
+  daemons.push(daemon); await daemon.ready;
+  const session = await exchange(daemon, file.path);
+  const folio = await exchangeRecents(daemon, file.config);
+  const pages = [
+    await sessionFetch(daemon, session.location, session.cookie, ""),
+    await sessionFetch(daemon, session.location, session.cookie, "folio/"),
+    await sessionFetch(daemon, session.location, session.cookie, "folio/settings"),
+    await fetch(recentsUrl(daemon, folio.location), { headers: { cookie: folio.cookie } }),
+    await sessionFetch(daemon, session.location, session.cookie, "api/link?target=missing.md&format=markdown"),
+  ];
+  expect(pages.at(-1)!.status).toBe(404);
+  for (const response of pages) {
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const policy = response.headers.get("content-security-policy")!;
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("https://fonts.googleapis.com");
+    expect(policy).toContain("https://fonts.gstatic.com");
+    expect(policy).not.toContain("script-src 'self' 'unsafe-inline'");
+    await response.text();
+  }
+});
+
 test("Folio help seeds a welcome document only through an authorized same-origin action", async () => {
   const file = await fixture();
   const daemon = createDaemon({ config: file.config, opener: async () => {} });
