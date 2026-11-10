@@ -1,3 +1,4 @@
+import { updateHarnessPlugins } from "../src/cli/harness-setup";
 import { updateAgentSkills } from "../src/cli/agent-skills";
 import { resolveConfig } from "../src/server/config";
 
@@ -7,3 +8,6 @@ try {
 } catch (cause) {
   console.log(`Tether was installed, but its agent skill update needs attention: ${(cause as Error).message}`);
 }
+
+try { await updateHarnessPlugins(resolveConfig()); }
+catch (cause) { console.log(`Tether was installed, but its plugin update needs attention: ${(cause as Error).message}`); }

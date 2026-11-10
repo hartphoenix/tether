@@ -1,0 +1,12 @@
+{
+  "name": "tether",
+  "owner": {
+    "name": "Tether"
+  },
+  "plugins": [
+    {
+      "name": "tether",
+      "source": "./tether"
+    }
+  ]
+}

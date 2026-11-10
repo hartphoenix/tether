@@ -1,4 +1,5 @@
 import { secureReaderHtml } from "./csp";
+import { listenerCollisionMessage } from "../shared/listener-collision";
 import { reviewContext } from "./review-context";
 import { handleMcp } from "./mcp";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
@@ -303,6 +304,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const releaseVersion = process.env.TETHER_INSTALL_ROOT ? JSON.parse(readFileSync(resolve(runtimeRoot(), "release.json"), "utf8")).version : sourceVersion;
   const config = options.config ?? resolveConfig();
   const now = options.now ?? Date.now;
+  const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
   const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"));
@@ -540,7 +542,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       send(`event: theme\ndata: ${theme}\n\n`);
     };
     const sendSnapshot = (snapshot: FolioSnapshot) => {
-      send(`id: ${snapshot.sequence}\nevent: snapshot\ndata: ${JSON.stringify({ ...snapshot, instanceId })}\n\n`);
+      send(`id: ${snapshot.sequence}\nevent: snapshot\ndata: ${JSON.stringify({ ...snapshot, instanceId, ...listenerNotice() })}\n\n`);
     };
     const stream = new ReadableStream<Uint8Array>({
       start(value) {
@@ -632,7 +634,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   async function folioOperation(action: string, body: Record<string, unknown>, target?: HostTarget, browser = false): Promise<unknown> {
     const paths = Array.isArray(body.paths) && body.paths.every(p => typeof p === "string") ? body.paths as string[] : typeof body.path === "string" ? [body.path] : [];
     const selected = folioReferences(body);
-    if (action === "list") return { ...await recents.folioSnapshot(body as ListFolioOptions), instanceId };
+    if (action === "list") return { ...await recents.folioSnapshot(body as ListFolioOptions), instanceId, ...listenerNotice() };
     if (action === "sync") return recents.retryHostSync(target);
     if (action === "add") {
       if (!paths.length) throw invalidRequest("At least one Markdown path is required.");
@@ -1932,6 +1934,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         recents.keepFolioActive();
         return json({ ...(suffix === "/api/snapshot" ? { ...await recents.cachedFolioSnapshot(), options: folioOptions(session.target) } : {}), instanceId, hostUpdates: true,
+          ...listenerNotice(),
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
       }
       if (request.method === "GET" && suffix === "/api/events") return recentsEventStream(request, themeClient(request, session.target));
@@ -2216,7 +2219,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           return json(await documentOperation(pathname, body));
           }
-        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: "The saved Tether port is occupied. Reopen through Tether to use this verified service." } } : {}) });
+        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
           // A deliberate stop tells waiting agents to exit; a takeover or relocation restart lets them reconnect.
           const body = await requestJson(request).catch(() => ({} as Record<string, unknown>));
@@ -2474,6 +2477,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
     // A saved address is a preference, not authority to contact its new owner.
     // Restore the same grants on a fresh listener; explicit launches use discovery.
     daemon = createDaemon({ ...configured, port: 0, listenerCollisionPort: port });
+    console.warn(listenerCollisionMessage(port, daemon.port));
   }
   try {
     // Complete synchronous listener bookkeeping before async initialization
