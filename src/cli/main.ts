@@ -9,6 +9,7 @@ import { diagnosticText, errorDetails, operationError } from "../shared/diagnost
 import { commandResult } from "./results";
 import { realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
 import { readBoundedInput, writeExport } from "./io";
+import { operationArguments, operationCommand } from "../shared/operations";
 import { usageText, commandSpecs, CliUsageError, parseCommand, requiredFlag, optionalFlag, readOptions, focusPreference, positiveInteger, usage } from "./commands";
 import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
@@ -472,16 +473,28 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       }
       return { response: success(argv[0], { path: launch.path, expiresAt: launch.expiresAt, opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
     }
-    if (argv[0] === "recents" && argv[1] === "add") {
-      const added = await requestControl<Record<string, unknown>>(config, "/control/folio/add", { paths: [resolve(parsed.positionals[0]!)], ...await caller() });
-      completed.push({ step: "registered", path: resolve(parsed.positionals[0]!) });
-      // Inside Paseo, an agent's addition names the document on its workspace's Tether button.
-      const announced = !dependencies.host && paseoLaunchTarget() !== undefined && await paseoConnected(config)
-        && await createPaseoHost(config).announce(await realpath(resolve(parsed.positionals[0]!)));
-      // One document added, so report its Go result directly rather than as a list.
-      const { go: [go] = [], ...result } = added as { go?: Array<Record<string, unknown>> };
-      if (go) delete go.path;
-      return { response: success(command, { ...result, ...(announced ? { announced: true } : {}), ...(go ? { go } : {}) }), exitCode: 0 };
+    const operation = operationCommand(command);
+    if (operation) {
+      // The operation table encodes each argument's positional or flag and its HTTP route field.
+      const input: Record<string, unknown> = {};
+      for (const name of operation.arguments) {
+        const argument = operationArguments[name]!;
+        if (argument.kind === "identity") { Object.assign(input, signature); continue; }
+        if (argument.kind === "caller") { Object.assign(input, await caller()); continue; }
+        const value = typeof argument.cli === "number" ? parsed.positionals[argument.cli] : argument.cli ? optionalFlag(parsed, argument.cli) : undefined;
+        if (value === undefined) continue;
+        if (argument.kind === "document") Object.assign(input, documentReference(value));
+        else input[argument.field!] = argument.kind === "file" ? await bodyFile(value, dependencies) : argument.kind === "paths" ? [resolve(value)] : argument.kind === "integer" ? Number(value) : value;
+      }
+      const result = await requestControl<Record<string, unknown>>(config, operation.httpRoute, input);
+      const extra: Record<string, unknown> = {};
+      if (command === "recents.add") {
+        const path = resolve(parsed.positionals[0]!);
+        completed.push({ step: "registered", path });
+        // Inside Paseo, an agent's addition names the document on its workspace's Tether button.
+        if (!dependencies.host && paseoLaunchTarget() !== undefined && await paseoConnected(config) && await createPaseoHost(config).announce(await realpath(path))) extra.announced = true;
+      }
+      return { response: success(command, operation.present ? operation.present(result, extra) : result), exitCode: 0 };
     }
     if (command === "recents" || command === "folio") {
       const focus = focusPreference(parsed);
@@ -620,20 +633,11 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "wave.uninstall") return { response: success(command, await uninstallWave(config, dependencies.waveCleanup)), exitCode: 0 };
 
-    if (["document.move", "document.outline", "document.context", "document.diff", "quote-candidates", "operation", "event"].includes(command)) {
-      const action = command.startsWith("document.") ? command.replace(".", "/") : `review/${command}`;
-      return { response: success(command, await requestControl(config, `/control/${action}`, {
-        ...(command === "document.move" ? { path: resolve(parsed.positionals[0]!) } : documentReference(parsed.positionals[0]!)), ...readOptions(parsed),
-        ...(command === "document.move" ? { target: resolve(parsed.positionals[1]!) } : {}),
-        ...(command === "document.context" ? { threadId: parsed.positionals[1]! } : {}),
-        ...(command === "document.diff" ? { fromRevision: requiredFlag(parsed, "--from-revision") } : {}),
-        ...(command === "quote-candidates" ? { quote: requiredFlag(parsed, "--quote") } : {}),
-        ...(command === "operation" ? { operationId: requiredFlag(parsed, "--operation-id") } : {}),
-        ...(command === "event" ? { eventId: parsed.positionals[1]! } : {}),
-      })), exitCode: 0 };
+    if (command === "document.move") {
+      return { response: success(command, await requestControl(config, "/control/document/move", { path: resolve(parsed.positionals[0]!), target: resolve(parsed.positionals[1]!) })), exitCode: 0 };
     }
-    if (command === "document.read") {
-      return { response: success(command, await requestControl(config, "/control/document/read", documentReference(parsed.positionals[0]!))), exitCode: 0 };
+    if (command === "operation") {
+      return { response: success(command, await requestControl(config, "/control/review/operation", { ...documentReference(parsed.positionals[0]!), operationId: requiredFlag(parsed, "--operation-id") })), exitCode: 0 };
     }
     if (command === "document.create") {
       if (connection) usage("Document creation currently requires a local Tether profile on the file machine; no file was created.");
@@ -657,55 +661,26 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "visual") {
       return { response: success(command, await requestControl(config, "/control/review/visual", { ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1], mode: optionalFlag(parsed, "--mode") ?? "overview", ...(optionalFlag(parsed, "--history") ? { history: Number(optionalFlag(parsed, "--history")) } : {}), offset: Number(optionalFlag(parsed, "--offset") ?? 0) })), exitCode: 0 };
     }
-    if (command === "pending") {
-      const actor = requiredFlag(parsed, "--actor");
-      return { response: success(command, await requestControl(config, "/control/review/pending", { ...documentReference(parsed.positionals[0]!), actor, ...signature, ...readOptions(parsed), ...(optionalFlag(parsed, "--consumer") ? { consumer: optionalFlag(parsed, "--consumer") } : {}) })), exitCode: 0 };
-    }
-    if (command === "thread" || command === "threads") {
+    if (command === "threads") {
       const beforeSequence = optionalFlag(parsed, "--before-sequence");
       const limit = optionalFlag(parsed, "--limit");
-      const request = {
+      return { response: success(command, await requestControl(config, "/control/review/threads", {
         ...documentReference(parsed.positionals[0]!), ...readOptions(parsed),
-        ...(command === "thread" ? { threadId: parsed.positionals[1]! } : {}),
-        ...(command === "threads" && optionalFlag(parsed, "--status") ? { status: optionalFlag(parsed, "--status") } : {}),
+        ...(optionalFlag(parsed, "--status") ? { status: optionalFlag(parsed, "--status") } : {}),
         ...(beforeSequence ? { beforeSequence: positiveInteger(beforeSequence, "--before-sequence") } : {}),
         ...(limit ? { limit: positiveInteger(limit, "--limit") } : {}),
-      };
-      return { response: success(command, await requestControl(config, `/control/review/${command}`, request)), exitCode: 0 };
+      })), exitCode: 0 };
     }
-    if (["reply", "resolve", "reopen", "edit", "delete"].includes(command)) {
-      const actor = requiredFlag(parsed, "--actor");
+    if (command === "edit" || command === "delete") {
       const expectedThreadSequence = optionalFlag(parsed, "--expected-thread-sequence");
-      const body = (command === "reply" || command === "edit") ? await bodyFile(requiredFlag(parsed, "--body-file"), dependencies) : undefined;
+      const body = command === "edit" ? await bodyFile(requiredFlag(parsed, "--body-file"), dependencies) : undefined;
       return {
         response: success(command, await requestControl(config, `/control/review/${command}`, {
-          ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1]!, actor, ...signature,
-          ...(["edit", "delete"].includes(command) ? { targetId: parsed.positionals[2]! } : {}),
+          ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1]!, actor: requiredFlag(parsed, "--actor"), ...signature,
+          targetId: parsed.positionals[2]!,
           operationId: requiredFlag(parsed, "--operation-id"),
           ...(body === undefined ? {} : { body }),
           ...(expectedThreadSequence ? { expectedThreadSequence: positiveInteger(expectedThreadSequence, "--expected-thread-sequence") } : {}),
-        })),
-        exitCode: 0,
-      };
-    }
-    if (command === "acknowledge") {
-      const actor = requiredFlag(parsed, "--actor");
-      return {
-        response: success(command, await requestControl(config, "/control/review/acknowledge", {
-          ...documentReference(parsed.positionals[0]!), actor, ...signature, cursor: requiredFlag(parsed, "--cursor"), operationId: requiredFlag(parsed, "--operation-id"),
-          ...(optionalFlag(parsed, "--consumer") ? { consumer: optionalFlag(parsed, "--consumer") } : {}),
-        })),
-        exitCode: 0,
-      };
-    }
-    if (command === "comment") {
-      const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies);
-      return {
-        response: success(command, await requestControl(config, "/control/review/comment", {
-          ...documentReference(parsed.positionals[0]!), actor: requiredFlag(parsed, "--actor"), ...signature, quote: requiredFlag(parsed, "--quote"), body,
-          operationId: requiredFlag(parsed, "--operation-id"),
-          ...(optionalFlag(parsed, "--candidate-id") ? { candidateId: optionalFlag(parsed, "--candidate-id") } : {}),
-          ...(optionalFlag(parsed, "--expected-body-revision") ? { expectedBodyRevision: optionalFlag(parsed, "--expected-body-revision") } : {}),
         })),
         exitCode: 0,
       };
