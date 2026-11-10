@@ -95,6 +95,28 @@ test("control requests refuse a foreign Origin and accept none", async () => {
   expect((await fetch(`${daemon.origin}/health`, { headers: { origin: "http://unrelated.invalid" } })).status).toBe(200);
 });
 
+test("no response grants a foreign origin cross-origin access", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config, web: () => new Response("reader"), opener: async () => {} });
+  daemons.push(daemon);
+  await daemon.ready;
+  const session = await exchange(daemon, file.path);
+  const origin = "http://unrelated.invalid";
+  const preflight = { method: "OPTIONS", headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "authorization, content-type" } };
+  const responses = [
+    session.response,
+    await fetch(`${daemon.origin}/health`, { headers: { origin } }),
+    await fetch(`${daemon.origin}/control/review/reply`, preflight),
+    await fetch(`${daemon.origin}/mcp`, preflight),
+    await fetch(`${daemon.origin}/control/review/reply`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" }),
+    await sessionFetch(daemon, session.location, session.cookie, "", { headers: { origin } }),
+    await sessionFetch(daemon, session.location, session.cookie, "api/bootstrap", { headers: { origin } }),
+    await sessionFetch(daemon, session.location, session.cookie, "api/draft", { method: "POST", headers: { origin }, body: "{}" }),
+    await fetch(`${daemon.origin}/missing`, { headers: { origin } }),
+  ];
+  for (const response of responses) expect(response.headers.get("access-control-allow-origin")).toBeNull();
+});
+
 async function exchangeRecents(daemon: TetherDaemon, config: ReturnType<typeof resolveConfig>) {
   await daemon.ready;
   const launch = await controlRecentsLaunch(config);
