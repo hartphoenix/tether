@@ -68,7 +68,7 @@ The review skill inside the plugin always waits for your review when it changes,
 
 When a skill needs your review, readers and Folio show **Review agent instructions**. Choose it to compare your installed copy with the proposed instructions, then pick one:
 
-- **Accept new version** replaces your copy with the version you reviewed and resumes automatic updates. For the plugin, Tether also updates the plugin in Claude Code or Codex.
+- **Accept new version** replaces your copy with the version you reviewed. A copy in a skills directory then updates automatically again; the plugin's skill still waits for your review at each change, and Tether updates the plugin in Claude Code or Codex.
 - **Keep old version** leaves your copy alone and dismisses this proposal. Tether asks again only when the bundled instructions change.
 - **Ask my agent to merge** copies a prompt for your agent. Paste it into your agent chat; the agent reads the release notes, compares the two versions and asks about any preferences it needs to understand. You review and approve the merge in that conversation, and the agent installs it and clears the notice.
 
