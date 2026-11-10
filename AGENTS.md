@@ -1,6 +1,6 @@
 # Contributor-agent guidance
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), then the [architecture and code map](docs/contributing/architecture.md). Run `git status --short --branch` before editing; preserve unrelated work. Verify claims against source and tests. Keep changes focused, and do not commit or publish without authorization.
+Read [CONTRIBUTING.md](CONTRIBUTING.md), then the [architecture and code map](docs/contributing/architecture.md). Run `git status --short --branch` before editing; preserve unrelated work. Verify claims against source and tests. Keep changes focused; commit working states freely, but do not merge or publish without authorization.
 
 ## Implementation boundaries
 
