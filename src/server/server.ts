@@ -1796,6 +1796,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const url = new URL(request.url);
     const pathname = url.pathname;
     if (pathname === "/health" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId });
+    // Web pages send Origin; the CLI and agent harnesses send none and pass.
+    const origin = request.headers.get("origin");
+    if (request.method !== "GET" && request.method !== "HEAD" && origin !== null && origin !== daemon.origin) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
     // The listener exists before SQLite views are reconstructed. A restored
     // browser must not mistake that interval for revoked authorization.
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
