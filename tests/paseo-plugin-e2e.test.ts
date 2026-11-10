@@ -5,6 +5,7 @@ import { controlLaunch } from "../src/server/lifecycle";
 import { runCli } from "../src/cli/main";
 import { resolveConfig, type TetherConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { checkAccounts } from "../src/server/account-check";
 import { Hub } from "../integrations/paseo/server/hub";
 import { createTetherRunner } from "../integrations/paseo/server/tether-cli";
 import type { DocumentIntent, PumpBatch } from "../integrations/paseo/shared/contracts";
@@ -33,7 +34,7 @@ beforeAll(async () => {
   root = await realpath(await mkdtemp("/tmp/tether-paseo-e2e-"));
   const dirs = { TETHER_RUNTIME_DIR: join(root, "runtime"), TETHER_CONFIG_DIR: join(root, "config") };
   config = resolveConfig({ runtimeDir: dirs.TETHER_RUNTIME_DIR, configDir: dirs.TETHER_CONFIG_DIR });
-  daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("test") });
+  daemon = createDaemon({ config, accountCheck: await checkAccounts(), startupGraceMs: 600_000, web: () => new Response("test") });
   await daemon.ready;
   project = join(root, "project");
   await mkdir(project);

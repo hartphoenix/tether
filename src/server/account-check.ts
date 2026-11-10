@@ -1,7 +1,7 @@
 /**
  * Account check, tier one: the daemon lists the Mac's human accounts once at startup.
- * With one account nothing more is checked per connection. Tier two (connection-owner
- * lookup) attaches to AccountCheck when Hart chooses it.
+ * With one account nothing more is checked per connection. With several accounts,
+ * connection-owner.ts checks the client socket UID on every request.
  */
 
 export type MacAccount = { name: string; uid: number };

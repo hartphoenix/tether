@@ -46,7 +46,7 @@ test("the startup result reaches /control/status and doctor's daemon status", as
   try {
     const config = resolveConfig({ profile: "test", runtimeDir: join(dir, "runtime"), configDir: join(dir, "config") });
     const accountCheck = { status: "checked" as const, accounts: [{ name: "rhhart", uid: 501 }, { name: "second", uid: 502 }], several: true };
-    daemon = await startDaemon({ config, accountCheck, web: () => new Response("reader") });
+    daemon = await startDaemon({ config, accountCheck, connectionOwnerReader: { owner: () => process.getuid?.() }, web: () => new Response("reader") });
     expect((await statusDaemon(config)).accountCheck).toEqual(accountCheck);
   } finally {
     await daemon?.stop();

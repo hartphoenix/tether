@@ -61,6 +61,7 @@ import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../hosts/cmux-bridge";
 import { LocalTurnDelivery, deliveryOf, isLocalHost, isSessionIdentity, cmuxSession, type LocalTurnOptions } from "./local-turns";
 import { NOT_CHECKED, checkAccounts, type AccountCheck } from "./account-check";
+import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { homedir } from "node:os";
 import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "../hosts/codex-queue";
 import { isSupportedCmuxVersion } from "../hosts/cmux";
@@ -87,6 +88,7 @@ export type DaemonOptions = {
   port?: number;
   /** Startup account list; startDaemon fills it when absent. */
   accountCheck?: AccountCheck;
+  connectionOwnerReader?: ConnectionOwnerReader;
   service?: DocumentService;
   recents?: RecentsRegistry;
   hostAdapter?: HostAdapter;
@@ -302,6 +304,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const pickMoveDirectory = options.pickMoveDirectory ?? (process.platform === 'darwin' ? chooseMoveDirectory : undefined);
   const pullQueue = new PullQueue({ now, ttlMs: ticketMs });
   const accountCheck = options.accountCheck ?? NOT_CHECKED;
+  const accountAllows = connectionAccountGate(accountCheck, options.connectionOwnerReader);
   const browserHost = createBrowserHost({ open: options.opener });
   const chatStore = new ChatStore(privateStore.db);
   const paseoHost = new PaseoHostAdapter({ origin: "user", fallback: browserHost, enqueue: async (intent) => pullQueue.enqueue(PASEO_HOST, intent) });
@@ -2261,7 +2264,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
-  try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: (request: Request) => {
+  try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: async (request: Request, server) => {
+    if (accountCheck.several) {
+      const peer = server.requestIP(request);
+      if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
+    }
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
     if (stopped || deliberateStop) return stoppingError();
     const viewId = /^\/(?:s|r)\/([^/]+)\//.exec(new URL(request.url).pathname)?.[1];
