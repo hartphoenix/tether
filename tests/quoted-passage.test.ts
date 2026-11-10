@@ -75,6 +75,26 @@ test('continued ambiguity supplies bounded, reusable context without removing le
   expect(() => anchorForQuote(repeatedBody, 'shared phrase', bodyRevision(repeatedBody), { candidateId: 'stale' })).toThrow(expect.objectContaining({ code: 'quote_candidate_stale' }));
 });
 
+test('continued ambiguity filters context before limiting candidates', () => {
+  const body = 'skip shared phrase rejected.\n\n'.repeat(12)
+    + 'keep shared phrase rejected.\n\nskip shared phrase accepted.\n\n'
+    + 'keep shared phrase accepted one.\n\nkeep shared phrase accepted two.\n';
+  const all = quoteCandidates(body, 'shared phrase', { limit: 100, maxBytes: 65536 }).candidates;
+  for (const context of [{ prefix: 'keep ' }, { suffix: ' accepted' }, { prefix: 'keep ', suffix: ' accepted' }]) {
+    const expected = all.filter(candidate => (context.prefix === undefined || candidate.before.endsWith(context.prefix))
+      && (context.suffix === undefined || candidate.after.startsWith(context.suffix)));
+    expect(expected.length).toBeGreaterThanOrEqual(2);
+    try {
+      anchorForQuote(body, 'shared phrase', bodyRevision(body), context);
+      throw new Error('Expected ambiguity');
+    } catch (error: any) {
+      expect(error.code).toBe('quote_ambiguous');
+      expect(error.details.candidates).toEqual(expected);
+      expect(error.details.omitted).toBe(false);
+    }
+  }
+});
+
 test('quote context is validated as bounded text and retains whitespace', () => {
   for (const key of ['prefix', 'suffix']) {
     for (const value of [12, null, {}, 'x'.repeat(65537)]) expect(() => validateControlInput({ [key]: value }, '/control/review/comment')).toThrow();

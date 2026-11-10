@@ -40,7 +40,14 @@ function candidateId(revision: string, quote: string, start: number): string {
   return `q-${createHash("sha256").update(JSON.stringify([revision, quote, start])).digest("hex")}`;
 }
 
-export function quoteCandidates(body: string, quote: string, options: { maxBytes?: unknown; limit?: unknown } = {}) {
+type QuoteContext = { prefix?: string; suffix?: string };
+
+function matchesContext(projection: string, quote: string, start: number, options: QuoteContext): boolean {
+  return (options.prefix === undefined || projection.slice(Math.max(0, start - options.prefix.length), start) === options.prefix)
+    && (options.suffix === undefined || projection.startsWith(options.suffix, start + quote.length));
+}
+
+export function quoteCandidates(body: string, quote: string, options: QuoteContext & { maxBytes?: unknown; limit?: unknown } = {}) {
   if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request", status: 400 });
   const revision = bodyRevision(body);
   const projection = markdownProjection(body);
@@ -51,15 +58,17 @@ export function quoteCandidates(body: string, quote: string, options: { maxBytes
   let start = projection.indexOf(quote);
   const result = { bodyRevision: revision, candidates, omitted, maxBytes };
   while (start >= 0) {
-    const candidate = { candidateId: candidateId(revision, quote, start), before: projection.slice(Math.max(0, start - 120), start), after: projection.slice(start + quote.length, start + quote.length + 120) };
-    candidates.push({ ...candidate, prefix: candidate.before, suffix: candidate.after });
-    if (candidates.length > limit || Buffer.byteLength(JSON.stringify(result)) > maxBytes - 100) { candidates.pop(); omitted = true; break; }
+    if (matchesContext(projection, quote, start, options)) {
+      const candidate = { candidateId: candidateId(revision, quote, start), before: projection.slice(Math.max(0, start - 120), start), after: projection.slice(start + quote.length, start + quote.length + 120) };
+      candidates.push({ ...candidate, prefix: candidate.before, suffix: candidate.after });
+      if (candidates.length > limit || Buffer.byteLength(JSON.stringify(result)) > maxBytes - 100) { candidates.pop(); omitted = true; break; }
+    }
     start = projection.indexOf(quote, start + 1);
   }
   return { ...result, omitted };
 }
 
-export function anchorForQuote(body: string, quote: string, revision: string, options: { prefix?: string; suffix?: string; candidateId?: string } = {}): AnnotationAnchor {
+export function anchorForQuote(body: string, quote: string, revision: string, options: QuoteContext & { candidateId?: string } = {}): AnnotationAnchor {
   if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request" });
   const projection = markdownProjection(body);
   let start = projection.indexOf(quote);
@@ -67,9 +76,8 @@ export function anchorForQuote(body: string, quote: string, revision: string, op
   let selected = -1;
   while (start >= 0) {
     if ((!options.candidateId || candidateId(revision, quote, start) === options.candidateId)
-      && (options.prefix === undefined || projection.slice(Math.max(0, start - options.prefix.length), start) === options.prefix)
-      && (options.suffix === undefined || projection.startsWith(options.suffix, start + quote.length))) {
-      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Supply prefix or suffix, or read quote-candidates."), { code: "quote_ambiguous", details: quoteCandidates(body, quote) });
+      && matchesContext(projection, quote, start, options)) {
+      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Supply prefix or suffix, or read quote-candidates."), { code: "quote_ambiguous", details: quoteCandidates(body, quote, options) });
       selected = start;
     }
     start = projection.indexOf(quote, start + 1);
