@@ -5,7 +5,7 @@ import { runCli } from "../src/cli/main";
 import { commandResult } from "../src/cli/results";
 import { diagnostic, diagnosticText, diagnosticValue, errorDetails } from "../src/shared/diagnostics";
 import { prepareConfig, resolveConfig, writeDiscovery } from "../src/server/config";
-import { ensureDaemon, statusDaemon, stopDaemon } from "../src/server/lifecycle";
+import { cancelLaunch, controlLaunch, controlRequest, ensureDaemon, statusDaemon, stopDaemon } from "../src/server/lifecycle";
 import { createDaemon } from "../src/server/server";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -16,7 +16,7 @@ async function fixture(withDaemon = true) {
   const config = resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
   await prepareConfig(config);
   if (withDaemon) {
-    const daemon = createDaemon({ accountCheck: { status: "checked", accounts: [], several: false }, config, startupGraceMs: 600000, web: () => new Response("test") });
+    const daemon = createDaemon({ accountCheck: { status: "not_applicable", accounts: [], several: false }, config, startupGraceMs: 600000, web: () => new Response("test") });
     cleanup.push(() => daemon.stop());
     await daemon.ready;
   }
@@ -106,12 +106,16 @@ test("startup timeout cleans up its report directory", async () => {
   expect((await readdir(config.runtimeDir)).some(name => name.startsWith("startup-report-"))).toBe(false);
 });
 
-test("status ignores obsolete control credential permissions", async () => {
-  const { config } = await fixture();
+test("token-required profiles retain credential-read diagnostics across control paths", async () => {
+  const { root, config } = await fixture();
+  const path = join(root, "document.md");
+  await writeFile(path, "Document\n");
+  const launch = await controlLaunch(config, path);
   await chmod(config.controlPath, 0o644);
-  const status = await statusDaemon(config);
-  expect(status.running).toBe(true);
-  expect(status.controlIssue).toBeUndefined();
+  expect(await statusDaemon(config)).toMatchObject({ running: true, controlIssue: { diagnostic: { code: "control_permissions_unsafe" } } });
+  await expect(controlRequest(config, "/control/document/read", { path })).rejects.toMatchObject({ code: "control_permissions_unsafe" });
+  await expect(cancelLaunch(config, launch.url)).rejects.toMatchObject({ code: "control_permissions_unsafe" });
+  await expect(stopDaemon(config)).rejects.toMatchObject({ code: "control_permissions_unsafe" });
 });
 
 test("a real timed-out startup child exits before a subsequent launch acquires exclusion", async () => {

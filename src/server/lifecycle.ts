@@ -199,7 +199,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
 
 /** Send legacy credentials when readable; checked local profiles also accept none. */
 async function controlHeaders(config: TetherConfig): Promise<Record<string, string>> {
-  const token = await readControlToken(config).catch(() => null);
+  const token = await readControlToken(config);
   return token ? { authorization: `Bearer ${token}` } : {};
 }
 
@@ -273,12 +273,13 @@ export async function controlRequest<T>(config: TetherConfig, pathname: string, 
   const outcome = readRoutes.has(pathname) ? "not_applied" : "outcome_unknown";
   const recoveryFor = (outcome: unknown) => ({ outcome, ...(typeof body.operationId === "string" ? { operationId: body.operationId, recovery: "Look up the operation receipt or retry with the same operation ID and input." } : outcome === "outcome_unknown" ? { recovery: "Inspect current state before retrying." } : {}) });
   const recovery = recoveryFor(outcome);
+  const headers = { ...await controlHeaders(config), "content-type": "application/json" };
   let response: Response;
   try {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
     response = await fetch(`${discovery.origin}${pathname}`, {
       method: "POST",
-      headers: { ...await controlHeaders(config), "content-type": "application/json" },
+      headers,
       body: serialized,
       signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
