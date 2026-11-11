@@ -99,6 +99,25 @@ test("Folio help seeds a welcome document only through an authorized same-origin
   expect(await readFile(result.path, "utf8")).toBe("My practice notes\n");
 });
 
+test("local control and MCP ignore Authorization and do not need the token file", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config });
+  daemons.push(daemon);
+  await daemon.ready;
+  await unlink(file.config.controlPath);
+  for (const authorization of [undefined, "Bearer obsolete", "Basic ignored"]) {
+    const headers: Record<string, string> = { "content-type": "application/json", ...(authorization ? { authorization } : {}) };
+    const status = await fetch(`${daemon.origin}/control/status`, { headers });
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ instanceId: daemon.instanceId });
+    const read = await fetch(`${daemon.origin}/control/document/read`, { method: "POST", headers, body: JSON.stringify({ path: file.path }) });
+    expect(read.status).toBe(200);
+    const mcp = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect(mcp.status).toBe(200);
+    expect(await mcp.json()).toMatchObject({ result: { tools: expect.any(Array) } });
+  }
+});
+
 test("control requests refuse a foreign Origin and accept none", async () => {
   const file = await fixture("Target passage\n");
   const daemon = createDaemon({ config: file.config, opener: async () => {} });

@@ -106,10 +106,12 @@ test("startup timeout cleans up its report directory", async () => {
   expect((await readdir(config.runtimeDir)).some(name => name.startsWith("startup-report-"))).toBe(false);
 });
 
-test("status retains credential-read failures without pretending the healthy process is stopped", async () => {
+test("status ignores obsolete control credential permissions", async () => {
   const { config } = await fixture();
   await chmod(config.controlPath, 0o644);
-  expect(await statusDaemon(config)).toMatchObject({ running: true, controlIssue: { diagnostic: { code: "control_permissions_unsafe" } } });
+  const status = await statusDaemon(config);
+  expect(status.running).toBe(true);
+  expect(status.controlIssue).toBeUndefined();
 });
 
 test("a real timed-out startup child exits before a subsequent launch acquires exclusion", async () => {

@@ -74,7 +74,7 @@ import { requireFolioFile } from "../recents/file-availability";
 import { RecentsRegistry, type ListFolioOptions, type FolioRetention } from "../recents/registry";
 import { RecentsService, type FolioSnapshot } from "../recents/service";
 import { moveToTrash, pickMarkdownFiles } from "../recents/actions";
-import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, resolveConfig, writeDiscovery, type TetherConfig } from "./config";
+import { ensureControlToken, prepareConfig, removeDiscovery, resolveConfig, writeDiscovery, type TetherConfig } from "./config";
 
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_TICKET_MS = 30_000;
@@ -1998,8 +1998,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return error("not_found", "Recents resource not found.", 404);
     }
     if (pathname.startsWith("/control/")) {
-      const expected = await readControlToken(config);
-      if (!expected || request.headers.get("authorization") !== `Bearer ${expected}`) return error("forbidden", "Control authorization is required.", 403);
       try {
         if (pathname.startsWith("/control/shared/") && request.method === "POST") {
           return json(await localFlySettings(daemon, pathname.slice("/control/shared/".length), await requestJson(request)));
@@ -2384,6 +2382,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await migrateInterfaceScale();
       await service.recoverMoves();
       if (stopped) return;
+      // Keep the file for one release: v0.1.5 CLIs require it before sending.
       await ensureControlToken(config);
       if (maintenanceEnabled) await recents.expire();
       if (stopped) return;

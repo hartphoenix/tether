@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { acquireStartupLock, prepareConfig, readDiscovery, removeStaleRuntime, resolveConfig, validateProfile } from "../src/server/config";
-import { controlLaunch, discoverDaemon, ensureDaemon } from "../src/server/lifecycle";
+import { cancelLaunch, controlLaunch, controlRequest, discoverDaemon, ensureDaemon, statusDaemon, stopDaemon } from "../src/server/lifecycle";
+import { createDaemon } from "../src/server/server";
 import { runCli } from "../src/cli/main";
 
 const directories: string[] = [];
@@ -251,4 +252,24 @@ test("a real idle daemon stays resident until explicitly stopped", async () => {
   expect(await child.exited).toBe(0);
   daemonPids.delete(child.pid);
   expect(await discoverDaemon(config)).toBeNull();
+});
+
+
+test("all lifecycle control paths work without touching the token", async () => {
+  const directory = await mkdtemp("/tmp/tether-tokenless-lifecycle-");
+  directories.push(directory);
+  const config = resolveConfig({ runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const path = join(directory, "document.md");
+  await writeFile(path, "# Tokenless\n");
+  const daemon = createDaemon({ config });
+  try {
+    await daemon.ready;
+    const clientConfig = { ...config, get controlPath(): string { throw new Error("Control transport read the token path"); } };
+    expect(await statusDaemon(clientConfig)).toMatchObject({ running: true, instanceId: daemon.instanceId });
+    expect(await controlRequest(clientConfig, "/control/document/read", { path })).toMatchObject({ body: "# Tokenless\n" });
+    const launch = await controlLaunch(clientConfig, path);
+    await cancelLaunch(clientConfig, launch.url);
+    expect((await fetch(launch.url, { redirect: "manual" })).status).toBe(401);
+    expect(await stopDaemon(clientConfig)).toEqual({ running: true, stopping: true });
+  } finally { await daemon.stop(); }
 });
