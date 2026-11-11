@@ -92,8 +92,6 @@ export type DaemonOptions = TurnRouteOptions & {
   /** Socket-owner check status; defaults to active on macOS. */
   accountCheck?: AccountCheck;
   connectionOwnerReader?: ConnectionOwnerReader;
-  /** Require control credentials while a shared profile starts, before attachment. */
-  sharedProfile?: boolean;
   service?: DocumentService;
   recents?: RecentsRegistry;
   hostAdapter?: HostAdapter;
@@ -1785,7 +1783,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
     if (stopped || deliberateStop) return stoppingError();
     if ((pathname.startsWith("/control/") || pathname === "/mcp") &&
-      (accountCheck.status !== "checked" || options.sharedProfile || daemon.shared)) {
+      accountCheck.status !== "checked") {
       const token = await readControlToken(config);
       if (!token || request.headers.get("authorization") !== `Bearer ${token}`) return error("forbidden", "Control authorization is required.", 403);
     }
@@ -2448,7 +2446,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
       if (Number.isSafeInteger(saved.port) && saved.port > 0 && saved.port < 65536) port = saved.port;
     } catch { /* First launch allocates a port and remembers it. */ }
   }
-  let configured = { ...options, config, port, sharedProfile: !!sharedConfig, keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
+  let configured = { ...options, config, port, keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
   if (!configured.web) {
     const { createWebBundleResponder } = await import("../web/bundle");
     const responder = await createWebBundleResponder(join(config.runtimeDir, "web-assets"));
