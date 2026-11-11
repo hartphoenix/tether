@@ -18,7 +18,7 @@ async function fixture(markdown: string, options: Pick<DaemonOptions, "accountCh
   await mkdir(join(root, "docs")); await mkdir(join(root, "assets"));
   const path = join(root, "docs", "test.md"); await writeFile(path, markdown);
   await writeFile(join(root, "assets", "a b.png"), png);
-  const daemon = createDaemon({ ...options, config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }) });
+  const daemon = createDaemon({ accountCheck: { status: "not_applicable" }, ...options, config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }) });
   daemons.push(daemon); await daemon.ready;
   const grant = await daemon.service.open(path);
   const response = await fetch(daemon.mintTicket(grant).url, { redirect: "manual" });

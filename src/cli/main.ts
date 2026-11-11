@@ -135,8 +135,8 @@ function failure(command: string, cause: unknown, code = "command_failed"): Prot
   };
 }
 
-async function launchFailure(config: TetherConfig, url: string, cause: unknown): Promise<unknown> {
-  try { await cancelLaunch(config, url); }
+async function launchFailure(config: TetherConfig, url: string, cause: unknown, resumeId?: string): Promise<unknown> {
+  try { await cancelLaunch(config, url, resumeId); }
   catch (cleanup) { return operationError(cause, { cleanup: errorDetails(cleanup) }); }
   return cause;
 }
@@ -473,16 +473,16 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       completed.push({ step: "registered", path: launch.path });
       if (host.id === "cmux" && !dependencies.host) {
         try { await startCmuxBridge(config, process.env, cmuxBridgeOptions(host)); }
-        catch (cause) { throw await launchFailure(config, launch.url, cause); }
+        catch (cause) { throw await launchFailure(config, launch.url, cause, resumeId); }
       }
       let notified = false;
       if (process.env.TETHER_SUPPRESS_BROWSER !== "1") {
         try {
           const result = await host.openView({ url: launch.url + (parsed.flags.has("--open-threads") ? "#tether-threads" : ""), path: launch.path, ...(documentId || host.id === "paseo" ? { documentId: launch.documentId } : {}), kind: "document", focus, allowFocusedFallback: focus, target });
-          if (result?.launchConsumed === false) await cancelLaunch(config, launch.url);
+          if (result?.launchConsumed === false) await cancelLaunch(config, launch.url, resumeId);
           notified = result?.notified === true;
         }
-        catch (cause) { throw await launchFailure(config, launch.url, cause); }
+        catch (cause) { throw await launchFailure(config, launch.url, cause, resumeId); }
       }
       return { response: success(argv[0], { path: launch.path, expiresAt: launch.expiresAt, opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
     }

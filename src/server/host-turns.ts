@@ -132,9 +132,6 @@ export class HostTurns {
     this.changed();
     return true;
   }
-  request(documentId: string, agentId: string, operationId: string, capture?: (s: HostSignal) => string): HostSignal {
-    return this.enqueue(this.prepare(documentId, agentId, operationId), capture);
-  }
   private requestContext(documentId: string, agentId: string, operationId: string): { existing: HostSignal } | { subscription: HostSubscription } {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {

@@ -16,7 +16,7 @@ import {
   writeCmuxBridge,
 } from "../src/hosts/cmux-bridge";
 import { ensureControlToken, prepareConfig, resolveConfig, writeDiscovery } from "../src/server/config";
-import { controlRecentsLaunch } from "../src/server/lifecycle";
+import { controlLaunch, controlRecentsLaunch } from "../src/server/lifecycle";
 import { createBrowserHost } from "../src/hosts/browser";
 import { HostGateway } from "../src/hosts/host-gateway";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
@@ -240,7 +240,7 @@ test.each([
   const directory = await mkdtemp(join("/tmp", "tether-cmux-bridge-process-"));
   directories.push(directory);
   const config = resolveConfig({ profile: "process", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web"), restart: async () => { await daemon.stop(); } });
+  const daemon = createDaemon({ config, accountCheck: { status: "checked" }, startupGraceMs: 600_000, web: () => new Response("web"), restart: async () => { await daemon.stop(); } });
   daemons.push(daemon);
   await daemon.ready;
 
@@ -261,9 +261,10 @@ test.each([
 printf '%s\\n' "$*" >> '${log}'
 case "$*" in
   *--version*) /bin/cat '${versionFile}' ;;
-  *identify*) echo '{"caller":{"window_id":"${ids.window}","workspace_id":"${ids.workspace}","surface_id":"${ids.surface}","surface_type":"terminal"}}' ;;
+  *identify*) echo '{"caller":{"window_id":"${ids.window}","workspace_id":"${ids.workspace}","surface_id":"${ids.surface}","surface_type":"terminal"},"focused":{"window_id":"${ids.window}","workspace_id":"${ids.workspace}","surface_id":"${ids.surface}"}}' ;;
   *tree*) echo '{"windows":[{"id":"${ids.window}","workspaces":[{"id":"${ids.workspace}","panes":[{"id":"${ids.pane}","surfaces":[{"id":"${ids.surface}","type":"terminal","title":"shell"}]}]}]}]}' ;;
   *'rpc browser.open_split'*) echo '{"window_id":"${ids.window}","workspace_id":"${ids.workspace}","source_pane_id":"${ids.pane}","target_pane_id":"${ids.pane}","surface_id":"${ids.created}","created_split":true,"placement_strategy":"split_right","show_omnibar":false}' ;;
+  *new-surface*) echo '{"dock_surface_id":"66666666-6666-4666-8666-666666666666"}' ;;
   *rename-tab*) echo '{"surface_id":"${ids.created}"}' ;;
   *ping*) echo 'PONG' ;;
   *) echo '{}' ;;
@@ -315,12 +316,35 @@ esac
   });
   // Replace the fake host's live tree with a reader; the bridge must forward
   // source-pane placement and native local-file requests without losing context.
-  const readerUrl = `${daemon.origin}/s/source-reader/`;
+  const document = join(directory, "reader.md"), linkedDocument = join(directory, "linked.md");
+  await writeFile(document, "# Reader\n\n[Linked](linked.md)\n"); await writeFile(linkedDocument, "# Linked\n");
+  const sourceTarget = { host: "cmux", version, build: String(build), commit, windowId: ids.window, workspaceId: ids.workspace, surfaceId: ids.surface };
+  const reader = await controlLaunch(config, document, sourceTarget);
+  const readerUrl = reader.url;
+  expect(new URL(readerUrl).pathname).toMatch(/^\/s\/[A-Za-z0-9_-]+\/$/);
   const executableBody = await readFile(executable, "utf8");
   await writeFile(executable, executableBody.replace('"type":"terminal","title":"shell"', `"type":"browser","url":"${readerUrl}"`));
   const target = { host: "cmux", version, build: String(build), commit: commit, windowId: ids.window, workspaceId: ids.workspace, surfaceId: ids.surface };
   await openThroughCmuxBridge(config, { url: `${daemon.origin}/launch?ticket=linked`, kind: "document", focus: true,
     targetPolicy: "source-pane", sourceUrl: readerUrl, target });
+  await openThroughCmuxBridge(config, { url: readerUrl, kind: "document", focus: false, target });
+  expect(await readFile(log, "utf8")).not.toContain("rename-tab");
+  const folio = await controlRecentsLaunch(config, target);
+  await openThroughCmuxBridge(config, { url: folio.url, kind: "recents", focus: false, target });
+  const linked = await fetch(new URL("api/open", readerUrl), { method: "POST", headers: { origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ target: "linked.md", format: "markdown" }) });
+  expect(linked.status).toBe(200);
+  const openedFromFolio = await fetch(new URL("api/open", folio.url), { method: "POST", headers: { origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ path: document }) });
+  expect(openedFromFolio.status).toBe(200);
+  for (const [url, kind] of [
+    [readerUrl, "recents"], [folio.url, "document"],
+    [`${daemon.origin}/s/bad%20id/`, "document"],
+    [`${readerUrl}?ticket=unexpected`, "document"],
+    [`${readerUrl}#arbitrary`, "document"],
+    [`${daemon.origin}/r/folio/?instance=old`, "recents"],
+    [`${daemon.origin}/r/folio/?instance=${daemon.instanceId}&extra=1`, "recents"],
+    [readerUrl.replace(daemon.origin, "https://example.com"), "document"],
+  ] as const) await expect(openThroughCmuxBridge(config, { url, kind, focus: false, target })).rejects.toMatchObject({ code: "invalid_request" });
+  await openThroughCmuxBridge(config, { url: `${readerUrl}#tether-threads`, kind: "document", focus: false, target });
   await openLocalFileThroughCmuxBridge(config, { path: "/tmp/transcript with spaces.txt", sourceUrl: readerUrl, target });
   await expect(openLocalFileThroughCmuxBridge(config, { path: "/tmp/transcript.txt", sourceUrl: "https://example.com/s/reader/", target })).rejects.toMatchObject({ code: "invalid_target" });
   const commands = await readFile(log, "utf8");
@@ -329,7 +353,6 @@ esac
   expect(commands).toContain("ping");
   expect(commands).toContain("rpc browser.open_split");
   expect(commands).toContain('"show_omnibar":false');
-  expect(commands).not.toContain("rename-tab");
   expect(commands).not.toContain("in-memory-only");
   await expect(openThroughCmuxBridge(config, {
     url: "https://example.com/launch?ticket=opaque",
@@ -349,8 +372,8 @@ esac
   for (let iteration = 0; iteration < 2; iteration++) {
     const launch = await controlRecentsLaunch(config, target);
     const exchange = await fetch(launch.url, { redirect: "manual" });
-    const cookie = exchange.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const serviceUrl = new URL("api/service", new URL(exchange.headers.get("location")!, current.origin));
+    const cookie = exchange.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+    const serviceUrl = new URL("api/service", new URL(exchange.headers.get("location") ?? launch.url, current.origin));
     const response = await fetch(serviceUrl, {
       method: "POST", headers: { cookie, origin: current.origin, "content-type": "application/json" },
       body: JSON.stringify({ action: "restart" }),

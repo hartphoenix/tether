@@ -3,23 +3,14 @@ import { CmuxClaudeRoute } from "./cmux-claude";
 import { CodexQueueRoute } from "./codex-queue";
 import { CmuxTypeRoute } from "./cmux-type";
 import { PullRoute } from "./pull";
-import { receiptOf, type Readiness, type Receipt, type TurnRoute } from "../turn-route";
+import { receiptOf, type Receipt, type TurnRoute } from "../turn-route";
 import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostSignal, HostTurns } from "../../server/host-turns";
 
-/**
- * Hosts whose Go presses the daemon delivers itself. Paseo sessions keep the plugin's push;
- * these IDs never reach the Paseo adapter, whose snapshots are scoped to its own daemon ID.
- */
-export const LOCAL_HOSTS = { cmux: "tether:cmux", terminal: "tether:terminal" } as const;
-// Preserve existing registrations as ordinary pull-only terminal sessions.
-const LOCAL_HOST_IDS = [...Object.values(LOCAL_HOSTS), "tether:wave"] as const;
-export type LocalHostId = typeof LOCAL_HOST_IDS[number];
-export type Delivery = "paseo" | "cmux" | "pull";
-export const isLocalHost = (hostId: unknown): hostId is LocalHostId => LOCAL_HOST_IDS.includes(hostId as LocalHostId);
-export const deliveryOf = (hostId: string): Delivery => hostId === LOCAL_HOSTS.cmux ? "cmux" : isLocalHost(hostId) ? "pull" : "paseo";
+import { LOCAL_HOSTS, LOCAL_HOST_IDS, isLocalHost, type LocalHostId } from "./local-target";
+export { LOCAL_HOSTS, isLocalHost, deliveryOf, cmuxTurnLine, type LocalHostId, type Delivery } from "./local-target";
 /** Agent sessions that can receive a handoff: a signed identity from a known agent runtime. */
 export const isSessionIdentity = (id: unknown): id is string => typeof id === "string" && /^(?:paseo|claude|codex):[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/.test(id);
 
@@ -72,11 +63,6 @@ export async function processAlive(pid: number, startedAt: number): Promise<bool
   return code === 0 && Number.isFinite(started) && Math.abs(started / 1000 - startedAt) < 2;
 }
 
-/**
- * The only line Tether sends to a cmux agent: built from IDs, never paths or names, and inert
- * anywhere (no quoting, expansion, redirection, globbing or control characters).
- */
-export const cmuxTurnLine = (documentId: string, signalId: string) => `tether-turn: take your next turn on document id:${documentId} signal ${signalId}`;
 export const SAFE_TYPED_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
 
 /** What a bridge may do with a redeemed ticket; the bridge never chooses text or target. */
@@ -169,18 +155,6 @@ export class LocalTurnDelivery {
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {
     this.routes = [new CmuxClaudeRoute(this), new CodexQueueRoute(this), new CmuxTypeRoute(this), new PullRoute(this)];
   }
-  async probe(recipientId: string, typed: boolean): Promise<Readiness> {
-    const reason = await this.unavailable(LOCAL_HOSTS.cmux, recipientId, "");
-    if (reason) return { state: "unknown", reason };
-    const { session } = await this.observation(recipientId);
-    if (!session) return { state: "unknown" };
-    const blocker = await this.inputBlocker(session);
-    const input = blocker === "dialog" || typed && blocker === "draft" ? blocker : undefined;
-    return { state: input ? "blocked" : session.idle ? "idle" : "alive", ...(input ? { reason: input } : {}) };
-  }
-  pullReadiness(recipientId: string): Readiness {
-    return { state: [...this.waiting.keys()].some(key => JSON.parse(key)[1] === recipientId) ? "idle" : "unknown" };
-  }
   async deliverPull(signal: HostSignal): Promise<Receipt> {
     const current = this.turns.signal(signal.signalId) ?? signal;
     if (current.state === "pending") this.note(current, PULL_REASON);
@@ -192,8 +166,8 @@ export class LocalTurnDelivery {
     await this.cmux(current);
     return receiptOf(this.turns.signal(signal.signalId) ?? current);
   }
-  route(recipientId: string, hostId: string): TurnRoute {
-    return this.routes.find(route => route.supports(recipientId, hostId)) ?? this.routes[this.routes.length - 1]!;
+  route(recipientId: string, hostId: string, queue = false): TurnRoute {
+    return this.routes.find(route => route.supports(recipientId, hostId, queue)) ?? this.routes[this.routes.length - 1]!;
   }
 
   start(): void {
@@ -274,7 +248,8 @@ export class LocalTurnDelivery {
       }
       for (const signal of this.turns.snapshot("local", hostId).signals) {
         if (signal.handoff || this.stopped) continue;
-        await this.route(recipient(signal), hostId).deliver(signal);
+        if (hostId === LOCAL_HOSTS.cmux) await this.deliverPush(signal);
+        else await this.route(recipient(signal), hostId).deliver(signal);
       }
     }
   }
@@ -309,6 +284,7 @@ export class LocalTurnDelivery {
     if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return this.note(signal, `The agent's cmux process is not running; ${pull}`);
     const codex = recipient(signal).startsWith("codex:");
     const queue = codex && !!this.options.codexQueue && await (this.options.codexReady?.(session.pid) ?? Promise.resolve(false));
+    const route = this.route(recipient(signal), signal.hostId, queue) as PushRoute;
     const blocker = await this.inputBlocker(session);
     const input = blocker === "dialog" || (codex && !queue && blocker === "draft") ? blocker : undefined;
     const wait = { ...(!session.idle && blocker !== "dialog" ? { agentWorking: true } : {}), ...(input ? { input } : {}) };
@@ -322,9 +298,6 @@ export class LocalTurnDelivery {
     if (current?.state !== "pending") return;
     try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId } }); }
     catch { return; }
-    const routeId = queue ? "codex-queue" : codex ? "cmux-type" : "cmux-claude";
-    // Capability may change after selection. The fresh proof above selects the actual transport.
-    const route = this.routes.find(route => route.id === routeId) as PushRoute;
     const attempt = route.attempt({ session, signal, options: this.options, issue: value => this.issue(value) });
     const id = attempt.ticket;
     try { await attempt.send(); }

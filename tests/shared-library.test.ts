@@ -226,21 +226,21 @@ test("local Folio selects machine-qualified identities and refuses native action
   const cliUrls:string[] = [];
   const cli = await runCli(["open",`id:${shadow.documentId}`],{config:f.daemon.config,open:async url => { cliUrls.push(url); }});
   expect(cli.response).toMatchObject({ok:true,data:{path:f.localPath,opened:true}});
-  const cliExchange = await fetch(cliUrls[0]!,{redirect:"manual"});
-  const cliBoot = await fetch(new URL("api/bootstrap",f.daemon.origin+cliExchange.headers.get("location")!),{headers:{cookie:cliExchange.headers.get("set-cookie")!.split(";",1)[0]!}});
+  const cliExchange = await fetch(cliUrls[0]!,{redirect:"manual"}); expect(cliExchange.status).toBe(200);
+  const cliBoot = await fetch(new URL("api/bootstrap",cliUrls[0]!));
   expect(await cliBoot.json()).toMatchObject({document:{documentId:shadow.documentId,body:"Remote body\n"}});
   expect((await runCli(["folio","pin",`id:${shadow.documentId}`],{config:f.daemon.config})).response).toMatchObject({ok:true});
   expect(f.service.store.documentById(shadow.documentId)!.pinned).toBe(1);
   expect(f.service.store.documentById(f.local.documentId)!.pinned).toBe(0);
-  const ticket = await controlRecentsLaunch(f.daemon.config), exchange = await fetch(ticket.url,{redirect:"manual"});
-  const location = exchange.headers.get("location")!, cookie = exchange.headers.get("set-cookie")!.split(";",1)[0]!;
+  const ticket = await controlRecentsLaunch(f.daemon.config), exchange = await fetch(ticket.url,{redirect:"manual"}); expect(exchange.status).toBe(200);
+  const location = new URL(ticket.url).pathname, cookie = "";
   const post = (resource:string,body:unknown) => fetch(new URL(`api/${resource}`,f.daemon.origin+location),{
     method:"POST",headers:{cookie,origin:f.daemon.origin,"content-type":"application/json"},body:JSON.stringify(body),
   });
   const opened = await post("open",{documentId:shadow.documentId}); expect(opened.status).toBe(200);
   expect((await opened.json()).documentId).toBe(shadow.documentId);
-  const readerExchange = await fetch(f.opens.at(-1)!,{redirect:"manual"}); expect(readerExchange.status).toBe(302);
-  const readerLocation = readerExchange.headers.get("location")!, readerCookie = readerExchange.headers.get("set-cookie")!.split(";",1)[0]!;
+  const readerExchange = await fetch(f.opens.at(-1)!,{redirect:"manual"}); expect(readerExchange.status).toBe(200);
+  const readerLocation = new URL(f.opens.at(-1)!).pathname, readerCookie = "";
   const get = (resource:string) => fetch(new URL(`api/${resource}`,f.daemon.origin+readerLocation),{headers:{cookie:readerCookie}});
   const boot = await (await get("bootstrap")).json();
   expect(boot).toMatchObject({sharedReader:true,draft:null,document:{documentId:shadow.documentId,machineId:"same-path-machine",locationVersion:1,body:"Remote body\n"}});
@@ -289,7 +289,7 @@ test("native reader links require explicit same-origin restoration and preserve 
   expect(wrongOrigin.status).toBe(403); expect(f.service.store.documentById(target.documentId)!.active).toBe(0);
   const confirmed = await fetch(url,{method:"POST",headers:{cookie,origin:f.daemon.origin,"content-type":"application/json"},body});
   expect(confirmed.status).toBe(200);
-  const launch = await confirmed.json(), reopened = await fetch(launch.url,{redirect:"manual"}); expect(reopened.status).toBe(302);
+  const launch = await confirmed.json(), reopened = await fetch(launch.url,{redirect:"manual"}); expect(reopened.status).toBe(200);
   expect(f.service.store.documentById(target.documentId)!.active).toBe(1);
   expect(f.service.store.listDocuments()).toHaveLength(3); expect(await readFile(targetPath,"utf8")).toBe("Archived body\n");
 });

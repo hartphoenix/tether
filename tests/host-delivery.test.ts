@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
-import { cmuxSession, DeliveryError, processAlive, SAFE_TYPED_LINE } from "../src/server/local-turns";
+import { cmuxSession, DeliveryError, processAlive, SAFE_TYPED_LINE } from "../src/hosts/routes/local";
 import { createAgentMenu } from "../src/web/agent-menu";
 
 const WORKSPACE = "11111111-1111-4111-8111-111111111111", SURFACE = "22222222-2222-4222-8222-222222222222";

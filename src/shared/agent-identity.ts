@@ -27,4 +27,4 @@ export const isHumanId = (id: string) => id.trim().toLocaleLowerCase() === HUMAN
 export const nameKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
 
 /** Registration results identify the current receiving session, including after takeover. */
-export const recipientInstruction = (recipientId: string) => `Pass agent_id "${recipientId}" on every Tether tool call.`;
+export const recipientInstruction = (recipientId: string, issued = false) => `Pass agent_id "${recipientId}" on every ${issued ? "later " : ""}Tether tool call.`;

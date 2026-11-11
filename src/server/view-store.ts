@@ -21,9 +21,8 @@ export function verifiesCookie(cookie: string | null, verifier: string): boolean
   return timingSafeEqual(Buffer.from(cookieVerifier(cookie), "hex"), Buffer.from(verifier, "hex"));
 }
 
-/** Persistent browser authorization verifiers, never reusable bearer cookies.
- * File identities/positions are separate from the client's cookie. Neither an
- * ID nor a path from an untrusted page is sufficient to restore a view. */
+/** Durable view state. Checked local listeners restore by ID; unchecked listeners
+ * also require a cookie verifier. Empty verifiers never authorize cookies. */
 export class ViewStore {
   constructor(private readonly db: Database) {
     db.exec(`CREATE TABLE IF NOT EXISTS reader_views (

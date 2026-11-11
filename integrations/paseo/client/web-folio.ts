@@ -1,3 +1,4 @@
+import { isViewPath } from "../../../src/shared/view-path";
 import { observePaneVisibility } from "./view-visibility";
 import { nativePasteScript } from "./native-paste";
 import { getState, subscribeState } from "./state";
@@ -45,7 +46,7 @@ type MountOptions = {
   loadTimeoutMs?: number;
 };
 const launchPaths: Record<ViewKind, string> = { folio: "/recents/launch", reader: "/launch" };
-const sessionPaths: Record<ViewKind, RegExp> = { folio: /^\/r\/[A-Za-z0-9_-]+\/$/, reader: /^\/s\/[A-Za-z0-9_-]+\/$/ };
+const isSessionPath = (path: string, kind: ViewKind) => isViewPath(path, kind === "reader" ? "document" : "recents");
 
 /** Only the committed page or its surface's boot asset may use the bounded opener. */
 export function isFolioBridgeSource(source: URL, current: URL, kind: ViewKind): boolean {
@@ -80,7 +81,7 @@ function sessionUrl(value: string, origin: string, kind: ViewKind): string {
   const url = localUrl(value, kind);
   // A heading belongs to one launch, not to the session a later mount reloads.
   url.hash = "";
-  if (url.origin !== origin || !sessionPaths[kind].test(url.pathname)
+  if (url.origin !== origin || !isSessionPath(url.pathname, kind)
     || [...url.searchParams.keys()].some(key => key !== "instance" && key !== "embedded")) throw new Error("Invalid Tether session");
   return url.href;
 }
@@ -89,9 +90,10 @@ function launchUrl(value: string, kind: ViewKind): URL {
   const url = localUrl(value, kind);
   const themeClient = url.searchParams.get("themeClient");
   const surfaces = url.searchParams.getAll("surface");
-  const allowed = kind === "reader" ? ["ticket", "themeClient", "surface"] : ["ticket", "themeClient", "embedded"];
+  const direct = isSessionPath(url.pathname, kind);
+  const allowed = kind === "reader" ? ["ticket", "themeClient", "surface"] : ["ticket", "themeClient", "embedded", "instance"];
   const embedded = url.searchParams.getAll("embedded");
-  if (url.pathname !== launchPaths[kind] || url.searchParams.getAll("ticket").length !== 1 || !url.searchParams.get("ticket")
+  if ((direct ? url.searchParams.has("ticket") : url.pathname !== launchPaths[kind] || url.searchParams.getAll("ticket").length !== 1 || !url.searchParams.get("ticket"))
     || url.searchParams.getAll("themeClient").length > 1
     || (themeClient !== null && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(themeClient))
     || surfaces.length > 1 || surfaces.some(surface => surface !== "panel")
@@ -154,6 +156,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     let guest: Guest | undefined;
     let finalUrl: string | undefined;
     let committedUrl: string | undefined;
+    let directUrl: string | undefined;
     let domReady = false;
     let pasteChannel: string | undefined;
     let pasteSequence = 0;
@@ -200,7 +203,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       // Reuse a committed scoped session after renderer/navigation failure.
       // A shell awaiting authorization owns its retries; never relaunch it to
       // obtain new authority. Unconsumed launch attempts always get a new ticket.
-      retrySession = committedUrl ?? cached;
+      retrySession = committedUrl ?? cached ?? directUrl;
       stop();
       options.onState("failed");
       retryPending = true;
@@ -225,8 +228,12 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       try {
         const url = sharedOrigin ? sharedUrl(value) : cached ? localUrl(value, kind) : launchUrl(value, kind);
         if (sharedOrigin) { if (url.pathname !== "/folio/") throw new Error("Invalid shared Folio launch"); }
-        else if (cached) sessionUrl(value, url.origin, kind);
+        else if (cached) {
+          if (isSessionPath(url.pathname, kind) && (url.searchParams.has("surface") || url.searchParams.has("themeClient"))) launchUrl(value, kind);
+          else sessionUrl(value, url.origin, kind);
+        }
         if (typeof document === "undefined" || !container || typeof (container as Container).appendChild !== "function") throw new Error("Webview unavailable");
+        if (!sharedOrigin && isSessionPath(url.pathname, kind)) directUrl = url.href;
         guest = document.createElement("webview");
         const listen = (name: string, listener: Listener) => {
           listeners.set(name, listener);

@@ -37,7 +37,7 @@ test("returns one versioned open result without exposing the launch ticket", asy
   });
   expect(JSON.stringify(result.response)).not.toContain("ticket");
   expect(opened).toHaveLength(1);
-  expect(opened[0]).toContain("/launch?ticket=");
+  expect(new URL(opened[0]!).pathname).toMatch(/^\/s\/[^/]+\/$/);
 });
 
 test("opens the indexed recent file through the normal path-scoped launch", async () => {
@@ -84,8 +84,8 @@ test("captures one host target per launch and propagates view kind and focus", a
   expect((await runCli(["recents", "--focus"], { config, host })).response).toMatchObject({ ok: true, command: "recents" });
   expect(captures).toBe(2);
   expect(requests).toEqual([
-    { url: expect.stringContaining("/launch?ticket="), path: await realpath(path), kind: "document", focus: false, allowFocusedFallback: false, target: { host: "browser", capture: "1" } },
-    { url: expect.stringContaining("/recents/launch?ticket="), kind: "recents", focus: true, allowFocusedFallback: true, target: { host: "browser", capture: "2" } },
+    { url: expect.stringContaining("/s/"), path: await realpath(path), kind: "document", focus: false, allowFocusedFallback: false, target: { host: "browser", capture: "1" } },
+    { url: expect.stringContaining("/r/"), kind: "recents", focus: true, allowFocusedFallback: true, target: { host: "browser", capture: "2" } },
   ]);
 
   expect(new URL(requests[0]!.url).hash).toBe("#tether-threads");
@@ -100,7 +100,7 @@ test("captures one host target per launch and propagates view kind and focus", a
     host: { ...host, openView: async (request) => { unusedRecentsUrl = request.url; return { launchConsumed: false }; } },
   });
   expect(unused).toMatchObject({ exitCode: 0, response: { data: { opened: true } } });
-  expect((await fetch(unusedRecentsUrl, { redirect: "manual" })).status).toBe(401);
+  expect((await fetch(new URL("api/snapshot", unusedRecentsUrl))).status).toBe(401);
 
   const recentsFailure = await runCli(["recents", "--no-focus"], {
     config,
@@ -493,7 +493,7 @@ test("bounded reads and authoring commands expose only effective options", async
   expect(() => parseCommand(["comment", "doc.md", "--actor", "assistant", "--quote", "quote", "--body-file", "-", "--operation-id", "op", "--candidate-id", "candidate"])).toThrow("requires --expected-body-revision");
 });
 
-test("folio and recents --url return one-use launches without placing a view", async () => {
+test("folio and recents --url return reusable views without placing a view", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-cli-folio-url-"));
   directories.push(directory);
   const config = resolveConfig({ profile: "folio-url", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
@@ -513,16 +513,11 @@ test("folio and recents --url return one-use launches without placing a view", a
     expect(result.response).toEqual({ protocol: 1, ok: true, command: alias, data: { url: expect.any(String), expiresAt: expect.any(Number) } });
     if (!result.response.ok) throw new Error("launch failed");
     const { url, expiresAt } = result.response.data as { url: string; expiresAt: number };
-    expect(expiresAt).toBeGreaterThan(Date.now());
-    const exchanged = await fetch(url, { redirect: "manual" });
-    expect(exchanged.status).toBe(302);
-    expect((await fetch(url, { redirect: "manual" })).status).toBe(401);
-    const final = new URL(exchanged.headers.get("location")!, daemon.origin);
-    expect(final.pathname).toMatch(/^\/r\/[^/]+\/$/);
-    expect((await fetch(final)).status).toBe(200);
-    expect((await fetch(new URL("api/snapshot", final))).status).toBe(401);
-    const cookie = exchanged.headers.get("set-cookie")!.split(";")[0]!;
-    expect((await fetch(final, { headers: { cookie } })).status).toBe(200);
+    expect(expiresAt).toBe(Number.MAX_SAFE_INTEGER);
+    expect(new URL(url).pathname).toMatch(/^\/r\/[^/]+\/$/);
+    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(new URL("api/snapshot", url))).status).toBe(200);
     expect((await runCli([alias, "--help"])).response).toMatchObject({ data: { usage: expect.stringContaining("--url") } });
   }
   expect(captures).toBe(2);

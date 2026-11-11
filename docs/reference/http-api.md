@@ -97,7 +97,11 @@ Request bodies name the document with `path` or `documentId`, and the caller wit
 
 ## Reader routes
 
-Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. The browser gets its session by opening a one-use `/launch?ticket=` URL, which sets a cookie scoped to that view. Every request is limited to the view's document. The routes below are stable; other reader routes serve only the reader and may change in any release.
+Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. On a local listener whose account check is `checked`, `/control/launch` returns this URL directly; no ticket or reader cookie is required, including when the profile also runs a shared gateway. View IDs retain their document, host target and presentation state across daemon restarts and idle eviction.
+
+Protocol 1 keeps numeric `expiresAt`: `9007199254740991` (`Number.MAX_SAFE_INTEGER`) means the view never expires. Folio launches use the same convention under `/r/VIEW_ID/`. `revocable: true` reports support for explicit session revocation. Clients must preserve a view launched with `resumeId` when placement fails or goes unused.
+
+Unchecked listeners still require a one-use ticket and a scoped cookie. The shared gateway keeps its separate authentication. On checked listeners, legacy `/launch?ticket=` URLs work for one release and log a deprecation notice. Every request is limited to the view's document. The routes below are stable; other reader routes serve only the reader and may change in any release.
 
 ### Body history
 

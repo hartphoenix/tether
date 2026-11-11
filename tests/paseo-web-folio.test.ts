@@ -525,3 +525,28 @@ test("validated guests receive shared Folio invalidations without a new stream, 
     expect(guest.scripts).toHaveLength(3);
   } finally { view.dispose(); disconnect(); }
 });
+
+test("direct reader handles retry a daemon outage without requesting a replacement launch", async () => {
+  const url = `${origin}/s/durable-reader/?surface=panel&themeClient=12345678-1234-1234-1234-123456789abc`;
+  const final = `${origin}/s/durable-reader/`;
+  let launches = 0;
+  const view = mount({ kind: "reader", launch: async () => { launches++; return { url, expiresAt: Number.MAX_SAFE_INTEGER }; } });
+  await tick();
+  expect(guests[0]!.src).toBe(url);
+  guests[0]!.emit("did-fail-load", { isMainFrame: true, errorCode: -102 });
+  await Bun.sleep(550);
+  expect(guests[1]!.src).toBe(url); expect(launches).toBe(1);
+  guests[1]!.ready(final);
+  expect(view.states.at(-1)).toBe("ready");
+  view.dispose();
+  const restored = mount({ kind: "reader" }); await tick();
+  expect(guests.at(-1)!.src).toBe(final); expect(restored.launches).toBe(0);
+});
+
+test("direct reader and Folio handles accept theme decoration", () => {
+  for (const path of ["/s/reader/", "/r/folio/"]) {
+    const result = new URL(themedLaunch(origin + path));
+    expect(result.pathname).toBe(path); expect(result.searchParams.has("themeClient")).toBe(true);
+    expect(result.searchParams.has("ticket")).toBe(false);
+  }
+});

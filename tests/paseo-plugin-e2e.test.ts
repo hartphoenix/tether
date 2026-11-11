@@ -64,19 +64,19 @@ test("a Folio click becomes one reader tab for an executor", async () => {
   expect(batch.intents).toHaveLength(1);
   expect(batch.intents[0]!.workspaceId).toBe("ws-project");
   const exchange = await fetch((batch.intents[0]! as DocumentIntent).url, { redirect: "manual" });
-  expect(exchange.status).toBe(302);
+  expect(exchange.status).toBe(200);
   await hub.ack([batch.intents[0]!.id]);
 
   // A wikilink clicked in that reader opens beside it through the same path.
-  const location = exchange.headers.get("location")!;
-  const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+  const location = new URL((batch.intents[0]! as DocumentIntent).url).pathname;
+  const cookie = (exchange.headers.get("set-cookie")?.split(";")[0] ?? "");
   const clicked = await fetch(new URL("api/open", `${daemon.origin}${location}`), {
     method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ target: "notes" }),
   });
   expect(clicked.status).toBe(200);
   const linked = await until(true, candidate => candidate.intents.length > 0);
   expect(linked.intents[0]!.workspaceId).toBe("ws-project");
-  expect((await fetch((linked.intents[0]! as DocumentIntent).url, { redirect: "manual" })).status).toBe(302);
+  expect((await fetch((linked.intents[0]! as DocumentIntent).url, { redirect: "manual" })).status).toBe(200);
   await hub.ack(linked.intents.map(intent => intent.id));
 }, 60_000);
 
@@ -121,12 +121,12 @@ test("embedded Folios mint directly and route row opens to their own workspace",
     expect(launch.expiresAt).toBeGreaterThan(Date.now());
     expect((await hub.pump(-1, true)).intents).toEqual([]);
     const exchange = await fetch(launch.url, { redirect: "manual" });
-    expect(exchange.status).toBe(302);
-    const location = new URL(exchange.headers.get("location")!, daemon.origin);
+    expect(exchange.status).toBe(200);
+    const location = new URL(launch.url);
     expect(location.pathname).toMatch(/^\/r\/[^/]+\/$/);
-    const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+    const cookie = (exchange.headers.get("set-cookie")?.split(";")[0] ?? "");
     expect((await fetch(location)).status).toBe(200);
-    expect((await fetch(new URL("api/snapshot", location))).status).toBe(401);
+    expect((await fetch(new URL("api/snapshot", location))).status).toBe(200);
     const page = await fetch(location, { headers: { cookie } });
     expect(page.status).toBe(200);
     const openUrl = new URL("api/open", location);
@@ -136,8 +136,8 @@ test("embedded Folios mint directly and route row opens to their own workspace",
     const batch = await until(true, candidate => candidate.intents.length > 0);
     expect(batch.intents).toHaveLength(1);
     expect(batch.intents[0]!.workspaceId).toBe(workspaceId);
-    expect(batch.notices[workspaceId]?.path).toBe(join(project, "notes.md"));
-    expect((await fetch((batch.intents[0]! as DocumentIntent).url, { redirect: "manual" })).status).toBe(302);
+    expect(batch.notices[workspaceId]).toBeUndefined();
+    expect((await fetch((batch.intents[0]! as DocumentIntent).url, { redirect: "manual" })).status).toBe(200);
     await hub.ack(batch.intents.map(intent => intent.id));
     await until(false, candidate => candidate.notices[workspaceId] === undefined);
   }
@@ -168,9 +168,9 @@ test("Paseo theme inheritance is cookie-scoped, live, and unavailable in other h
   const normal = await controlLaunch(config, join(project, 'notes.md'), { host: 'browser' });
   const normalUrl = new URL(normal.url); normalUrl.searchParams.set('themeClient', clientId);
   const normalExchange = await fetch(normalUrl, { redirect: 'manual' });
-  expect(normalExchange.headers.getSetCookie()).toHaveLength(1);
+  expect(normalExchange.headers.getSetCookie()).toHaveLength(0);
   const normalRoot = new URL(normalExchange.headers.get('location')!, daemon.origin);
-  const normalCookie = normalExchange.headers.getSetCookie()[0]!.split(';')[0] + '; tether_paseo_theme=' + clientId;
+  const normalCookie = 'tether_paseo_theme=' + clientId;
   const bootstrap = await (await fetch(new URL('api/bootstrap', normalRoot), { headers: { cookie: normalCookie } })).json() as any;
   expect(bootstrap.preferences.paseoTheme).toBeUndefined();
   expect(bootstrap.preferences.theme).not.toBe('paseo-ghostty');

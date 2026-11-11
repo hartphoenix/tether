@@ -5,7 +5,7 @@ import { resolveConfig, ensureControlToken } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { readHostPreference, hostPreference } from "../src/cli/setup";
 import { parseCommand } from "../src/cli/commands";
-import { deliveryOf, isLocalHost } from "../src/server/local-turns";
+import { deliveryOf, isLocalHost } from "../src/hosts/routes/local";
 import { SetupAttempts } from "../src/remote/setup-attempts";
 import { stopRetiredWaveBridge } from "../src/hosts/wave-cleanup";
 import { Database } from "bun:sqlite";

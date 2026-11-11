@@ -56,7 +56,7 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
         fresh: Boolean(launch && new URL(launch).hash),
         launch: async () => {
           await themeReady.current;
-          const handed = launch && Date.now() - handedAt < HANDOFF_MS ? launch : undefined;
+          const handed = launch && (!new URL(launch).searchParams.has("ticket") || Date.now() - handedAt < HANDOFF_MS) ? launch : undefined;
           launch = undefined;
           const url = handed ?? await relaunch(panelId, workspaceId, request);
           return { url: panelLaunch(url), expiresAt: Date.now() + HANDOFF_MS };

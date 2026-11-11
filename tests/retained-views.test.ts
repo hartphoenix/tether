@@ -5,7 +5,7 @@ import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { ViewStore } from "../src/server/view-store";
 import { LocalFileAccess } from "../src/documents/file-access";
-import { controlRequest } from "../src/server/lifecycle";
+import { controlLaunch, controlRequest } from "../src/server/lifecycle";
 
 const directories: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -17,9 +17,9 @@ async function fixture() {
   return { path, config, start };
 }
 async function launch(daemon: TetherDaemon, path: string) {
-  const response = await fetch(daemon.mintTicket(await daemon.service.open(path)).url, { redirect: "manual" });
-  const route = response.headers.get("location")!, cookie = response.headers.get("set-cookie")!.split(";")[0]!;
-  return { route, cookie, id: route.split("/")[2]! };
+  const launch = await controlLaunch(daemon.config, path);
+  const route = new URL(launch.url).pathname;
+  return { route, cookie: "", id: route.split("/")[2]! };
 }
 
 test("100000 retained views start without restoration and resolve only requested IDs", async () => {
@@ -43,7 +43,7 @@ test("100000 retained views start without restoration and resolve only requested
     const lookupMs = performance.now() - lookupStart;
     expect(result.views).toHaveLength(2); expect(lookups).toBe(2); expect(inspections).toBe(0);
     expect((await fetch(daemon.origin + reader.route)).status).toBe(200);
-    expect((await fetch(daemon.origin + reader.route + "api/bootstrap")).status).toBe(401); expect(inspections).toBe(0);
+    expect((await fetch(daemon.origin + reader.route + "api/bootstrap")).status).toBe(200); expect(inspections).toBe(2);
     expect((await fetch(daemon.origin + reader.route + "api/bootstrap", { headers: { cookie: reader.cookie } })).status).toBe(200);
     expect(daemon.sessions.size).toBe(1); expect(inspections).toBe(2);
     console.log(JSON.stringify({ records: 100000, startupMs, lookupMs, lookupRows: 2, startupRestorations: 0, authorizedRestorations: 1, heapDeltaBytes: process.memoryUsage().heapUsed - heapBefore }));

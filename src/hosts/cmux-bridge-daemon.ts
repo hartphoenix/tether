@@ -1,3 +1,4 @@
+import { isViewPath } from "../shared/view-path";
 import { registerMacIdentity } from "../server/macos-identity";
 import { diagnosticText, errorDetails } from "../shared/diagnostics";
 import { PROTOCOL_VERSION, SERVICE_ID } from "../shared/contracts";
@@ -92,7 +93,7 @@ function validateSourceUrl(value: unknown): asserts value is string {
   let url: URL;
   try { url = new URL(typeof value === "string" ? value : ""); }
   catch { throw new BridgeServiceError("invalid_target", "A source reader URL is required.", 400); }
-  if (url.origin !== discovery.origin || !/^\/s\/[^/]+\/$/.test(url.pathname) || url.search || url.hash || url.username || url.password) {
+  if (url.origin !== discovery.origin || !isViewPath(url.pathname, "document") || url.search || url.hash || url.username || url.password) {
     throw new BridgeServiceError("invalid_target", "Only a current Tether reader URL may identify the source pane.", 400);
   }
 }
@@ -113,8 +114,12 @@ function openRequest(value: unknown): OpenViewRequest {
   try { destination = new URL(body.url); }
   catch { throw new BridgeServiceError("invalid_request", "A valid Tether launch URL is required.", 400); }
   const expectedPath = body.kind === "document" ? "/launch" : "/recents/launch";
-  if (destination.origin !== discovery.origin || destination.pathname !== expectedPath || !destination.searchParams.get("ticket") ||
-    destination.searchParams.size !== 1 || (destination.hash && destination.hash !== "#tether-threads") || destination.username || destination.password) {
+  const ticket = destination.pathname === expectedPath && !!destination.searchParams.get("ticket") && destination.searchParams.size === 1;
+  const view = isViewPath(destination.pathname, body.kind) && (body.kind === "document"
+    ? !destination.search
+    : destination.searchParams.size === 1 && destination.searchParams.get("instance") === discovery.instanceId);
+  if (destination.origin !== discovery.origin || (!ticket && !view) ||
+    (destination.hash && destination.hash !== "#tether-threads") || destination.username || destination.password) {
     throw new BridgeServiceError("invalid_request", "Only a current Tether launch URL of the requested kind may be opened.", 400);
   }
   return {
