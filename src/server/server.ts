@@ -39,7 +39,7 @@ import { PrivateStore, type MutationReceipt, type DocumentReference, type Privat
 import { validAgentId } from "../storage/identities";
 import { TurnHandoffs, handoffFailure } from "./turn-handoffs";
 import { turnAssignmentPrompt, takeoverInstructions } from "./turn-prompt";
-import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID } from "../shared/agent-identity";
+import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID, recipientInstruction } from "../shared/agent-identity";
 import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
@@ -82,7 +82,7 @@ const DEFAULT_TICKET_MS = 30_000;
 export type Clock = () => number;
 export type Ticket = { ticket: string; url: string; expiresAt: number };
 /** Outcome of giving an adding agent its Go button on a document. */
-export type AgentGo = { registered: boolean; changed?: boolean; identity?: unknown; reason?: string; message?: string; delivery?: { mode: string; wait?: string[]; reason?: string; message: string } };
+export type AgentGo = { registered: boolean; recipientId?: string; instructions?: string[]; changed?: boolean; identity?: unknown; reason?: string; message?: string; delivery?: { mode: string; wait?: string[]; reason?: string; message: string } };
 export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget; shared?: boolean };
 type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget };
 
@@ -973,7 +973,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
         const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, owner === "local" ? grant.path : `id:${grant.documentId}`, identity.name);
-        return { registered: true, changed, identity, delivery: { ...delivery, message: instruction } };
+        return { registered: true, changed, identity, recipientId, instructions: [recipientInstruction(recipientId)], delivery: { ...delivery, message: instruction } };
       });
     } catch (cause) {
       return refuse((cause as { code?: string }).code ?? "go_registration_failed", diagnosticText(cause instanceof Error ? cause.message : String(cause)));
@@ -1056,7 +1056,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const result = { identity, recipientId, handoff: handoff.id, outcome: "applied", document: reference, delivery,
         registrations: hostTurns.subscriptions().filter(s => s.agentId === receipt.roleId).map(({ documentId, path, label }) => ({ documentId, path, label })),
         instructions: [
-          `Pass agent_id "${recipientId}" on every Tether tool call.`,
+          recipientInstruction(recipientId),
           `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity and configured connection.`,
           "Read the returned document and threads; follow all continuation arguments and handle each thread before acknowledging the last fully handled pending page’s cursor. Use the same CLI, profile and connection. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
@@ -1196,7 +1196,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         return result;
       }).immediate();
       await bodyAttribution.sync();
-      return { identity, recipientId, instructions: takeoverInstructions(identity, owner === "local" ? grant.path : `id:${grant.documentId}`),
+      return { identity, recipientId, instructions: [recipientInstruction(recipientId), ...takeoverInstructions(identity, owner === "local" ? grant.path : `id:${grant.documentId}`)],
         registrations: hostTurns.subscriptions().filter(s => s.agentId === roleId).map(({ documentId, path, label }) => ({ documentId, path, label })) };
     });
     if (operation === "register") {

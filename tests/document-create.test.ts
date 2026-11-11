@@ -22,6 +22,8 @@ test("creation returns an assigned creator, default identity and Folio entry wit
     f.lease(); const result = await f.create();
     expect(result.ok).toBe(true); expect(result.data.outcome).toBe("applied");
     expect(result.data.go.registered).toBe(true);
+    expect(result.data.recipientId).toBe("paseo:creator");
+    expect(result.data.instructions).toContain('Pass agent_id "paseo:creator" on every Tether tool call.');
     expect(result.data.identity.name).toBe("Garden planner");
     expect(result.data.identity.icon).toBeTruthy(); expect(result.data.identity.colorSlot).toBeGreaterThan(0);
     expect(result.data.context.document.body).toBe(await readFile(f.source, "utf8"));
@@ -42,6 +44,9 @@ test("creation preserves an existing role's name, icon and color after takeover"
     expect(takeover.ok).toBe(true);
     const second = await f.create(["--name", "Ignored new name"], "creator", join(f.directory, "second.md"));
     expect(second.data.identity).toEqual(first.data.identity);
+    expect(second.data.recipientId).toBe("paseo:creator");
+    expect(second.data.instructions).toContain('Pass agent_id "paseo:creator" on every Tether tool call.');
+    expect(takeover.data.instructions).toContain('Pass agent_id "paseo:creator" on every Tether tool call.');
     expect(f.daemon.hostTurns.subscriptions().map(s => s.agentId)).toEqual([role, role]);
     expect(f.daemon.hostTurns.subscriptions().every(s => s.recipientId === "paseo:creator")).toBe(true);
   } finally { await f.close(); }

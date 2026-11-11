@@ -30,6 +30,8 @@ test("an agent's recents add registers its Go button once, named after the docum
     expect(added.ok).toBe(true);
     expect(added.data.go).toMatchObject({ registered: true, changed: true, identity: { id: "paseo:writer", name: "Garden plan" } });
     expect(added.data.go.identity.icon).toBeTruthy();
+    expect(added.data.go.recipientId).toBe("paseo:writer");
+    expect(added.data.go.instructions).toContain('Pass agent_id "paseo:writer" on every Tether tool call.');
     expect(f.subscriptions()).toMatchObject([{ agentId: "paseo:writer", recipientId: "paseo:writer", hostId: "host" }]);
     const again = await f.cli(["recents", "add", path]);
     expect(again.data.go).toMatchObject({ registered: true, changed: false, identity: added.data.go.identity });
@@ -147,6 +149,8 @@ test("document create gives a terminal agent pull Go, and reports a missing sess
     expect(created.ok).toBe(true);
     expect(created.data.go).toMatchObject({ registered: true });
     expect(created.data.delivery).toMatchObject({ mode: "pull" });
+    expect(created.data.recipientId).toBe("claude:session");
+    expect(created.data.instructions).toContain('Pass agent_id "claude:session" on every Tether tool call.');
     const anonymous = (await runCli(["document", "create", join(f.directory, "anonymous.md"), "--body-file", source], { config: f.config, env: {} })).response as any;
     expect(anonymous.data.go).toMatchObject({ registered: false, reason: "agent_session_required" });
   } finally { await f.close(); }
@@ -181,6 +185,8 @@ test("Codex inside Paseo registers the Paseo recipient and loses readiness on ad
     const path = await f.doc("codex-paseo");
     const result = (await runCli(["recents", "add", path], { config: f.config, env: { PASEO_AGENT_ID: "codex-agent", CODEX_THREAD_ID: "provider-thread", TETHER_PASEO_HOST_ID: "host" } })).response as any;
     expect(result.data.go.delivery.mode).toBe("paseo");
+    expect(result.data.go.recipientId).toBe("paseo:codex-agent");
+    expect(result.data.go.instructions).toContain('Pass agent_id "paseo:codex-agent" on every Tether tool call.');
     const documentId = f.subscriptions()[0]!.documentId;
     expect(f.subscriptions()[0]).toMatchObject({ recipientId: "paseo:codex-agent", hostId: "host" });
     expect(f.daemon.hostTurns.agents(documentId)[0]?.state).toBe("ready");
@@ -188,5 +194,21 @@ test("Codex inside Paseo registers the Paseo recipient and loses readiness on ad
     expect(f.daemon.hostTurns.agents(documentId)[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("disconnected") });
     f.lease();
     expect(f.daemon.hostTurns.agents(documentId)[0]?.state).toBe("ready");
+  } finally { await f.close(); }
+});
+
+test("recents add after takeover reports the current recipient, not the original role ID", async () => {
+  const f = await fixture();
+  try {
+    f.lease();
+    const first = await f.doc("first"), second = await f.doc("second");
+    const original = await f.cli(["recents", "add", first], "old");
+    const role = original.data.go.identity.id;
+    const taken = await f.cli(["turn", "takeover", first, "--role-id", role, "--expected-recipient", "paseo:old"], "replacement");
+    expect(taken.ok).toBe(true);
+    const added = await f.cli(["recents", "add", second], "replacement");
+    expect(added.data.go.identity.id).toBe(role);
+    expect(added.data.go.recipientId).toBe("paseo:replacement");
+    expect(added.data.go.instructions).toContain('Pass agent_id "paseo:replacement" on every Tether tool call.');
   } finally { await f.close(); }
 });

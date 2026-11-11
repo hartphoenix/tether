@@ -25,3 +25,6 @@ export const AGENT_ICON_NAMES = [
 
 export const isHumanId = (id: string) => id.trim().toLocaleLowerCase() === HUMAN_ID;
 export const nameKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
+
+/** Registration results identify the current receiving session, including after takeover. */
+export const recipientInstruction = (recipientId: string) => `Pass agent_id "${recipientId}" on every Tether tool call.`;
