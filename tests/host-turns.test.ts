@@ -7,7 +7,7 @@ test("role takeover moves every registration, cancels unsent invitations, and fe
   const db = new Database(":memory:"), service = new HostTurns(db);
   service.register({ ...registration, label: "Build" });
   service.register({ ...registration, documentId: "doc-b" });
-  const old = service.request("doc-a", registration.agentId, "old");
+  const old = service.enqueue(service.prepare("doc-a", registration.agentId, "old"));
   expect(() => service.takeOver(registration.agentId, "paseo:new", "host-b", "other", registration.agentId)).toThrow("connection");
   service.takeOver(registration.agentId, "paseo:new", "host-b", "local", registration.agentId);
   expect(service.signal(old.signalId)?.state).toBe("failed");
@@ -18,7 +18,7 @@ test("role takeover moves every registration, cancels unsent invitations, and fe
   service.behavior("local", "host-b", "paseo:new", "queue");
   expect(service.agents("doc-a")[0]?.behavior).toBe("queue");
   expect(() => service.takeOver(registration.agentId, "paseo:third", "host-b", "local", registration.agentId)).toThrow("changed");
-  const next = service.request("doc-a", registration.agentId, "new");
+  const next = service.enqueue(service.prepare("doc-a", registration.agentId, "new"));
   expect(next.recipientId).toBe("paseo:new");
   const lease = service.lease("local", "host-b", "worker");
   service.update("local", "host-b", lease.token, next.signalId, "claim");
@@ -32,10 +32,10 @@ test("host invitations survive service reconstruction, replay safely and require
   const db = new Database(":memory:");
   let service = new HostTurns(db);
   service.register(registration);
-  const press = service.request("doc-a", "paseo:agent-a", "operation-a");
+  const press = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "operation-a"));
   service = new HostTurns(db);
   expect(service.snapshot("local", "host-a").signals[0]!.state).toBe("pending");
-  expect(service.request("doc-a", "paseo:agent-a", "operation-a").signalId).toBe(press.signalId);
+  expect(service.enqueue(service.prepare("doc-a", "paseo:agent-a", "operation-a")).signalId).toBe(press.signalId);
   const lease = service.lease("local", "host-a", "instance");
   service.update("local", "host-a", lease.token, press.signalId, "claim", { position: { seq: 10, epoch: "session-a" } });
   expect(() => service.update("local", "host-a", lease.token, press.signalId, "claim")).toThrow("already claimed");
@@ -44,11 +44,11 @@ test("host invitations survive service reconstruction, replay safely and require
   expect(service.snapshot("local", "host-a").signals[0]!.state).toBe("dispatching");
   expect(() => service.update("local", "host-a", next.token, press.signalId, "completed")).toThrow("acceptance");
   service.update("local", "host-a", next.token, press.signalId, "uncertain");
-  expect(() => service.request("doc-a", "paseo:agent-a", "second")).toThrow("review");
+  expect(() => service.enqueue(service.prepare("doc-a", "paseo:agent-a", "second"))).toThrow("review");
   service.update("local", "host-a", next.token, press.signalId, "accepted");
   service.update("local", "host-a", next.token, press.signalId, "completed");
   expect(service.agents("doc-a")[0]!.state).toBe("ready");
-  expect(service.request("doc-a", "paseo:agent-a", "second").signalId).not.toBe(press.signalId);
+  expect(service.enqueue(service.prepare("doc-a", "paseo:agent-a", "second")).signalId).not.toBe(press.signalId);
   expect(() => service.update("local", "host-a", next.token, press.signalId, "completed")).toThrow("current");
   db.close();
 });
@@ -56,7 +56,7 @@ test("host leases fence duplicate adapters, expired owners and different connect
   const db = new Database(":memory:"); let now = 1;
   const service = new HostTurns(db, () => now);
   service.register(registration);
-  const press = service.request("doc-a", "paseo:agent-a", "op");
+  const press = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "op"));
   const first = service.lease("local", "host-a", "first");
   expect(() => service.lease("local", "host-a", "second")).toThrow("Another");
   now += 46_000;
@@ -73,9 +73,9 @@ test("document and host identity fence registration, operation replay and concur
   service.register(registration);
   expect(() => service.register({ ...registration, hostId: "other" })).toThrow("different");
   service.register({ ...registration, documentId: "doc-b", path: "/b.md" });
-  const a = service.request("doc-a", "paseo:agent-a", "op-a");
-  expect(() => service.request("doc-b", "paseo:agent-a", "op-a")).toThrow("different");
-  const b = service.request("doc-b", "paseo:agent-a", "op-b");
+  const a = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "op-a"));
+  expect(() => service.enqueue(service.prepare("doc-b", "paseo:agent-a", "op-a"))).toThrow("different");
+  const b = service.enqueue(service.prepare("doc-b", "paseo:agent-a", "op-b"));
   const lease = service.lease("local", "host-a", "worker");
   service.update("local", "host-a", lease.token, a.signalId, "claim");
   expect(() => service.update("local", "host-a", lease.token, b.signalId, "claim")).toThrow("active delivery");
@@ -90,7 +90,7 @@ test("revoking a stream closes it and removing a claimed subscription blocks its
   const stream = turnEventStream(lifetime.signal, fn => service.subscribe(fn), () => service.snapshot("local", "host-a"), () => live);
   const reader = stream.body!.getReader();
   expect(new TextDecoder().decode((await reader.read()).value)).toContain('"subscriptions"');
-  const signal = service.request("doc-a", "paseo:agent-a", "stream-press");
+  const signal = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "stream-press"));
   await reader.read();
   const lease = service.lease("local", "host-a", "adapter");
   await reader.read(); // Connection availability changed.
@@ -124,14 +124,14 @@ test("transport loss preserves a queued invitation across restart without making
     service.register(registration);
     service.register({ ...registration, documentId: "idle-document" });
     const first = service.lease("local", "host-a", "adapter");
-    const signal = service.request("doc-a", registration.agentId, "offline-press");
+    const signal = service.enqueue(service.prepare("doc-a", registration.agentId, "offline-press"));
     service.release("local", "host-a", first.token);
     expect(service.agents("doc-a")[0]).toMatchObject({ state: "queued", signalId: signal.signalId, reason: expect.stringContaining("disconnected") });
     expect(service.agents("idle-document")[0]?.state).toBe("unavailable");
     service = new HostTurns(db);
     expect(service.agents("doc-a")[0]).toMatchObject({ state: "queued", signalId: signal.signalId });
     expect(service.snapshot("local", "host-a").signals[0]?.state).toBe("pending");
-    expect(() => service.request("doc-a", registration.agentId, "duplicate-press")).toThrow("previous turn");
+    expect(() => service.enqueue(service.prepare("doc-a", registration.agentId, "duplicate-press"))).toThrow("previous turn");
     const next = service.lease("local", "host-a", "reconnected");
     service.update("local", "host-a", next.token, signal.signalId, "claim");
     service.release("local", "host-a", next.token);

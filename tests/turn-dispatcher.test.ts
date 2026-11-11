@@ -47,7 +47,7 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
       if (value.lost !== undefined) lost = value.lost; if (value.log !== undefined) log = value.log;
       for (const wake of watchers) wake();
     },
-    press: (operation = "op") => service.request("doc", "paseo:agent", operation),
+    press: (operation = "op") => service.enqueue(service.prepare("doc", "paseo:agent", operation)),
     close: () => { lifetime.abort(); dispatcher.stop(); off(); db.close(); },
   };
 }
@@ -57,12 +57,12 @@ test("a reader can cancel only the current queued signal before delivery is clai
   try {
     turns.lease("local", "host", "worker");
     turns.register({ documentId: "doc", path: "/document.md", machineId: "machine", hostId: "host", owner: "local", agentId: "codex:agent", behavior: "steer" });
-    const first = turns.request("doc", "codex:agent", "first");
+    const first = turns.enqueue(turns.prepare("doc", "codex:agent", "first"));
     expect(turns.agents("doc")[0]?.state).toBe("queued");
     expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("failed");
     expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("failed");
     expect(turns.agents("doc")[0]).toMatchObject({ state: "ready" });
-    const second = turns.request("doc", "codex:agent", "second");
+    const second = turns.enqueue(turns.prepare("doc", "codex:agent", "second"));
     expect(() => turns.cancel("doc", "codex:agent", first.signalId)).toThrow("no longer current");
     const lease = turns.lease("local", "host", "worker");
     turns.update("local", "host", lease.token, second.signalId, "claim");
@@ -199,7 +199,7 @@ test("queued invitations on another document proceed after the first completes",
   try {
     f.service.register({ documentId: "other-doc", path: "/other.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: "paseo:agent", behavior: "queue" });
     f.press();
-    f.service.request("other-doc", "paseo:agent", "other");
+    f.service.enqueue(f.service.prepare("other-doc", "paseo:agent", "other"));
     await f.settle(); expect(f.sends).toHaveLength(1);
     f.set({ status: "idle" }); await f.settle();
     expect(f.sends).toHaveLength(2); expect(f.sends[1]!.text).toContain('path="/other.md"');

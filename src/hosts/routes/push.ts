@@ -1,6 +1,7 @@
 import type { HostSignal } from "../../server/host-turns";
-import type { Readiness, Receipt, TurnRoute } from "../turn-route";
-import { LOCAL_HOSTS, cmuxTurnLine, type LocalTurnDelivery, type LocalTurnOptions, type CmuxSession, type DeliveryTicket } from "./local";
+import type { Receipt, TurnRoute } from "../turn-route";
+import type { LocalTurnDelivery, LocalTurnOptions, CmuxSession, DeliveryTicket } from "./local";
+import { LOCAL_HOSTS, cmuxTurnLine } from "./local-target";
 
 export type PushAttempt = { ticket?: string; description: string; send(): Promise<void> };
 export type PushContext = { session: CmuxSession; signal: HostSignal; options: LocalTurnOptions; issue(value: DeliveryTicket): string };
@@ -18,6 +19,5 @@ export abstract class PushRoute implements TurnRoute {
   }
   constructor(protected readonly delivery: LocalTurnDelivery) {}
   supports(recipientId: string, hostId: string): boolean { return hostId === LOCAL_HOSTS.cmux && recipientId.startsWith(this.prefix); }
-  probe(recipientId: string): Promise<Readiness> { return this.delivery.probe(recipientId, this.id === "cmux-type"); }
   deliver(signal: HostSignal): Promise<Receipt> { return this.delivery.deliverPush(signal); }
 }

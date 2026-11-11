@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { codexOnDaemon, daemonClient, queueCodexTurn } from "../src/hosts/codex-queue";
+import { codexOnDaemon, daemonClient, queueCodexTurn } from "../src/hosts/routes/codex-runtime";
 
 test("codex queue gets the thread and line as separate arguments, and failures say whether anything was stored", async () => {
   const calls: string[][] = [];
