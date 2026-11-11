@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { createDaemon, type DaemonOptions, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { imageDisplayUrl } from "../src/web/image-url";
 
@@ -13,12 +13,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-async function fixture(markdown: string) {
+async function fixture(markdown: string, options: Pick<DaemonOptions, "accountCheck"> = {}) {
   const root = await realpath(await mkdtemp("/tmp/tether-images-")); roots.push(root);
   await mkdir(join(root, "docs")); await mkdir(join(root, "assets"));
   const path = join(root, "docs", "test.md"); await writeFile(path, markdown);
   await writeFile(join(root, "assets", "a b.png"), png);
-  const daemon = createDaemon({ config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }) });
+  const daemon = createDaemon({ ...options, config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }) });
   daemons.push(daemon); await daemon.ready;
   const grant = await daemon.service.open(path);
   const response = await fetch(daemon.mintTicket(grant).url, { redirect: "manual" });
@@ -125,7 +125,8 @@ test("colon-bearing upload names remain relative through save, collision and ima
 });
 
 test("uploads reject traversal, invalid MIME/content, oversize bodies, stale locations and missing authority", async () => {
-  const f = await fixture("Original\n");
+  // Synthetic request bodies have no client socket; exercise the upload handler directly.
+  const f = await fixture("Original\n", { accountCheck: { status: "not_applicable" } });
   const upload = async (name: string, body: BodyInit = png, headers: Record<string,string> = {}) => {
     const response = await f.daemon.server.fetch(new Request(new URL(`api/image?name=${encodeURIComponent(name)}`, f.base), {
       method: "POST", headers: { cookie: f.cookie, origin: f.daemon.origin, "content-type": "image/png", "x-tether-location-version": "1", host: new URL(f.daemon.origin).host, ...headers }, body,
