@@ -3,7 +3,7 @@ import { SetupAttempts } from "../remote/setup-attempts";
 import { readSharedConfig, writeSharedConfig, startSharedProfile } from "./shared-profile";
 import type { TetherDaemon } from "./server";
 
-/** Called only after local control-token or scoped local Folio-cookie verification. */
+/** Called only after local control access checks or scoped local Folio-cookie verification. */
 export async function localFlySettings(daemon: TetherDaemon, action: string, body: Record<string, unknown>): Promise<unknown> {
   const attempts = new SetupAttempts(daemon.service.store.db);
   if (action === "attempt") return attempts.save(body.answers, typeof body.id === "string" ? body.id : undefined);

@@ -255,16 +255,17 @@ test("a real idle daemon stays resident until explicitly stopped", async () => {
 });
 
 
-test("all lifecycle control paths work without touching the token", async () => {
+test("all lifecycle control paths work when the token is missing", async () => {
   const directory = await mkdtemp("/tmp/tether-tokenless-lifecycle-");
   directories.push(directory);
   const config = resolveConfig({ runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const path = join(directory, "document.md");
   await writeFile(path, "# Tokenless\n");
-  const daemon = createDaemon({ config });
+  const daemon = createDaemon({ config, accountCheck: { status: "checked", accounts: [], several: false } });
   try {
     await daemon.ready;
-    const clientConfig = { ...config, get controlPath(): string { throw new Error("Control transport read the token path"); } };
+    await rm(config.controlPath);
+    const clientConfig = config;
     expect(await statusDaemon(clientConfig)).toMatchObject({ running: true, instanceId: daemon.instanceId });
     expect(await controlRequest(clientConfig, "/control/document/read", { path })).toMatchObject({ body: "# Tokenless\n" });
     const launch = await controlLaunch(clientConfig, path);

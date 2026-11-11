@@ -179,7 +179,7 @@ test("register and unregister CLI use step-one identity and reader-only press au
   const f = await fixture();
   const document = join(f.root, "document.md"); await writeFile(document, "Test\n");
   const config = resolveConfig({ profile: "test", runtimeDir: join(f.root, "runtime"), configDir: join(f.root, "config") });
-  const daemon = createDaemon({ config, hostAdapter: Object.assign(createBrowserHost(), { turnDelivery: f.delivery }), startupGraceMs: 600_000 });
+  const daemon = createDaemon({ accountCheck: { status: "checked", accounts: [], several: false }, config, hostAdapter: Object.assign(createBrowserHost(), { turnDelivery: f.delivery }), startupGraceMs: 600_000 });
   await daemon.ready;
   cleanup.push(() => daemon.stop());
   daemon.hostTurns.lease("local", "test-host", "fixture-adapter");

@@ -8,7 +8,7 @@ export type TurnHandoff = {
 };
 export const handoffFailure = (code: string, message: string) => Object.assign(new Error(message), { code, status: 409, details: { outcome: "not_applied" } });
 
-/** References are selectors, never authorization. All use goes through authenticated control. */
+/** References are selectors, never authorization. All use goes through the control access checks. */
 export class TurnHandoffs {
   constructor(private db: Database, private now = Date.now) {
     db.exec("CREATE TABLE IF NOT EXISTS turn_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, payload TEXT NOT NULL)");

@@ -74,7 +74,7 @@ import { requireFolioFile } from "../recents/file-availability";
 import { RecentsRegistry, type ListFolioOptions, type FolioRetention } from "../recents/registry";
 import { RecentsService, type FolioSnapshot } from "../recents/service";
 import { moveToTrash, pickMarkdownFiles } from "../recents/actions";
-import { ensureControlToken, prepareConfig, removeDiscovery, resolveConfig, writeDiscovery, type TetherConfig } from "./config";
+import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, resolveConfig, writeDiscovery, type TetherConfig } from "./config";
 
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_TICKET_MS = 30_000;
@@ -92,6 +92,8 @@ export type DaemonOptions = TurnRouteOptions & {
   /** Startup account list; startDaemon fills it when absent. */
   accountCheck?: AccountCheck;
   connectionOwnerReader?: ConnectionOwnerReader;
+  /** Require control credentials while a shared profile starts, before attachment. */
+  sharedProfile?: boolean;
   service?: DocumentService;
   recents?: RecentsRegistry;
   hostAdapter?: HostAdapter;
@@ -1782,6 +1784,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     // browser must not mistake that interval for revoked authorization.
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
     if (stopped || deliberateStop) return stoppingError();
+    if ((pathname.startsWith("/control/") || pathname === "/mcp") &&
+      (accountCheck.status !== "checked" || options.sharedProfile || daemon.shared)) {
+      const token = await readControlToken(config);
+      if (!token || request.headers.get("authorization") !== `Bearer ${token}`) return error("forbidden", "Control authorization is required.", 403);
+    }
     if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion);
     if (pathname === "/favicon.png" && request.method === "GET") {
       return new Response(await readFile(resolve(runtimeRoot(), process.env.TETHER_INSTALL_ROOT ? "dist/favicon.png" : "src/web/favicon.png")), {
@@ -2441,7 +2448,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
       if (Number.isSafeInteger(saved.port) && saved.port > 0 && saved.port < 65536) port = saved.port;
     } catch { /* First launch allocates a port and remembers it. */ }
   }
-  let configured = { ...options, config, port, accountCheck: options.accountCheck ?? await checkAccounts(), keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
+  let configured = { ...options, config, port, sharedProfile: !!sharedConfig, accountCheck: options.accountCheck ?? await checkAccounts(), keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
   if (!configured.web) {
     const { createWebBundleResponder } = await import("../web/bundle");
     const responder = await createWebBundleResponder(join(config.runtimeDir, "web-assets"));

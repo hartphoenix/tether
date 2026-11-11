@@ -358,7 +358,7 @@ test("accepts tokenless control and closes each command's temporary grant", asyn
   const path = join(directory, "private.md");
   await writeFile(path, "Private document\n");
   const config = resolveConfig({ profile: "control", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
+  const daemon = createDaemon({ accountCheck: { status: "checked", accounts: [], several: false }, config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
 

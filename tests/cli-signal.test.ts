@@ -16,7 +16,7 @@ async function fixture(withDaemon = true) {
   const config = resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
   await prepareConfig(config);
   if (withDaemon) {
-    const daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response("test") });
+    const daemon = createDaemon({ accountCheck: { status: "checked", accounts: [], several: false }, config, startupGraceMs: 600000, web: () => new Response("test") });
     cleanup.push(() => daemon.stop());
     await daemon.ready;
   }
