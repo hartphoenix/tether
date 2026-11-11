@@ -1849,13 +1849,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         service.close(pending.grant);
         return error("session_expired", "The saved view is no longer available.", 401);
       }
-      console.warn("/launch?ticket= is deprecated and will be removed in the next release; open the /s/VIEW_ID/ URL that tether open returns.");
+      if (accountCheck.status === "checked") console.warn("/launch?ticket= is deprecated and will be removed in the next release; open the /s/VIEW_ID/ URL that tether open returns.");
       let session: Session;
       try { session = await retainReader(pending.grant, launchTarget(pending.target, url.searchParams.get("surface")), pending.resumeId, randomToken()); }
       catch (cause) { return codedError(cause, "launch_failed", 409); }
       const id = session.id;
       const root = sessionRoutes(id).root;
-      const headers = launchCookies(session.cookie ? viewCookie("tether_session", session.cookie, root) : "", session.target, url.searchParams.get("themeClient"));
+      const headers = launchCookies(viewCookie("tether_session", session.cookie, root), session.target, url.searchParams.get("themeClient"));
       headers.set("location", root); headers.set("cache-control", "no-store"); headers.set("referrer-policy", "no-referrer");
       return new Response(null, { status: 302, headers });
     }
@@ -1878,7 +1878,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (accountCheck.status === "checked" && request.method === "GET" && /^\/(?:s|r)\/[^/]+\/$/.test(pathname)
       && (url.searchParams.has("surface") || url.searchParams.has("themeClient"))) {
       const id = decodeURIComponent(pathname.split("/")[2]!);
-      const saved = views.get(id);
+      const saved = pathname.startsWith("/s/") ? views.get(id) : savedView(id, "folio");
       const session = pathname.startsWith("/s/") ? await sessionFrom(request, pathname) : recentsSessions.get(id) ?? saved;
       if (session instanceof Response) return session;
       if (session) {
@@ -2102,7 +2102,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           maintenanceEnabled = true;
           const ticket = await mintView(grant, target, body.resumeId as string | undefined);
           const go = await agentGo({ documentId: grant.documentId! }, body);
-          return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: true, ...(go ? { go } : {}) });
+          return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: body.resumeId === undefined, ...(go ? { go } : {}) });
         }
         if (pathname.startsWith("/control/folio/") && request.method === "POST") {
           const body = await requestJson(request, false);

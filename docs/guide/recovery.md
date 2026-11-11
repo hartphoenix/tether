@@ -16,12 +16,12 @@ Agent runbook. Run commands under the user's macOS account. Bare `tether` reache
 | Symptom | Action |
 | --- | --- |
 | Reader or Folio can't connect | Start Tether with `tether` if you quit it. Otherwise leave the pane open; it reconnects automatically. |
-| Saved tab fails: port changed or cookie lost | `tether open /absolute/path/doc.md --resume VIEW_ID --host HOST`, with `VIEW_ID` from the tab's `/s/<view-id>/` URL. The user then closes the old tab. |
+| Saved tab fails: port changed, or cookie lost on an unchecked listener | `tether open /absolute/path/doc.md --resume VIEW_ID --host HOST`, with `VIEW_ID` from the tab's `/s/<view-id>/` URL. The user then closes the old tab. |
 | Restored cmux pane shows a native connection error | Start Tether, then reload the failed pane if cmux does not retry it. |
 | cmux action reports a lost connection | Open a cmux terminal, then retry the action. |
 | Paseo plugin not connected | Check `tether paseo status` and Paseo **Settings → Plugins → Tether → ⋯ → Settings**. |
 
-`--resume` keeps the view's draft and conflict base. A missing, wrong or revoked cookie requires an authorized reopen through Folio or the CLI. Retry never grants access on its own.
+`--resume` keeps the view's draft and conflict base. Checked local listeners need no reader cookie. On unchecked listeners, a missing, wrong or revoked cookie requires an authorized reopen through Folio or the CLI. Retry never grants access on its own.
 
 ## Service lifecycle
 
@@ -36,7 +36,7 @@ A code update alone does not provision a shell hook. `tether cmux status` report
 
 For a source checkout or a cmux-only installation, use `tether cmux setup` with the user's permission to configure shell startup. This writes the profile's `cmux-startup.sh` and wires regular shell startup files; it does not register a login service or start/restart Tether. Use `--no-shell` to write only the hook and return the source line for managed dotfiles. Existing opt-outs are preserved. Source the returned hook in an existing cmux terminal to activate that shell immediately; subsequent terminals load it automatically once the source line is installed.
 
-A restored terminal does not attach anything unless its shell actually sources this hook. If the daemon is deliberately stopped, automatic attachment leaves it stopped. Readers load independently of the bridge. A missing or invalid scoped cookie requires an authorized reopen; the bridge cannot recreate access.
+A restored terminal does not attach anything unless its shell actually sources this hook. If the daemon is deliberately stopped, automatic attachment leaves it stopped. Readers load independently of the bridge. On unchecked listeners, a missing or invalid scoped cookie requires an authorized reopen; the bridge cannot recreate access.
 
 ## Login startup
 
@@ -67,7 +67,7 @@ tether daemon stop
 tether backup --output /absolute/path/to/new-backup-directory
 ```
 
-The backup is private; it contains conversations and drafts. It writes its checksum manifest last, so an interrupted backup isn't treated as complete. It leaves out Markdown files, customized skills, skill update registrations, login startup and browser cookies. After restoring, run setup to re-register skills and recreate the guide's banner, enable login startup again if wanted, and reopen documents to get new cookies.
+The backup is private; it contains conversations and drafts. It writes its checksum manifest last, so an interrupted backup isn't treated as complete. It leaves out Markdown files, customized skills, skill update registrations, login startup and browser cookies. After restoring, run setup to re-register skills and recreate the guide's banner, enable login startup again if wanted, and reopen documents; unchecked listeners also issue new cookies.
 
 Restore into a new directory and run Tether against it, as two separate commands:
 

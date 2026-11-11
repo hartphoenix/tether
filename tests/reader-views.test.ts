@@ -105,3 +105,65 @@ test("resuming a plain handle fences an older restoration without using a rotati
   expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(200);
   expect(daemon.sessions.get(id)?.target?.workspaceId).toBe("new");
 });
+
+test("resumed views retain their draft when placement is unused or fails", async () => {
+  const { runCli } = await import("../src/cli/main");
+  const f = await fixture(), daemon = await f.start();
+  const launch = await controlLaunch(f.config, f.path);
+  const id = new URL(launch.url).pathname.split("/")[2]!;
+  const store = new ViewStore(daemon.service.store.db);
+  const draft = { body: "unsaved", baseRevision: "conflict-base", scroll: 14, updatedAt: Date.now() };
+  store.saveDraft(id, draft);
+  for (const fails of [false, true]) {
+    const result = await runCli(["open", f.path, "--resume", id], { config: f.config, host: {
+      id: "paseo", detect: async () => true,
+      capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: false }),
+      openExternal: async () => {},
+      openView: async () => { if (fails) throw new Error("placement failed"); return { launchConsumed: false }; },
+    } });
+    expect(result.exitCode).toBe(fails ? 1 : 0);
+    const response = await fetch(new URL("api/bootstrap", launch.url));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ draft });
+    expect(store.draft(id)).toEqual(draft);
+  }
+});
+
+test("unchecked listeners keep their ticket exchange without a deprecation warning", async () => {
+  const f = await fixture();
+  const daemon = await startDaemon({ ...f.options, accountCheck: { status: "not_applicable" } }); daemons.push(daemon);
+  const log = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const launch = await controlLaunch(f.config, f.path);
+    expect(new URL(launch.url).pathname).toBe("/launch");
+    expect((await fetch(launch.url, { redirect: "manual" })).status).toBe(302);
+    expect(log).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); }
+});
+
+test("failed in-reader placement cancels only the newly minted checked view", async () => {
+  const f = await fixture();
+  await writeFile(f.path, "# Original\n\n[Other](other.md)\n");
+  let attempted = "";
+  const daemon = await startDaemon({ ...f.options, hostAdapter: {
+    id: "browser", detect: async () => true,
+    capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: false }),
+    openExternal: async () => {},
+    openView: async request => { attempted = request.url; throw new Error("placement failed"); },
+  } }); daemons.push(daemon);
+  const source = await controlLaunch(f.config, f.path);
+  const response = await fetch(new URL("api/open", source.url), { method: "POST", headers: { origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ target: "other.md", format: "markdown" }) });
+  expect(response.ok).toBe(false);
+  expect(new URL(attempted).pathname).toMatch(/^\/s\/[^/]+\/$/);
+  expect((await fetch(new URL("api/bootstrap", attempted))).status).toBe(401);
+  expect((await fetch(new URL("api/bootstrap", source.url))).status).toBe(200);
+});
+
+test("a Folio presentation URL cannot change a document view's target", async () => {
+  const f = await fixture(), daemon = await f.start();
+  const launch = await controlLaunch(f.config, f.path, { host: "paseo", workspaceId: "original" });
+  const id = new URL(launch.url).pathname.split("/")[2]!;
+  const store = new ViewStore(daemon.service.store.db), before = store.get(id);
+  await fetch(`${daemon.origin}/r/${id}/?surface=panel`, { redirect: "manual" });
+  expect(store.get(id)).toEqual(before);
+});

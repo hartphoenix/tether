@@ -15,6 +15,7 @@
     "check:folio": "bun scripts/check-folio-module.ts && bun scripts/check-folio-drawer.ts",
     "check:topbar": "bun scripts/check-top-bar.ts",
     "check:icons": "bun scripts/check-icon-assignments.ts",
+    "check:reader-views": "bun scripts/check-reader-views.ts --desktop",
     "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts && bun scripts/check-shared-reader.ts",
     "check:canvas": "bun scripts/check-document-canvas.ts",
     "check:codebar": "bun scripts/check-code-toolbar.ts",
