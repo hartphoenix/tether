@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
-import { isSessionIdentity, sessionHost } from "../server/local-turns";
+import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
 import { readRemoteBinding } from "../remote/binding";
 import { remoteSetup, remoteAddress, remoteControl } from "./remote";
 import { readSharedCredential, sharedRequest } from "../remote/shared-client";
