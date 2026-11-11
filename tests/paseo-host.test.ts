@@ -140,17 +140,17 @@ describe("paseo host through the daemon", () => {
     expect(batch.intents).toHaveLength(1);
     const intent = batch.intents[0] as PullIntent;
     expect(intent).toMatchObject({ kind: "document", origin: "user", path: document, target: { host: "paseo", workspaceId: "w1" } });
-    expect((await fetch(intent.url!, { redirect: "manual" })).status).toBe(302);
+    expect((await fetch(new URL("api/bootstrap", intent.url!))).status).toBe(200);
   });
 
-  test("an agent open notifies without opening and releases its ticket", async () => {
+  test("an agent open notifies without opening and releases its unused view", async () => {
     await wait();
     process.env.TETHER_PASEO_WORKSPACE_ID = "w2";
     const opened = await runCli(["open", document], { config });
     expect(opened.response).toMatchObject({ ok: true, data: { opened: false, notified: true } });
     const intent = (await drain()).intents[0] as PullIntent;
     expect(intent).toMatchObject({ origin: "agent", path: document, target: { host: "paseo", workspaceId: "w2" } });
-    expect((await fetch(intent.url!, { redirect: "manual" })).status).toBe(401);
+    expect((await fetch(new URL("api/bootstrap", intent.url!))).status).toBe(401);
   });
 
   test("auto selection picks a connected Paseo from a Paseo terminal", async () => {
@@ -168,8 +168,8 @@ describe("paseo host through the daemon", () => {
     await runCli(["open", document, "--host", "paseo"], { config });
     const launch = (await drain()).intents[0] as PullIntent;
     const exchange = await fetch(launch.url!, { redirect: "manual" });
-    const location = exchange.headers.get("location")!;
-    const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+    const location = (exchange.headers.get("location") ?? new URL(launch.url!).pathname);
+    const cookie = (exchange.headers.get("set-cookie")?.split(";")[0] ?? "");
     await wait();
     const clicked = await fetch(new URL("api/open", `${daemon.origin}${location}`), {
       method: "POST",
@@ -188,8 +188,8 @@ describe("paseo host through the daemon", () => {
     await runCli(["open", document, "--host", "paseo"], { config });
     const launch = (await drain()).intents[0] as PullIntent;
     const exchange = await fetch(launch.url!, { redirect: "manual" });
-    const reader = new URL(exchange.headers.get("location")!, daemon.origin);
-    const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+    const reader = new URL((exchange.headers.get("location") ?? new URL(launch.url!).pathname), daemon.origin);
+    const cookie = (exchange.headers.get("set-cookie")?.split(";")[0] ?? "");
     const bootstrap = await (await fetch(new URL("api/bootstrap", reader), { headers: { cookie } })).json() as { capabilities: { pageOpensLinks?: boolean } };
     expect(bootstrap.capabilities.pageOpensLinks).toBe(true);
 
@@ -197,10 +197,9 @@ describe("paseo host through the daemon", () => {
     const linked = await fetch(new URL("api/link?target=other&format=wikilink", reader), { headers: { cookie }, redirect: "manual" });
     expect(linked.status).toBe(302);
     const ticketUrl = linked.headers.get("location")!;
-    expect(ticketUrl).toContain("/launch?ticket=");
+    expect(new URL(ticketUrl).pathname).toMatch(/^\/s\/[^/]+\/$/);
     const opened = await fetch(ticketUrl, { redirect: "manual" });
-    expect(opened.status).toBe(302);
-    expect(opened.headers.get("location")).toMatch(/^\/s\/[^/]+\/$/);
+    expect(opened.status).toBe(200);
     // The page opened it; nothing was queued for the plugin.
     expect((await wait()).intents).toEqual([]);
 
@@ -208,7 +207,7 @@ describe("paseo host through the daemon", () => {
     expect(missing.status).toBe(404);
     expect(missing.headers.get("content-type")).toContain("text/html");
     expect(await missing.text()).toContain("couldn't be opened");
-    expect((await fetch(new URL("api/link?target=other", reader), { redirect: "manual" })).status).not.toBe(302);
+    expect((await fetch(new URL("api/link?target=other", reader), { redirect: "manual" })).status).toBe(302);
   });
 
   test("a reader launched in a plugin panel opens links through the queue", async () => {
@@ -217,9 +216,10 @@ describe("paseo host through the daemon", () => {
     process.env.TETHER_PASEO_ORIGIN = "user";
     await runCli(["open", document, "--host", "paseo"], { config });
     const launch = (await drain()).intents[0] as PullIntent;
-    const exchange = await fetch(`${launch.url!}&surface=panel`, { redirect: "manual" });
-    const reader = new URL(exchange.headers.get("location")!, daemon.origin);
-    const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+    const panelUrl = new URL(launch.url!); panelUrl.searchParams.set("surface", "panel");
+    const exchange = await fetch(panelUrl, { redirect: "manual" });
+    const reader = new URL((exchange.headers.get("location") ?? new URL(launch.url!).pathname), daemon.origin);
+    const cookie = (exchange.headers.get("set-cookie")?.split(";")[0] ?? "");
     const bootstrap = await (await fetch(new URL("api/bootstrap", reader), { headers: { cookie } })).json() as { capabilities: { pageOpensLinks?: boolean; hostOpensWebLinks?: boolean } };
     expect(bootstrap.capabilities.pageOpensLinks).toBe(false);
     expect(bootstrap.capabilities.hostOpensWebLinks).toBe(process.platform !== "win32");
@@ -240,8 +240,8 @@ describe("paseo host through the daemon", () => {
     expect(linked).toMatchObject({ origin: "user", path: join(root, "other.md"), target: { host: "paseo", workspaceId: "w5" } });
     // The surface belongs to the launch, not the document: the same ticket opened in a browser tab opens links itself.
     const opened = await fetch(linked.url!, { redirect: "manual" });
-    const tab = new URL(opened.headers.get("location")!, daemon.origin);
-    const tabCookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+    const tab = new URL((opened.headers.get("location") ?? linked.url!), daemon.origin);
+    const tabCookie = (opened.headers.get("set-cookie")?.split(";")[0] ?? "");
     const tabBootstrap = await (await fetch(new URL("api/bootstrap", tab), { headers: { cookie: tabCookie } })).json() as { capabilities: { pageOpensLinks?: boolean; hostOpensWebLinks?: boolean } };
     expect(tabBootstrap.capabilities).toMatchObject({ pageOpensLinks: true, hostOpensWebLinks: false });
     // A browser tab opens web links itself; the route refuses it.

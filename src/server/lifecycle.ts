@@ -337,10 +337,14 @@ export async function controlRecentsAdd(
   return controlRequest(config, "/control/recents/add", { path, ...(target ? { target } : {}) });
 }
 
-export async function cancelLaunch(config: TetherConfig, url: string): Promise<void> {
+export async function cancelLaunch(config: TetherConfig, url: string, revocable = true): Promise<void> {
   const discovery = await discoverDaemon(config);
   if (!discovery) return;
-  const ticket = new URL(url).searchParams.get("ticket");
+  const address = new URL(url);
+  if (address.origin !== discovery.origin) return;
+  const legacyTicket = address.searchParams.get("ticket");
+  const id = /^\/(?:s|r)\/([A-Za-z0-9_-]+)\/$/.exec(address.pathname)?.[1];
+  const ticket = legacyTicket ?? (revocable ? id : undefined);
   if (!ticket) return;
   const response = await fetch(`${discovery.origin}/control/cancel`, { method: "POST", headers: { ...await controlHeaders(config), "content-type": "application/json" }, body: JSON.stringify({ ticket }), signal: AbortSignal.timeout(1000) });
   if (!response.ok) throw Object.assign(new Error("Launch cancellation could not be confirmed."), { code: "launch_cleanup_failed", status: response.status });

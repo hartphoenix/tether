@@ -27,7 +27,7 @@ Markdown stays at the path the user chose. Tether's private SQLite store holds c
 
 An explicit path-scoped operation, such as `tether open`, grants access to that file; a Folio entry alone grants none. Tether identifies each conversation by its file's canonical path, and the document service carries that identity through an intentional move. Mutations to a path run one at a time, even when several views have the document open.
 
-Browser polling reports revisions without granting authority; suspension never revokes a document session. Durable views load on authenticated demand, and inactive runtime state is evicted without deleting saved state. Tether persists authorization verifiers, never bearer cookies, and keeps host capabilities in process memory. When a host can't place a view, the adapter returns an explicit result.
+Browser polling reports revisions without granting authority; suspension never revokes a document session. Durable views load on demand, and inactive runtime state is evicted without deleting saved state. Checked local listeners restore views by ID without reader cookies; unchecked listeners additionally require persisted cookie verifiers. Shared gateways retain their own authentication. Host capabilities stay in process memory. When a host can't place a view, the adapter returns an explicit result.
 
 ## Agent and host boundaries
 

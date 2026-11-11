@@ -440,7 +440,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return surface === "panel" ? { ...rest, surface: "panel" } : rest;
   };
   const launchCookies = (cookie: string, target?: HostTarget, client?: string | null): Headers => {
-    const headers = new Headers({ "set-cookie": cookie });
+    const headers = new Headers(cookie ? { "set-cookie": cookie } : undefined);
     if (target?.host === PASEO_HOST && isThemeClient(client)) headers.append("set-cookie", viewCookie("tether_paseo_theme", client, "/"));
     return headers;
   };
@@ -475,9 +475,42 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return { ticket, expiresAt, url: `${daemon.origin}/launch?ticket=${encodeURIComponent(ticket)}` };
   }
 
+  // Protocol v1 requires expiresAt; this value means the view has no expiry.
+  const viewExpiresAt = Number.MAX_SAFE_INTEGER;
+  async function mintView(grant: DocumentSession, target?: HostTarget, resumeId?: string): Promise<Ticket> {
+    if (accountCheck.status !== "checked") return mintTicket(grant, target, resumeId);
+    const session = await retainReader(grant, launchTarget(target, null), resumeId);
+    return { ticket: session.id, expiresAt: viewExpiresAt, url: `${daemon.origin}${sessionRoutes(session.id).root}` };
+  }
+
+  async function retainReader(grant: DocumentSession, target?: HostTarget, resumeId?: string, cookie = ""): Promise<Session> {
+    const id = resumeId ?? randomToken();
+    const previous = sessions.get(id);
+    const saved = views.get(id);
+    const generation = viewGeneration;
+    try {
+      if (resumeId && !resumeMatches(resumeId, grant)) throw invalidRequest("The saved view is no longer available.");
+      if (privateStore.documentById(grant.documentId)?.active) await recents.recordDocument(grant.documentId, target);
+      if (stopped || generation !== viewGeneration || (resumeId && (sessions.get(id) !== previous || views.get(id)?.verifier !== saved?.verifier))) {
+        throw invalidRequest("The saved view changed during launch.");
+      }
+      const createdAt = saved?.createdAt ?? now();
+      const session: Session = { id, grant, cookie, createdAt, lastSeen: now(), target: target ?? previous?.target ?? saved?.target, shared: grant.machineId !== privateStore.localMachineId };
+      if (resumeId) viewGeneration++; // Fence restorations begun before this replacement.
+      if (!session.shared) views.put({ id, kind: "document", path: grant.realPath, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target: session.target });
+      sessions.set(id, session);
+      if (previous) service.close(previous.grant);
+      return session;
+    } catch (cause) { service.close(grant); throw cause; }
+  }
+
   function discardTicket(ticket: string): boolean {
     const pending = tickets.get(ticket);
-    if (!pending) return false;
+    if (!pending) {
+      if (!sessions.has(ticket) && !recentsSessions.has(ticket)) return false;
+      daemon.revokeSession(ticket);
+      return true;
+    }
     tickets.delete(ticket);
     service.close(pending.grant);
     return true;
@@ -488,7 +521,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return recentsTickets.delete(ticket);
   }
 
-  function mintRecentsTicket(target?: HostTarget): Ticket {
+  function mintRecentsView(target?: HostTarget): Ticket {
+    if (accountCheck.status === "checked") {
+      const id = randomToken(), createdAt = now();
+      recentsSessions.set(id, { id, cookie: "", createdAt, lastSeen: createdAt, target });
+      views.put({ id, kind: "folio", path: null, verifier: "", createdAt, target });
+      return { ticket: id, expiresAt: viewExpiresAt, url: `${daemon.origin}/r/${id}/?instance=${encodeURIComponent(daemon.instanceId)}` };
+    }
     const ticket = randomToken();
     const expiresAt = now() + ticketMs;
     recentsTickets.set(ticket, { expiresAt, target });
@@ -714,7 +753,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           } else {
             // A fixed bundled document, never a caller-supplied filesystem path.
             const grant = await service.open(resolve(runtimeRoot(), "integrations/agents/tetherball/SKILL.md"));
-            const launch = mintTicket(grant, target);
+            const launch = await mintView(grant, target);
             try { await hostAdapter.openView({ url: launch.url, path: grant.realPath, documentId: grant.documentId, machineId: grant.machineId, kind: "document", focus: true, target }); }
             catch (cause) { discardTicket(launch.ticket); throw cause; }
           }
@@ -730,7 +769,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const notes = await releaseNotesDocument(config);
           if (!notes || !(await updates.status()).releaseNotesPending) return json({ opened: false });
           const grant = await service.open(await seedReleaseNotes(config) ?? notes.path);
-          const launch = mintTicket(grant, target);
+          const launch = await mintView(grant, target);
           try { await hostAdapter.openView({ url: launch.url, path: grant.realPath, documentId: grant.documentId, machineId: grant.machineId, kind: "document", focus: true, target }); }
           catch (cause) { discardTicket(launch.ticket); throw cause; }
           await writeUpdateState(config, { releaseNotesShown: notes.version });
@@ -805,9 +844,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const saved = !session ? savedView(id, "document") : null;
     if (!session && !saved) return error("session_expired", "The browser session has expired.", 401);
     const verifier = session ? session.verifier ?? cookieVerifier(session.cookie) : saved!.verifier;
-    if (!verifiesCookie(cookieValue(request, "tether_session"), verifier)) return error("unauthorized", "A scoped browser session cookie is required.", 401);
+    if (accountCheck.status !== "checked" && !verifiesCookie(cookieValue(request, "tether_session"), verifier)) return error("unauthorized", "A scoped browser session cookie is required.", 401);
     if (!session) session = await restoreReader(saved!);
-    if (!session || (session.verifier ?? cookieVerifier(session.cookie)) !== verifier) return error("session_expired", "The saved view is no longer available.", 401);
+    if (!session || (accountCheck.status !== "checked" && (session.verifier ?? cookieVerifier(session.cookie)) !== verifier)) return error("session_expired", "The saved view is no longer available.", 401);
     session.lastSeen = now();
     return session;
   }
@@ -1674,7 +1713,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (body.restoreArchived !== true || typeof body.target !== "string") throw invalidRequest("Confirm restoring the linked document.");
         const format = body.format === "markdown" ? "markdown" : "wikilink";
         const grant = await service.resolveLink(session.grant,body.target,format,{restoreArchived:true});
-        const ticket = mintTicket(grant,session.target);
+        const ticket = await mintView(grant,session.target);
         return json({url:ticket.url + linkFragment(body.target,format)});
       }
       if (apiPath === "/link" && request.method === "GET") {
@@ -1684,7 +1723,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         try {
           const target = query.get("target") ?? "";
           const grant = await service.resolveLink(session.grant,target,format);
-          const ticket = mintTicket(grant,session.target);
+          const ticket = await mintView(grant,session.target);
           return new Response(null, { status: 302, headers: { location: ticket.url + linkFragment(query.get('target') ?? '', format), "cache-control": "no-store" } });
         } catch (cause) {
           if ((cause as {code?:string}).code === "restore_required") return archivedLinkPage(query.get("target") ?? "",format);
@@ -1739,7 +1778,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           }
         }
         const grant = await service.resolveLink(session.grant,body.target,body.format === "markdown" ? "markdown" : "wikilink",{restoreArchived:body.restoreArchived === true});
-        const ticket = mintTicket(grant, session.target);
+        const ticket = await mintView(grant, session.target);
         try { await hostAdapter.openView({ url: ticket.url + linkFragment(body.target, body.format as 'markdown' | 'wikilink' | undefined), path: grant.realPath, documentId: grant.documentId, machineId: grant.machineId, kind: "document", focus: true, target: session.target,
           ...readerPlacement(session.target, "source-pane", sourceUrl),
         }); }
@@ -1808,25 +1847,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         service.close(pending.grant);
         return error("session_expired", "The saved view is no longer available.", 401);
       }
-      const id = pending.resumeId ?? randomToken();
-      const createdAt = now();
-      const target = launchTarget(pending.target, url.searchParams.get("surface"));
-      const session: Session = { id, grant: pending.grant, cookie: randomToken(), createdAt, lastSeen: createdAt, shared:pending.grant.machineId !== privateStore.localMachineId, ...(target ? { target } : {}) };
-      const previous = sessions.get(id);
-      const previousVerifier = views.get(id)?.verifier;
-      const generation = viewGeneration;
-      try { if (privateStore.documentById(pending.grant.documentId)?.active) await recents.recordDocument(pending.grant.documentId, target); }
-      catch (cause) {
-        service.close(pending.grant);
-        return error("launch_failed", cause instanceof Error ? cause.message : String(cause), 500);
-      }
-      if (pending.resumeId && (sessions.get(id) !== previous || views.get(id)?.verifier !== previousVerifier || generation !== viewGeneration)) {
-        service.close(pending.grant);
-        return error("session_expired", "The saved view changed during launch. Relaunch explicitly.", 401);
-      }
-      if (!session.shared) views.put({ id, kind: "document", path: session.grant.realPath, verifier: cookieVerifier(session.cookie), createdAt, target: session.target });
-      sessions.set(id, session);
-      if (previous) service.close(previous.grant);
+      if (accountCheck.status === "checked") console.warn("/launch?ticket= is deprecated and will be removed in the next release; open the /s/VIEW_ID/ URL that tether open returns.");
+      let session: Session;
+      try { session = await retainReader(pending.grant, launchTarget(pending.target, url.searchParams.get("surface")), pending.resumeId, randomToken()); }
+      catch (cause) { return codedError(cause, "launch_failed", 409); }
+      const id = session.id;
       const root = sessionRoutes(id).root;
       const headers = launchCookies(viewCookie("tether_session", session.cookie, root), session.target, url.searchParams.get("themeClient"));
       headers.set("location", root); headers.set("cache-control", "no-store"); headers.set("referrer-policy", "no-referrer");
@@ -1848,6 +1873,24 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       headers.set("location", `${root}?instance=${encodeURIComponent(daemon.instanceId)}${url.searchParams.get("embedded") === "1" ? "&embedded=1" : ""}`); headers.set("cache-control", "no-store"); headers.set("referrer-policy", "no-referrer");
       return new Response(null, { status: 302, headers });
     }
+    if (accountCheck.status === "checked" && request.method === "GET" && /^\/(?:s|r)\/[^/]+\/$/.test(pathname)
+      && (url.searchParams.has("surface") || url.searchParams.has("themeClient"))) {
+      const id = decodeURIComponent(pathname.split("/")[2]!);
+      const saved = pathname.startsWith("/s/") ? views.get(id) : savedView(id, "folio");
+      const session = pathname.startsWith("/s/") ? await sessionFrom(request, pathname) : recentsSessions.get(id) ?? saved;
+      if (session instanceof Response) return session;
+      if (session) {
+        if (url.searchParams.has("surface")) {
+          session.target = launchTarget(session.target, url.searchParams.get("surface"));
+          if (saved) views.put({ ...saved, target: session.target });
+        }
+        const headers = launchCookies("", session.target, url.searchParams.get("themeClient"));
+        url.searchParams.delete("surface"); url.searchParams.delete("themeClient");
+        headers.set("location", url.pathname + url.search + url.hash);
+        headers.set("cache-control", "no-store");
+        return new Response(null, { status: 302, headers });
+      }
+    }
     const shell = /^\/(?:r\/[^/]+|s\/[^/]+\/folio)\/(settings)?$/.exec(pathname);
     if (request.method === "GET" && shell) {
       return new Response(folioHtml({ settingsOnly: shell[1] === "settings", embedded: url.searchParams.get("embedded") === "1" }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
@@ -1868,12 +1911,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const id = match ? decodeURIComponent(match[1]) : "";
         let recent = recentsSessions.get(id);
         const saved = !recent ? savedView(id, "folio") : null;
-        if (!recent && saved && verifiesCookie(cookieValue(request, "tether_recents"), saved.verifier)) {
+        if (!recent && saved && (accountCheck.status === "checked" || verifiesCookie(cookieValue(request, "tether_recents"), saved.verifier))) {
           recent = { id, cookie: "", verifier: saved.verifier, createdAt: saved.createdAt, lastSeen: now(), target: saved.target };
           recentsSessions.set(id, recent);
         }
         if (!recent) return error("session_expired", "The Recents session has expired.", 401);
-        if (!verifiesCookie(cookieValue(request, "tether_recents"), recent.verifier ?? cookieVerifier(recent.cookie))) return error("unauthorized", "A scoped Recents cookie is required.", 401);
+        if (accountCheck.status !== "checked" && !verifiesCookie(cookieValue(request, "tether_recents"), recent.verifier ?? cookieVerifier(recent.cookie))) return error("unauthorized", "A scoped Recents cookie is required.", 401);
         session = recent;
       }
       session.lastSeen = now();
@@ -1957,7 +2000,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const record = await folioRecord(selected[0]);
           if (record.machine_id === privateStore.localMachineId) await requireFolioFile(record.path);
           const grant = await service.openById(record.id,{restoreArchived:body.restoreArchived === true});
-          const launch = mintTicket(grant, session.target);
+          const launch = await mintView(grant, session.target);
           try {
             await hostAdapter.openView({
               url: launch.url + (body.openThreads === true ? "#tether-threads" : ""),
@@ -2055,9 +2098,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           }
           const target = hostTarget(body.target);
           maintenanceEnabled = true;
-          const ticket = mintTicket(grant, target, body.resumeId as string | undefined);
+          const ticket = await mintView(grant, target, body.resumeId as string | undefined);
           const go = await agentGo({ documentId: grant.documentId! }, body);
-          return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: true, ...(go ? { go } : {}) });
+          return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: body.resumeId === undefined, ...(go ? { go } : {}) });
         }
         if (pathname.startsWith("/control/folio/") && request.method === "POST") {
           const body = await requestJson(request, false);
@@ -2066,7 +2109,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (pathname === "/control/recents/launch" && request.method === "POST") {
           const body = await requestJson(request);
           maintenanceEnabled = true;
-          return json(mintRecentsTicket(hostTarget(body.target)));
+          return json(mintRecentsView(hostTarget(body.target)));
         }
         if (pathname === "/control/recents/add" && request.method === "POST") {
           try {
@@ -2273,7 +2316,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       response = new Response(response.body, { status: response.status, headers: response.headers });
       response.headers.set("referrer-policy", "no-referrer");
       const match = /^\/(s|r)\/([^/]+)\/(?:api\/(?:bootstrap|lease|changes|snapshot))?$/.exec(new URL(request.url).pathname);
-      if (!response.ok || !match) return response;
+      if (accountCheck.status === "checked" || !response.ok || !match) return response;
       const session = match[1] === "s" ? sessions.get(match[2]!) : recentsSessions.get(match[2]!);
       const name = match[1] === "s" ? "tether_session" : "tether_recents";
       const cookie = cookieValue(request, name);

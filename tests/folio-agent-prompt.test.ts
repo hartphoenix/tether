@@ -9,7 +9,7 @@ import { runCli } from '../src/cli/main';
 test('Folio prompts target either listed document without granting reader access or accepting arbitrary paths', async () => {
   const directory = await mkdtemp('/tmp/tether-folio-agent-');
   const config = resolveConfig({ profile: 'test', runtimeDir: join(directory, 'runtime'), configDir: join(directory, 'config') });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  const daemon = createDaemon({ accountCheck: { status: "not_applicable" }, config, startupGraceMs: 600_000 });
   await daemon.ready;
   const cli = async (args: string[], agent = 'builder') => (await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: 'host' } })).response as any;
   try {
