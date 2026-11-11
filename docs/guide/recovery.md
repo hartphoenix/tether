@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [Installation and updates](installation.md)
 
-Agent runbook. Run commands under the user's macOS account and `TETHER_PROFILE`. Explicit startup enable adds a profile-specific source line to supported shell startup files. Obtain the user’s consent before enabling it; managed symlinks are preserved and reported for their owner to wire.
+Agent runbook. Run commands under the user's macOS account. Bare `tether` reaches the profile `tether setup` recorded; set `TETHER_PROFILE` only to recover a different profile. Explicit startup enable adds a profile-specific source line to supported shell startup files. Obtain the user’s consent before enabling it; managed symlinks are preserved and reported for their owner to wire.
 
 ## Diagnose
 

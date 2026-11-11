@@ -197,6 +197,36 @@ test("bare CLI reads the saved default profile, with explicit and environment ov
   expect(await new Response(child.stdout).text()).toBe('["main","chosen"]\nenvironment\n'); expect(await child.exited).toBe(0);
 });
 
+test("a fresh agent reaches the saved default profile with bare tether pending, and agent prompts omit the profile", async () => {
+  const home = await temporary(), file = join(home, "review.md");
+  const root = process.platform === "darwin" ? join(home, "Library/Application Support/tether/config") : join(home, ".config/tether");
+  await mkdir(root, { recursive: true }); await writeFile(join(root, "default-profile.json"), '{"profile":"saved"}'); await writeFile(file, "Review\n");
+  // The daemon resolves its profile the same way, so the CLI must find it without any profile or directory override.
+  const script = `import { resolveConfig, bareCommandReaches } from './src/server/config'; import { createDaemon } from './src/server/server'; import { runCli } from './src/cli/main'; import { turnAssignmentPrompt } from './src/server/turn-prompt';
+    const config = resolveConfig(), daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
+    try {
+      await runCli(['recents', 'add', ${JSON.stringify(file)}]);
+      const pending = await runCli(['pending', ${JSON.stringify(file)}, '--actor', 'assistant']), status = await runCli(['daemon', 'status']);
+      const prompt = turnAssignmentPrompt({ handoff: 'h', kind: 'assign', executable: '/x/tether', ...(bareCommandReaches(config) ? {} : { profile: config.profile }) });
+      console.log(JSON.stringify({ pending: pending.response, profile: config.profile, reached: status.response.data.pid === process.pid, prompt, isolated: bareCommandReaches(resolveConfig({ profile: 'other' })) }));
+    } finally { await daemon.stop(); }`;
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), TETHER_PROFILE: undefined, TETHER_CONFIG_DIR: undefined, TETHER_RUNTIME_DIR: undefined };
+  const child = Bun.spawn([process.execPath, "-e", script], { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe" });
+  const [output, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(await child.exited, errors).toBe(0);
+  const result = JSON.parse(output.trim().split("\n").at(-1)!);
+  expect(result.pending).toMatchObject({ ok: true, command: "pending" });
+  expect([result.profile, result.reached]).toEqual(["saved", true]);
+  expect(result.prompt).toBe("Assign yourself to this document’s empty Go slot, then follow the returned instructions.\n\n'/x/tether' turn assign 'h'");
+  expect(result.isolated).toBe(false);
+});
+
+test("agent prompts name a profile that bare tether would not reach", async () => {
+  const { turnAssignmentPrompt } = await import("../src/server/turn-prompt");
+  expect(turnAssignmentPrompt({ handoff: "h", kind: "assign", profile: "preview", executable: "/x/tether" })).toEndWith("TETHER_PROFILE='preview' '/x/tether' turn assign 'h'");
+  expect(turnAssignmentPrompt({ handoff: "h", kind: "assign", profile: "preview", shared: true })).toEndWith("\n\ntether turn assign 'h'");
+});
+
 test("noninteractive setup skips only harness edits and finishes onboarding in a fake home", async () => {
   const { runCli } = await import("../src/cli/main");
   const { createDaemon } = await import("../src/server/server");

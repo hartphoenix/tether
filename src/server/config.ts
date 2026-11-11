@@ -53,6 +53,14 @@ function savedDefaultProfile(): string | undefined {
   }
 }
 
+/** True when a command with no profile or directory overrides reaches this profile, so agent instructions can omit them. */
+export function bareCommandReaches(config: TetherConfig): boolean {
+  let saved: string | undefined;
+  try { saved = savedDefaultProfile(); } catch { return false; }
+  const requested = saved ?? "preview", profile = requested === "default" ? "preview" : requested;
+  return config.profile === profile && config.runtimeDir === resolve(join(defaultRuntimeRoot(), profile)) && config.configDir === resolve(join(defaultConfigRoot(), profile));
+}
+
 export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "runtimeDir" | "configDir">> = {}): TetherConfig {
   // Normal launches share the existing user's data. Keep explicit isolated
   // profiles for development; `default` is an alias, not another user store.
