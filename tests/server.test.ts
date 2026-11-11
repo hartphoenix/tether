@@ -101,9 +101,8 @@ test("Folio help seeds a welcome document only through an authorized same-origin
 
 test("unchecked and shared control surfaces require the token", async () => {
   for (const options of [
-    { accountCheck: { status: "not_applicable" as const, accounts: [], several: false } },
-    { accountCheck: { status: "not_checked" as const, accounts: [], several: false } },
-    { accountCheck: { status: "checked" as const, accounts: [], several: false }, sharedProfile: true },
+    { accountCheck: { status: "not_applicable" as const } },
+    { accountCheck: { status: "checked" as const }, sharedProfile: true },
   ]) {
     const file = await fixture();
     const daemon = createDaemon({ config: file.config, ...options });
@@ -128,7 +127,7 @@ test("unchecked and shared control surfaces require the token", async () => {
 
 test("local control and MCP ignore Authorization and do not need the token file", async () => {
   const file = await fixture();
-  const daemon = createDaemon({ accountCheck: { status: "checked", accounts: [], several: false }, config: file.config });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config: file.config });
   daemons.push(daemon);
   await daemon.ready;
   await unlink(file.config.controlPath);

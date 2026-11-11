@@ -261,7 +261,7 @@ test("all lifecycle control paths work when the token is missing", async () => {
   const config = resolveConfig({ runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const path = join(directory, "document.md");
   await writeFile(path, "# Tokenless\n");
-  const daemon = createDaemon({ config, accountCheck: { status: "checked", accounts: [], several: false } });
+  const daemon = createDaemon({ config, accountCheck: { status: "checked" } });
   try {
     await daemon.ready;
     await rm(config.controlPath);

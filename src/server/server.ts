@@ -65,7 +65,7 @@ import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
 import { isLocalHost, isSessionIdentity } from "../hosts/routes/local";
-import { NOT_CHECKED, checkAccounts, needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
+import { checkAccounts, type AccountCheck } from "./account-check";
 import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { readerHost, readerPlacement, nativeFileTarget } from "../hosts/reader-policy";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
@@ -89,7 +89,7 @@ type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt
 export type DaemonOptions = TurnRouteOptions & {
   config?: TetherConfig;
   port?: number;
-  /** Startup account list; startDaemon fills it when absent. */
+  /** Socket-owner check status; defaults to active on macOS. */
   accountCheck?: AccountCheck;
   connectionOwnerReader?: ConnectionOwnerReader;
   /** Require control credentials while a shared profile starts, before attachment. */
@@ -311,8 +311,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const pickFiles = options.pickFiles ?? (process.platform === "darwin" ? pickMarkdownFiles : undefined);
   const pickMoveDirectory = options.pickMoveDirectory ?? (process.platform === 'darwin' ? chooseMoveDirectory : undefined);
   const pullQueue = new PullQueue({ now, ttlMs: ticketMs });
-  const accountCheck = options.accountCheck ?? NOT_CHECKED;
-  const accountAllows = connectionAccountGate(accountCheck, options.connectionOwnerReader);
+  const accountCheck = options.accountCheck ?? checkAccounts();
+  const accountAllows = connectionAccountGate(options.connectionOwnerReader);
   const browserHost = createBrowserHost({ open: options.opener });
   const chatStore = new ChatStore(privateStore.db);
   const paseoHost = new PaseoHostAdapter({ origin: "user", fallback: browserHost, enqueue: async (intent) => pullQueue.enqueue(PASEO_HOST, intent) });
@@ -2246,8 +2246,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
   try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: async (request: Request, server) => {
-    if (needsConnectionOwnerCheck(accountCheck)) {
-      const peer = server.requestIP(request);
+    if (accountCheck.status === "checked") {
+      const peer = server?.requestIP(request) ?? null;
       if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
     }
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
@@ -2448,7 +2448,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
       if (Number.isSafeInteger(saved.port) && saved.port > 0 && saved.port < 65536) port = saved.port;
     } catch { /* First launch allocates a port and remembers it. */ }
   }
-  let configured = { ...options, config, port, sharedProfile: !!sharedConfig, accountCheck: options.accountCheck ?? await checkAccounts(), keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
+  let configured = { ...options, config, port, sharedProfile: !!sharedConfig, keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
   if (!configured.web) {
     const { createWebBundleResponder } = await import("../web/bundle");
     const responder = await createWebBundleResponder(join(config.runtimeDir, "web-assets"));
