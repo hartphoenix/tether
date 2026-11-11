@@ -28,7 +28,7 @@ A local profile checks every request:
 
 1. **`Host` header.** It must equal the daemon's listener address.
 2. **`Origin`.** A state-changing request (any method other than `GET` or `HEAD`) whose `Origin` is not the daemon's own origin is refused with `403 origin_mismatch`. Requests without `Origin`, such as the CLI's and the harnesses', pass.
-3. **Account.** On a Mac with several user accounts, the daemon refuses connections from any account but its own.
+3. **Account.** On macOS, the daemon refuses any connection whose socket belongs to another account, or whose owner it cannot determine.
 4. **Control token, `/control/*` only.** Send `Authorization: Bearer TOKEN`, where `TOKEN` is the content of the private `control.token` file in the profile's runtime directory. `/mcp` needs no token.
 
 No response carries CORS headers, so a web page from another origin can't read any result. Shared profiles authenticate their remote callers as described in [shared profiles](../guide/shared-profile.md).
