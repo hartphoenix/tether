@@ -53,11 +53,13 @@ function savedDefaultProfile(): string | undefined {
   }
 }
 
-/** True when a command with no profile or directory overrides reaches this profile, so agent instructions can omit them. */
-export function bareCommandReaches(config: TetherConfig): boolean {
-  let bare: TetherConfig;
-  try { bare = configFor(savedDefaultProfile() ?? "preview"); } catch { return false; }
-  return config.profile === bare.profile && config.runtimeDir === bare.runtimeDir && config.configDir === bare.configDir;
+/** The environment an agent command needs to reach this profile: empty when bare `tether` already reaches it, else profile and both directories. */
+export function profileCommandPrefix(config: TetherConfig): string {
+  let bare: TetherConfig | undefined;
+  try { bare = configFor(savedDefaultProfile() ?? "preview"); } catch {}
+  if (bare && config.profile === bare.profile && config.runtimeDir === bare.runtimeDir && config.configDir === bare.configDir) return "";
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return `env TETHER_PROFILE=${quote(config.profile)} TETHER_CONFIG_DIR=${quote(config.configDir)} TETHER_RUNTIME_DIR=${quote(config.runtimeDir)} `;
 }
 
 export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "runtimeDir" | "configDir">> = {}): TetherConfig {
