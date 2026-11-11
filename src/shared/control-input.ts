@@ -16,8 +16,8 @@ export function validateControlInput(body: Record<string, unknown>, path: string
   for (const key of ["limit", "maxBytes", "beforeSequence", "expectedThreadSequence", "offset", "radius"] as const) {
     if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || Number(body[key]) < (key === "offset" ? 0 : 1))) throw invalidRequest(`Invalid ${key}.`);
   }
-  for (const key of ["body", "text", "quote"] as const) {
-    const limit = key === "quote" ? INPUT_LIMITS.quote : path.includes("review/") || path.includes("annotations") ? INPUT_LIMITS.review : INPUT_LIMITS.markdown;
+  for (const key of ["body", "text", "quote", "prefix", "suffix"] as const) {
+    const limit = ["quote", "prefix", "suffix"].includes(key) ? INPUT_LIMITS.quote : path.includes("review/") || path.includes("annotations") ? INPUT_LIMITS.review : INPUT_LIMITS.markdown;
     if (body[key] !== undefined && (typeof body[key] !== "string" || Buffer.byteLength(body[key] as string) > limit)) throw invalidRequest(`${key} exceeds its byte limit or is not text.`);
   }
   if (body.status !== undefined && !["open", "resolved"].includes(body.status as string)) throw invalidRequest("Invalid thread status.");

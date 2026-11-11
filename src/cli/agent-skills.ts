@@ -1,3 +1,4 @@
+import { refreshHarnessPlugin, type HarnessSetupOptions } from "./harness-config";
 import { createHash } from "node:crypto";
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -14,14 +15,14 @@ export function selectedAgentSkills(value = "tether-review"): AgentSkillId[] {
   return ids.includes("tetherball") ? [...agentSkillIds] : ["tether-review"];
 }
 
-type Installation = { skill?: AgentSkillId; path: string; sha256: string; proposal?: string; reviewedSha256?: string; releaseNotes?: string };
+type Installation = { harness?: "claude" | "codex"; skill?: AgentSkillId; path: string; sha256: string; proposal?: string; reviewedSha256?: string; releaseNotes?: string };
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const registryPath = (config: TetherConfig) => join(config.configDir, "agent-skills.json");
 const sourcePath = (root: string, skill: AgentSkillId = "tether-review") => join(root, "integrations/agents", skill, "SKILL.md");
 async function registry(config: TetherConfig): Promise<Installation[]> {
   try {
     const entries = JSON.parse(await readFile(registryPath(config), "utf8"));
-    if (!Array.isArray(entries) || entries.some(entry => !entry || (entry.skill !== undefined && !agentSkillIds.includes(entry.skill)) || typeof entry.path !== "string" || !isAbsolute(entry.path) || (typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(entry.sha256)) || (entry.reviewedSha256 !== undefined && !/^[a-f0-9]{64}$/.test(entry.reviewedSha256)) || (entry.proposal !== undefined && (typeof entry.proposal !== "string" || !isAbsolute(entry.proposal))))) throw new Error("Invalid agent skill installation record.");
+    if (!Array.isArray(entries) || entries.some(entry => !entry || (entry.skill !== undefined && !agentSkillIds.includes(entry.skill)) || (entry.harness !== undefined && !["claude", "codex"].includes(entry.harness)) || typeof entry.path !== "string" || !isAbsolute(entry.path) || (typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(entry.sha256)) || (entry.reviewedSha256 !== undefined && !/^[a-f0-9]{64}$/.test(entry.reviewedSha256)) || (entry.proposal !== undefined && (typeof entry.proposal !== "string" || !isAbsolute(entry.proposal))))) throw new Error("Invalid agent skill installation record.");
     return entries;
   } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return []; throw cause; }
 }
@@ -93,13 +94,13 @@ export async function updateAgentSkills(config: TetherConfig, root = runtimeRoot
         const current = await regularFile(entry.path), currentHash = hash(current);
         if (currentHash === sha256) { entry.sha256 = sha256; delete entry.proposal; continue; }
         if (entry.sha256 === sha256 || entry.reviewedSha256 === sha256) continue;
-        if (currentHash !== entry.sha256) {
+        if (entry.harness || currentHash !== entry.sha256) {
           const proposal = join(config.configDir, `agent-skill-proposal-${hash(entry.path)}.md`);
           await atomicWrite(proposal, content);
           entry.proposal = proposal;
           const release = await readFile(join(root, "release.json"), "utf8").then(JSON.parse).catch(() => null);
           entry.releaseNotes = typeof release?.version === "string" && /^\d+\.\d+\.\d+$/.test(release.version) ? `https://github.com/hartphoenix/tether/releases/tag/v${release.version}` : undefined;
-          warnings.push(`Customized Tether skill preserved: ${entry.path}. Choose Review agent instructions in Tether to compare and approve changes.`);
+          warnings.push(`${entry.harness ? "Tether skill update needs review" : "Customized Tether skill preserved"}: ${entry.path}. Choose Review agent instructions in Tether to compare and approve changes.`);
           continue;
         }
         const mode = (await lstat(entry.path)).mode & 0o777;
@@ -163,7 +164,7 @@ export async function readAgentSkillReview(config: TetherConfig, id: unknown): P
 }
 
 /** Apply only the content the user compared, to a registered destination only. */
-export async function decideAgentSkillReview(config: TetherConfig, input: { id?: unknown; revision?: unknown; action?: unknown; merged?: string }): Promise<void> {
+export async function decideAgentSkillReview(config: TetherConfig, input: { id?: unknown; revision?: unknown; action?: unknown; merged?: string }, harnessOptions: HarnessSetupOptions = {}): Promise<void> {
   if (!["replace", "keep", "merge"].includes(String(input.action))) throw new Error("Choose how to handle the skill update.");
   await withPathLock(registryPath(config), async () => {
     const entries = await registry(config);
@@ -177,6 +178,9 @@ export async function decideAgentSkillReview(config: TetherConfig, input: { id?:
       const mode = (await lstat(entry.path)).mode & 0o777;
       // Cooperating updates share the registry lock; also detect edits made during the read.
       if (hash(await regularFile(entry.path)) !== hash(review.current)) throw new Error("The installed skill changed. Refresh the comparison before approving.");
+      if (entry.harness) {
+        await refreshHarnessPlugin(config, entry.harness, content!, harnessOptions);
+      }
       await atomicWrite(entry.path, content!, mode);
       // Keep a merged copy customized relative to the bundled version, not eligible for blind replacement.
       entry.sha256 = hash(review.proposed);
@@ -219,7 +223,7 @@ export async function tetherballOffer(config: TetherConfig, root?: string): Prom
   if (entries.some(entry => entry.skill === "tetherball")) return null;
   const destinations: TetherballOffer["destinations"] = [];
   for (const entry of entries) {
-    if ((entry.skill ?? "tether-review") !== "tether-review") continue;
+    if (entry.harness || (entry.skill ?? "tether-review") !== "tether-review") continue;
     const present = await regularFile(entry.path).then(() => true).catch(cause => {
       if (cause.code === "ENOENT") return false;
       throw cause;
@@ -243,5 +247,23 @@ export async function decideTetherballOffer(config: TetherConfig, root: string |
     const destination = offer.destinations.find(item => item.id === input.destination);
     if (!destination) throw new Error("Choose a registered skills directory.");
     await installSelectedAgentSkills(destination.directory, config, "tetherball", root!);
+  });
+}
+
+/** Setup explicitly enrolls a stable Tether-owned copy; harness caches are never destinations. */
+export async function registerHarnessSkill(config: TetherConfig, path: string, harness: "claude" | "codex"): Promise<void> {
+  await mkdir(config.configDir, { recursive: true, mode: 0o700 });
+  await withPathLock(registryPath(config), async () => {
+    const entries = await registry(config), content = await regularFile(path);
+    const existing = entries.find(entry => entry.path === path);
+    if (existing) return;
+    await atomicWrite(registryPath(config), JSON.stringify([...entries, { skill: "tether-review", harness, path, sha256: hash(content) }]) + "\n");
+  });
+}
+
+export async function unregisterHarnessSkills(config: TetherConfig): Promise<void> {
+  await withPathLock(registryPath(config), async () => {
+    const entries = await registry(config);
+    await atomicWrite(registryPath(config), JSON.stringify(entries.filter(entry => !entry.harness)) + "\n");
   });
 }

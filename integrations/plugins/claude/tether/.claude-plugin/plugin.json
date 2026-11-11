@@ -1,0 +1,7 @@
+{
+  "name": "tether",
+  "version": "0.1.5",
+  "description": "Review documents with Tether.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

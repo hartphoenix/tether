@@ -1,6 +1,7 @@
 import { operationError } from "../shared/diagnostics";
 import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { acquireFileLock } from "../documents/path-lock";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DiscoveryRecord } from "../shared/contracts";
@@ -22,7 +23,7 @@ export type TetherConfig = {
 const PROFILE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export function validateProfile(profile: string): string {
-  if (!PROFILE_RE.test(profile) || profile === "." || profile === "..") {
+  if (typeof profile !== "string" || !PROFILE_RE.test(profile) || profile === "." || profile === "..") {
     throw new Error("TETHER_PROFILE must contain 1–64 letters, numbers, underscores, or hyphens.");
   }
   return profile;
@@ -33,15 +34,29 @@ function defaultRuntimeRoot(): string {
   return process.env.XDG_RUNTIME_DIR ? join(process.env.XDG_RUNTIME_DIR, "tether") : join(homedir(), ".local", "state", "tether");
 }
 
-function defaultConfigRoot(): string {
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "tether", "config");
-  return process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "tether") : join(homedir(), ".config", "tether");
+export function tetherUserPaths(home = homedir(), env: NodeJS.ProcessEnv = process.env) {
+  const support = process.platform === "darwin" ? join(home, "Library/Application Support/tether") : undefined;
+  return {
+    config: support ? join(support, "config") : join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "tether"),
+    plugins: join(home, "Library/Application Support/tether/plugins"),
+  };
+}
+export function defaultConfigRoot(): string { return tetherUserPaths().config; }
+export function defaultProfilePath(home = homedir(), env: NodeJS.ProcessEnv = process.env): string { return join(tetherUserPaths(home, env).config, "default-profile.json"); }
+
+function savedDefaultProfile(): string | undefined {
+  const path = defaultProfilePath();
+  try { return validateProfile(JSON.parse(readFileSync(path, "utf8")).profile); }
+  catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw Object.assign(new Error(`Cannot read Tether's default profile at ${path}: ${(cause as Error).message}`, { cause }), { code: "default_profile_invalid", path });
+  }
 }
 
 export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "runtimeDir" | "configDir">> = {}): TetherConfig {
   // Normal launches share the existing user's data. Keep explicit isolated
   // profiles for development; `default` is an alias, not another user store.
-  const requestedProfile = validateProfile(input.profile ?? process.env.TETHER_PROFILE ?? "preview");
+  const requestedProfile = validateProfile(input.profile ?? process.env.TETHER_PROFILE ?? savedDefaultProfile() ?? "preview");
   const profile = requestedProfile === "default" ? "preview" : requestedProfile;
   // Explicit overrides name the directory itself. Defaults are namespaced by
   // profile below the platform's per-user roots.

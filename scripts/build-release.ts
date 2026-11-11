@@ -40,6 +40,7 @@ await mkdir(join(destination, "docs/guide"));
 await copyFile("docs/guide/paseo.md", join(destination, "docs/guide/paseo.md"));
 // Brand source files (docs/assets/brand) are for design work, not the runtime.
 await cp("docs/assets", join(destination, "docs/assets"), { recursive: true, filter: source => basename(source) !== "brand" });
+await cp("integrations/plugins", join(destination, "integrations/plugins"), { recursive: true });
 await cp("integrations/agents", join(destination, "integrations/agents"), { recursive: true });
 await buildPaseoPlugin(join(destination, "integrations/paseo"), version);
 await copyFile("LICENSE", join(destination, "LICENSE"));

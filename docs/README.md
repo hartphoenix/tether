@@ -9,15 +9,15 @@ Try your first comment exchange with the [getting-started guide](getting-started
 - [Folio and sharing](guide/folio.md): organize documents, keep conversations and share reviews.
 - [Writing and formatting](guide/markdown-support.md): editing tools, supported Markdown, links, images and diagrams.
 - [Visual annotations](guide/visual-annotations.md): select regions, reattach threads and retrieve visual evidence.
-- [Agent setup](guide/agent-setup.md): install and update the optional agent skills.
+- [Agent setup](guide/agent-setup.md): connect Claude Code and Codex to Tether, and install and update the agent skills.
 - [Installation and updates](guide/installation.md): package locations, updates and uninstalling.
 - [Recovery and backups](guide/recovery.md): agent runbook for reconnecting views, login startup and backing up private data.
 - [Shared profiles](guide/shared-profile.md): one library across file machines, authenticated readers, and headless source deployment.
 - [Tether Fly setup](guide/fly-setup.md): agent-assisted setup, shared Paseo connections, revocation, and relocation.
 
-## Using the CLI
+## Using the CLI and API
 
-The [CLI reference](reference/cli.md) covers reviewing comments and working with files. [Protocol details](reference/protocol.md) cover pagination, diagnostics, limits and write guarantees. Run `tether <command> --help` for exact arguments.
+The [CLI reference](reference/cli.md) covers reviewing comments and working with files. [Protocol details](reference/protocol.md) cover pagination, diagnostics, limits and write guarantees. Run `tether <command> --help` for exact arguments. The [HTTP API](reference/http-api.md) describes the daemon's routes, its MCP tools for agents and its compatibility policy.
 
 ## Release notes
 

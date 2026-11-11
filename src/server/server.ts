@@ -1,4 +1,7 @@
 import { secureReaderHtml } from "./csp";
+import { listenerCollisionMessage } from "../shared/listener-collision";
+import { reviewContext } from "./review-context";
+import { handleMcp } from "./mcp";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
@@ -40,10 +43,10 @@ import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID } from "../shared/agent-identi
 import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
-import { AgentReads } from "../documents/agent-reads";
+import { AgentReads, selection } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
-import { AnnotationLedgerError } from "../core/index";
+import { AnnotationLedgerError, type CommentEvent } from "../core/index";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
 import { folioHtml, folioTheme } from "../web/folio-page";
@@ -216,7 +219,7 @@ function viewCookie(name: string, value: string, root: string): string {
   return `${name}=${value}; Path=${root}; HttpOnly; SameSite=Strict; Max-Age=${VIEW_COOKIE_AGE}`;
 }
 
-async function requestJson(request: Request): Promise<Record<string, unknown>> {
+async function requestJson(request: Request, validate = true): Promise<Record<string, unknown>> {
   const route = new URL(request.url).pathname;
   const limit = route.includes("/import") ? INPUT_LIMITS.package : route.includes("/review/") ? 1024 * 1024 : INPUT_LIMITS.markdown + 1024 * 1024;
   if (Number(request.headers.get("content-length")) > limit) throw Object.assign(invalidRequest("Request exceeds its byte limit."), { status: 413 });
@@ -238,7 +241,7 @@ async function requestJson(request: Request): Promise<Record<string, unknown>> {
   } catch { throw invalidRequest("Invalid JSON request."); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidRequest("Invalid JSON request.");
   const body = value as Record<string, unknown>;
-  validateControlInput(body, route);
+  if (validate) validateControlInput(body, route);
   return body;
 }
 
@@ -301,6 +304,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const releaseVersion = process.env.TETHER_INSTALL_ROOT ? JSON.parse(readFileSync(resolve(runtimeRoot(), "release.json"), "utf8")).version : sourceVersion;
   const config = options.config ?? resolveConfig();
   const now = options.now ?? Date.now;
+  const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
   const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"));
@@ -538,7 +542,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       send(`event: theme\ndata: ${theme}\n\n`);
     };
     const sendSnapshot = (snapshot: FolioSnapshot) => {
-      send(`id: ${snapshot.sequence}\nevent: snapshot\ndata: ${JSON.stringify({ ...snapshot, instanceId })}\n\n`);
+      send(`id: ${snapshot.sequence}\nevent: snapshot\ndata: ${JSON.stringify({ ...snapshot, instanceId, ...listenerNotice() })}\n\n`);
     };
     const stream = new ReadableStream<Uint8Array>({
       start(value) {
@@ -630,7 +634,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   async function folioOperation(action: string, body: Record<string, unknown>, target?: HostTarget, browser = false): Promise<unknown> {
     const paths = Array.isArray(body.paths) && body.paths.every(p => typeof p === "string") ? body.paths as string[] : typeof body.path === "string" ? [body.path] : [];
     const selected = folioReferences(body);
-    if (action === "list") return { ...await recents.folioSnapshot(body as ListFolioOptions), instanceId };
+    if (action === "list") return { ...await recents.folioSnapshot(body as ListFolioOptions), instanceId, ...listenerNotice() };
     if (action === "sync") return recents.retryHostSync(target);
     if (action === "add") {
       if (!paths.length) throw invalidRequest("At least one Markdown path is required.");
@@ -1086,25 +1090,19 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const result = { identity, recipientId, handoff: handoff.id, outcome: "applied", document: reference, delivery,
         registrations: hostTurns.subscriptions().filter(s => s.agentId === receipt.roleId).map(({ documentId, path, label }) => ({ documentId, path, label })),
         instructions: [
+          `Pass agent_id "${recipientId}" on every Tether tool call.`,
           `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity and configured connection.`,
           "Read the returned document and threads; follow all continuation arguments and handle each thread before acknowledging the last fully handled pending page’s cursor. Use the same CLI, profile and connection. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
         ] };
       try {
         await bodyAttribution.sync();
-        const document = await unsignedOperation("/control/document/read", { documentId: grant.documentId });
-        const pending = await unsignedOperation("/control/review/pending", { documentId: grant.documentId, actor: receipt.roleId, limit: 10, maxBytes: 8192 }) as { events: Array<{ threadId?: string }>; continuation: string | null };
-        const next: string[][] = [];
-        const threadIds = [...new Set(pending.events.map(e => e.threadId).filter((id): id is string => !!id))];
-        const threads = [];
-        for (const id of threadIds.slice(0, 3)) {
-          const thread = await unsignedOperation("/control/review/thread", { documentId: grant.documentId, threadId: id, maxBytes: 8192 }) as { continuation: string | null };
-          threads.push(thread);
-          if (thread.continuation) next.push(["thread", reference, id, "--continuation", thread.continuation]);
-        }
-        for (const id of threadIds.slice(3)) next.push(["thread", reference, id]);
-        if (pending.continuation) next.push(["pending", reference, "--actor", identity.name, "--continuation", pending.continuation]);
-        return { ...result, context: { document, pending, threads, next } };
+        const context = await reviewContext(unsignedOperation, { documentId: grant.documentId, actor: receipt.roleId }, "fragments", read => {
+          if (read.kind === "thread") return ["thread", reference, read.id, ...(read.continuation ? ["--continuation", read.continuation] : [])];
+          if (read.kind === "event") return ["event", reference, read.id, "--offset", String(read.offset)];
+          return ["pending", reference, "--actor", identity.name, "--continuation", read.continuation];
+        });
+        return { ...result, context };
       } catch (cause) {
         return { ...result, warnings: [{ code: "onboarding_incomplete", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) }],
           resume: ["turn", "resume", handoff.id], instructions: [...result.instructions, "Assignment succeeded; use the resume arguments with the same CLI/profile to retrieve context without repeating assignment."] };
@@ -1271,7 +1269,16 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     });
   }
 
+  async function operationDispatch(pathname: string, body: Record<string, unknown>): Promise<unknown> {
+    if (pathname.startsWith("/control/folio/")) {
+      validateControlInput(body, pathname);
+      return folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target));
+    }
+    return documentOperation(pathname, body);
+  }
+
   async function documentOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
+    validateControlInput(body, pathname);
     const table = operationRoute(pathname)?.command;
     if (table ? commandSigned(table) : /^\/control\/(?:review\/(?:edit|delete|reanchor)|document\/save)$/.test(pathname)) return signed(body, () => unsignedOperation(pathname, body));
     return unsignedOperation(pathname, body);
@@ -1312,20 +1319,30 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     "/control/document/outline": body => readSource(body, (document, source) => agentReads.outline(document, source, body)),
     "/control/document/context": body => readSource(body, (document, source) => agentReads.context(document, source, body.threadId, body)),
     "/control/document/diff": body => readSource(body, (document, source) => agentReads.diff(document, source, body.fromRevision, body)),
+    "/control/document/edit": body => withControlDocument(body, async grant => {
+      await bodyAttribution.flush();
+      const saved = await service.editBody(grant, body.old, body.new, body.expectedBodyRevision);
+      return { documentId: saved.documentId, machineId: saved.machineId, locationVersion: saved.locationVersion, path: saved.path, bodyRevision: saved.bodyRevision };
+    }),
     "/control/document/read": body => withControlDocument(body, async grant => {
       const doc = await service.read(grant);
-      return { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
+      const document = { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, title: privateStore.documentById(grant.documentId)?.title ?? basename(doc.path), body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision };
+      return body.pageMode === "whole" ? agentReads.body(document, body) : { ...document, review: agentReads.threads({ documentId: grant.documentId! }, doc.body) };
     }),
     "/control/review/comment": body => withControlDocument(body, async grant => {
-      const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
+      const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.prefix !== undefined ? { prefix: body.prefix } : {}), ...(body.suffix !== undefined ? { suffix: body.suffix } : {}), ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
       if (typeof body.operationId === "string") {
         const replay = await service.mutationReceipt(grant, body.operationId, requestFingerprint);
-        if (replay) return mutationSummary(replay);
+        if (replay) {
+          const comment = replay.annotations.events.find(event => (event as CommentEvent).id === replay.mutation.appliedEventId) as CommentEvent;
+          return { ...mutationSummary(replay), selection: selection(comment.anchor, replay.body) };
+        }
       }
       const doc = await service.read(grant);
       if ((body.candidateId || body.expectedBodyRevision) && body.expectedBodyRevision !== doc.bodyRevision) throw new DocumentConflictError("The quote candidate requires the current body revision.", { currentBodyRevision: doc.bodyRevision });
-      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, typeof body.candidateId === "string" ? body.candidateId : undefined);
-      return mutationSummary(await service.appendComment({ session: grant, actor: body.actor, body: body.body, requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined }));
+      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix, candidateId: body.candidateId });
+      const saved = await service.appendComment({ session: grant, actor: body.actor, body: body.body, requestFingerprint, anchor, expectedBodyRevision: doc.bodyRevision, operationId: typeof body.operationId === "string" ? body.operationId : undefined });
+      return { ...mutationSummary(saved), selection: selection(anchor, saved.body) };
     }),
     "/control/review/reply": review("reply"),
     "/control/review/resolve": review("resolve"),
@@ -1799,6 +1816,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     // browser must not mistake that interval for revoked authorization.
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
     if (stopped || deliberateStop) return stoppingError();
+    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion);
     if (pathname === "/favicon.png" && request.method === "GET") {
       return new Response(await readFile(resolve(runtimeRoot(), process.env.TETHER_INSTALL_ROOT ? "dist/favicon.png" : "src/web/favicon.png")), {
         headers: { "content-type": "image/png", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" },
@@ -1929,6 +1947,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         recents.keepFolioActive();
         return json({ ...(suffix === "/api/snapshot" ? { ...await recents.cachedFolioSnapshot(), options: folioOptions(session.target) } : {}), instanceId, hostUpdates: true,
+          ...listenerNotice(),
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
       }
       if (request.method === "GET" && suffix === "/api/events") return recentsEventStream(request, themeClient(request, session.target));
@@ -2071,8 +2090,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json({ ...ticket, path: grant.path, documentId:grant.documentId, revocable: true, ...(go ? { go } : {}) });
         }
         if (pathname.startsWith("/control/folio/") && request.method === "POST") {
-          const body = await requestJson(request);
-          return json(await folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target)));
+          const body = await requestJson(request, false);
+          return json(await operationDispatch(pathname, body));
         }
         if (pathname === "/control/recents/launch" && request.method === "POST") {
           const body = await requestJson(request);
@@ -2210,10 +2229,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json(signedPath.agent ? { ...waited, agent: signedPath.agent } : waited);
         }
         if (request.method === "POST" && (pathname.startsWith("/control/document/") || pathname.startsWith("/control/review/"))) {
-          const body = await requestJson(request);
-          return json(await documentOperation(pathname, body));
+          const body = await requestJson(request, false);
+          return json(await operationDispatch(pathname, body));
           }
-        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: "The saved Tether port is occupied. Reopen through Tether to use this verified service." } } : {}) });
+        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
           // A deliberate stop tells waiting agents to exit; a takeover or relocation restart lets them reconnect.
           const body = await requestJson(request).catch(() => ({} as Record<string, unknown>));
@@ -2471,6 +2490,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
     // A saved address is a preference, not authority to contact its new owner.
     // Restore the same grants on a fresh listener; explicit launches use discovery.
     daemon = createDaemon({ ...configured, port: 0, listenerCollisionPort: port });
+    console.warn(listenerCollisionMessage(port, daemon.port));
   }
   try {
     // Complete synchronous listener bookkeeping before async initialization
