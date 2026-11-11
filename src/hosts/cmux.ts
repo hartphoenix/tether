@@ -1,3 +1,4 @@
+import { isViewPath } from "../shared/view-path";
 import { versionAtLeast } from "./version";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryLookup, recoveryRoute, recoveryScript, type RecoveryView, type RecoverySurface, type RecoveryReport } from "./recovery";
 import { diagnosticText } from "../shared/diagnostics";
@@ -149,7 +150,7 @@ function liveRecentsUrl(raw: unknown, launchUrl: string, daemonInstanceId: strin
   if (typeof raw !== "string") return false;
   try {
     const current = new URL(raw);
-    return current.origin === new URL(launchUrl).origin && /^\/r\/[^/]+\/$/.test(current.pathname) &&
+    return current.origin === new URL(launchUrl).origin && isViewPath(current.pathname, "recents") &&
       current.searchParams.size === 1 && current.searchParams.get("instance") === daemonInstanceId &&
       (!current.hash || current.hash === CHROMELESS_FOLIO_FRAGMENT);
   } catch { return false; }
@@ -159,7 +160,7 @@ function tetherRecentsUrl(raw: unknown): boolean {
   if (typeof raw !== "string" || !safeLoopbackUrl(raw)) return false;
   try {
     const url = new URL(raw);
-    return /^\/r\/[^/]+\/$/.test(url.pathname) && url.searchParams.has("instance") &&
+    return isViewPath(url.pathname, "recents") && url.searchParams.has("instance") &&
       (!url.hash || url.hash === CHROMELESS_FOLIO_FRAGMENT);
   } catch { return false; }
 }
@@ -168,8 +169,8 @@ function liveTetherDocumentUrl(raw: unknown, launchUrl: string): boolean {
   if (typeof raw !== "string") return false;
   try {
     const current = new URL(raw);
-    const documentPath = current.protocol === "https:" ? /^\/reader\/d\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/$/i : /^\/s\/[^/]+\/$/;
-    return current.origin === new URL(launchUrl).origin && documentPath.test(current.pathname) && !current.hash;
+    const documentPath = current.protocol === "https:" ? /^\/reader\/d\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/$/i.test(current.pathname) : isViewPath(current.pathname, "document");
+    return current.origin === new URL(launchUrl).origin && documentPath && !current.hash;
   } catch { return false; }
 }
 

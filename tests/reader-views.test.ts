@@ -114,6 +114,9 @@ test("resumed views retain their draft when placement is unused or fails", async
   const store = new ViewStore(daemon.service.store.db);
   const draft = { body: "unsaved", baseRevision: "conflict-base", scroll: 14, updatedAt: Date.now() };
   store.saveDraft(id, draft);
+  const resumed = await controlRequest<{ revocable: boolean }>(f.config, "/control/launch", { path: f.path, resumeId: id });
+  expect(resumed.revocable).toBe(true);
+  expect(await controlRequest<{ cancelled: boolean }>(f.config, "/control/cancel", { ticket: id })).toEqual({ cancelled: false });
   for (const fails of [false, true]) {
     const result = await runCli(["open", f.path, "--resume", id], { config: f.config, host: {
       id: "paseo", detect: async () => true,
