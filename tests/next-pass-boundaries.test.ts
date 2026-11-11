@@ -21,7 +21,7 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
   try {
     const config = resolveConfig({ profile: "test", runtimeDir: join(dir, "runtime"), configDir: join(dir, "config") });
     const path = join(dir, "doc.md"); await writeFile(path, "# Unchanged\n");
-    daemon = await startDaemon({ config, web: () => new Response("reader") });
+    daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config, web: () => new Response("reader") });
     const grant = await daemon.service.open(path);
     const launch = await fetch(daemon.mintTicket(grant).url, { redirect: "manual" });
     const route = launch.headers.get("location")!;
@@ -37,7 +37,7 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     await daemon.stop(); daemon = undefined;
     let contacts = 0;
     occupant = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => { contacts++; return Response.json({ service: "tether", protocol: 1 }); } });
-    daemon = await startDaemon({ config, web: () => new Response("reader") });
+    daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config, web: () => new Response("reader") });
     expect(daemon.port).not.toBe(port);
     expect((await statusDaemon(config)).listenerCollision).toMatchObject({ code: "listener_port_occupied", previousPort: port, origin: daemon.origin });
     const restored = await fetch(daemon.origin + route + "api/bootstrap", { headers: { cookie } });
@@ -57,6 +57,6 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     expect((await fetch(resume.url, { redirect: "manual" })).status).toBe(401);
 
     expect((await fetch(daemon.origin + route + "api/draft", { method: "POST", headers: { cookie: renewedCookie, origin: "http://unexpected.invalid" } })).status).toBe(403);
-    await expect(startDaemon({ config, port, web: () => new Response("reader") })).rejects.toMatchObject({ code: "EADDRINUSE" });
+    await expect(startDaemon({ accountCheck: { status: "not_applicable" }, config, port, web: () => new Response("reader") })).rejects.toMatchObject({ code: "EADDRINUSE" });
   } finally { await daemon?.stop(); occupant?.stop(true); await rm(dir, { recursive: true, force: true }); }
 });

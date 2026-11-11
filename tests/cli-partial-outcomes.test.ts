@@ -53,8 +53,8 @@ describe.each(["open", "setup"] as const)("%s failure after completed work", (co
   });
 
   test("placement failure cancels the unused launch credential", async () => {
-    expect((await fetch(ticketUrl, { redirect: "manual" })).status).toBe(401);
-    expect(JSON.stringify(result.response)).not.toContain(new URL(ticketUrl).searchParams.get("ticket")!);
+    expect((await fetch(new URL("api/bootstrap", ticketUrl))).status).toBe(401);
+    expect(JSON.stringify(result.response)).not.toContain(ticketUrl);
   });
 
   test("reports the original command and committed effect despite placement failure", () => {

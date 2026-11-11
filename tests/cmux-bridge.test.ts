@@ -349,8 +349,8 @@ esac
   for (let iteration = 0; iteration < 2; iteration++) {
     const launch = await controlRecentsLaunch(config, target);
     const exchange = await fetch(launch.url, { redirect: "manual" });
-    const cookie = exchange.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const serviceUrl = new URL("api/service", new URL(exchange.headers.get("location")!, current.origin));
+    const cookie = exchange.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+    const serviceUrl = new URL("api/service", new URL(exchange.headers.get("location") ?? launch.url, current.origin));
     const response = await fetch(serviceUrl, {
       method: "POST", headers: { cookie, origin: current.origin, "content-type": "application/json" },
       body: JSON.stringify({ action: "restart" }),

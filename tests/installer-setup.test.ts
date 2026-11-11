@@ -211,8 +211,8 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
       await runCli(['recents', 'add', ${JSON.stringify(file)}]);
       const pending = await runCli(['pending', ${JSON.stringify(file)}, '--actor', 'assistant']), status = await runCli(['daemon', 'status']);
       const documentId = (await runCli(['folio', 'list'])).response.data.files[0].id;
-      const launch = await fetch((await controlRecentsLaunch(config)).url, { redirect: 'manual' }), cookie = launch.headers.get('set-cookie').split(';', 1)[0];
-      const prompt = async () => (await (await fetch(new URL('api/turn-prompt?documentId=' + documentId + '&add=1', daemon.origin + launch.headers.get('location')), { headers: { cookie } })).json()).prompt;
+      const launch = await controlRecentsLaunch(config);
+      const prompt = async () => (await (await fetch(new URL('api/turn-prompt?documentId=' + documentId + '&add=1', launch.url))).json()).prompt;
       const installed = await installAgentSkill(join(home, 'skills'), config, join(home, 'package'));
       await writeFile(installed.path, 'Mine\\n'); await writeFile(join(home, 'package/integrations/agents/tether-review/SKILL.md'), 'Bundled two\\n'); await updateAgentSkills(config, join(home, 'package'));
       const merge = async () => (await readAgentSkillReview(config, (await listAgentSkillReviews(config))[0].id)).mergePrompt;

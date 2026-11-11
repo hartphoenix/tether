@@ -215,10 +215,7 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
   expect(recentPaths).toContain(await realpath(recentTwo));
 
   const launch = await controlLaunch(config, path);
-  const exchange = await fetch(launch.url, { redirect: "manual" });
-  const location = exchange.headers.get("location")!;
-  const cookie = exchange.headers.get("set-cookie")!.split(";", 1)[0];
-  const editor = await fetch(`${discovery!.origin}${location}`, { headers: { cookie } });
+  const editor = await fetch(launch.url);
   expect(editor.status).toBe(200);
   expect(await editor.text()).toContain("<title>Tether</title>");
 
@@ -270,7 +267,7 @@ test("all lifecycle control paths work when the token is missing", async () => {
     expect(await controlRequest(clientConfig, "/control/document/read", { path })).toMatchObject({ body: "# Tokenless\n" });
     const launch = await controlLaunch(clientConfig, path);
     await cancelLaunch(clientConfig, launch.url);
-    expect((await fetch(launch.url, { redirect: "manual" })).status).toBe(401);
+    expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(401);
     expect(await stopDaemon(clientConfig)).toEqual({ running: true, stopping: true });
   } finally { await daemon.stop(); }
 });

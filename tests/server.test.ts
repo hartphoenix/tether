@@ -8,13 +8,16 @@ import { RecentsRegistry } from "../src/recents/registry";
 import { bodyRevision } from "../src/core/annotation-ledger";
 import { DocumentAccessError, DocumentService } from "../src/documents/document-service";
 import { ensureControlToken, resolveConfig } from "../src/server/config";
-import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { createDaemon as createDaemonWithAccountCheck, type TetherDaemon } from "../src/server/server";
 import { UpdateService } from "../src/server/updates";
 import { seedReleaseNotes } from "../src/onboarding";
 import { version as packageVersion } from "../package.json";
 import { controlRecentsAdd, controlRecentsLaunch } from "../src/server/lifecycle";
 import type { RecentsSnapshot } from "../src/recents/service";
 import type { HostAdapter, OpenLocalFileRequest, OpenViewRequest } from "../src/hosts/host-adapter";
+
+// Legacy ticket/cookie coverage exercises the unchecked listener on every platform.
+const createDaemon = (options: Parameters<typeof createDaemonWithAccountCheck>[0]) => createDaemonWithAccountCheck({ accountCheck: { status: "not_applicable" }, ...options });
 
 const directories: string[] = [];
 const daemons: TetherDaemon[] = [];

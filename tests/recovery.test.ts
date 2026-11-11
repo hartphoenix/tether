@@ -1,13 +1,16 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp, readFile, realpath, rm, writeFile, rename, mkdir, symlink, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createDaemon, startDaemon, type TetherDaemon } from '../src/server/server';
+import { createDaemon as createLegacyDaemon, startDaemon as startLegacyDaemon, type TetherDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { controlRequest, controlRecentsLaunch } from '../src/server/lifecycle';
 import { anchorForQuote } from '../src/server/quote-anchor';
 import { bodyRevision } from '../src/core/annotation-ledger';
 import { ViewStore } from '../src/server/view-store';
 import { Database } from 'bun:sqlite';
+// Retain ticket/cookie compatibility checks for unchecked listeners.
+const createDaemon = (options: Parameters<typeof createLegacyDaemon>[0]) => createLegacyDaemon({ accountCheck: { status: "not_applicable" }, ...options });
+const startDaemon = (options: Parameters<typeof startLegacyDaemon>[0]) => startLegacyDaemon({ accountCheck: { status: "not_applicable" }, ...options });
 const directories:string[]=[]; const daemons:TetherDaemon[]=[];
 afterEach(async()=>{for(const d of daemons.splice(0))await d.stop();for(const p of directories.splice(0))await rm(p,{recursive:true,force:true});});
 async function fixture(){const directory=await mkdtemp('/tmp/tether-recovery-');directories.push(directory);const path=join(directory,'document.md');await writeFile(path,'# Target\n\nOriginal body.\n');const config=resolveConfig({profile:'test',runtimeDir:join(directory,'runtime'),configDir:join(directory,'config')});return {directory,path:await realpath(path),config};}
