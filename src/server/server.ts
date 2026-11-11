@@ -2437,7 +2437,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await migrateInterfaceScale();
       await service.recoverMoves();
       if (stopped) return;
-      // The cmux bridge, Wave cleanup, Paseo turn transport and older CLIs still use this token.
+      // Host bridges, cleanup handlers, turn transport and older CLIs still use this token.
       // Remove it only after those consumers have separate auth and older CLIs are retired.
       await ensureControlToken(config);
       if (maintenanceEnabled) await recents.expire();
