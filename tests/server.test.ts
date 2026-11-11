@@ -102,28 +102,23 @@ test("Folio help seeds a welcome document only through an authorized same-origin
   expect(await readFile(result.path, "utf8")).toBe("My practice notes\n");
 });
 
-test("unchecked and shared control surfaces require the token", async () => {
-  for (const options of [
-    { accountCheck: { status: "not_applicable" as const } },
-    { accountCheck: { status: "checked" as const }, sharedProfile: true },
-  ]) {
-    const file = await fixture();
-    const daemon = createDaemon({ config: file.config, ...options });
-    daemons.push(daemon); await daemon.ready;
-    const token = await ensureControlToken(file.config);
-    for (const [route, body] of [
-      ["/control/status", undefined],
-      ["/control/document/read", { path: file.path }],
-      ["/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }],
-    ] as const) {
-      for (const authorization of [undefined, "Bearer obsolete", `Bearer ${token}`]) {
-        const response = await fetch(`${daemon.origin}${route}`, {
-          method: body ? "POST" : "GET",
-          headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        });
-        expect(response.status).toBe(authorization === `Bearer ${token}` ? 200 : 403);
-      }
+test("non-macOS local control surfaces require the token", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config, accountCheck: { status: "not_applicable" } });
+  daemons.push(daemon); await daemon.ready;
+  const token = await ensureControlToken(file.config);
+  for (const [route, body] of [
+    ["/control/status", undefined],
+    ["/control/document/read", { path: file.path }],
+    ["/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }],
+  ] as const) {
+    for (const authorization of [undefined, "Bearer obsolete", `Bearer ${token}`]) {
+      const response = await fetch(`${daemon.origin}${route}`, {
+        method: body ? "POST" : "GET",
+        headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(response.status).toBe(authorization === `Bearer ${token}` ? 200 : 403);
     }
   }
 });

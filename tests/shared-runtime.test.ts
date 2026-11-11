@@ -241,3 +241,35 @@ test("shared shutdown drains admitted dispatches before releasing reader resourc
     expect(store.db.query("SELECT value FROM settings WHERE key='completed_shared_operation'").get()).toEqual({ value: "yes" });
   } finally { release(); await shared.stop(); await pending; store.close(); }
 }, 20_000);
+
+
+test("a shared-configured Mac accepts tokenless local control while its gateway requires authentication", async () => {
+  const directory = await mkdtemp("/tmp/tether-shared-local-access-"); directories.push(directory);
+  const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
+  const daemon = createDaemon({ config, accountCheck: { status: "checked" } });
+  try {
+    await daemon.ready;
+    const sharedConfig = { origin, port: 0, owner: "Test owner", active: true };
+    daemon.shared = await startSharedProfile(daemon, sharedConfig);
+    const { localPort } = await daemon.shared.localControl("status", {}) as { localPort: number };
+    await writeSharedConfig(config, { ...sharedConfig, port: localPort });
+    await rm(config.controlPath);
+    const path = join(directory, "document.md"); await writeFile(path, "Shared local control\n");
+    expect((await fetch(`${daemon.origin}/control/status`)).status).toBe(200);
+    expect((await fetch(`${daemon.origin}/control/document/read`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }),
+    })).status).toBe(200);
+    expect((await fetch(`${daemon.origin}/mcp`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    })).status).toBe(200);
+    const host = new URL(origin).host;
+    const proxied = await fetch(`${daemon.origin}/control/status`, { headers: { host } });
+    expect(proxied.status).toBe(403);
+    expect(await proxied.json()).toMatchObject({ error: { code: "host_mismatch" } });
+    const remote = await fetch(`http://127.0.0.1:${localPort}/api/shared/document.read`, {
+      method: "POST", headers: { host, "content-type": "application/json" }, body: JSON.stringify({ path }),
+    });
+    expect(remote.status).toBe(401);
+    expect(await remote.json()).toMatchObject({ error: { code: "unauthorized" } });
+  } finally { await daemon.stop(); }
+}, 20_000);
