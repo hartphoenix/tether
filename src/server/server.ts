@@ -65,7 +65,7 @@ import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
 import { isLocalHost, isSessionIdentity } from "../hosts/routes/local";
-import { NOT_CHECKED, checkAccounts, needsConnectionOwnerCheck, type AccountCheck } from "./account-check";
+import { checkAccounts, type AccountCheck } from "./account-check";
 import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { readerHost, readerPlacement, nativeFileTarget } from "../hosts/reader-policy";
 import { DocumentService, DocumentAccessError, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type AppendEventInput, type DocumentSession, type MutationDocumentSnapshot } from "../documents/document-service";
@@ -89,9 +89,11 @@ type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt
 export type DaemonOptions = TurnRouteOptions & {
   config?: TetherConfig;
   port?: number;
-  /** Startup account list; startDaemon fills it when absent. */
+  /** Socket-owner check status; defaults to active on macOS. */
   accountCheck?: AccountCheck;
   connectionOwnerReader?: ConnectionOwnerReader;
+  /** Require control credentials while a shared profile starts, before attachment. */
+  sharedProfile?: boolean;
   service?: DocumentService;
   recents?: RecentsRegistry;
   hostAdapter?: HostAdapter;
@@ -309,8 +311,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const pickFiles = options.pickFiles ?? (process.platform === "darwin" ? pickMarkdownFiles : undefined);
   const pickMoveDirectory = options.pickMoveDirectory ?? (process.platform === 'darwin' ? chooseMoveDirectory : undefined);
   const pullQueue = new PullQueue({ now, ttlMs: ticketMs });
-  const accountCheck = options.accountCheck ?? NOT_CHECKED;
-  const accountAllows = connectionAccountGate(accountCheck, options.connectionOwnerReader);
+  const accountCheck = options.accountCheck ?? checkAccounts();
+  const accountAllows = connectionAccountGate(options.connectionOwnerReader);
   const browserHost = createBrowserHost({ open: options.opener });
   const chatStore = new ChatStore(privateStore.db);
   const paseoHost = new PaseoHostAdapter({ origin: "user", fallback: browserHost, enqueue: async (intent) => pullQueue.enqueue(PASEO_HOST, intent) });
@@ -1782,6 +1784,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     // browser must not mistake that interval for revoked authorization.
     try { await ready; } catch { return error("service_unavailable", "Tether could not finish starting.", 503); }
     if (stopped || deliberateStop) return stoppingError();
+    if ((pathname.startsWith("/control/") || pathname === "/mcp") &&
+      (accountCheck.status !== "checked" || options.sharedProfile || daemon.shared)) {
+      const token = await readControlToken(config);
+      if (!token || request.headers.get("authorization") !== `Bearer ${token}`) return error("forbidden", "Control authorization is required.", 403);
+    }
     if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion);
     if (pathname === "/favicon.png" && request.method === "GET") {
       return new Response(await readFile(resolve(runtimeRoot(), process.env.TETHER_INSTALL_ROOT ? "dist/favicon.png" : "src/web/favicon.png")), {
@@ -1998,8 +2005,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return error("not_found", "Recents resource not found.", 404);
     }
     if (pathname.startsWith("/control/")) {
-      const expected = await readControlToken(config);
-      if (!expected || request.headers.get("authorization") !== `Bearer ${expected}`) return error("forbidden", "Control authorization is required.", 403);
       try {
         if (pathname.startsWith("/control/shared/") && request.method === "POST") {
           return json(await localFlySettings(daemon, pathname.slice("/control/shared/".length), await requestJson(request)));
@@ -2241,8 +2246,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
   try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: async (request: Request, server) => {
-    if (needsConnectionOwnerCheck(accountCheck)) {
-      const peer = server.requestIP(request);
+    if (accountCheck.status === "checked") {
+      const peer = server?.requestIP(request) ?? null;
       if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
     }
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
@@ -2384,6 +2389,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await migrateInterfaceScale();
       await service.recoverMoves();
       if (stopped) return;
+      // Keep the file for one release: v0.1.5 CLIs require it before sending.
       await ensureControlToken(config);
       if (maintenanceEnabled) await recents.expire();
       if (stopped) return;
@@ -2442,7 +2448,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
       if (Number.isSafeInteger(saved.port) && saved.port > 0 && saved.port < 65536) port = saved.port;
     } catch { /* First launch allocates a port and remembers it. */ }
   }
-  let configured = { ...options, config, port, accountCheck: options.accountCheck ?? await checkAccounts(), keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
+  let configured = { ...options, config, port, sharedProfile: !!sharedConfig, keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
   if (!configured.web) {
     const { createWebBundleResponder } = await import("../web/bundle");
     const responder = await createWebBundleResponder(join(config.runtimeDir, "web-assets"));

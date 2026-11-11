@@ -32,7 +32,7 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
   const path = join(root, "review.md");
   await writeFile(path, "# Review\n\nA unique passage to discuss.\n\n## Later\n\nMore text.\n");
   const config = resolveConfig({ profile: "operations-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
   const token = await readControlToken(config);
   const http = async (route: string, body: Record<string, unknown>) => {
     const response = await fetch(`${daemon.origin}${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -132,7 +132,7 @@ test("an HTTP route rejects a body missing a field its command requires", async 
   const root = await realpath(await mkdtemp("/tmp/tether-operations-")); roots.push(root);
   const path = join(root, "review.md"); await writeFile(path, "# Review\n");
   const config = resolveConfig({ profile: "operations-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
   const token = await readControlToken(config);
   const response = await fetch(`${daemon.origin}/control/review/reply`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path, threadId: "t", actor: "assistant", operationId: "x" }) });
   expect(response.status).toBe(400);

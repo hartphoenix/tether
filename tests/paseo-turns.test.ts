@@ -179,7 +179,7 @@ test("register and unregister CLI use step-one identity and reader-only press au
   const f = await fixture();
   const document = join(f.root, "document.md"); await writeFile(document, "Test\n");
   const config = resolveConfig({ profile: "test", runtimeDir: join(f.root, "runtime"), configDir: join(f.root, "config") });
-  const daemon = createDaemon({ config, hostAdapter: Object.assign(createBrowserHost(), { turnDelivery: f.delivery }), startupGraceMs: 600_000 });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, hostAdapter: Object.assign(createBrowserHost(), { turnDelivery: f.delivery }), startupGraceMs: 600_000 });
   await daemon.ready;
   cleanup.push(() => daemon.stop());
   daemon.hostTurns.lease("local", "test-host", "fixture-adapter");
@@ -187,7 +187,8 @@ test("register and unregister CLI use step-one identity and reader-only press au
   expect((await runCli(["turn", "register", ...args], { config, env: { PASEO_HOME: f.root } })).response).toMatchObject({ ok: true, data: { registration: { agentId: id, state: "ready" } } });
   expect((await runCli(["turn", "unregister", ...args], { config, env: { PASEO_HOME: f.root } })).response).toMatchObject({ ok: true, data: { removed: true } });
   expect((await runCli(["turn", "unregister", ...args], { config, env: { PASEO_HOME: f.root } })).response).toMatchObject({ ok: true, data: { removed: false } });
-  expect((await fetch(`${daemon.origin}/control/turn/register`, { method: "POST", body: JSON.stringify({path: document, actor:'untrusted', agentId: id}) })).status).toBe(403);
+  expect((await fetch(`${daemon.origin}/control/turn/register`, { method: "POST", body: JSON.stringify({ path: document, actor: 'tokenless', agentId: id }) })).status).toBe(200);
+  await expect(daemon.turnOperation("send", { path: document, agentId: id })).rejects.toMatchObject({ code: "human_action_required", status: 403 });
 });
 
 test("API bridge uses stable message identity and never requests interruption", async () => {

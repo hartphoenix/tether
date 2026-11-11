@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { diagnostic, errorDetails, operationError } from "../shared/diagnostics";
 import type { AccountCheck } from "./account-check";
-import { readDiscovery, acquireStartupLock, prepareConfig, removeStaleRuntime, resolveConfig, type TetherConfig } from "./config";
+import { readDiscovery, acquireStartupLock, prepareConfig, readControlToken, removeStaleRuntime, resolveConfig, type TetherConfig } from "./config";
 import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/contracts";
 import { commandReadsOnly, isMutationReceipt, operationRoute, operations } from "../shared/operations";
 import { runtimeEntry } from "../runtime-paths";
@@ -197,13 +197,17 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   }
 }
 
+/** Send legacy credentials when readable; checked local profiles also accept none. */
+async function controlHeaders(config: TetherConfig): Promise<Record<string, string>> {
+  const token = await readControlToken(config);
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
 export async function statusDaemon(config = resolveConfig()): Promise<DaemonStatus> {
   const discovery = await discoverDaemon(config);
   if (!discovery) return { running: false };
   try {
-    const token = await (await import("./config")).readControlToken(config);
-    if (!token) throw new ControlRequestError("control_unavailable", "Daemon control credential is unavailable.", 503);
-    const response = await fetch(`${discovery.origin}/control/status`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) });
+    const response = await fetch(`${discovery.origin}/control/status`, { headers: await controlHeaders(config), signal: AbortSignal.timeout(500) });
     if (!response.ok) throw new ControlRequestError("control_failed", "Daemon status could not be read.", response.status);
     const payload = await response.json() as Record<string, unknown>;
     return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined, ...(payload.listenerCollision ? { listenerCollision: payload.listenerCollision } : {}), ...(payload.accountCheck ? { accountCheck: payload.accountCheck as AccountCheck } : {}) };
@@ -225,10 +229,7 @@ export async function stopDaemon(config = resolveConfig(), options: { deliberate
     const issue = await helpers; if (issue) throw issue;
     return { running: false, stopping: false };
   }
-  const { readControlToken } = await import("./config");
-  const token = await readControlToken(config);
-  if (!token) throw new Error("Daemon control credential is unavailable.");
-  const response = await fetch(`${discovery.origin}/control/stop`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ deliberate: options.deliberate === true }), signal: AbortSignal.timeout(1000) });
+  const response = await fetch(`${discovery.origin}/control/stop`, { method: "POST", headers: { ...await controlHeaders(config), "content-type": "application/json" }, body: JSON.stringify({ deliberate: options.deliberate === true }), signal: AbortSignal.timeout(1000) });
   if (!response.ok) throw new Error((await response.text()) || "Unable to stop the daemon.");
   const issue = await helpers; if (issue) throw issue;
   return { running: true, stopping: true };
@@ -263,24 +264,22 @@ export function validateControlResponse(pathname: string, payload: unknown): boo
 const readRoutes = new Set(["/control/updates/check", "/control/review/threads", "/control/review/operation", "/control/folio/list", "/control/folio/export", "/control/turn/wait",
   ...operations.flatMap(operation => operation.commands.filter(commandReadsOnly).map(command => command.httpRoute))]);
 
-/** Authenticated, bounded control client; transport failure never implies rollback. */
+/** Bounded local control client; transport failure never implies rollback. */
 export async function controlRequest<T>(config: TetherConfig, pathname: string, body: Record<string, unknown>, options: { signal?: AbortSignal; timeoutMs?: number; start?: boolean; automatic?: boolean } = {}): Promise<T> {
   const discovery = options.start === false ? await discoverDaemon(config) : await ensureDaemon({ config, automatic: options.automatic, background: options.automatic });
   if (!discovery) throw new ControlRequestError("daemon_unavailable", "Tether is not running.", 503);
-  const { readControlToken } = await import("./config");
-  const token = await readControlToken(config);
-  if (!token) throw new ControlRequestError("control_unavailable", "Daemon control credential is unavailable.", 503, { outcome: "not_applied" });
   const serialized = JSON.stringify(body);
   if (Buffer.byteLength(serialized) > 40 * 1024 * 1024) throw new ControlRequestError("input_too_large", "Control request exceeds 40 MiB.", 413, { outcome: "not_applied" });
   const outcome = readRoutes.has(pathname) ? "not_applied" : "outcome_unknown";
   const recoveryFor = (outcome: unknown) => ({ outcome, ...(typeof body.operationId === "string" ? { operationId: body.operationId, recovery: "Look up the operation receipt or retry with the same operation ID and input." } : outcome === "outcome_unknown" ? { recovery: "Inspect current state before retrying." } : {}) });
   const recovery = recoveryFor(outcome);
+  const headers = { ...await controlHeaders(config), "content-type": "application/json" };
   let response: Response;
   try {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
     response = await fetch(`${discovery.origin}${pathname}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers,
       body: serialized,
       signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
@@ -342,9 +341,7 @@ export async function cancelLaunch(config: TetherConfig, url: string): Promise<v
   const discovery = await discoverDaemon(config);
   if (!discovery) return;
   const ticket = new URL(url).searchParams.get("ticket");
-  const { readControlToken } = await import("./config");
-  const token = await readControlToken(config);
-  if (!ticket || !token) return;
-  const response = await fetch(`${discovery.origin}/control/cancel`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ ticket }), signal: AbortSignal.timeout(1000) });
+  if (!ticket) return;
+  const response = await fetch(`${discovery.origin}/control/cancel`, { method: "POST", headers: { ...await controlHeaders(config), "content-type": "application/json" }, body: JSON.stringify({ ticket }), signal: AbortSignal.timeout(1000) });
   if (!response.ok) throw Object.assign(new Error("Launch cancellation could not be confirmed."), { code: "launch_cleanup_failed", status: response.status });
 }

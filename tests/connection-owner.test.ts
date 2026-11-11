@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { MacConnectionOwnerReader, connectionAccountGate, ownerFromTcpTable, type ClientConnection } from "../src/server/connection-owner";
-import { checkAccounts, type AccountCheck } from "../src/server/account-check";
+import { checkAccounts } from "../src/server/account-check";
 import { resolveConfig } from "../src/server/config";
 import { startDaemon } from "../src/server/server";
 
 const connection = { address: "127.0.0.1", port: 54321, serverPort: 12345 };
-const accounts = { status: "checked" as const, several: true, accounts: [{ name: "owner", uid: 501 }, { name: "other", uid: 502 }] };
 
 // Synthetic Darwin records include both ends: the server socket always belongs to
 // the daemon, and must never authorize a client owned by a different account.
@@ -26,34 +25,26 @@ function table(...rows: Buffer[]) {
   return Buffer.concat([header, ...rows, header]);
 }
 
-test("fake two-account TCP table refuses the foreign client, not the daemon's server socket", async () => {
-  const bytes = table(records({ ...connection, port: connection.serverPort, serverPort: connection.port }, 501, 1n), records(connection, 502, 2n));
-  const gate = connectionAccountGate(accounts, { owner: c => ownerFromTcpTable(bytes, c) }, 501);
-  expect(ownerFromTcpTable(bytes, connection)).toBe(502);
+test.each([502, 248, 0])("fake TCP table refuses foreign UID %i, not the daemon's server socket", async uid => {
+  const bytes = table(records({ ...connection, port: connection.serverPort, serverPort: connection.port }, 501, 1n), records(connection, uid, 2n));
+  const gate = connectionAccountGate({ owner: c => ownerFromTcpTable(bytes, c) }, 501);
+  expect(ownerFromTcpTable(bytes, connection)).toBe(uid);
   expect(await gate(connection)).toBe(false);
 });
 
 test("same-account sockets pass; port reuse is checked again without caching", async () => {
   let uid = 501, reads = 0;
-  const gate = connectionAccountGate(accounts, { owner: c => { reads++; return ownerFromTcpTable(table(records(c, uid, 1n)), c); } }, 501);
+  const gate = connectionAccountGate({ owner: c => { reads++; return ownerFromTcpTable(table(records(c, uid, 1n)), c); } }, 501);
   expect(await gate(connection)).toBe(true);
   uid = 502;
   expect(await gate(connection)).toBe(false);
   expect(reads).toBe(2);
 });
 
-test("one account performs no owner reads, including a missing peer", async () => {
-  let reads = 0;
-  const gate = connectionAccountGate({ ...accounts, several: false, accounts: accounts.accounts.slice(0, 1) }, { owner: () => { reads++; throw Error(); } }, 501);
-  expect(await gate(connection)).toBe(true);
-  expect(await gate(null)).toBe(true);
-  expect(reads).toBe(0);
-});
-
 test("missing, failing and ambiguous ownership fail closed", async () => {
-  expect(await connectionAccountGate(accounts, { owner: () => undefined }, 501)(connection)).toBe(false);
-  expect(await connectionAccountGate(accounts, { owner: () => { throw Error(); } }, 501)(connection)).toBe(false);
-  expect(await connectionAccountGate(accounts, { owner: () => 501 }, 501)(null)).toBe(false);
+  expect(await connectionAccountGate({ owner: () => undefined }, 501)(connection)).toBe(false);
+  expect(await connectionAccountGate({ owner: () => { throw Error(); } }, 501)(connection)).toBe(false);
+  expect(await connectionAccountGate({ owner: () => 501 }, 501)(null)).toBe(false);
   expect(ownerFromTcpTable(table(records(connection, 501, 1n), records(connection, 502, 2n)), connection)).toBeUndefined();
   const valid = table(records(connection, 501, 1n));
   expect(ownerFromTcpTable(valid.subarray(0, valid.length - 1), connection)).toBeUndefined();
@@ -65,14 +56,14 @@ test("missing, failing and ambiguous ownership fail closed", async () => {
   expect(ownerFromTcpTable(valid, { ...connection, address: "127.0.0.2" })).toBeUndefined();
 });
 
-const unavailableAccounts: AccountCheck = { status: "unavailable", accounts: [], several: false };
-
-test.each([accounts, unavailableAccounts])("account refusal precedes Host checking and returns the specified reader text (%j)", async accountCheck => {
+test.each([502, 248, 0])("one-human-account Mac refuses foreign UID %i before Host checking", async uid => {
+  // Legacy one-account metadata must not disable the check, even if supplied by a caller.
+  const accountCheck = { ...checkAccounts({ platform: "darwin" }), accounts: [{ name: "owner", uid: 501 }], several: false };
   const dir = await mkdtemp("/tmp/tether-owner-");
   const daemon = await startDaemon({ config: resolveConfig({ profile: "test", runtimeDir: join(dir, "runtime"), configDir: join(dir, "config") }),
-    accountCheck, connectionOwnerReader: { owner: () => (process.getuid?.() ?? 501) + 1 }, web: () => new Response("reader") });
+    accountCheck, connectionOwnerReader: { owner: c => ownerFromTcpTable(table(records(c, uid, 1n)), c) }, web: () => new Response("reader") });
   try {
-    for (const [path, method] of [["/s/view/", "GET"], ["/mcp", "POST"]]) {
+    for (const [path, method] of [["/s/view/", "GET"], ["/control/status", "GET"], ["/mcp", "POST"]]) {
       const response = await fetch(`${daemon.origin}${path}`, { method, headers: { host: "wrong.invalid" } });
       expect(response.status).toBe(403);
       expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
@@ -95,7 +86,7 @@ test.skipIf(process.platform !== "darwin")("real kernel reader resolves this pro
 
 test.skipIf(process.platform !== "darwin" || !Bun.which("node"))("real kernel reader admits a same-account Node child", async () => {
   const reader = new MacConnectionOwnerReader();
-  const gate = connectionAccountGate(accounts, reader);
+  const gate = connectionAccountGate(reader);
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request, server) {
     const peer = server.requestIP(request)!;
     const allowed = await gate({ address: peer.address, port: peer.port, serverPort: server.port! });
@@ -107,20 +98,4 @@ test.skipIf(process.platform !== "darwin" || !Bun.which("node"))("real kernel re
       server.url.href], { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5000 });
     expect(await child.exited).toBe(0);
   } finally { await server.stop(true); }
-});
-
-
-test("failed account enumeration requires ownership on every request and fails closed", async () => {
-  const unavailable = await checkAccounts({ platform: "darwin", list: async () => { throw Error("dscl failed"); } });
-  let reads = 0;
-  let owner: number | undefined = 501;
-  const gate = connectionAccountGate(unavailable, { owner: () => { reads++; return owner; } }, 501);
-  expect(await gate(connection)).toBe(true);
-  owner = 502;
-  expect(await gate(connection)).toBe(false);
-  owner = undefined;
-  expect(await gate(connection)).toBe(false);
-  expect(reads).toBe(3);
-  expect(await gate(null)).toBe(false);
-  expect(await connectionAccountGate(unavailable, { owner: () => { throw Error("kernel unavailable"); } }, 501)(connection)).toBe(false);
 });

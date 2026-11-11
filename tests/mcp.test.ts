@@ -9,7 +9,7 @@ afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.sto
 async function fixture() {
   const root = await realpath(await mkdtemp("/tmp/tether-mcp-")); roots.push(root);
   const doc = join(root, "review.md"); await writeFile(doc, "# Review\n\nA unique passage. Repeat here. Repeat there.\n");
-  const daemon = createDaemon({ config: resolveConfig({ profile: "mcp-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }), startupGraceMs: 600000 });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config: resolveConfig({ profile: "mcp-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }), startupGraceMs: 600000 });
   daemons.push(daemon); await daemon.ready;
   const rpc = async (method: string, params: any = {}, query = "", headers = {}) => {
     const response = await fetch(`${daemon.origin}/mcp${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });

@@ -10,7 +10,7 @@ async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}
   const directory = await mkdtemp("/tmp/tether-handoffs-"), path = join(directory, "doc.md");
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  let daemon = createDaemon({ config, startupGraceMs: 600_000, ...options }); await daemon.ready;
+  let daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600_000, ...options }); await daemon.ready;
   const cli = async (args: string[], session = "agent") => (await runCli(args, { config, env: { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: "host" } })).response as any;
   const lease = () => daemon.hostTurns.lease("local", "host", "plugin");
   async function prompt(role?: string, additional = false) {
@@ -26,7 +26,7 @@ async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}
     return { prompt, handoff };
   }
   return { directory, path, config, cli, lease, prompt, get daemon() { return daemon; },
-    async restart() { await daemon.stop(); daemon = createDaemon({ config, startupGraceMs: 600_000, ...options }); await daemon.ready; },
+    async restart() { await daemon.stop(); daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600_000, ...options }); await daemon.ready; },
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 

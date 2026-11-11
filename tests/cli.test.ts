@@ -352,23 +352,24 @@ test("creates a private comment from a server-resolved quote", async () => {
   expect((await runCli(["threads", path, "--status", "open"], { config })).response).toMatchObject({ ok: true, command: "threads", data: { threads: [{ status: "open" }] } });
 });
 
-test("requires control authentication and closes each command's temporary grant", async () => {
+test("accepts tokenless control and closes each command's temporary grant", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-agent-control-"));
   directories.push(directory);
   const path = join(directory, "private.md");
   await writeFile(path, "Private document\n");
   const config = resolveConfig({ profile: "control", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
 
-  const unauthorized = await fetch(`${daemon.origin}/control/document/read`, {
+  const tokenless = await fetch(`${daemon.origin}/control/document/read`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ path }),
   });
-  expect(unauthorized.status).toBe(403);
-  expect(await unauthorized.json()).toMatchObject({ error: { code: "forbidden" } });
+  expect(tokenless.status).toBe(200);
+  expect(await tokenless.json()).toMatchObject({ body: "Private document\n" });
+  await expect(daemon.service.read(await realpath(path))).rejects.toBeInstanceOf(DocumentAccessError);
 
   expect((await runCli(["document", "read", path], { config })).exitCode).toBe(0);
   await expect(daemon.service.read(await realpath(path))).rejects.toBeInstanceOf(DocumentAccessError);

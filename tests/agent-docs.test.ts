@@ -26,7 +26,7 @@ test("the HTTP API's tool table matches the operation table", async () => {
 test("the HTTP API's initialize example returns the documented result", async () => {
   const example = /An `initialize` request:\n\n```json\n(.+)\n```/.exec(await httpApi())![1]!;
   const root = await realpath(await mkdtemp("/tmp/tether-agent-docs-")); roots.push(root);
-  const daemon = createDaemon({ config: resolveConfig({ profile: "agent-docs-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }), startupGraceMs: 600000 });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config: resolveConfig({ profile: "agent-docs-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }), startupGraceMs: 600000 });
   daemons.push(daemon); await daemon.ready;
   const value = await (await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: example })).json() as any;
   expect(value.result.protocolVersion).toBe("2025-06-18");
