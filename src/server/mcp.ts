@@ -1,3 +1,4 @@
+import { recipientInstruction } from "../shared/agent-identity";
 import { operations, operationArguments, checkOperationArguments, mcpCommand } from "../shared/operations";
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
@@ -42,7 +43,7 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
   const run = async (route: string, value: ObjectValue) => {
     const result = await dispatch(route, { ...value });
     if (result?.agent?.next) result.agent.next = result.agent.issued
-      ? `Pass agent_id "${result.agent.id}" on every later Tether tool call.`
+      ? recipientInstruction(result.agent.id, true)
       : `The human named you "${result.agent.name}"; use that actor on later Tether tool calls.`;
     return result;
   };
