@@ -55,7 +55,7 @@ test("cookie-free reader and Folio URLs survive restart, preserving scoped state
 
 test("a checked local listener on a shared profile needs no cookie while its gateway refuses remote readers", async () => {
   const f = await fixture();
-  const daemon = createDaemon({ ...f.options, sharedProfile: true, persistentViews: true }); daemons.push(daemon); await daemon.ready;
+  const daemon = createDaemon({ ...f.options, persistentViews: true }); daemons.push(daemon); await daemon.ready;
   daemon.shared = await startSharedProfile(daemon, { origin: "https://reader-test.example", port: 0, owner: "Test owner", active: true });
   const launch = await controlLaunch(f.config, f.path);
   expect(new URL(launch.url).pathname).toMatch(/^\/s\/[^/]+\/$/);
