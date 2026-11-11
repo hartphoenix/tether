@@ -1,3 +1,4 @@
+import { viewPathPattern } from "../shared/view-path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { diagnostic, errorDetails, operationError } from "../shared/diagnostics";
@@ -337,15 +338,17 @@ export async function controlRecentsAdd(
   return controlRequest(config, "/control/recents/add", { path, ...(target ? { target } : {}) });
 }
 
-export async function cancelLaunch(config: TetherConfig, url: string, revocable = true): Promise<void> {
+export async function cancelLaunch(config: TetherConfig, url: string, resumeId?: string): Promise<void> {
   const discovery = await discoverDaemon(config);
   if (!discovery) return;
   const address = new URL(url);
   if (address.origin !== discovery.origin) return;
-  const legacyTicket = address.searchParams.get("ticket");
-  const id = /^\/(?:s|r)\/([A-Za-z0-9_-]+)\/$/.exec(address.pathname)?.[1];
-  const ticket = legacyTicket ?? (revocable ? id : undefined);
-  if (!ticket) return;
+  const ticket = address.searchParams.get("ticket");
+  if (!ticket) {
+    const id = viewPathPattern.exec(address.pathname)?.[2];
+    if (id && !resumeId) await controlRequest(config, "/control/session/revoke", { id }, { start: false });
+    return;
+  }
   const response = await fetch(`${discovery.origin}/control/cancel`, { method: "POST", headers: { ...await controlHeaders(config), "content-type": "application/json" }, body: JSON.stringify({ ticket }), signal: AbortSignal.timeout(1000) });
   if (!response.ok) throw Object.assign(new Error("Launch cancellation could not be confirmed."), { code: "launch_cleanup_failed", status: response.status });
 }

@@ -1,3 +1,4 @@
+import { isViewPath } from "../../../src/shared/view-path";
 import type { PluginTheme } from '@getpaseo/plugin';
 import { tetherThemes } from './themes';
 import { sharedReaderSchema, type Intent } from '../shared/contracts';
@@ -35,7 +36,7 @@ export function matchingTheme(theme: PluginTheme): string | null {
 }
 export function themedLaunch(value: string): string {
   const url = new URL(value);
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || (!['/launch', '/recents/launch'].includes(url.pathname) && !/^\/(s|r)\/[A-Za-z0-9_-]+\/$/.test(url.pathname))) throw new Error('Invalid Tether launch');
+  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || (!['/launch', '/recents/launch'].includes(url.pathname) && !isViewPath(url.pathname))) throw new Error('Invalid Tether launch');
   url.searchParams.set('themeClient', themeClientId());
   return url.href;
 }

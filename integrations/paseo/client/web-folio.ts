@@ -1,3 +1,4 @@
+import { isViewPath } from "../../../src/shared/view-path";
 import { observePaneVisibility } from "./view-visibility";
 import { nativePasteScript } from "./native-paste";
 import { getState, subscribeState } from "./state";
@@ -45,7 +46,7 @@ type MountOptions = {
   loadTimeoutMs?: number;
 };
 const launchPaths: Record<ViewKind, string> = { folio: "/recents/launch", reader: "/launch" };
-const sessionPaths: Record<ViewKind, RegExp> = { folio: /^\/r\/[A-Za-z0-9_-]+\/$/, reader: /^\/s\/[A-Za-z0-9_-]+\/$/ };
+const isSessionPath = (path: string, kind: ViewKind) => isViewPath(path, kind === "reader" ? "document" : "recents");
 
 /** Only the committed page or its surface's boot asset may use the bounded opener. */
 export function isFolioBridgeSource(source: URL, current: URL, kind: ViewKind): boolean {
@@ -80,7 +81,7 @@ function sessionUrl(value: string, origin: string, kind: ViewKind): string {
   const url = localUrl(value, kind);
   // A heading belongs to one launch, not to the session a later mount reloads.
   url.hash = "";
-  if (url.origin !== origin || !sessionPaths[kind].test(url.pathname)
+  if (url.origin !== origin || !isSessionPath(url.pathname, kind)
     || [...url.searchParams.keys()].some(key => key !== "instance" && key !== "embedded")) throw new Error("Invalid Tether session");
   return url.href;
 }
@@ -89,7 +90,7 @@ function launchUrl(value: string, kind: ViewKind): URL {
   const url = localUrl(value, kind);
   const themeClient = url.searchParams.get("themeClient");
   const surfaces = url.searchParams.getAll("surface");
-  const direct = sessionPaths[kind].test(url.pathname);
+  const direct = isSessionPath(url.pathname, kind);
   const allowed = kind === "reader" ? ["ticket", "themeClient", "surface"] : ["ticket", "themeClient", "embedded", "instance"];
   const embedded = url.searchParams.getAll("embedded");
   if ((direct ? url.searchParams.has("ticket") : url.pathname !== launchPaths[kind] || url.searchParams.getAll("ticket").length !== 1 || !url.searchParams.get("ticket"))
@@ -228,11 +229,11 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         const url = sharedOrigin ? sharedUrl(value) : cached ? localUrl(value, kind) : launchUrl(value, kind);
         if (sharedOrigin) { if (url.pathname !== "/folio/") throw new Error("Invalid shared Folio launch"); }
         else if (cached) {
-          if (sessionPaths[kind].test(url.pathname) && (url.searchParams.has("surface") || url.searchParams.has("themeClient"))) launchUrl(value, kind);
+          if (isSessionPath(url.pathname, kind) && (url.searchParams.has("surface") || url.searchParams.has("themeClient"))) launchUrl(value, kind);
           else sessionUrl(value, url.origin, kind);
         }
         if (typeof document === "undefined" || !container || typeof (container as Container).appendChild !== "function") throw new Error("Webview unavailable");
-        if (!sharedOrigin && sessionPaths[kind].test(url.pathname)) directUrl = url.href;
+        if (!sharedOrigin && isSessionPath(url.pathname, kind)) directUrl = url.href;
         guest = document.createElement("webview");
         const listen = (name: string, listener: Listener) => {
           listeners.set(name, listener);
