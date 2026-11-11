@@ -40,7 +40,7 @@ import { PrivateStore, type MutationReceipt, type DocumentReference, type Privat
 import { validAgentId } from "../storage/identities";
 import { TurnHandoffs, handoffFailure } from "./turn-handoffs";
 import { turnAssignmentPrompt, takeoverInstructions } from "./turn-prompt";
-import { bareCommandReaches } from "./config";
+import { profileCommandPrefix } from "./config";
 import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID, recipientInstruction } from "../shared/agent-identity";
 import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
@@ -625,7 +625,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (!roleId && !additional && allTurnAgents(path, documentId).length) throw invalidRequest("This document already has an assigned agent.");
     const handoff = turnHandoffs.create({ documentId, kind: subscription ? "takeover" : "assign", ...(additional ? { additional: true } : {}),
       ...(subscription ? { roleId: subscription.agentId, expectedRecipient: subscription.recipientId ?? subscription.agentId } : {}) });
-    return json({ prompt: turnAssignmentPrompt({ handoff: handoff.id, kind: handoff.kind, additional, ...(bareCommandReaches(config) ? {} : { profile: config.profile }),
+    return json({ prompt: turnAssignmentPrompt({ handoff: handoff.id, kind: handoff.kind, additional, prefix: profileCommandPrefix(config),
       executable: join(runtimeRoot(), "tether"), shared: query.get("shared") === "1" }), host: readerHost(target) }, { headers: { "cache-control": "no-store" } });
   }
 

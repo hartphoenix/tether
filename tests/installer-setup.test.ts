@@ -204,7 +204,7 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   await mkdir(skills, { recursive: true }); await writeFile(join(skills, "SKILL.md"), "Bundled one\n");
   // The daemon resolves its profile the same way, so the CLI must find it without any profile or directory override.
   const script = `import { chmod, writeFile } from 'node:fs/promises'; import { join } from 'node:path';
-    import { resolveConfig, bareCommandReaches, defaultProfilePath } from './src/server/config'; import { createDaemon } from './src/server/server'; import { runCli } from './src/cli/main';
+    import { resolveConfig, profileCommandPrefix, defaultProfilePath } from './src/server/config'; import { createDaemon } from './src/server/server'; import { runCli } from './src/cli/main';
     import { controlRecentsLaunch } from './src/server/lifecycle'; import { installAgentSkill, updateAgentSkills, listAgentSkillReviews, readAgentSkillReview } from './src/cli/agent-skills';
     const home = process.env.HOME, config = resolveConfig(), daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
     try {
@@ -217,12 +217,12 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
       await writeFile(installed.path, 'Mine\\n'); await writeFile(join(home, 'package/integrations/agents/tether-review/SKILL.md'), 'Bundled two\\n'); await updateAgentSkills(config, join(home, 'package'));
       const merge = async () => (await readAgentSkillReview(config, (await listAgentSkillReviews(config))[0].id)).mergePrompt;
       const bare = { prompt: await prompt(), merge: await merge() };
-      const otherDirectories = [bareCommandReaches(resolveConfig({ configDir: join(home, 'elsewhere') })), bareCommandReaches(resolveConfig({ runtimeDir: join(home, 'elsewhere') }))];
+      const otherDirectories = [profileCommandPrefix(resolveConfig({ configDir: join(home, 'elsewhere') })), profileCommandPrefix(resolveConfig({ runtimeDir: join(home, 'elsewhere') }))], explicit = profileCommandPrefix(config);
       await writeFile(defaultProfilePath(), '{');
-      const malformed = { reaches: bareCommandReaches(config), prompt: await prompt(), merge: await merge() };
+      const malformed = { prefix: profileCommandPrefix(config), prompt: await prompt(), merge: await merge() };
       await writeFile(defaultProfilePath(), '{"profile":"saved"}'); await chmod(defaultProfilePath(), 0);
-      const unreadable = bareCommandReaches(config); await chmod(defaultProfilePath(), 0o600);
-      console.log(JSON.stringify({ pending: pending.response, profile: config.profile, reached: status.response.data.pid === process.pid, bare, otherDirectories, malformed, unreadable }));
+      const unreadable = profileCommandPrefix(config); await chmod(defaultProfilePath(), 0o600);
+      console.log(JSON.stringify({ pending: pending.response, profile: config.profile, reached: status.response.data.pid === process.pid, bare, otherDirectories, explicit, malformed, unreadable, home }));
     } finally { await daemon.stop(); }`;
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), TETHER_PROFILE: undefined, TETHER_CONFIG_DIR: undefined, TETHER_RUNTIME_DIR: undefined };
   const child = Bun.spawn([process.execPath, "-e", script], { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe" });
@@ -234,12 +234,15 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   expect(result.bare.prompt).toMatch(/\n\n'[^']+\/tether' turn assign 'handoff:/);
   expect(result.bare.merge).toMatch(/\n'[^']+\/tether' skills merge /);
   expect(JSON.stringify(result.bare)).not.toContain("TETHER_");
-  // Anything bare tether might not reach keeps the explicit profile.
-  expect(result.otherDirectories).toEqual([false, false]);
-  expect(result.unreadable).toBe(false);
-  expect(result.malformed.reaches).toBe(false);
-  expect(result.malformed.prompt).toContain("TETHER_PROFILE='saved' '");
-  expect(result.malformed.merge).toContain("env TETHER_PROFILE='saved' TETHER_CONFIG_DIR=");
+  expect(result.explicit).toBe("");
+  // Anything bare tether might not reach gets the profile and both directories, in every agent prompt.
+  const [configElsewhere, runtimeElsewhere] = result.otherDirectories as string[];
+  expect(configElsewhere).toStartWith(`env TETHER_PROFILE='saved' TETHER_CONFIG_DIR='${join(result.home, "elsewhere")}' TETHER_RUNTIME_DIR='`);
+  expect(runtimeElsewhere).toContain(` TETHER_RUNTIME_DIR='${join(result.home, "elsewhere")}' `);
+  expect(result.unreadable).toBe(result.malformed.prefix);
+  expect(result.malformed.prefix).toMatch(/^env TETHER_PROFILE='saved' TETHER_CONFIG_DIR='[^']+' TETHER_RUNTIME_DIR='[^']+' $/);
+  expect(result.malformed.prompt).toContain(`\n\n${result.malformed.prefix}'`);
+  expect(result.malformed.merge).toContain(`\n${result.malformed.prefix}'`);
 });
 
 test("noninteractive setup skips only harness edits and finishes onboarding in a fake home", async () => {
