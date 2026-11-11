@@ -4,9 +4,12 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** Clipboard text contains no credential and never starts a turn itself. */
 export function turnAssignmentPrompt(input: {
-  handoff: string; kind: "assign" | "takeover"; profile: string; executable?: string; shared?: boolean; additional?: boolean;
+  handoff: string; kind: "assign" | "takeover"; executable?: string; shared?: boolean; additional?: boolean;
+  /** Only a profile that bare `tether` would not reach. */
+  profile?: string;
 }): string {
-  const cli = input.shared ? "tether" : `TETHER_PROFILE=${quote(input.profile)} ${input.executable ? quote(input.executable) : "tether"}`;
+  const executable = input.shared ? "tether" : input.executable ? quote(input.executable) : "tether";
+  const cli = input.profile && !input.shared ? `TETHER_PROFILE=${quote(input.profile)} ${executable}` : executable;
   const operation = input.kind;
   return [
     input.kind === "takeover" ? "Take over this Tether role, then follow the returned instructions." : input.additional ? "Join this Tether document as another agent, then follow the returned instructions." : "Assign yourself to this document’s empty Go slot, then follow the returned instructions.",

@@ -197,6 +197,51 @@ test("bare CLI reads the saved default profile, with explicit and environment ov
   expect(await new Response(child.stdout).text()).toBe('["main","chosen"]\nenvironment\n'); expect(await child.exited).toBe(0);
 });
 
+test("a fresh agent reaches the saved default profile with bare tether pending, and agent prompts omit only that profile", async () => {
+  const home = await temporary(), file = join(home, "review.md"), skills = join(home, "package/integrations/agents/tether-review");
+  const root = process.platform === "darwin" ? join(home, "Library/Application Support/tether/config") : join(home, ".config/tether");
+  await mkdir(root, { recursive: true }); await writeFile(join(root, "default-profile.json"), '{"profile":"saved"}'); await writeFile(file, "Review\n");
+  await mkdir(skills, { recursive: true }); await writeFile(join(skills, "SKILL.md"), "Bundled one\n");
+  // The daemon resolves its profile the same way, so the CLI must find it without any profile or directory override.
+  const script = `import { chmod, writeFile } from 'node:fs/promises'; import { join } from 'node:path';
+    import { resolveConfig, bareCommandReaches, defaultProfilePath } from './src/server/config'; import { createDaemon } from './src/server/server'; import { runCli } from './src/cli/main';
+    import { controlRecentsLaunch } from './src/server/lifecycle'; import { installAgentSkill, updateAgentSkills, listAgentSkillReviews, readAgentSkillReview } from './src/cli/agent-skills';
+    const home = process.env.HOME, config = resolveConfig(), daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
+    try {
+      await runCli(['recents', 'add', ${JSON.stringify(file)}]);
+      const pending = await runCli(['pending', ${JSON.stringify(file)}, '--actor', 'assistant']), status = await runCli(['daemon', 'status']);
+      const documentId = (await runCli(['folio', 'list'])).response.data.files[0].id;
+      const launch = await fetch((await controlRecentsLaunch(config)).url, { redirect: 'manual' }), cookie = launch.headers.get('set-cookie').split(';', 1)[0];
+      const prompt = async () => (await (await fetch(new URL('api/turn-prompt?documentId=' + documentId + '&add=1', daemon.origin + launch.headers.get('location')), { headers: { cookie } })).json()).prompt;
+      const installed = await installAgentSkill(join(home, 'skills'), config, join(home, 'package'));
+      await writeFile(installed.path, 'Mine\\n'); await writeFile(join(home, 'package/integrations/agents/tether-review/SKILL.md'), 'Bundled two\\n'); await updateAgentSkills(config, join(home, 'package'));
+      const merge = async () => (await readAgentSkillReview(config, (await listAgentSkillReviews(config))[0].id)).mergePrompt;
+      const bare = { prompt: await prompt(), merge: await merge() };
+      const otherDirectories = [bareCommandReaches(resolveConfig({ configDir: join(home, 'elsewhere') })), bareCommandReaches(resolveConfig({ runtimeDir: join(home, 'elsewhere') }))];
+      await writeFile(defaultProfilePath(), '{');
+      const malformed = { reaches: bareCommandReaches(config), prompt: await prompt(), merge: await merge() };
+      await writeFile(defaultProfilePath(), '{"profile":"saved"}'); await chmod(defaultProfilePath(), 0);
+      const unreadable = bareCommandReaches(config); await chmod(defaultProfilePath(), 0o600);
+      console.log(JSON.stringify({ pending: pending.response, profile: config.profile, reached: status.response.data.pid === process.pid, bare, otherDirectories, malformed, unreadable }));
+    } finally { await daemon.stop(); }`;
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), TETHER_PROFILE: undefined, TETHER_CONFIG_DIR: undefined, TETHER_RUNTIME_DIR: undefined };
+  const child = Bun.spawn([process.execPath, "-e", script], { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe" });
+  const [output, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(await child.exited, errors).toBe(0);
+  const result = JSON.parse(output.trim().split("\n").at(-1)!);
+  expect(result.pending).toMatchObject({ ok: true, command: "pending" });
+  expect([result.profile, result.reached]).toEqual(["saved", true]);
+  expect(result.bare.prompt).toMatch(/\n\n'[^']+\/tether' turn assign 'handoff:/);
+  expect(result.bare.merge).toMatch(/\n'[^']+\/tether' skills merge /);
+  expect(JSON.stringify(result.bare)).not.toContain("TETHER_");
+  // Anything bare tether might not reach keeps the explicit profile.
+  expect(result.otherDirectories).toEqual([false, false]);
+  expect(result.unreadable).toBe(false);
+  expect(result.malformed.reaches).toBe(false);
+  expect(result.malformed.prompt).toContain("TETHER_PROFILE='saved' '");
+  expect(result.malformed.merge).toContain("env TETHER_PROFILE='saved' TETHER_CONFIG_DIR=");
+});
+
 test("noninteractive setup skips only harness edits and finishes onboarding in a fake home", async () => {
   const { runCli } = await import("../src/cli/main");
   const { createDaemon } = await import("../src/server/server");
