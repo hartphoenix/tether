@@ -55,21 +55,22 @@ function savedDefaultProfile(): string | undefined {
 
 /** True when a command with no profile or directory overrides reaches this profile, so agent instructions can omit them. */
 export function bareCommandReaches(config: TetherConfig): boolean {
-  let saved: string | undefined;
-  try { saved = savedDefaultProfile(); } catch { return false; }
-  const requested = saved ?? "preview", profile = requested === "default" ? "preview" : requested;
-  return config.profile === profile && config.runtimeDir === resolve(join(defaultRuntimeRoot(), profile)) && config.configDir === resolve(join(defaultConfigRoot(), profile));
+  let bare: TetherConfig;
+  try { bare = configFor(savedDefaultProfile() ?? "preview"); } catch { return false; }
+  return config.profile === bare.profile && config.runtimeDir === bare.runtimeDir && config.configDir === bare.configDir;
 }
 
 export function resolveConfig(input: Partial<Pick<TetherConfig, "profile" | "runtimeDir" | "configDir">> = {}): TetherConfig {
+  return configFor(input.profile ?? process.env.TETHER_PROFILE ?? savedDefaultProfile() ?? "preview",
+    input.runtimeDir ?? process.env.TETHER_RUNTIME_DIR, input.configDir ?? process.env.TETHER_CONFIG_DIR);
+}
+
+function configFor(requestedProfile: string, runtimeOverride?: string, configOverride?: string): TetherConfig {
   // Normal launches share the existing user's data. Keep explicit isolated
   // profiles for development; `default` is an alias, not another user store.
-  const requestedProfile = validateProfile(input.profile ?? process.env.TETHER_PROFILE ?? savedDefaultProfile() ?? "preview");
-  const profile = requestedProfile === "default" ? "preview" : requestedProfile;
+  const profile = validateProfile(requestedProfile) === "default" ? "preview" : requestedProfile;
   // Explicit overrides name the directory itself. Defaults are namespaced by
   // profile below the platform's per-user roots.
-  const runtimeOverride = input.runtimeDir ?? process.env.TETHER_RUNTIME_DIR;
-  const configOverride = input.configDir ?? process.env.TETHER_CONFIG_DIR;
   const runtimeDir = resolve(runtimeOverride ?? join(defaultRuntimeRoot(), profile));
   const configDir = resolve(configOverride ?? join(defaultConfigRoot(), profile));
   return {
