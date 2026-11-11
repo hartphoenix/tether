@@ -29,7 +29,7 @@ A local profile checks every request:
 1. **`Host` header.** It must equal the daemon's listener address.
 2. **`Origin`.** A state-changing request (any method other than `GET` or `HEAD`) whose `Origin` is not the daemon's own origin is refused with `403 origin_mismatch`. Requests without `Origin`, such as the CLI's and the harnesses', pass.
 3. **Account.** On macOS, the daemon refuses any connection whose socket belongs to another account, or whose owner it cannot determine.
-4. **Control token, `/control/*` and `/mcp`.** A local macOS profile whose account check reports `checked` accepts these routes without a token and ignores `Authorization`. Every other profile, including shared profiles and Linux hubs, requires `Authorization: Bearer TOKEN`, where `TOKEN` is the content of the private `control.token` file in the profile's runtime directory. The CLI sends a readable token and otherwise omits the header.
+4. **Control token, `/control/*` and `/mcp`.** The local listener accepts these routes without a token and ignores `Authorization` when its account check reports `checked` (macOS), even if the profile also runs a shared gateway. When the check reports `not_applicable`, it requires `Authorization: Bearer TOKEN`, where `TOKEN` is the content of the private `control.token` file in the profile's runtime directory. The CLI sends a readable token and otherwise omits the header.
 
 No response carries CORS headers, so a web page from another origin can't read any result. Shared profiles authenticate their remote callers as described in [shared profiles](../guide/shared-profile.md).
 
