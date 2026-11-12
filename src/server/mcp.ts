@@ -28,6 +28,10 @@ export const mcpTools = operations.map(operation => ({
 async function callTool(name: string, input: unknown, caller: string | null, dispatch: Dispatch) {
   const args = checkOperationArguments(name, input), operation = operations.find(item => item.name === name)!;
   const command = mcpCommand(operation, args);
+  for (const key of command.required) {
+    if (key === "operation_id" || !operationArguments[key]!.schema) continue;
+    if (args[key] === undefined) throw invalidRequest(`${name}${args.mode ? ` with mode "${args.mode}"` : ""} requires ${key}.`);
+  }
   const body: ObjectValue = {};
   for (const key of command.arguments) {
     const argument = operationArguments[key]!;
@@ -100,10 +104,10 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   catch (cause) {
     isError = true;
     const error = cause as Error & { code?: string; details?: unknown };
-    const message = error.code === "agent_name_taken"
+    const message = error?.code === "agent_name_taken"
       ? "This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor."
-      : error.message.replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
-    result = { error: { code: error.code ?? "internal_error", message, ...(error.details ? { details: error.details } : {}) } };
+      : String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
+    result = { error: { code: error?.code ?? "internal_error", message, ...(error?.details ? { details: error.details } : {}) } };
   }
   return reply({ structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });
 }

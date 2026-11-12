@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { handleMcp } from "../src/server/mcp";
 const roots: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
@@ -97,6 +98,33 @@ test("MCP rejects invalid arguments and exposes no turn-sending operation", asyn
   const invalid = await fetch(`${daemon.origin}/mcp`, { method: "POST", body: "[" });
   expect(invalid.status).toBe(400);
   expect((await invalid.json() as any).error.code).toBe(-32700);
+});
+
+test("MCP read names the required argument for each mode", async () => {
+  const { doc, call } = await fixture();
+  for (const [mode, argument] of [["context", "thread"], ["diff", "from"], ["event", "event"]]) {
+    const result = await call("read", { doc, mode });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.error).toEqual({ code: "invalid_request", message: `read with mode "${mode}" requires ${argument}.` });
+  }
+});
+
+test("MCP returns JSON-RPC errors for non-Error throws", async () => {
+  const cases = [
+    [null, { code: "internal_error", message: "null" }],
+    [undefined, { code: "internal_error", message: "undefined" }],
+    ["Failed --actor", { code: "internal_error", message: "Failed actor" }],
+    [42, { code: "internal_error", message: "42" }],
+    [{ message: 17 }, { code: "internal_error", message: "17" }],
+    [{ message: "Pass --agent-id", code: "invalid_request", details: { retry: true } }, { code: "invalid_request", message: "Pass agent_id", details: { retry: true } }],
+  ];
+  for (const [cause, error] of cases) {
+    const request = new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: "throw-test", method: "tools/call", params: { name: "read", arguments: { doc: "/tmp/review.md", mode: "body" } } }) });
+    const response = await handleMcp(request, async () => { throw cause; }, "test");
+    const structuredContent = { error };
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: "throw-test", result: { isError: true, structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] } });
+  }
 });
 
 test("body pages exclude the review index and retain useful body capacity", async () => {

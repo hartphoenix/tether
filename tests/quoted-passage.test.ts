@@ -50,6 +50,18 @@ test('quote context chooses the exact rendered occurrence with prefix, suffix, o
   expect(anchorForQuote('unique', 'unique', bodyRevision('unique')).projectionStart).toBe(0);
 });
 
+test('unmatched quote context supplies unfiltered candidates for retry', () => {
+  const revision = bodyRevision(repeatedBody);
+  for (const context of [{ prefix: 'wrong ' }, { suffix: ' wrong' }, { prefix: 'First two words ', suffix: ' after sunset.' }]) {
+    expect(() => anchorForQuote(repeatedBody, 'shared phrase', revision, context)).toThrow(expect.objectContaining({
+      code: 'quote_not_found', details: quoteCandidates(repeatedBody, 'shared phrase'),
+    }));
+  }
+  for (const candidate of quoteCandidates(repeatedBody, 'shared phrase').candidates) {
+    expect(anchorForQuote(repeatedBody, 'shared phrase', revision, candidate).exact).toBe('shared phrase');
+  }
+});
+
 test('continued ambiguity supplies bounded, reusable context without removing legacy candidates', () => {
   for (const context of [{}, { prefix: 'two words ' }, { prefix: '', suffix: '' }]) {
     try {

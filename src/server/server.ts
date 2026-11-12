@@ -1856,7 +1856,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         service.close(pending.grant);
         return error("session_expired", "The saved view is no longer available.", 401);
       }
-      if (checkedLocal) console.warn("/launch?ticket= is deprecated and will be removed in the next release; open the /s/VIEW_ID/ URL that tether open returns.");
+      if (checkedLocal) console.warn("/launch?ticket= is deprecated and will be removed in a later release; open the /s/VIEW_ID/ URL that tether open returns.");
       let session: Session;
       try { session = await retainReader(pending.grant, launchTarget(pending.target, url.searchParams.get("surface")), pending.resumeId, randomToken()); }
       catch (cause) { return codedError(cause, "launch_failed", 409); }
