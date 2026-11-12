@@ -175,7 +175,7 @@ test("a Codex Go role signs MCP review with its recipient ID", async () => {
   const comment = await call("comment", { doc, actor: "Human", agent_id: "human-note", quote: "unique", text: "Review" });
   const id = comment.structuredContent.mutation.appliedEventId;
   const missing = await call("review_start", { doc, actor: "Codex reviewer" });
-  expect(missing.structuredContent.error.message).toBe("This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor.");
+  expect(missing.structuredContent.error.message).toBe("This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor.");
   expect(missing.structuredContent.error.message).not.toContain(role);
   const signature = { doc, actor: "Codex reviewer", agent_id: role };
   const start = await call("review_start", signature);
@@ -185,4 +185,14 @@ test("a Codex Go role signs MCP review with its recipient ID", async () => {
   expect((await call("thread", { doc, id })).structuredContent.messages.at(-1).actor).toBe(role);
   expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
   daemon.service.close(grant);
+});
+
+test("an issued actor name cannot be reclaimed by a new MCP conversation", async () => {
+  const { doc, call } = await fixture();
+  const first = (await call("review_start", { doc, actor: "Plain reviewer" })).structuredContent;
+  expect(first.agent.issued).toBe(true);
+  const taken = await call("review_start", { doc, actor: "Plain reviewer" });
+  expect(taken).toMatchObject({ isError: true, structuredContent: { error: { code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." } } });
+  expect(taken.structuredContent.error.message).not.toContain(first.agent.id);
+  expect((await call("review_start", { doc, actor: "Plain reviewer", agent_id: first.agent.id })).isError).toBeUndefined();
 });

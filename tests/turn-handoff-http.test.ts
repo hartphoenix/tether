@@ -383,7 +383,7 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
     expect(note.isError).toBeUndefined();
     const threadId = note.structuredContent.mutation.appliedEventId;
     const missing = await call("review_start", { actor: "Doc agent" });
-    expect(missing.structuredContent.error).toMatchObject({ code: "agent_name_taken", message: "This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor." });
+    expect(missing.structuredContent.error).toMatchObject({ code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." });
     const review = async (recipientId: string) => {
       const signature = { actor: "Doc agent", agent_id: recipientId };
       const start = await call("review_start", signature);

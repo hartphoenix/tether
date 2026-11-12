@@ -105,7 +105,7 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
     isError = true;
     const error = cause as Error & { code?: string; details?: unknown };
     const message = error?.code === "agent_name_taken"
-      ? "This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor."
+      ? "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor."
       : String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
     result = { error: { code: error?.code ?? "internal_error", message, ...(error?.details ? { details: error.details } : {}) } };
   }
