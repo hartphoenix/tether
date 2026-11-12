@@ -73,7 +73,7 @@ test("legacy ticket URLs still exchange once and log the deprecation without cre
     const ticket = daemon.mintTicket(await daemon.service.open(f.path));
     const response = await fetch(ticket.url, { redirect: "manual" });
     expect(response.status).toBe(302);
-    expect(log).toHaveBeenCalledWith("/launch?ticket= is deprecated and will be removed in the next release; open the /s/VIEW_ID/ URL that tether open returns.");
+    expect(log).toHaveBeenCalledWith("/launch?ticket= is deprecated and will be removed in a later release; open the /s/VIEW_ID/ URL that tether open returns.");
     expect((await fetch(new URL("api/bootstrap", new URL(response.headers.get("location")!, daemon.origin)))).status).toBe(200);
     expect((await fetch(ticket.url, { redirect: "manual" })).status).toBe(401);
     const destination = new URL("api/bootstrap", new URL(response.headers.get("location")!, daemon.origin));

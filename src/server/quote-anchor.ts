@@ -84,7 +84,7 @@ export function anchorForQuote(body: string, quote: string, revision: string, op
   }
   if (selected < 0) {
     if (options.candidateId) throw Object.assign(new Error("The quote candidate is unavailable. Read candidates again."), { code: "quote_candidate_stale", status: 409 });
-    throw Object.assign(new Error("The quote with its context is not in the current document."), { code: "quote_not_found" });
+    throw Object.assign(new Error("The quote with its context is not in the current document."), { code: "quote_not_found", details: quoteCandidates(body, quote) });
   }
   return createAnchor(projection, selected, selected + quote.length, revision as `sha256:${string}`);
 }

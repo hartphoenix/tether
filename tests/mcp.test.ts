@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { handleMcp } from "../src/server/mcp";
 const roots: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
@@ -99,6 +100,33 @@ test("MCP rejects invalid arguments and exposes no turn-sending operation", asyn
   expect((await invalid.json() as any).error.code).toBe(-32700);
 });
 
+test("MCP read names the required argument for each mode", async () => {
+  const { doc, call } = await fixture();
+  for (const [mode, argument] of [["context", "thread"], ["diff", "from"], ["event", "event"]]) {
+    const result = await call("read", { doc, mode });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.error).toEqual({ code: "invalid_request", message: `read with mode "${mode}" requires ${argument}.` });
+  }
+});
+
+test("MCP returns JSON-RPC errors for non-Error throws", async () => {
+  const cases = [
+    [null, { code: "internal_error", message: "null" }],
+    [undefined, { code: "internal_error", message: "undefined" }],
+    ["Failed --actor", { code: "internal_error", message: "Failed actor" }],
+    [42, { code: "internal_error", message: "42" }],
+    [{ message: 17 }, { code: "internal_error", message: "17" }],
+    [{ message: "Pass --agent-id", code: "invalid_request", details: { retry: true } }, { code: "invalid_request", message: "Pass agent_id", details: { retry: true } }],
+  ];
+  for (const [cause, error] of cases) {
+    const request = new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: "throw-test", method: "tools/call", params: { name: "read", arguments: { doc: "/tmp/review.md", mode: "body" } } }) });
+    const response = await handleMcp(request, async () => { throw cause; }, "test");
+    const structuredContent = { error };
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: "throw-test", result: { isError: true, structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] } });
+  }
+});
+
 test("body pages exclude the review index and retain useful body capacity", async () => {
   const { doc, call } = await fixture();
   const body = "# Review\n\n" + "A long body. ".repeat(5000);
@@ -147,7 +175,7 @@ test("a Codex Go role signs MCP review with its recipient ID", async () => {
   const comment = await call("comment", { doc, actor: "Human", agent_id: "human-note", quote: "unique", text: "Review" });
   const id = comment.structuredContent.mutation.appliedEventId;
   const missing = await call("review_start", { doc, actor: "Codex reviewer" });
-  expect(missing.structuredContent.error.message).toBe("This actor name belongs to a role. If you hold it, pass the agent_id that turn assign or takeover returned (recipientId); otherwise choose another actor.");
+  expect(missing.structuredContent.error.message).toBe("This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor.");
   expect(missing.structuredContent.error.message).not.toContain(role);
   const signature = { doc, actor: "Codex reviewer", agent_id: role };
   const start = await call("review_start", signature);
@@ -157,4 +185,14 @@ test("a Codex Go role signs MCP review with its recipient ID", async () => {
   expect((await call("thread", { doc, id })).structuredContent.messages.at(-1).actor).toBe(role);
   expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
   daemon.service.close(grant);
+});
+
+test("an issued actor name cannot be reclaimed by a new MCP conversation", async () => {
+  const { doc, call } = await fixture();
+  const first = (await call("review_start", { doc, actor: "Plain reviewer" })).structuredContent;
+  expect(first.agent.issued).toBe(true);
+  const taken = await call("review_start", { doc, actor: "Plain reviewer" });
+  expect(taken).toMatchObject({ isError: true, structuredContent: { error: { code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." } } });
+  expect(taken.structuredContent.error.message).not.toContain(first.agent.id);
+  expect((await call("review_start", { doc, actor: "Plain reviewer", agent_id: first.agent.id })).isError).toBeUndefined();
 });
