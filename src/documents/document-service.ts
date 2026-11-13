@@ -341,17 +341,6 @@ export class DocumentService {
   exactExport(session: DocumentSession | string): Promise<string> { return this.exportExact(session); }
   export(session: DocumentSession | string): Promise<string> { return this.exportExact(session); }
 
-  async editBody(session: DocumentSession, old: string, replacement: string, expectedBodyRevision?: string): Promise<DocumentSnapshot> {
-    if (!old) throw invalidRequest("old must not be empty.");
-    const document = await this.read(session);
-    if (expectedBodyRevision !== undefined && expectedBodyRevision !== document.bodyRevision) throw new DocumentConflictError();
-    const index = document.body.indexOf(old);
-    if (index < 0) throw Object.assign(new Error("The text to replace was not found."), { code: "edit_not_found", status: 409 });
-    if (document.body.indexOf(old, index + 1) >= 0) throw Object.assign(new Error("The text to replace occurs more than once."), { code: "edit_ambiguous", status: 409 });
-    // saveBody serializes the write and checks this read's revision, including external writers.
-    return this.saveBody({ session, body: document.body.slice(0, index) + replacement + document.body.slice(index + old.length), expectedBodyRevision: document.bodyRevision });
-  }
-
   async saveBody(input: SaveBodyInput): Promise<DocumentSnapshot>;
   async saveBody(session: DocumentSession | string, body: string, expectedBodyRevision: string): Promise<DocumentSnapshot>;
   async saveBody(inputOrSession: SaveBodyInput | DocumentSession | string, bodyArgument?: string, expectedArgument?: string): Promise<DocumentSnapshot> {

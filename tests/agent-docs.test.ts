@@ -14,6 +14,7 @@ const toolRows = (text: string) => text.split("\n").filter(line => /^\| `[a-z_]+
 
 test("the HTTP API's tool table matches the operation table", async () => {
   const rows = toolRows(await httpApi());
+  expect(rows).toHaveLength(8);
   expect(rows.map(([name]) => name!.slice(1, -1))).toEqual(mcpTools.map(tool => tool.name));
   for (const [name, readOnly, , routes] of rows) {
     const operation = operations.find(item => item.name === name!.slice(1, -1))!;

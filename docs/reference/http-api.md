@@ -41,7 +41,7 @@ No response carries CORS headers, so a web page from another origin can't read a
 | --- | --- |
 | `initialize` | `protocolVersion` (the client's, from 2025-03-26 through 2025-11-25), `serverInfo`, `capabilities.tools` and `instructions` |
 | `server/discover` | Protocol `2026-07-28`, `serverInfo`, `capabilities`, `instructions` and `tools` |
-| `tools/list` | The nine tools below |
+| `tools/list` | The eight tools below |
 | `tools/call` | A tool result |
 | `ping` | `{}` |
 | Any notification | 202 with no body |
@@ -62,13 +62,12 @@ An `initialize` request:
 | `set_status` | no | Resolves or reopens a thread | `/control/review/resolve`, `/control/review/reopen` |
 | `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats | `/control/review/comment` |
 | `read` | yes | Reads the body, outline, a thread's context, a diff or one event | `/control/document/read`, `/control/document/outline`, `/control/document/context`, `/control/document/diff`, `/control/review/event` |
-| `edit` | no | Replaces one unique occurrence of text in the body | `/control/document/edit` |
 | `acknowledge` | no | Records that pending events up to a cursor were handled | `/control/review/acknowledge` |
 | `folio_add` | no | Adds Markdown files to Folio | `/control/folio/add` |
 
 No tool sends a turn: only the human can press Go.
 
-**Arguments.** `doc` is a Markdown path or `id:UUID`. `review_start`, `reply`, `set_status`, `comment` and `acknowledge` take `actor`, the agent's role name, and `agent_id`, as the CLI's `--actor` and `--agent-id`. `reply`, `set_status` and `comment` take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt. A caller that may need to retry should supply its own, since a lost response also loses the generated ID. `acknowledge` generates its own operation ID. `edit` and `folio_add` return no receipt: after an uncertain `edit`, read the body before retrying; `folio_add` is safe to repeat.
+**Arguments.** `doc` is a Markdown path or `id:UUID`. `review_start`, `reply`, `set_status`, `comment` and `acknowledge` take `actor`, the agent's role name, and `agent_id`, as the CLI's `--actor` and `--agent-id`. `reply`, `set_status` and `comment` take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt. A caller that may need to retry should supply its own, since a lost response also loses the generated ID. `acknowledge` generates its own operation ID. `folio_add` returns no receipt and is safe to repeat.
 
 **Identity.** When the request URL carries a nonempty `callerAgentId` query parameter, the daemon signs the caller's work as `paseo:CALLER_AGENT_ID`. The Claude Code plugin sets it from `PASEO_AGENT_ID`. Otherwise the first signed call issues an ID, returned as `agent: {id, name, issued: true}`, which the agent passes as `agent_id` from then on.
 
