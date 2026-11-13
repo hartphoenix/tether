@@ -7,6 +7,17 @@ import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
 import { decodePng } from '../src/documents/visual-png';
+// WebKit may stall after Chromium closes in the same Bun process on macOS.
+if (!process.env.ENGINE) {
+    for (const engine of ['chromium', 'webkit']) {
+        const child = Bun.spawn([process.execPath, import.meta.path], {
+            env: { ...process.env, ENGINE: engine }, stdout: 'inherit', stderr: 'inherit',
+        });
+        const code = await child.exited;
+        if (code) process.exit(code);
+    }
+    process.exit(0);
+}
 let remoteRequests = 0;
 const remote = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
         remoteRequests++;
@@ -23,6 +34,7 @@ try {
     const path = join(root, 'docs', 'probe.md');
     await writeFile(path, '# Capture\n\n![Local](local.png)\n\n```mermaid\nflowchart LR\n A[Start] --> B[Finish]\n```\n');
     for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]] as const) {
+        if (process.env.ENGINE !== name) continue;
         const browser = await engine.launch();
         try {
             const page = await browser.newPage();
@@ -33,7 +45,9 @@ try {
             const grant = await daemon.service.open(enginePath);
             await page.goto(daemon.mintTicket(grant).url);
             await page.waitForSelector('.wm-mermaid svg');
-            await page.addScriptTag({ content: script + '\nwindow.captureVisual=captureVisual;window.captureSvg=captureSvg;' });
+            // Load the test helper as a same-origin resource under the real reader CSP.
+            await page.route('**/capture-test-helper.js', route => route.fulfill({ contentType: 'text/javascript', body: script + '\nwindow.captureVisual=captureVisual;window.captureSvg=captureSvg;' }));
+            await page.addScriptTag({ url: new URL('/capture-test-helper.js', page.url()).href });
             for (const selector of ['.wm-mermaid svg', '.milkdown-image-block img']) {
                 const result = await page.evaluate(async (selector) => await (window as any).captureVisual(document.querySelector(selector)), selector);
                 const png = decodePng(Buffer.from(result.png, 'base64'));
@@ -268,7 +282,7 @@ try {
             const beforeChange=await daemon.service.read(grant);
             await daemon.service.saveBody(grant, beforeChange.body.replace('A[Start]', 'A[Changed start]'), beforeChange.bodyRevision);
             await page.reload();
-            await page.addScriptTag({ content: script + '\nwindow.captureVisual=captureVisual;window.captureSvg=captureSvg;' });
+            await page.addScriptTag({ url: new URL('/capture-test-helper.js', page.url()).href });
             await page.waitForSelector('.wm-mermaid svg');
             await page.locator('.wm-visual-fallback').first().click();
             await redraw.waitFor();
@@ -315,16 +329,21 @@ try {
                 throw Error('Reopen did not persist or lost redraw history');
             await page.keyboard.press('Escape');
 
-            // Exercise both successful CORS display and normal display after CORS denial.
+            // Exercise capture CORS capabilities separately: the reader CSP forbids remote images.
+            const corsPage = await browser.newPage();
+            if (name === "chromium") await corsPage.context().grantPermissions(["local-network-access"]);
+            await corsPage.route('**/cors-test.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }));
+            await corsPage.goto(new URL('/cors-test.html', page.url()).href);
             const imageBundle = await Bun.build({ entrypoints: ['src/web/image-url.ts'], target: 'browser', format: 'esm' });
             const imageScript = (await imageBundle.outputs[0]!.text()).replace(/export\s*\{[^}]*\};?\s*$/, '');
-            await page.addScriptTag({ content: imageScript + '\nwindow.loadImageDisplayUrl=loadImageDisplayUrl;' });
+            await corsPage.addScriptTag({ content: script + '\nwindow.captureVisual=captureVisual;' });
+            await corsPage.addScriptTag({ content: imageScript + '\nwindow.loadImageDisplayUrl=loadImageDisplayUrl;' });
             for (const kind of ['cors', 'opaque']) {
                 const before = remoteRequests;
-                const result = await page.evaluate(async ({ url, kind }) => {
+                const result = await corsPage.evaluate(async ({ url, kind }) => {
                     const img = new Image();
                     img.src = await (window as any).loadImageDisplayUrl(url);
-                    await img.decode();
+                    try { await img.decode(); } catch (error) { throw Error(`${kind} image decode failed (${img.src}): ${error}`); }
                     document.body.append(img);
                     const loaded = img.src;
                     let captured = false;
@@ -340,7 +359,7 @@ try {
                 if (result.captured !== (kind === 'cors'))
                     throw Error('Incorrect direct capture capability');
                 const afterLoad = remoteRequests;
-                await page.evaluate(async (url) => {
+                await corsPage.evaluate(async (url) => {
                     const img = new Image();
                     img.src = url;
                     await img.decode();
@@ -355,6 +374,7 @@ try {
                 if (afterLoad === before && name === 'chromium')
                     throw Error('CORS probe did not request its fixture');
             }
+            await corsPage.close();
             const textPath=join(root,'docs',`text-${name}.md`),textBody='Old quote.\n\nReplacement text.\n';
             await writeFile(textPath,textBody);const textGrant=await daemon.service.open(textPath);
             const textCreated=await daemon.service.appendEvent({session:textGrant,type:'comment',actor:'human',body:'Reattach this',anchor:createAnchor('Old quote.\nReplacement text.',0,10,bodyRevision(textBody)),expectedBodyRevision:bodyRevision(textBody)});

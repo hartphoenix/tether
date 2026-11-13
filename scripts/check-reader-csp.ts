@@ -10,9 +10,9 @@ import { builtInDesign, builtInThemes, type CustomTheme } from "../src/shared/th
 assert(process.argv.includes("--desktop"), "Run this check with --desktop.");
 // WebKit may stall after Chromium closes in the same Bun process on macOS.
 if (!process.env.ENGINE) {
-  for (const engine of ["chromium", "webkit"]) {
+  for (const engine of ["chromium", "webkit"]) for (const renderer of ["pele", "mermaid"]) {
     const child = Bun.spawn([process.execPath, import.meta.path, "--desktop"], {
-      env: { ...process.env, ENGINE: engine }, stdout: "inherit", stderr: "inherit",
+      env: { ...process.env, ENGINE: engine, RENDERER: renderer }, stdout: "inherit", stderr: "inherit",
     });
     const code = await child.exited;
     if (code) process.exit(code);
@@ -21,7 +21,7 @@ if (!process.env.ENGINE) {
 }
 const root = await mkdtemp("/tmp/tether-reader-csp-");
 const path = join(root, "document.md");
-await writeFile(path, '---\ndiagrams: mermaid\n---\n# CSP\n\n![Image](image.png)\n\n```mermaid\nflowchart LR\n A[Start] --> B[Finish]\n```\n');
+await writeFile(path, (process.env.RENDERER === 'mermaid' ? '---\ndiagrams: mermaid\n---\n' : '') + '# CSP\n\n![Image](image.png)\n\n```mermaid\nflowchart LR\n A[Start] --> B[Finish]\n```\n');
 await writeFile(join(root, "image.png"), await readFile("src/web/favicon.png"));
 const daemon = createDaemon({ config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }), web: await createWebBundleResponder() });
 try {
@@ -75,7 +75,7 @@ try {
         }
         await page.close();
       }
-      console.log(`${name}: all ${builtInThemes.length} built-in themes and Google-font variants render Mermaid and images without CSP violations`);
+      console.log(`${name}: all ${builtInThemes.length} built-in themes and Google-font variants render ${process.env.RENDERER} and images without CSP violations`);
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(root, { recursive: true, force: true }); }

@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { bodyRevision, createAnchor } from "../src/core/annotation-ledger";
+import { encodePng } from "../src/documents/visual-png";
+import { runCli } from "../src/cli/main";
 import { wholeItem } from "../src/documents/agent-reads";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -10,7 +14,8 @@ afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.sto
 async function fixture() {
   const root = await realpath(await mkdtemp("/tmp/tether-mcp-")); roots.push(root);
   const doc = join(root, "review.md"); await writeFile(doc, "# Review\n\nA unique passage. Repeat here. Repeat there.\n");
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config: resolveConfig({ profile: "mcp-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }), startupGraceMs: 600000 });
+  const config = resolveConfig({ profile: "mcp-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 });
   daemons.push(daemon); await daemon.ready;
   const rpc = async (method: string, params: any = {}, query = "", headers = {}) => {
     const response = await fetch(`${daemon.origin}/mcp${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
@@ -21,7 +26,7 @@ async function fixture() {
     expect(value.result.content).toEqual([{ type: "text", text: JSON.stringify(value.result.structuredContent) }]);
     return value.result;
   };
-  return { daemon, doc, rpc, call };
+  return { daemon, doc, rpc, call, config };
 }
 test("stateless MCP negotiates all client revisions and exposes only eight tools", async () => {
   const { daemon, rpc } = await fixture();
@@ -191,4 +196,35 @@ test("an issued actor name cannot be reclaimed by a new MCP conversation", async
   expect(taken).toMatchObject({ isError: true, structuredContent: { error: { code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." } } });
   expect(taken.structuredContent.error.message).not.toContain(first.agent.id);
   expect((await call("review_start", { doc, actor: "Plain reviewer", agent_id: first.agent.id })).isError).toBeUndefined();
+});
+
+
+test("diagram targets survive MCP and CLI reads with whole-message paging", async () => {
+  const { daemon, doc, call, config } = await fixture();
+  const source = "flowchart LR\n A --> B", body = "Before\n\n```mermaid\n" + source + "\n```\n\nAfter\n";
+  await writeFile(doc, body);
+  const revision = bodyRevision(body), projection = "Before\n" + source + "\nAfter";
+  const png = encodePng({ width: 30, height: 20, data: new Uint8Array(30 * 20 * 4).fill(255) });
+  const hash = "sha256:" + createHash("sha256").update(png).digest("hex");
+  const targets = ["pele-node:A"], region = { x: .1, y: .1, width: .4, height: .5 };
+  const anchor = { ...createAnchor(projection, 7, 7 + source.length, revision), visual: {
+    version: 1 as const, kind: "mermaid" as const, source, occurrences: 1, layoutRevision: hash,
+    evidence: hash, width: 30, height: 20, region, targets,
+  } };
+  const grant = await daemon.service.open(doc);
+  const created = await daemon.service.appendEvent({ session: grant, type: "comment", actor: "human", body: "Check node ".repeat(2000), anchor, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString("base64") });
+  const id = (created.annotations.threads[0] as import("../src/core/annotation-ledger").DerivedThread).id;
+  const thread = (await call("thread", { doc, id })).structuredContent;
+  expect(thread.thread).toMatchObject({ anchorKind: "mermaid", retrieval: "visual", selection: { status: "located" } });
+  expect(thread.messages[0].fragment).toBeUndefined();
+  expect(thread.messages[0].truncated).toBe(true);
+  let text = thread.messages[0].body, offset = thread.messages[0].offset;
+  while (offset !== null) {
+    const event = (await call("read", { doc, mode: "event", event: id, offset })).structuredContent.event;
+    text += event.body; offset = event.offset;
+  }
+  expect(text).toBe("Check node ".repeat(2000));
+  expect((await call("read", { doc, mode: "context", thread: id })).structuredContent).toMatchObject({ retrieval: "visual", targets, region });
+  expect((await runCli(["document", "context", doc, id], { config })).response).toMatchObject({ ok: true, data: { retrieval: "visual", targets, region } });
+  expect((await runCli(["thread", doc, id], { config })).response).toMatchObject({ ok: true, data: { thread: { anchorKind: "mermaid", retrieval: "visual" } } });
 });
