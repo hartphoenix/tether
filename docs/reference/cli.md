@@ -146,13 +146,7 @@ In a local Paseo agent session, this also registers its Go button and adds the d
 
 Creation refuses existing files, symlinks and retained Tether records, including missing files with an existing record. A disconnected Paseo adapter fails before file creation. If later setup fails, `created: true`, `outcome: partially_applied`, warnings and `resume` arguments explain what remains; preserve the created file and finish assignment with the same CLI/profile. After a lost response, inspect `document read` and `turn status` before doing anything else; repeating creation never overwrites a file. A Claude Code or Codex creator is assigned like a Paseo creator, with [delivery](#handoffs-and-delivery) from its own host. Without an agent session, creation succeeds with `go: {registered: false, reason: "agent_session_required"}`. Shared connections are not supported for creation; use a local profile on the file machine. Adding an existing file gives an agent its Go button as described under [Register finished documents](#register-finished-documents); importing never does.
 
-Use `document context`, `outline`, or `diff` to read just what you need. When you need the full body and its revision, use `tether document read /path/to/doc.md`. Replace one unique passage with:
-
-```sh
-tether document edit /path/to/doc.md --old "exact text" --new "replacement" --expected-body-revision BODY_REVISION
-```
-
-The edit fails with `edit_not_found` or `edit_ambiguous` unless `--old` occurs exactly once. Save a whole replacement body with:
+Use `document context`, `outline`, or `diff` to read just what you need. When you need the full body and its revision, use `tether document read /path/to/doc.md`. Save a whole replacement body with:
 
 ```sh
 tether document save /path/to/doc.md --expected-body-revision BODY_REVISION --body-file /tmp/revised.md

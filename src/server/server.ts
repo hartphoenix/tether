@@ -1334,11 +1334,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     "/control/document/outline": body => readSource(body, (document, source) => agentReads.outline(document, source, body)),
     "/control/document/context": body => readSource(body, (document, source) => agentReads.context(document, source, body.threadId, body)),
     "/control/document/diff": body => readSource(body, (document, source) => agentReads.diff(document, source, body.fromRevision, body)),
-    "/control/document/edit": body => withControlDocument(body, async grant => {
-      await bodyAttribution.flush();
-      const saved = await service.editBody(grant, body.old, body.new, body.expectedBodyRevision);
-      return { documentId: saved.documentId, machineId: saved.machineId, locationVersion: saved.locationVersion, path: saved.path, bodyRevision: saved.bodyRevision };
-    }),
     "/control/document/read": body => withControlDocument(body, async grant => {
       const doc = await service.read(grant);
       const document = { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, title: privateStore.documentById(grant.documentId)?.title ?? basename(doc.path), body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision };

@@ -23,7 +23,7 @@ async function fixture() {
   };
   return { daemon, doc, rpc, call };
 }
-test("stateless MCP negotiates all client revisions and exposes only nine tools", async () => {
+test("stateless MCP negotiates all client revisions and exposes only eight tools", async () => {
   const { daemon, rpc } = await fixture();
   for (const protocolVersion of ["2025-03-26", "2025-06-18", "2025-11-25"]) {
     const { response, value } = await rpc("initialize", { protocolVersion });
@@ -31,7 +31,7 @@ test("stateless MCP negotiates all client revisions and exposes only nine tools"
   }
   expect((await rpc("server/discover")).value.result.protocolVersion).toBe("2026-07-28");
   const tools = (await rpc("tools/list")).value.result.tools;
-  expect(tools).toHaveLength(9);
+  expect(tools).toHaveLength(8);
   expect(tools.filter((tool: any) => tool.annotations.readOnlyHint).map((tool: any) => tool.name)).toEqual(["review_start", "thread", "read"]);
   expect((await rpc("ping")).value.result).toEqual({});
   expect((await fetch(`${daemon.origin}/mcp`)).status).toBe(405);
@@ -59,17 +59,11 @@ test("review loop returns identities, resolves, acknowledges and rejects foreign
   expect(foreign.response.status).toBe(403); expect(foreign.value.error.code).toBe("origin_mismatch"); expect(foreign.response.headers.has("access-control-allow-origin")).toBe(false);
   expect((await call("thread", { doc, id })).structuredContent.messages).toHaveLength(2);
 });
-test("edit guards unique matches and revisions; repeated quotes use context", async () => {
+test("repeated quotes use context", async () => {
   const { doc, call } = await fixture();
   const ambiguous = await call("comment", { doc, actor: "hart", quote: "Repeat", text: "Which?" });
   expect(ambiguous.structuredContent.error.code).toBe("quote_ambiguous"); expect(ambiguous.structuredContent.error.details.candidates[0].prefix).toBeString();
   expect((await call("comment", { doc, actor: "hart", quote: "Repeat", suffix: " there.", text: "Here" })).isError).toBeUndefined();
-  const before = (await call("read", { doc, mode: "body" })).structuredContent;
-  expect((await call("edit", { doc, old: "missing", new: "x" })).structuredContent.error.code).toBe("edit_not_found");
-  expect((await call("edit", { doc, old: "Repeat", new: "x" })).structuredContent.error.code).toBe("edit_ambiguous");
-  expect((await call("edit", { doc, old: "unique", new: "changed", expected_revision: before.bodyRevision })).isError).toBeUndefined();
-  expect((await call("edit", { doc, old: "changed", new: "x", expected_revision: before.bodyRevision })).structuredContent.error.code).toBe("conflict");
-  expect((await call("edit", { doc, old: "changed", new: "" })).isError).toBeUndefined();
 });
 test("oversized messages are whole objects with event offsets, and pages can be followed", async () => {
   const { doc, call } = await fixture();
@@ -94,6 +88,8 @@ test("MCP rejects invalid arguments and exposes no turn-sending operation", asyn
   for (const [name, args] of [["turn_send", {}], ["thread", { doc }], ["read", { doc, mode: "unknown" }], ["thread", { doc, id: "x", before: 0 }], ["read", { doc, mode: "body", arbitrary: true }]]) {
     expect((await call(name as string, args)).isError).toBe(true);
   }
+  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, structuredContent: { error: { code: "invalid_request", message: "Unknown tool." } } });
+  expect((await call("read", { doc, mode: "body" })).structuredContent.body).toContain("unique");
   expect((await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { host: "foreign.example" }, body: "{}" })).status).toBe(403);
   const invalid = await fetch(`${daemon.origin}/mcp`, { method: "POST", body: "[" });
   expect(invalid.status).toBe(400);

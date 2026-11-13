@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [CLI reference](../reference/cli.md) · [HTTP API](../reference/http-api.md)
 
-Claude Code and Codex reach Tether through its plugin. The plugin connects the agent to Tether's review tools and includes the [review skill](../../integrations/agents/tether-review/SKILL.md) (`tether-review`), which teaches the agent when to reply, resolve and edit. With the plugin, an agent reads and answers your comments without asking you to approve each step.
+Claude Code and Codex reach Tether through its plugin. The plugin connects the agent to Tether's eight review tools and includes the [review skill](../../integrations/agents/tether-review/SKILL.md) (`tether-review`), which teaches the agent when to reply, resolve and revise documents with its own file tools. With the plugin, an agent reads and answers your comments without asking you to approve each step.
 
 Your agent must run under the same macOS account as your reader.
 

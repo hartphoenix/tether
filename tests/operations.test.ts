@@ -12,8 +12,8 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-test("the table defines the nine agent operations and only names arguments it defines", () => {
-  expect(operations.map(operation => operation.name)).toEqual(["review_start", "thread", "reply", "set_status", "comment", "read", "edit", "acknowledge", "folio_add"]);
+test("the table defines the eight agent operations and only names arguments it defines", () => {
+  expect(operations.map(operation => operation.name)).toEqual(["review_start", "thread", "reply", "set_status", "comment", "read", "acknowledge", "folio_add"]);
   expect(operations.filter(operation => operation.readOnly).map(operation => operation.name)).toEqual(["review_start", "thread", "read"]);
   for (const name of ["review_start", "reply", "set_status", "comment", "acknowledge"]) expect(operations.find(operation => operation.name === name)!.arguments).toEqual(expect.arrayContaining(["actor", "agent_id"]));
   for (const operation of operations) {
@@ -115,16 +115,6 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
   await read("document.diff", ["document", "diff", path, "--from-revision", document.bodyRevision], "/control/document/diff", { path, fromRevision: document.bodyRevision });
   await mutate("acknowledge", ["acknowledge", path, ...agent, "--cursor", pending.cursor, "--operation-id", "a1"], "/control/review/acknowledge", { path, ...signature, cursor: pending.cursor, operationId: "a1" });
 
-  covered.add("document.edit");
-  const editBody = { path, old: "More text.", new: "Revised text.", expectedBodyRevision: document.bodyRevision };
-  const edited = await http("/control/document/edit", editBody);
-  expect(await readFile(path, "utf8")).toContain("Revised text.");
-  await writeFile(path, document.body);
-  expect(await cli(["document", "edit", path, "--old", "More text.", "--new", "Revised text.", "--expected-body-revision", document.bodyRevision])).toEqual(edited);
-  expect(await readFile(path, "utf8")).toContain("Revised text.");
-  await writeFile(path, document.body);
-  expect(await mcp("document.edit", editBody)).toEqual(edited);
-  expect(await readFile(path, "utf8")).toContain("Revised text.");
   expect([...covered].sort()).toEqual(operations.flatMap(operation => operation.commands.map(command => command.name)).sort());
 });
 
@@ -137,4 +127,19 @@ test("an HTTP route rejects a body missing a field its command requires", async 
   const response = await fetch(`${daemon.origin}/control/review/reply`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path, threadId: "t", actor: "assistant", operationId: "x" }) });
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ error: { code: "invalid_request", message: "reply requires body." } });
+});
+
+test("removed document edit command and route reject requests without changing the file", async () => {
+  const root = await realpath(await mkdtemp("/tmp/tether-no-edit-")); roots.push(root);
+  const path = join(root, "review.md"), source = "# Review\r\n";
+  await writeFile(path, source);
+  const config = resolveConfig({ profile: "no-edit-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
+  const cli = await runCli(["document", "edit", path, "--old", "Review", "--new", "Changed"], { config, env: {} });
+  expect(cli.response.ok).toBe(false);
+  expect(cli.exitCode).not.toBe(0);
+  const response = await fetch(`${daemon.origin}/control/document/edit`, { method: "POST", body: JSON.stringify({ path, old: "Review", new: "Changed" }) });
+  expect(response.ok).toBe(false);
+  expect(await response.json()).toMatchObject({ error: { message: "Control endpoint not found." } });
+  expect(await readFile(path, "utf8")).toBe(source);
 });

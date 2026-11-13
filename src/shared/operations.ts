@@ -78,8 +78,6 @@ export const operationArguments: Record<string, OperationArgument> = {
   from: { schema: string("Body revision to diff from."), field: "fromRevision", cli: "--from-revision" },
   event: { schema: string("Event ID, for event."), field: "eventId", cli: 1 },
   offset: { schema: integer("Start offset, for a body page, outline or a cut event.", 0), field: "offset", cli: "--offset", kind: "integer" },
-  old: { schema: string("Exact text to replace; must occur once."), field: "old", cli: "--old" },
-  new: { schema: string("Replacement text."), field: "new", cli: "--new" },
   cursor: { schema: string("The cursor review_start returned."), field: "cursor", cli: "--cursor" },
   caller: { kind: "caller" },
   paths: { schema: { type: "array", items: { type: "string" }, minItems: 1, description: "Markdown paths to add to Folio." }, field: "paths", cli: 0, kind: "paths" },
@@ -207,19 +205,6 @@ export const operations: readonly Operation[] = [
     ],
   },
   {
-    name: "edit",
-    description: "Replace one unique occurrence of text in the document body.",
-    readOnly: false,
-    arguments: ["doc", "old", "new", "expected_revision"],
-    required: ["doc", "old", "new"],
-    commands: [{
-      name: "document.edit", httpRoute: "/control/document/edit",
-      usage: "mdreview document edit <file> --old <text> --new <text> [--expected-body-revision <revision>]",
-      arguments: ["doc", "old", "new", "expected_revision"], required: ["doc", "old", "new"],
-      result: value => isString(value.path) && isString(value.bodyRevision),
-    }],
-  },
-  {
     name: "acknowledge",
     description: "Record that you have handled the pending comments up to a cursor.",
     readOnly: false,
@@ -301,7 +286,7 @@ export function checkOperationInput(command: OperationCommand, body: Record<stri
     const value = body[field];
     const valid = schema?.type === "array" ? Array.isArray(value) && value.length > 0
       : schema?.type === "integer" ? Number.isSafeInteger(value)
-      : typeof value === "string" && (name === "new" || (name === "old" ? value.length > 0 : value.trim() !== ""));
+      : typeof value === "string" && value.trim() !== "";
     if (!valid) throw invalidRequest(`${command.name} requires ${field}.`);
   }
 }

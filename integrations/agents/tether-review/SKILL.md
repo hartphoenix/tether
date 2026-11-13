@@ -3,7 +3,7 @@ name: tether-review
 description: Use Tether to create or revise Markdown documents, respond to document comments, and register/edit files for review. Use whenever Tether is requested, but not when a brief chat answer suffices.
 ---
 
-Tether's tools (`review_start`, `thread`, `reply`, `set_status`, `comment`, `read`, `edit`, `acknowledge`, `folio_add`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account. The CLI also handles document creation and moves and Go registration, which have no tools. `tether --help` and the CLI reference (`docs/reference/cli.md`) give its syntax. This skill covers judgment.
+Tether's tools (`review_start`, `thread`, `reply`, `set_status`, `comment`, `read`, `acknowledge`, `folio_add`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account. The CLI also handles document creation and moves and Go registration, which have no tools. `tether --help` and the CLI reference (`docs/reference/cli.md`) give its syntax. This skill covers judgment.
 
 Name yourself for your role, such as `"Go button design"`, and keep that name for the session. If Tether refuses it as taken, choose one that's easy to tell apart. Check every result for warnings; partial success can accompany an error.
 
@@ -15,7 +15,7 @@ After substantive revisions to a private working document, replace the short "Cu
 
 Create a new document through Tether's CLI rather than writing the file yourself, so it gets your Go button. Add finished documents to Folio with `folio_add`. Never steal focus or bypass agent-origin safeguards. In chat, give the document link and where to look; don't restate the document.
 
-Edit Markdown directly with your file tools, or with `edit` when you have none. Review data is private: never edit it or add annotation footers. Move an active document through Tether's CLI so its conversation follows.
+Edit Markdown directly with your file tools. Review data is private: never edit it or add annotation footers. Move an active document through Tether's CLI so its conversation follows.
 
 ## Review comments
 
