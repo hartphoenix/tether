@@ -13,7 +13,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), then the [architecture and code map](do
 
 ## Icons
 
-Use the local Phosphor source pack at `.local/phosphor-icons/` for interface icons, with regular-weight SVGs by default. Keep the collection untracked; copy only the icons needed by the application into `src/web/icons.ts`, retaining the existing Phosphor license attribution.
+Use [Lucide](https://lucide.dev) for interface icons, from the `lucide-static` dependency. Copy only the icons the application needs into `src/web/icons.ts`, keeping the Lucide license attribution.
 
 ## Reviewing documents
 
