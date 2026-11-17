@@ -1,0 +1,85 @@
+# Trust boundaries
+
+This page says whom Tether defends against, whom it does not, and which checks do that work. Read it before you add, change or remove a security check.
+
+A *security check* here means code that refuses a request or an operation because of who is asking or where the request came from.
+
+## What Tether protects
+
+* The contents of the user's Markdown documents.
+* Private review data: comments, replies and review state, which Tether keeps in its own store and not in the documents.
+* Credentials that Tether holds, such as reader cookies and a remote gateway's sign-in sessions.
+* Deliberate change: a document or a review changes only because the user, or a program acting for them, asked for that change.
+
+Ordinary use counts as much as any of these. The user must be able to reopen their own documents after the computer sleeps, after a reboot, and after Git replaces files during a checkout, pull or rebase, without authorizing anything again. A check that breaks this is a defect, even when it was added for security.
+
+## Who can reach Tether
+
+Each OS account and Tether profile runs its own daemon. The daemon listens on `127.0.0.1` only, so nothing on another machine can connect to it.
+
+| Caller | How Tether treats it | What enforces that |
+| --- | --- | --- |
+| A program running as the same OS account | Trusted | The account check |
+| A program running as another OS account | Refused | The account check |
+| A web page open in the user's browser | Not trusted | The Host check, the Origin check, the content security policy |
+| The content of a document | Data, never code | Rendering, the content security policy |
+| A caller on another machine | Cannot connect locally | The loopback listener; a gateway's sign-in |
+
+### Programs running as the same OS account
+
+These are the CLI, an agent's MCP server and the integrations for hosts such as Paseo and cmux. On macOS the daemon checks, on every request, that the connecting process belongs to the same OS account as the daemon. It refuses any other account.
+
+Tether does not limit what a same-account program may do. It may open any Markdown file the account can read and use every operation. The reason: such a program can already read and change those files without Tether, so a permission, ticket or lease inside Tether stops no attacker, and it can lock the user out. Tether does not claim to contain malicious software that runs as the user.
+
+The Folio and the list of open views record what the user is working on. Tether does not consult them to decide whether a caller may open a document.
+
+**Agents are the one exception.** A harness such as Claude Code or Codex asks the user before an agent edits certain files, while the user may let Tether's tools run without being asked. A Tether tool must therefore not do for an agent what the harness would have asked the user about. For example, Tether offers agents no tool that writes a document's body, because an agent could use one to change a file its harness protects.
+
+### Web pages
+
+A page from any website, open in the user's browser, can send requests to `127.0.0.1`. The browser runs as the user, so those requests pass the account check. The account check cannot tell Tether's reader from a hostile page. Three checks do that:
+
+* **Host.** The daemon refuses a request whose `Host` header is not its own address. This stops a hostile hostname that has been made to resolve to `127.0.0.1`.
+* **Origin.** The daemon refuses a request that changes state unless it comes from the daemon's own origin. This stops a page on another site from submitting changes.
+* **Content security policy.** The reader's pages carry a policy that lets only Tether's scripts run, and forbids other sites from framing them.
+
+### Document content
+
+A document may contain HTML, links and images written by someone else. The reader displays them and must never run script from a document. The content security policy enforces this by allowing only scripts that Tether has marked as its own. Tether applies that mark to its own HTML and never to document content.
+
+### Other machines and other platforms
+
+* **Remote gateways.** A deployment that serves Tether to other machines, such as the phone reader, has its own boundary: every caller signs in. The rule that a same-account program is trusted describes the local daemon. It says nothing about a gateway's callers.
+* **Platforms other than macOS.** There the daemon cannot verify which account owns a connection, so each reader view is tied to a cookie. That stays until the maintainer approves a replacement.
+* **Updates.** An installed Tether accepts an update only when its signed metadata verifies against the trust material already installed. Nothing on this page loosens that.
+
+## Checks that protect work, not secrets
+
+Some checks exist to stop lost work, and need no attacker to justify them:
+
+* A save states the revision it expects, and Tether refuses it when the file has changed since.
+* A save replaces the file in one step.
+* Changes to one path run one at a time.
+* Within a single read or save, Tether confirms that the file it opened is the file it acts on.
+
+"Same-account programs are trusted" is no reason to remove any of these.
+
+These checks do not justify remembering a file's or folder's identity, meaning its device and inode numbers, from one operation to the next. A reboot or a Git checkout changes those numbers legitimately.
+
+## Adding, changing or removing a security check
+
+**Applying this page needs no approval.** A new route that changes state gets the Origin check. A new way of displaying document content keeps script from running. This is ordinary work.
+
+**Write the reason beside the check.** When you add or change a security check, say in a comment which caller above it defends against, what action it stops, and which ordinary use it could also refuse. An existing check with no stated reason is not wrong for that. Find its reason in the Git history, the tests and this page before you judge it. A test that asserts a check shows what the code does, not that the check is needed.
+
+**If you believe an attack gets past the checks on this page,** do not add a new kind of check on your own. Describe the attack: which caller in the table carries it out, the steps, what the caller reads or changes, the smallest change that would stop it, and what ordinary use that change would cost. Give that to the maintainer, who decides. The reason: checks added against attacks that nobody had described have refused users their own documents after a reboot or a checkout, and stopped no one.
+
+**If you believe a check is unnecessary,** do not delete it on your own either. Say what it was added for, why that reason no longer holds, and what else depends on it. The maintainer decides.
+
+## Where the code differs from this page
+
+* The file layer (`src/documents/file-access.ts`) remembers the identity of an open document's folder between operations, and refuses the document when it changes. The section on checks that protect work says it should not. Removing this is planned. Do not copy the pattern.
+
+## When to revise this page
+
+Revise it when Tether is deployed in a new way, when callers are authorized differently, or when the list of protected things changes. The maintainer approves changes to it.

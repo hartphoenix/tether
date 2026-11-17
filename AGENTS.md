@@ -6,7 +6,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), then the [architecture and code map](do
 
 - Treat current implementations as revisable choices, not permanent constraints. Recommend changes to architecture, storage, schema, or language when they materially improve the intended product; explain migration costs and trade-offs without expanding scope for speculative future needs.
 - Keep document, review, storage, and web behavior independent of terminal hosts; use capability-reporting host adapters.
-- Preserve path-scoped authorization, per-path mutation serialization, independent body/review revisions, conflict checks, and private review storage.
+- Preserve per-path mutation serialization, independent body/review revisions, conflict checks, and private review storage.
+- For security checks, follow [trust boundaries](docs/contributing/trust-boundaries.md). Apply the checks that page names to new routes and new ways of displaying content. Do not add a kind of security check the page does not name, and do not remove an existing one, on your own judgment: describe the attack, or the reason that no longer holds, as that page sets out, and let the maintainer decide.
 - Keep credentials out of files, URLs, logs, fixtures, and tool output. Presence signals must not revoke document access.
 - Use `recordRecent()` or the public CLI for user-visible registration so host synchronization follows the registry update.
 - Keep agent reads progressive and bounded. Do not claim provider cache hits from Tether behavior alone.

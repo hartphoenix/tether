@@ -25,7 +25,7 @@ The [CLI reference](reference/cli.md) covers reviewing comments and working with
 
 ## Contributing
 
-To run Tether from source and check your changes, start with [CONTRIBUTING.md](../CONTRIBUTING.md). The [architecture and code map](contributing/architecture.md) explains how the code is organized, and [package verification](contributing/packages.md) covers builds and installation checks. Agents working in a checkout should read [AGENTS.md](../AGENTS.md).
+To run Tether from source and check your changes, start with [CONTRIBUTING.md](../CONTRIBUTING.md). The [architecture and code map](contributing/architecture.md) explains how the code is organized, [trust boundaries](contributing/trust-boundaries.md) says whom Tether defends against and which checks do that work, and [package verification](contributing/packages.md) covers builds and installation checks. Agents working in a checkout should read [AGENTS.md](../AGENTS.md).
 
 [Visual annotation implementation](contributing/visual-annotations.md) covers capture, identity, private evidence and resource limits.
 
