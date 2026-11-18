@@ -37,29 +37,6 @@ const operationFlags = { "--operation-id": { value: true }, "--expected-thread-s
 // Commands for agent-facing operations come from the operation table.
 const tableSpec = (name: string): CommandSpec => cliSpec(operationCommand(name)!);
 export const commandSpecs: Record<string, CommandSpec> = {
-  "relocate.prepare": { name: "relocate.prepare", usage: "tether relocate prepare --output <backup-directory> --destination <machine> [--attempt <id>] --confirm", min: 0, max: 0, flags: { "--output": { value: true }, "--destination": { value: true }, "--attempt": { value: true }, "--confirm": {} }, required: ["--output", "--destination", "--confirm"] },
-  "relocate.release": { name: "relocate.release", usage: "tether relocate release --output <private-receipt> --confirm", min: 0, max: 0, flags: { "--output": { value: true }, "--confirm": {} }, required: ["--output", "--confirm"] },
-  "relocate.activate": { name: "relocate.activate", usage: "tether relocate activate --receipt <private-receipt> --confirm", min: 0, max: 0, flags: { "--receipt": { value: true }, "--confirm": {} }, required: ["--receipt", "--confirm"] },
-  "relocate.rollback": { name: "relocate.rollback", usage: "tether relocate rollback --confirm", min: 0, max: 0, flags: { "--confirm": {} }, required: ["--confirm"] },
-  "shared.manage": { name: "shared.manage", usage: "tether shared manage <action> --input <json-object>", min: 1, max: 1, flags: { "--input": { value: true } }, required: ["--input"] },
-  "shared.configure": { name: "shared.configure", usage: "tether shared configure --origin <https-origin> --port <loopback-port> [--owner <name>]", min: 0, max: 0, flags: { "--origin": { value: true }, "--port": { value: true }, "--owner": { value: true } }, required: ["--origin", "--port"] },
-  "shared.activate": { name: "shared.activate", usage: "tether shared activate --confirm [--same-file-machine]", min: 0, max: 0, flags: { "--confirm": {}, "--same-file-machine": {} }, required: ["--confirm"] },
-  "shared.enroll": { name: "shared.enroll", usage: "tether shared enroll", min: 0, max: 0 },
-  "shared.recover": { name: "shared.recover", usage: "tether shared recover", min: 0, max: 0 },
-  "shared.status": { name: "shared.status", usage: "tether shared status", min: 0, max: 0 },
-  "remote.setup": { name: "remote.setup", usage: "tether remote setup --state <private-file> [--origin <https-origin> --attempt <id> --name <agent-name>] [--wait <seconds>]", min: 0, max: 0, flags: { "--state": { value: true }, "--origin": { value: true }, "--attempt": { value: true }, "--name": { value: true }, "--wait": { value: true } }, required: ["--state"] },
-  "remote.report": { name: "remote.report", usage: "tether remote report --state <private-file> --phase <phase> --message <observation>", min: 0, max: 0, flags: { "--state": { value: true }, "--phase": { value: true }, "--message": { value: true } }, required: ["--state", "--phase", "--message"] },
-  "remote.bind": { name: "remote.bind", usage: "tether remote bind --connection <private-file> [--receiver <plugin-client-id>]", min: 0, max: 0, flags: { "--connection": { value: true }, "--receiver": { value: true } }, required: ["--connection"] },
-  "remote.call": { name: "remote.call", usage: "tether remote call <operation> --input <json-object> --connection <private-file>", min: 1, max: 1, flags: { "--input": { value: true }, "--connection": { value: true }, "--expected-origin": { value: true }, "--expected-client": { value: true } }, required: ["--input", "--connection"] },
-  "remote.pair": { name: "remote.pair", usage: "tether remote pair --origin <https-origin> --name <client-name> --connection <private-file> [--kind agent|connector] [--machine <stable-id>]", min: 0, max: 0, flags: { "--origin": { value: true }, "--name": { value: true }, "--connection": { value: true }, "--kind": { value: true }, "--machine": { value: true }, "--machine-name": { value: true }, "--qualify-paths": { value: true } }, required: ["--origin", "--name", "--connection"] },
-  "remote.complete": { name: "remote.complete", usage: "tether remote complete --connection <private-file> [--wait <seconds>]", min: 0, max: 0, flags: { "--connection": { value: true }, "--wait": { value: true } }, required: ["--connection"] },
-  "remote.endpoint": { name: "remote.endpoint", usage: "tether remote endpoint --connection <private-file> --origin <https-origin>", min: 0, max: 0, flags: { "--connection": { value: true }, "--origin": { value: true } }, required: ["--connection", "--origin"] },
-  "remote.machines": { name: "remote.machines", usage: "tether remote machines --connection <private-file>", min: 0, max: 0, flags: { "--connection": { value: true } }, required: ["--connection"] },
-  "remote.receive": { name: "remote.receive", usage: "tether remote receive --connection <private-file> [--host cmux|paseo] [--once]", min: 0, max: 0, flags: { "--connection": { value: true }, "--host": { value: true }, "--once": {} }, required: ["--connection"] },
-  "connector.run": { name: "connector.run", usage: "tether connector run --connection <private-file>", min: 0, max: 0, flags: { "--connection": { value: true } }, required: ["--connection"] },
-  "document.history": { name: "document.history", usage: "tether document history id:<uuid> --connection <private-file> [--thread <id>] [--continuation <cursor>] [--limit <count>] [--max-bytes <bytes>]", min: 1, max: 1, flags: { ...budgetFlags, "--thread": { value: true }, "--limit": { value: true }, "--before-sequence": { value: true } } },
-  "document.relink": { name: "document.relink", usage: "tether document relink id:<uuid> <path> --connection <private-file> --machine <id>", min: 2, max: 2 },
-  "document.verify-save": { name: "document.verify-save", usage: "tether document verify-save id:<uuid> --connection <private-file> --body-file <attempted-text> --expected-body-revision <base-revision>", min: 1, max: 1, flags: { "--body-file": { value: true }, "--expected-body-revision": { value: true } }, required: ["--body-file", "--expected-body-revision"] },
   resume: { name: "resume", usage: "tether resume [--inspect]", min: 0, max: 0, flags: { "--inspect": {} } },
   "cmux.setup": { name: "cmux.setup", usage: "tether cmux setup [--no-shell]", min: 0, max: 0, flags: { "--no-shell": {} } },
   "cmux.attach": { name: "cmux.attach", usage: "tether cmux attach [--automatic]", min: 0, max: 0, flags: { "--automatic": {} } },
@@ -87,7 +64,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "paseo.status": { name: "paseo.status", usage: "tether paseo status", min: 0, max: 0 },
   "paseo.agent-chat": { name: "paseo.agent-chat", usage: "tether paseo agent-chat <document-id> <role-id> --host-id <id>", min: 2, max: 2, flags: { "--host-id": { value: true } }, required: ["--host-id"] },
   "paseo.wait": { name: "paseo.wait", usage: "tether paseo wait [--after <cursor>] [--folio <version>] [--timeout <seconds>] [--agent-chat-host <id>]", min: 0, max: 0, flags: { "--agent-chat-host": { value: true }, "--after": { value: true }, "--folio": { value: true }, "--timeout": { value: true } } },
-  "paseo.turn-connection": { name: "paseo.turn-connection", usage: "tether paseo turn-connection [--connection <file>]", min: 0, max: 0, flags: { "--connection": { value: true } } },
+  "paseo.turn-connection": { name: "paseo.turn-connection", usage: "tether paseo turn-connection", min: 0, max: 0 },
   "turn.status": { name: "turn.status", usage: "tether turn status <file>", min: 1, max: 1 },
   "turn.send": { name: "turn.send", usage: "tether turn send <file> --agent-id <id> --operation-id <id>", min: 1, max: 1, flags: { "--agent-id": { value: true }, "--operation-id": { value: true } }, required: ["--agent-id", "--operation-id"] },
   "turn.cancel": { name: "turn.cancel", usage: "tether turn cancel <file> --agent-id <id> --signal-id <id>", min: 1, max: 1, flags: { "--agent-id": { value: true }, "--signal-id": { value: true } }, required: ["--agent-id", "--signal-id"] },
@@ -135,13 +112,13 @@ export const commandSpecs: Record<string, CommandSpec> = {
 
 for (const spec of Object.values(commandSpecs)) {
   if (spec.name.startsWith("turn.") || spec.name.startsWith("document.") || spec.name.startsWith("folio.") || ["open", "recents.add", "folio", "recents", "pending", "thread", "threads", "event", "operation", "quote-candidates", "comment", "reply", "resolve", "reopen", "edit", "delete", "acknowledge"].includes(spec.name)) {
-    spec.flags = { ...spec.flags, "--connection": { value: true }, "--machine": { value: true }, "--receiver": { value: true }, "--workspace": { value: true }, "--restore": {}, "--expected-location-version": { value: true } };
+    spec.flags = { ...spec.flags, "--restore": {} };
   }
 }
 
 function commandPrefix(argv: string[]): { name: string; start: number } {
   const [first, second] = argv;
-  if (["daemon", "cmux", "wave", "paseo", "document", "skills", "startup", "shared", "remote", "connector", "relocate", "turn"].includes(first ?? "")) return { name: `${first}.${second ?? ""}`, start: 2 };
+  if (["daemon", "cmux", "wave", "paseo", "document", "skills", "startup", "turn"].includes(first ?? "")) return { name: `${first}.${second ?? ""}`, start: 2 };
   if (first === "recents" && second === "add") return { name: "recents.add", start: 2 };
   if (first === "folio" && second && commandSpecs[`folio.${second}`]) return { name: `folio.${second}`, start: 2 };
   return { name: first ?? "unknown", start: 1 };

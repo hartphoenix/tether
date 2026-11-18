@@ -1,10 +1,10 @@
 import { visualHash } from "./visual-capture";
 
 /** Map only local image destinations; keep authored Markdown and remote URLs intact. */
-export function imageDisplayUrl(source: string, locationVersion?: number): string {
+export function imageDisplayUrl(source: string): string {
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(source)) return source;
   const fragment = source.indexOf("#");
-  return `api/image?src=${encodeURIComponent(source)}${locationVersion === undefined ? "" : `&locationVersion=${locationVersion}`}${fragment < 0 ? "" : source.slice(fragment)}`;
+  return `api/image?src=${encodeURIComponent(source)}${fragment < 0 ? "" : source.slice(fragment)}`;
 }
 
 const uploadedImages = new Map<string, { url: string; revision: string }>();
@@ -29,9 +29,9 @@ export function clearImageDisplayCache(): void {
   uploadedImages.clear();
   remoteImages.clear(); remoteBytes = 0;
 }
-export function loadImageDisplayUrl(source: string, locationVersion?: number): string | Promise<string> {
+export function loadImageDisplayUrl(source: string): string | Promise<string> {
   const uploaded = uploadedImages.get(source); if (uploaded) return uploaded.url;
-  if (!/^(?:https?:|\/\/)/i.test(source)) return imageDisplayUrl(source, locationVersion);
+  if (!/^(?:https?:|\/\/)/i.test(source)) return imageDisplayUrl(source);
   const existing = remoteImages.get(source); if (existing) return existing;
   if (remoteImages.size >= 32) return source;
   const current = generation;

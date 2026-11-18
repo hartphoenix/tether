@@ -1,11 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createDaemon, startDaemon, type TetherDaemon } from "../src/server/server";
+import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlLaunch, controlRecentsLaunch, controlRequest } from "../src/server/lifecycle";
 import { ViewStore } from "../src/server/view-store";
-import { startSharedProfile } from "../src/server/shared-profile";
 
 const directories: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
@@ -51,19 +50,6 @@ test("cookie-free reader and Folio URLs survive restart, preserving scoped state
   expect((await fetch(new URL("api/bootstrap", launch.url), { headers: { cookie: "tether_session=obsolete" } })).status).toBe(200);
   await controlRequest(f.config, "/control/session/revoke", { id });
   expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(401);
-});
-
-test("a checked local listener on a shared profile needs no cookie while its gateway refuses remote readers", async () => {
-  const f = await fixture();
-  const daemon = createDaemon({ ...f.options, persistentViews: true }); daemons.push(daemon); await daemon.ready;
-  daemon.shared = await startSharedProfile(daemon, { origin: "https://reader-test.example", port: 0, owner: "Test owner", active: true });
-  const launch = await controlLaunch(f.config, f.path);
-  expect(new URL(launch.url).pathname).toMatch(/^\/s\/[^/]+\/$/);
-  expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(200);
-  const documentId = daemon.sessions.get(new URL(launch.url).pathname.split("/")[2]!)!.grant.documentId;
-  const { localPort } = await daemon.shared.localControl("status", {}) as { localPort: number };
-  const remote = await fetch(`http://127.0.0.1:${localPort}/reader/d/${documentId}/api/bootstrap`, { headers: { host: "reader-test.example" }, redirect: "manual" });
-  expect(remote.status).toBe(401);
 });
 
 test("legacy ticket URLs still exchange once and log the deprecation without credential values", async () => {

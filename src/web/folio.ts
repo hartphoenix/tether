@@ -5,7 +5,6 @@ import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-butto
 import { createAgentMenu } from "./agent-menu";
 import { pasteTextInput } from "./text-paste";
 import { viewIsVisible } from "./view-activity";
-import { mountFlySettings } from "./fly-settings";
 import { formatMachinePath } from "../shared/machine-path";
 import { installPageFind } from "./page-find";
 import { createHeightDisclosure, installMenuMotion } from "./motion";
@@ -62,7 +61,6 @@ function folioCapabilities(options: FolioPageOptions) {
   return {
     settingsOnly: options.settingsOnly === true,
     embedded: options.embedded === true,
-    shared: options.shared === true,
     pickFiles: options.pickFiles ?? options.pickerAvailable ?? true,
     locateFiles: options.locateFiles ?? true,
     importPackages: options.importPackages ?? true,
@@ -595,7 +593,7 @@ export function mountFolio(
         persistView(); renderControls();
       };
       const button = createFolioFileButton({
-        name: file.name + (caps.shared && file.machine?.name ? " · " + file.machine.name : ""),
+        name: file.name,
         path: file.fileIssue ? file.fileIssue.message : file.missing ? "File missing" : compactPath(file.path),
         pinned: file.pinned, missing: !!(file.missing || file.fileIssue),
         count: file.attentionCount ?? (file.needsAttention ? 1 : 0), time: time(timestamp(file)),
@@ -607,7 +605,7 @@ export function mountFolio(
           checkbox.click();
           return;
         }
-        if (!caps.shared && (file.fileIssue || file.missing)) {
+        if (file.fileIssue || file.missing) {
           showRecovery(
             fileKey(file),
             file.fileIssue?.message ||
@@ -1010,11 +1008,6 @@ export function mountFolio(
   // Embedded hosts receive an explicit open request; the Folio page never navigates away.
   const openBrowser = (url: string) =>
     options.openBrowser?.(new URL(url, location.href).href);
-  const openReader = (url: string) => {
-    if (caps.embedded) openBrowser(url);
-    else if (options.drawer) window.open(url, "_blank", "noopener");
-    else location.assign(url);
-  };
   const action = async (name: string, path: string, openThreads = false) => {
     if (!verified || busy) {
       showError(
@@ -1022,10 +1015,6 @@ export function mountFolio(
           ? "Another action is still in progress."
           : "Reconnecting to Tether. Try again when connected.",
       );
-      return;
-    }
-    if (caps.shared && name === "locate") {
-      await choosePath(path);
       return;
     }
     if (name === "copy-path") {
@@ -1062,18 +1051,12 @@ export function mountFolio(
       return;
     }
     if (name === "open") {
-      // Reserve the shared reader's new tab in the user gesture (WebKit blocks later opens).
-      const destination = options.drawer && caps.shared && !caps.embedded ? window.open("about:blank", "_blank") : null;
-      if (options.drawer && caps.shared && !caps.embedded && !destination) { showError("Allow Tether to open a new tab, then try again."); return; }
-      if (destination) destination.opener = null;
       busy = true;
       setStatus("Opening…");
       try {
-        const result = await jsonPost("open", { path, ...(openThreads ? { openThreads: true } : {}) });
-        if (caps.shared && result.url) { if (destination) destination.location.replace(result.url); else openReader(result.url); }
+        await jsonPost("open", { path, ...(openThreads ? { openThreads: true } : {}) });
         setStatus("Opened.");
       } catch (cause) {
-        destination?.close();
         if (lifecycle.signal.aborted) return;
         const error = failure(cause);
         await actionError(error, path, openThreads);
@@ -1228,10 +1211,6 @@ export function mountFolio(
     runAction("export", [...selected], false);
   $<HTMLButtonElement>("#add").onclick = async () => {
     closeMenus();
-    if (caps.shared) {
-      await choosePath();
-      return;
-    }
     busy = true;
     renderControls();
     try {
@@ -1310,9 +1289,7 @@ export function mountFolio(
     closeMenus();
     if (name === "settings") {
       if (!caps.settingsOnly) {
-        const url = options.settingsUrl ?? (caps.shared
-          ? "/settings/"
-          : new URL("settings", location.href).href);
+        const url = options.settingsUrl ?? new URL("settings", location.href).href;
         if (caps.embedded) openBrowser(url);
         else window.open(url, "tether-settings");
         return;
@@ -1502,74 +1479,6 @@ export function mountFolio(
     $('[data-app-action="restart"]').hidden = true;
     $('[data-app-action="quit"]').hidden = true;
   }
-  let relinkId: string | undefined;
-  const choosePath = async (id?: string) => {
-    try {
-      const response = await fetch(api + "/machines", {
-        signal: lifecycle.signal,
-      });
-      if (!response.ok) throw new Error("Cannot list file machines.");
-      const machines = await response.json(),
-        select = $<HTMLSelectElement>("#path-machine");
-      select.replaceChildren();
-      for (const machine of machines) {
-        const option = document.createElement("option");
-        option.value = machine.id;
-        option.textContent = machine.name;
-        select.append(option);
-      }
-      relinkId = id;
-      const file = files.find((file) => file.id === id);
-      if (file) {
-        select.value = file.machineId ?? "";
-        $<HTMLInputElement>("#path-value").value = file.path;
-      } else $<HTMLInputElement>("#path-value").value = "";
-      $("#path-dialog").classList.add("open");
-      $<HTMLInputElement>("#path-value").focus();
-    } catch (cause) {
-      if (lifecycle.signal.aborted) return;
-      const error = failure(cause);
-      showError(error.message);
-    }
-  };
-  if (caps.shared) {
-    for (const name of ["reveal", "default", "trash"])
-      rowMenu.querySelector<HTMLElement>(
-        '[data-action="' + name + '"]',
-      )!.hidden = true;
-    $<HTMLButtonElement>("#path-cancel").onclick = () =>
-      $("#path-dialog").classList.remove("open");
-    $<HTMLFormElement>("#path-form").onsubmit = async (event) => {
-      event.preventDefault();
-      const body = {
-        machineId: $<HTMLSelectElement>("#path-machine").value,
-        path: $<HTMLInputElement>("#path-value").value,
-        ...(relinkId ? { documentId: relinkId } : {}),
-      };
-      try {
-        const result = await jsonPost(relinkId ? "relink" : "pick", body);
-        $("#path-dialog").classList.remove("open");
-        await revalidate();
-        if (!relinkId && result.url) openReader(result.url);
-      } catch (cause) {
-        if (lifecycle.signal.aborted) return;
-        const error = failure(cause);
-        if (error.code === "restore_required") {
-          requestConfirm(
-            "This document has been archived. Restore it?",
-            async () => {
-              closeConfirm();
-              const result = await jsonPost("pick", {
-                ...body,
-                restoreArchived: true,
-              });
-              openReader(result.url);
-            },
-          );
-        } else showError(error.message);
-      }
-    };
-  }
   let lastHostRevision = window.__tetherHostState?.folioRevision;
   let needsSnapshot = true;
   const refreshVisible = async (signal: AbortSignal) => {
@@ -1702,16 +1611,6 @@ export function mountFolio(
     settingsDialog.removeAttribute("aria-modal");
     settingsDialog.setAttribute("role", "region");
     settingsDialog.classList.add("open");
-    disposers.push(
-      mountFlySettings(
-        $("#fly-settings"),
-        (action, body = {}) =>
-          jsonPost("fly/" + action, body as Record<string, unknown>),
-        !caps.shared,
-        options.settingsStepUrls === true,
-        idPrefix,
-      ),
-    );
   }
 
   return () => {

@@ -333,6 +333,20 @@ test("provides command-specific help without daemon work", async () => {
   });
 });
 
+test("the CLI exposes local profile operations", async () => {
+  const global = await runCli(["--help"]);
+  expect(global.response).toMatchObject({ ok: true, data: { commands: expect.arrayContaining(["open", "folio", "reply"]) } });
+  for (const group of ["shared", "remote", "connector", "relocate"]) {
+    expect(global.response).not.toMatchObject({ data: { commands: expect.arrayContaining([group]) } });
+  }
+  for (const command of ["history", "relink", "verify-save"]) {
+    expect((await runCli(["document", command, "--help"])).exitCode).toBe(2);
+  }
+  for (const flag of ["--connection", "--receiver", "--machine", "--expected-location-version"]) {
+    expect((await runCli(["open", "/unused.md", flag, "unused"])).exitCode).toBe(2);
+  }
+});
+
 test("creates a private comment from a server-resolved quote", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-cli-comment-"));
   directories.push(directory);

@@ -4,7 +4,7 @@ import { diagnosticValue } from "./diagnostics";
 /**
  * The agent-facing contract. Each operation is defined once here; the CLI, the
  * `/control/*` HTTP routes and the MCP tools are encodings of it. Commands outside
- * this table (setup, terminal hosts, Folio management, shared profiles, relocation)
+ * this table (setup, terminal hosts, Folio management)
  * keep their own code.
  */
 

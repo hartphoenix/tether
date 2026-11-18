@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-test('desktop runner discovers files once, excludes suspended suites and propagates a failed file', async () => {
+test('desktop runner discovers files once and propagates a failed file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tether-runner-fixture-'));
   let diagnostics: string | undefined;
   try {
@@ -13,7 +13,6 @@ test('desktop runner discovers files once, excludes suspended suites and propaga
     await Bun.write(join(root, 'tests/a.test.ts'), "import { test } from 'bun:test'; test('passes', () => {});");
     await Bun.write(join(root, 'tests/b.test.ts'), "import { test } from 'bun:test'; test('fails deliberately', () => { throw Error('fixture failure'); });");
     await Bun.write(join(root, 'tests/c.test.ts'), "await Bun.write('should-not-run', 'ran');");
-    await Bun.write(join(root, 'tests/phone.test.ts'), "throw Error('suspended file ran');");
     const listing = Bun.spawn([process.execPath, runner, '--list'], { stdout: 'pipe', stderr: 'pipe' });
     const manifest = await new Response(listing.stdout).json() as { files: string[] };
     expect(await listing.exited).toBe(0);

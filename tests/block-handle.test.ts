@@ -27,7 +27,7 @@ test("keeps the handle beside the first line across zoom measurement conventions
   }
 });
 
-test("uses an above-block fallback for both desktop and mobile padding", () => {
+test("uses an above-block fallback for both narrow and wide padding", () => {
   for (const scale of [0.85, 1, 1.2]) {
     for (const gutter of [20, 44]) {
       const input = context(gutter, scale);

@@ -1,15 +1,12 @@
-/** Phone/mobile verification is suspended by the project instructions in AGENTS.md. */
 import { resolve, join } from "node:path";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 
 const cwd = resolve(import.meta.dir, "..");
-const files = [...new Bun.Glob("tests/**/*.test.ts").scanSync({ cwd })]
-  .filter(path => !/phone|mobile/i.test(path)).sort();
-const namePattern = "^(?!.*[Pp][Hh][Oo][Nn][Ee])(?!.*[Mm][Oo][Bb][Ii][Ll][Ee])";
+const files = [...new Bun.Glob("tests/**/*.test.ts").scanSync({ cwd })].sort();
 if (Bun.argv.includes("--list")) {
-  console.log(JSON.stringify({ files, namePattern }, null, 2));
+  console.log(JSON.stringify({ files }, null, 2));
 } else {
   const directory = await mkdtemp(join(tmpdir(), "tether-tests-"));
   console.log(`Testing ${files.length} files in fresh sequential processes. Logs: ${directory}`);
@@ -18,7 +15,7 @@ if (Bun.argv.includes("--list")) {
     console.log(`[${index + 1}/${files.length}] ${file}`);
     const started = Date.now();
     const log = Bun.file(join(directory, `${index + 1}-${file.split('/').pop()}.log`)).writer();
-    const child = Bun.spawn([process.execPath, "test", "--test-name-pattern", namePattern, file], {
+    const child = Bun.spawn([process.execPath, "test", file], {
       cwd, stdin: "inherit", stdout: "pipe", stderr: "pipe",
     });
     const descendants = new Set<number>();

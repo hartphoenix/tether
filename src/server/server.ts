@@ -11,10 +11,7 @@ import { agentChoices } from "./agent-reach";
 import type { ReachInventory } from "../../integrations/paseo/shared/turns";
 import { interfaceScale } from '../shared/interface-scale';
 import { creationPath, createMarkdown } from "../documents/create-markdown";
-import { assertAuthority } from "../cli/relocation";
-import { localFlySettings } from "./fly-settings";
 import { isApplicationAsset, isFolioAsset, type WebResponder } from "../web/bundle";
-import { createSharedLibrary } from "./shared-library";
 import { readImageUpload } from "../documents/image-upload";
 import { imageResponse, ImageAssets } from "../documents/image-assets";
 import { ChatStateError } from "../../integrations/paseo/chat/model";
@@ -85,7 +82,7 @@ export type Clock = () => number;
 export type Ticket = { ticket: string; url: string; expiresAt: number };
 /** Outcome of giving an adding agent its Go button on a document. */
 export type AgentGo = { registered: boolean; recipientId?: string; instructions?: string[]; changed?: boolean; identity?: unknown; reason?: string; message?: string; delivery?: { mode: string; wait?: string[]; reason?: string; message: string } };
-export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget; shared?: boolean };
+export type Session = { id: string; grant: DocumentSession; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget };
 type RecentsSession = { id: string; cookie: string; verifier?: string; createdAt: number; lastSeen: number; target?: HostTarget };
 
 export type DaemonOptions = TurnRouteOptions & {
@@ -140,11 +137,9 @@ export type TetherDaemon = {
   revokeSession: (id: string) => void;
   service: DocumentService;
   sessions: ReadonlyMap<string, Session>;
-  library: ReturnType<typeof createSharedLibrary>;
   hostTurns: HostTurns;
-  turnOperation: (operation: string, body: Record<string, unknown>, owner?: string, canSend?: boolean) => Promise<unknown>;
-  agentGo: (reference: { path?: string; documentId?: string }, caller: Record<string, unknown>, owner?: string) => Promise<AgentGo | undefined>;
-  shared?: { localControl: (action: string, body: Record<string, unknown>) => Promise<unknown>; stop: () => Promise<void> };
+  turnOperation: (operation: string, body: Record<string, unknown>, canSend?: boolean) => Promise<unknown>;
+  agentGo: (reference: { path?: string; documentId?: string }, caller: Record<string, unknown>) => Promise<AgentGo | undefined>;
 };
 
 function randomToken(): string {
@@ -497,9 +492,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         throw invalidRequest("The saved view changed during launch.");
       }
       const createdAt = saved?.createdAt ?? now();
-      const session: Session = { id, grant, cookie, createdAt, lastSeen: now(), target: target ?? previous?.target ?? saved?.target, shared: grant.machineId !== privateStore.localMachineId };
+      const session: Session = { id, grant, cookie, createdAt, lastSeen: now(), target: target ?? previous?.target ?? saved?.target };
       if (resumeId) viewGeneration++; // Fence restorations begun before this replacement.
-      if (!session.shared) views.put({ id, kind: "document", path: grant.realPath, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target: session.target });
+      views.put({ id, kind: "document", path: grant.realPath, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target: session.target });
       sessions.set(id, session);
       if (previous) service.close(previous.grant);
       return session;
@@ -626,7 +621,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const handoff = turnHandoffs.create({ documentId, kind: subscription ? "takeover" : "assign", ...(additional ? { additional: true } : {}),
       ...(subscription ? { roleId: subscription.agentId, expectedRecipient: subscription.recipientId ?? subscription.agentId } : {}) });
     return json({ prompt: turnAssignmentPrompt({ handoff: handoff.id, kind: handoff.kind, additional, prefix: profileCommandPrefix(config),
-      executable: join(runtimeRoot(), "tether"), shared: query.get("shared") === "1" }), host: readerHost(target) }, { headers: { "cache-control": "no-store" } });
+      executable: join(runtimeRoot(), "tether") }), host: readerHost(target) }, { headers: { "cache-control": "no-store" } });
   }
 
   async function folioRecord(reference: DocumentReference): Promise<PrivateDocumentRow> {
@@ -996,7 +991,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * Other agents' buttons stay as they are; this one is added alongside. Roles persist while
    * their receiver is unavailable; current reachability controls readiness. Human callers get no result.
    */
-  async function agentGo(reference: { path?: string; documentId?: string }, caller: Record<string, unknown>, owner = "local"): Promise<AgentGo | undefined> {
+  async function agentGo(reference: { path?: string; documentId?: string }, caller: Record<string, unknown>): Promise<AgentGo | undefined> {
     if (caller.agentId === undefined) return undefined;
     const refuse = (reason: string, message: string): AgentGo => ({ registered: false, reason, message });
     try {
@@ -1004,9 +999,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (!isSessionIdentity(recipientId)) return refuse("agent_session_required", sessionRequirements.registration);
       const paseo = recipientId.startsWith("paseo:");
       if (paseo ? typeof caller.hostId !== "string" || isLocalHost(caller.hostId) : !isLocalHost(caller.hostId)) return refuse("turn_host_unknown", paseo ? "The agent's Paseo host could not be identified." : "The agent session's host could not be identified.");
-      if (!paseo && owner !== "local") return refuse("turn_host_unavailable", "A shared connection delivers Go only to Paseo sessions.");
       const hostId = paseo ? turnIdentifier(caller.hostId, "Paseo daemon ID") : caller.hostId as string;
-      if (!hostTurns.connected(owner, hostId)) return refuse("turn_host_unavailable", paseo ? "The Paseo turn adapter is not connected; add the document again after restoring the Tether plugin connection." : "Tether's local turn delivery is not running; add the document again.");
+      if (!hostTurns.connected("local", hostId)) return refuse("turn_host_unavailable", paseo ? "The Paseo turn adapter is not connected; add the document again after restoring the Tether plugin connection." : "Tether's local turn delivery is not running; add the document again.");
       return await withControlDocument(reference, async grant => {
         const roleId = privateStore.identities.signingId(recipientId);
         let title = basename(grant.path, extname(grant.path));
@@ -1015,13 +1009,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (allTurnAgents(grant.path, grant.documentId!).some(agent => agent.agentId === roleId)) { privateStore.identities.touch(roleId, now()); return false; }
           if (privateStore.identities.find(roleId)) privateStore.identities.touch(roleId, now());
           else claimDocumentRole(roleId, title);
-          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner, behavior: "steer" });
+          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner: "local", behavior: "steer" });
           return true;
         }).immediate();
         if (changed) await bodyAttribution.sync();
         await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
-        const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, owner === "local" ? grant.path : `id:${grant.documentId}`, identity.name);
+        const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, grant.path, identity.name);
         return { registered: true, changed, identity, recipientId, instructions: [recipientInstruction(recipientId)], delivery: { ...delivery, message: instruction } };
       });
     } catch (cause) {
@@ -1029,10 +1023,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }
   }
   /** Go results for each added document, in selection order. */
-  async function agentGoEach(references: Array<string | { documentId: string }>, caller: Record<string, unknown>, owner = "local") {
+  async function agentGoEach(references: Array<string | { documentId: string }>, caller: Record<string, unknown>) {
     if (caller.agentId === undefined) return undefined;
     const results = [];
-    for (const reference of references) results.push({ ...(typeof reference === "string" ? { path: reference } : reference), ...await agentGo(typeof reference === "string" ? { path: reference } : reference, caller, owner) });
+    for (const reference of references) results.push({ ...(typeof reference === "string" ? { path: reference } : reference), ...await agentGo(typeof reference === "string" ? { path: reference } : reference, caller) });
     return results;
   }
 
@@ -1040,22 +1034,21 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * The host that delivers to a signed agent session: its Paseo daemon, or one Tether drives
    * itself (local push or terminal pull). Never inferred as Paseo for another runtime.
    */
-  function recipientHost(recipientId: string, hostId: unknown, owner: string): string {
+  function recipientHost(recipientId: string, hostId: unknown): string {
     if (!isSessionIdentity(recipientId)) throw invalidRequest(sessionRequirements.assignment);
     if (recipientId.startsWith("paseo:")) {
       if (isLocalHost(hostId)) throw invalidRequest("A Paseo session receives Go through its Paseo daemon.");
       return turnIdentifier(hostId, "Paseo daemon ID");
     }
     if (!isLocalHost(hostId)) throw invalidRequest("Tether could not identify this agent session's host. Run the command from the agent session itself.");
-    if (owner !== "local") throw handoffFailure("turn_host_unavailable", "A shared connection delivers Go only to Paseo sessions.");
     return hostId;
   }
   const deliveryReport = turnRoutes.report;
 
-  async function handoffOperation(operation: string, body: Record<string, unknown>, owner: string) {
+  async function handoffOperation(operation: string, body: Record<string, unknown>) {
     const handoff = turnHandoffs.read(body.handoff);
     if (operation !== "resume" && operation !== handoff.kind) throw handoffFailure("handoff_kind", `Use turn ${handoff.kind} for this handoff.`);
-    const recipientId = validAgentId(body.agentId), hostId = recipientHost(recipientId, body.hostId, owner);
+    const recipientId = validAgentId(body.agentId), hostId = recipientHost(recipientId, body.hostId);
     return withControlDocument({ documentId: handoff.documentId }, async grant => {
       // Read a title before mutation only when a new identity needs a default name.
       const existingId = handoff.kind === "assign" ? privateStore.identities.signingId(recipientId) : undefined;
@@ -1069,21 +1062,21 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const current = turnHandoffs.read(handoff.id);
         if (current.receipt) {
           const r = current.receipt;
-          if (r.recipientId !== recipientId || r.hostId !== hostId || r.owner !== owner) throw handoffFailure("handoff_used", "Another session used this handoff. Copy a fresh prompt.");
+          if (r.recipientId !== recipientId || r.hostId !== hostId || r.owner !== "local") throw handoffFailure("handoff_used", "Another session used this handoff. Copy a fresh prompt.");
           const subscription = hostTurns.subscriptions().find(s => s.documentId === handoff.documentId && s.agentId === r.roleId);
-          if (!subscription || (subscription.recipientId ?? subscription.agentId) !== recipientId || subscription.owner !== owner || subscription.hostId !== hostId)
+          if (!subscription || (subscription.recipientId ?? subscription.agentId) !== recipientId || subscription.owner !== "local" || subscription.hostId !== hostId)
             throw handoffFailure("agent_role_changed", "This assignment has since changed. Copy a fresh prompt.");
           return r;
         }
         if (operation === "resume") throw handoffFailure("handoff_not_applied", `This handoff has not been applied. Run turn ${handoff.kind} with the same reference.`);
-        if (!hostTurns.connected(owner, hostId)) throw handoffFailure("turn_host_unavailable", isLocalHost(hostId) ? "Tether's local turn delivery is not running. Retry this command." : "The Paseo turn adapter is not connected. Restore the Tether plugin connection and retry this command.");
+        if (!hostTurns.connected("local", hostId)) throw handoffFailure("turn_host_unavailable", isLocalHost(hostId) ? "Tether's local turn delivery is not running. Retry this command." : "The Paseo turn adapter is not connected. Restore the Tether plugin connection and retry this command.");
         let roleId: string;
         if (handoff.kind === "takeover") {
           roleId = validAgentId(handoff.roleId);
           if (!hostTurns.subscriptions().some(s => s.documentId === grant.documentId && s.agentId === roleId)) throw handoffFailure("agent_role_changed", "This role is no longer registered here. Copy a fresh prompt.");
           if (hostTurns.subscriptions().some(s => s.agentId !== roleId && (s.recipientId ?? s.agentId) === recipientId)) throw handoffFailure("turn_conflict", "This session already receives another role. Use a separate session for takeover.");
           privateStore.identities.takeOver(roleId, recipientId, validAgentId(handoff.expectedRecipient), now());
-          hostTurns.takeOver(roleId, recipientId, hostId, owner, handoff.expectedRecipient!);
+          hostTurns.takeOver(roleId, recipientId, hostId, "local", handoff.expectedRecipient!);
         } else {
           if (!handoff.additional && allTurnAgents(grant.path, grant.documentId!).length) throw handoffFailure("turn_slot_filled", "This document already has an agent. Copy a role takeover prompt or use the add-agent flow.");
           roleId = privateStore.identities.signingId(recipientId);
@@ -1093,21 +1086,21 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("The icon must be a name.");
           if (existing) privateStore.identities.touch(roleId, now());
           else claimDocumentRole(roleId, title, body.name as string | undefined, body.icon as string | undefined);
-          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner, behavior: "steer" });
+          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner: "local", behavior: "steer" });
         }
-        const applied = { roleId, recipientId, hostId, owner };
+        const applied = { roleId, recipientId, hostId, owner: "local" };
         turnHandoffs.complete(current, applied);
         return applied;
       }).immediate();
       const identity = privateStore.identities.resolve([receipt.roleId], now())[0]!;
-      const reference = owner === "local" ? grant.path : `id:${grant.documentId}`;
+      const reference = grant.path;
       const delivery = await deliveryReport(receipt.hostId, recipientId, reference, identity.name);
       const result = { identity, recipientId, handoff: handoff.id, outcome: "applied", document: reference, delivery,
         registrations: hostTurns.subscriptions().filter(s => s.agentId === receipt.roleId).map(({ documentId, path, label }) => ({ documentId, path, label })),
         instructions: [
           recipientInstruction(recipientId),
-          `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity and configured connection.`,
-          "Read the returned document and threads; follow all continuation arguments and handle each thread before acknowledging the last fully handled pending page’s cursor. Use the same CLI, profile and connection. Acknowledgement records review, not registration.",
+          `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity.`,
+          "Read the returned document and threads; follow all continuation arguments and handle each thread before acknowledging the last fully handled pending page’s cursor. Use the same CLI and profile. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
         ] };
       try {
@@ -1125,26 +1118,25 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     });
   }
 
-  async function turnOperation(operation: string, body: Record<string, unknown>, owner = "local", canSend = false): Promise<unknown> {
-    if (body.handoff !== undefined || operation === "assign" || operation === "resume") return handoffOperation(operation, body, owner);
+  async function turnOperation(operation: string, body: Record<string, unknown>, canSend = false): Promise<unknown> {
+    if (body.handoff !== undefined || operation === "assign" || operation === "resume") return handoffOperation(operation, body);
     if (operation === "adapter") {
       const hostId = turnIdentifier(body.hostId, "host ID");
       if (isLocalHost(hostId)) throw invalidRequest("Tether delivers to this host itself.");
       if (body.action === "lease") {
-        const lease = hostTurns.lease(owner, hostId, turnIdentifier(body.instance, "adapter instance"));
-        if (owner === "local") for (const legacy of turnStore.restore()) {
+        const lease = hostTurns.lease("local", hostId, turnIdentifier(body.instance, "adapter instance"));
+        for (const legacy of turnStore.restore()) {
           let localHost: string | undefined;
           try { localHost = paseoHost.turnDelivery.chatScope(legacy.agentId)?.host; } catch { continue; }
           const document = privateStore.documentForPath(legacy.path);
           if (localHost !== hostId || !document) continue;
-          hostTurns.adopt({ documentId: document.id, path: document.path, machineId: document.machine_id, agentId: legacy.agentId, hostId, owner, label: legacy.label, behavior: "steer" },
+          hostTurns.adopt({ documentId: document.id, path: document.path, machineId: document.machine_id, agentId: legacy.agentId, hostId, owner: "local", label: legacy.label, behavior: "steer" },
             legacy.state !== "ready" && legacy.signalId ? { signalId: legacy.signalId, acceptedAt: legacy.acceptedAt, reason: legacy.reason } : undefined);
           turns.unregister(legacy.path, legacy.agentId);
         }
         return lease;
       }
       if (body.action === "document-menu") {
-        if (owner !== "local") throw invalidRequest("Document menus require this machine's profile.");
         const input = body.input as Record<string, unknown>;
         if (!input || !goDocumentActions.some(action => action === input.action)) throw invalidRequest("Unknown document menu action.");
         if (typeof input.documentId !== "string" || !/^[a-f0-9-]{36}$/i.test(input.documentId)) throw invalidRequest("A document ID is required.");
@@ -1166,7 +1158,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         return {};
       }
       if (body.action === "agent-menu") {
-        if (owner !== "local") throw invalidRequest("Agent menus require this machine's profile.");
         const input = body.input as Record<string, unknown>;
         if (!input || typeof input.documentId !== "string") throw invalidRequest("A document is required.");
         const document = await folioRecord({ documentId: input.documentId });
@@ -1194,13 +1185,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           agents: input.agents.map(a => ({ id: validAgentId(a.id), name: String(a.name).slice(0, 256), canCreate: a.canCreate !== false, ...(a.workspaceId ? { workspaceId: turnIdentifier(a.workspaceId, "workspace") } : {}), ...(a.projectId ? { projectId: turnIdentifier(a.projectId, "project") } : {}) })),
           workspaces: input.workspaces.map(w => ({ id: turnIdentifier(w.id, "workspace"), projectId: turnIdentifier(w.projectId, "project") })),
         };
-        hostTurns.reportInventory(owner, hostId, turnIdentifier(body.token, "lease token"), inventory);
+        hostTurns.reportInventory("local", hostId, turnIdentifier(body.token, "lease token"), inventory);
         return { updated: true };
       }
-      if (body.action === "created") return hostTurns.created(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), validAgentId(body.agentId));
-      if (body.action === "release") { hostTurns.release(owner, hostId, turnIdentifier(body.token, "lease token")); return { released: true }; }
+      if (body.action === "created") return hostTurns.created("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), validAgentId(body.agentId));
+      if (body.action === "release") { hostTurns.release("local", hostId, turnIdentifier(body.token, "lease token")); return { released: true }; }
       if (body.action === "availability") {
-        hostTurns.availability(owner, hostId, turnIdentifier(body.token, "lease token"), validAgentId(body.agentId), typeof body.reason === "string" ? body.reason.slice(0, 400) : undefined);
+        hostTurns.availability("local", hostId, turnIdentifier(body.token, "lease token"), validAgentId(body.agentId), typeof body.reason === "string" ? body.reason.slice(0, 400) : undefined);
         return { updated: true };
       }
       if (body.action === "note") {
@@ -1209,20 +1200,20 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           (!wait || typeof wait !== "object" || Array.isArray(wait) || Object.keys(wait).some(key => key !== "agentWorking") || (wait as { agentWorking?: unknown }).agentWorking !== true))) {
           throw invalidRequest("Invalid host wait explanation.");
         }
-        hostTurns.note(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), body.reason, wait as { agentWorking: true } | undefined);
+        hostTurns.note("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), body.reason, wait as { agentWorking: true } | undefined);
         return { updated: true };
       }
       if (body.action === "verify") {
-        hostTurns.verify(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"));
+        hostTurns.verify("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"));
         return { verified: true };
       }
       if (body.action === "behavior") {
         if (!["steer", "interrupt", "queue"].includes(String(body.behavior))) throw invalidRequest("Invalid send behavior.");
-        hostTurns.behavior(owner, hostId, validAgentId(body.agentId), body.behavior as "steer" | "interrupt" | "queue");
+        hostTurns.behavior("local", hostId, validAgentId(body.agentId), body.behavior as "steer" | "interrupt" | "queue");
         return { updated: true };
       }
       if (!["claim", "accepted", "completed", "failed", "uncertain"].includes(String(body.action))) throw invalidRequest("Invalid host receipt action.");
-      const signal = hostTurns.update(owner, hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), body.action as "claim" | "accepted" | "completed" | "failed" | "uncertain", { position: body.position, reason: typeof body.reason === "string" ? body.reason : undefined });
+      const signal = hostTurns.update("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), body.action as "claim" | "accepted" | "completed" | "failed" | "uncertain", { position: body.position, reason: typeof body.reason === "string" ? body.reason : undefined });
       await bodyAttribution.sync();
       const scope = { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) };
       const submission = chatStore.operate({ ...scope, operation: { kind: "read" } }).submission;
@@ -1241,11 +1232,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (hostTurns.subscriptions().some(s => s.agentId !== roleId && (s.recipientId ?? s.agentId) === recipientId)) throw invalidRequest("This session already receives another role. Use a separate session for takeover.");
       const identity = privateStore.db.transaction(() => {
         const result = privateStore.identities.takeOver(roleId, recipientId, expectedRecipient, now());
-        hostTurns.takeOver(roleId, recipientId, hostId, owner, expectedRecipient);
+        hostTurns.takeOver(roleId, recipientId, hostId, "local", expectedRecipient);
         return result;
       }).immediate();
       await bodyAttribution.sync();
-      return { identity, recipientId, instructions: [recipientInstruction(recipientId), ...takeoverInstructions(identity, owner === "local" ? grant.path : `id:${grant.documentId}`)],
+      return { identity, recipientId, instructions: [recipientInstruction(recipientId), ...takeoverInstructions(identity, grant.path)],
         registrations: hostTurns.subscriptions().filter(s => s.agentId === roleId).map(({ documentId, path, label }) => ({ documentId, path, label })) };
     });
     if (operation === "register") {
@@ -1257,7 +1248,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (!recipientId.startsWith("paseo:")) throw invalidRequest("This host needs turn wait.");
           const hostId = turnIdentifier(body.hostId, "Paseo daemon ID");
           if (body.label !== undefined && (typeof body.label !== "string" || body.label.length > MAX_LABEL_LENGTH)) throw invalidRequest("Invalid turn label.");
-          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId, recipientId, hostId, owner,
+          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId, recipientId, hostId, owner: "local",
             label: body.label as string | undefined, behavior: "steer" });
           turns.unregister(grant.path, agentId);
           await bodyAttribution.sync();
@@ -1269,7 +1260,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (operation === "status") return { agents: allTurnAgents(grant.path, grant.documentId!), availableIcons: privateStore.identities.availableIcons(now()), identityRevision: privateStore.identities.revision() };
       const agentId = operation === "unregister" ? privateStore.identities.signingId(validAgentId(body.agentId)) : validAgentId(body.agentId);
       if (operation === "unregister") {
-        return unregisterAgent(grant.documentId!, grant.path, agentId, owner);
+        return unregisterAgent(grant.documentId!, grant.path, agentId);
       }
       if (operation === "send") {
         if (!canSend) throw Object.assign(new Error("Only a human reader or explicitly authorized CLI may start a turn."), { status: 403, code: "human_action_required" });
@@ -1369,7 +1360,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const recipientId = typeof body.agentId === "string" ? validAgentId(body.agentId) : undefined;
       const hosted = isSessionIdentity(recipientId) && (recipientId.startsWith("paseo:") ? !isLocalHost(body.hostId) : isLocalHost(body.hostId));
       if (hosted) {
-        const hostId = recipientHost(recipientId, body.hostId, "local");
+        const hostId = recipientHost(recipientId, body.hostId);
         if (!hostTurns.connected("local", hostId)) throw handoffFailure("turn_host_unavailable", isLocalHost(hostId) ? "Tether's local turn delivery is not running. No file was created." : "Restore the Tether plugin connection and retry creation. No file was created.");
       }
       await createMarkdown(path, body.body);
@@ -1383,7 +1374,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         });
         const registration = await recents.record(path);
         if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "agent_session_required", message: sessionRequirements.creation }, hostSynchronized: registration.hostSynchronized };
-        const assigned = await handoffOperation("assign", { ...body, handoff }, "local");
+        const assigned = await handoffOperation("assign", { ...body, handoff });
         return { ...document, ...assigned, created: true, go: { registered: true }, hostSynchronized: registration.hostSynchronized };
       } catch (cause) {
         return { path, created: true, outcome: "partially_applied", go: { registered: false },
@@ -1431,8 +1422,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   const imageAssets = new ImageAssets();
 
-  async function unregisterAgent(documentId: string, path: string, agentId: string, owner = "local") {
-    const removed = hostTurns.unregister(documentId, agentId, owner) || turns.unregister(path, agentId);
+  async function unregisterAgent(documentId: string, path: string, agentId: string) {
+    const removed = hostTurns.unregister(documentId, agentId, "local") || turns.unregister(path, agentId);
     await bodyAttribution.sync();
     return { removed };
   }
@@ -1517,7 +1508,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     try {
       const locationVersion = request.headers.get("x-tether-location-version") ?? new URL(request.url).searchParams.get("locationVersion");
       if (locationVersion !== null && Number(locationVersion) !== session.grant.locationVersion) throw Object.assign(new Error("The document location changed. Reopen this reader."),{code:"stale_location",status:409});
-      if (session.shared && locationVersion === null && (apiPath === "/file" && request.method === "PUT" || apiPath === "/verify-save" && request.method === "POST")) throw invalidRequest("The reader's original location version is required.");
       if (apiPath === "/theme-events" && request.method === "GET") {
         const id = themeClient(request, session.target);
         const encoder = new TextEncoder();
@@ -1543,7 +1533,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(session.grant);
         const basePreferences = await preferences();
-        return json({ protocol: PROTOCOL_VERSION, sessionId: session.id, sharedReader:session.shared === true, draft: session.shared ? null : views.draft(session.id), tableLayouts: session.shared ? [] : views.tableLayouts(session.id), scroll: session.shared ? 0 : views.position(session.id), zoom: session.shared ? basePreferences.defaultDocumentZoom ?? 100 : views.zoom(session.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(session.grant.machineId) }, directoryPicker: !session.shared && Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(session.target),...(session.grant.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, session.target), basePreferences)), actor: options.actor ?? "assistant" });
+        return json({ protocol: PROTOCOL_VERSION, sessionId: session.id, draft: views.draft(session.id), tableLayouts: views.tableLayouts(session.id), scroll: views.position(session.id), zoom: views.zoom(session.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(session.grant.machineId) }, directoryPicker: Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(session.target),...(session.grant.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, session.target), basePreferences)), actor: options.actor ?? "assistant" });
       }
       if (apiPath === "/machine" && request.method === "GET") return json({ machine: privateStore.machines.get(session.grant.machineId) });
       if (apiPath === "/revisions" && request.method === "GET") {
@@ -1565,24 +1555,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (typeof body.bodyRevision !== "string" || !/^sha256:[a-f0-9]{64}$/.test(body.bodyRevision)) throw invalidRequest("A body revision is required.");
         return json({ saved: privateStore.bodyRevisions.reviewed(session.grant.documentId, body.bodyRevision) });
       }
-      if (apiPath === "/history" && request.method === "GET") {
-        const query: Record<string,unknown> = Object.fromEntries(new URL(request.url).searchParams);
-        for (const key of ["limit","maxBytes","beforeSequence"]) if (query[key] !== undefined) query[key] = Number(query[key]);
-        validateControlInput(query,"/control/document/history");
-        return json(service.history(session.grant.documentId,query));
-      }
-      if (apiPath === "/verify-save" && request.method === "POST") {
-        const body = await requestJson(request);
-        if (typeof body.body !== "string" || typeof body.expectedBodyRevision !== "string") throw invalidRequest("Verification requires attempted text and its original base revision.");
-        await service.barrier(session.grant);
-        const document = await service.read(session.grant);
-        return json({outcome:document.body === body.body ? "matches_edit" : document.bodyRevision === body.expectedBodyRevision ? "matches_base" : "diverged",document});
-      }
       if (apiPath === "/position" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.scroll !== "number" || !Number.isFinite(body.scroll) || body.scroll < 0) throw invalidRequest("Invalid reader position.");
         if (body.zoom !== undefined && (typeof body.zoom !== "number" || !Number.isFinite(body.zoom) || body.zoom < 75 || body.zoom > 175)) throw invalidRequest("Invalid reader zoom.");
-        if (session.shared) return json({saved:false,local:true});
         if (body.tableLayouts !== undefined && !validTableLayouts(body.tableLayouts)) throw invalidRequest("Invalid table layouts.");
         views.savePosition(session.id, body.scroll, body.zoom as number | undefined);
         if (body.tableLayouts !== undefined) views.saveTableLayouts(session.id, body.tableLayouts);
@@ -1591,7 +1567,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/draft" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.body !== "string" || body.body.length > 8_000_000 || typeof body.baseRevision !== "string") return error("invalid_request", "Invalid draft.", 400);
-        if (session.shared) return json({saved:false,persistent:false});
         views.saveDraft(session.id, { body: body.body, baseRevision: body.baseRevision, scroll: typeof body.scroll === "number" && Number.isFinite(body.scroll) ? Math.max(0, body.scroll) : 0, updatedAt: now() });
         return json({ saved: true });
       }
@@ -1922,10 +1897,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       session.lastSeen = now();
       const suffix = `/${match![2]}`;
-      if (request.method === "POST" && suffix.startsWith("/api/fly/")) {
-        if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "Local-owner Settings requires the daemon origin.", 403);
-        try { return json(await localFlySettings(daemon, suffix.slice("/api/fly/".length), await requestJson(request))); } catch (cause) { return controlError(cause); }
-      }
       if (request.method === 'GET' && suffix === '/api/preferences') {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         return json({ ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 });
@@ -2049,9 +2020,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }
     if (pathname.startsWith("/control/")) {
       try {
-        if (pathname.startsWith("/control/shared/") && request.method === "POST") {
-          return json(await localFlySettings(daemon, pathname.slice("/control/shared/".length), await requestJson(request)));
-        }
         if (pathname === "/control/chat" && request.method === "POST") {
           try { const body = await requestJson(request); return json((body.operation as { kind?: string })?.kind === "wait" ? await chatStore.wait(body, request.signal) : chatStore.operate(body)); }
           catch (cause) { if (cause instanceof ChatStateError) return error("chat_state", cause.message, 409); throw cause; }
@@ -2131,20 +2099,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const [host, operation] = pathname.slice("/control/hosts/".length).split("/");
           if (host !== PASEO_HOST) return error("not_found", "Unknown pull host.", 404);
           const body = await requestJson(request);
-          if (operation === "reader") {
-            const { readSharedCredential } = await import("../remote/shared-client");
-            const { createSharedReaderLink } = await import("../remote/reader-receiver");
-            if (typeof body.connectionPath !== "string" || !body.reader || typeof body.reader !== "object") throw invalidRequest("A private connection and shared document are required.");
-            const credential = await readSharedCredential(body.connectionPath);
-            if (credential.expiresAt <= now()) throw invalidRequest("The receiving connection has expired.");
-            const value = body.reader as Record<string, unknown>;
-            if (typeof value.documentId !== "string" || typeof value.url !== "string") throw invalidRequest("A shared document ID and URL are required.");
-            const reader = createSharedReaderLink(credential.origin, value.documentId, value.url);
-            const target = hostTarget(body.target);
-            if (!target || target.host !== PASEO_HOST) throw invalidRequest("A receiving Paseo workspace is required.");
-            const intent = pullQueue.enqueue(host, { kind: "document", origin: "agent", sharedReader: { origin: reader.origin, documentId: reader.documentId, url: reader.url }, target });
-            return json({ id: intent.id, origin: intent.origin, expiresAt: intent.expiresAt });
-          }
           if (operation === "enqueue") {
             const origin = body.origin === "user" ? "user" : "agent";
             // Only an agent's announcement may omit the launch URL.
@@ -2194,7 +2148,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
           return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => hostTurns.subscribe(fn), () => hostTurns.snapshot("local", hostId));
         }
-        if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel", "/control/turn/takeover", "/control/turn/assign", "/control/turn/resume"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), "local", true));
+        if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel", "/control/turn/takeover", "/control/turn/assign", "/control/turn/resume"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), true));
         if (["/control/turn/wait", "/control/turn/register", "/control/turn/unregister", "/control/turn/received"].includes(pathname) && request.method === "POST") {
           const body = await requestJson(request);
           if (pathname === "/control/turn/register" && body.hostId) return json(await turnOperation("register", body));
@@ -2247,7 +2201,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           }
         if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, sessions: sessions.size, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
-          // A deliberate stop tells waiting agents to exit; a takeover or relocation restart lets them reconnect.
+          // A deliberate stop tells waiting agents to exit; a takeover restart lets them reconnect.
           const body = await requestJson(request).catch(() => ({} as Record<string, unknown>));
           if (body.deliberate === true) await markDeliberateStop();
           setTimeout(() => { void quit(body.deliberate === true).catch(() => {}); }, 50); return json({ stopping: true }); }
@@ -2345,36 +2299,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     config,
     service,
     hostTurns, turnOperation, agentGo,
-    library: createSharedLibrary({
-      service, recents, instanceId, documentOperation,
-      preferences: async client => displayPreferences(await hostThemes.preferences(client, await preferences())),
-      previewAppearance: previewScale,
-      observeTheme: async (client, theme) => { if (!isThemeClient(client)) throw invalidRequest("Invalid theme client."); await hostThemes.observe(client, theme); },
-      saveAppearance: async (body, client) => {
-        if (!client) return saveAppearance(body);
-        const { theme, paseoTheme, ...other } = body;
-        if (paseoTheme !== undefined && !isPaseoThemeMode(paseoTheme)) throw invalidRequest("Host theme unavailable");
-        if (theme !== undefined || paseoTheme !== undefined) await hostThemes.select(client, { theme: theme as AppPreferences["theme"], paseoTheme }, await preferences());
-        return hostThemes.preferences(client, Object.keys(other).length ? await saveAppearance(other) : await preferences());
-      },
-      assets: request => options.webAssets?.(request) ?? options.web?.assets?.(request) ?? new Response("Application assets unavailable.", { status: 404 }),
-      reader: grant => {
-        const id = randomToken();
-        const session: Session = { id, grant, cookie: "", createdAt: now(), lastSeen: now(), shared: true };
-        sessions.set(id, session);
-        return {
-          close: async () => { sessions.delete(id); service.close(grant); },
-          request: async (resource, request) => {
-            if (!sessions.has(id)) return error("session_expired", "Reader closed.", 401);
-            const url = new URL(resource, `${daemon.origin}/s/${id}/`);
-            if (url.origin !== daemon.origin || !url.pathname.startsWith(`/s/${id}/`)) throw invalidRequest("Invalid reader resource.");
-            const forwarded = new Request(url, { method: request.method, headers: { origin: daemon.origin, "content-type": request.headers.get("content-type") ?? "application/json", ...(request.headers.has("x-tether-location-version") ? {"x-tether-location-version":request.headers.get("x-tether-location-version")!} : {}), ...(request.headers.has("if-none-match") ? { "if-none-match": request.headers.get("if-none-match")! } : {}) }, body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body, signal: request.signal });
-            if (resource.startsWith("api/")) return sessionApi(forwarded, session, url.pathname);
-            return options.web?.(forwarded, session) ?? new Response("Application assets unavailable.", { status: 404 });
-          },
-        };
-      },
-    }),
     ready,
     closed,
     stop: () => {
@@ -2394,7 +2318,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       stopBodyHost(); stopBodyWatcher();
       await bodyAttribution.flush();
       privateStore.bodyRevisions.finishAll();
-      await daemon.shared?.stop();
       await initialization;
       await maintenance.catch(() => {});
       await Promise.allSettled([...requests, ...restoring.values()]);
@@ -2455,7 +2378,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }
         if (current - lastEviction >= 30_000 && !requests.size && !restoring.size) {
           lastEviction = current;
-          for (const [id, session] of sessions) if (!session.shared && !activeViews.has(id) && !restoring.has(id) && current - session.lastSeen >= sessionIdleMs && views.get(id)) {
+          for (const [id, session] of sessions) if (!activeViews.has(id) && !restoring.has(id) && current - session.lastSeen >= sessionIdleMs && views.get(id)) {
             sessions.delete(id); service.evict(session.grant);
           }
           for (const [id, session] of recentsSessions) if (!activeViews.has(id) && current - session.lastSeen >= sessionIdleMs && views.get(id)) recentsSessions.delete(id);
@@ -2477,13 +2400,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
 export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDaemon> {
   const config = options.config ?? resolveConfig();
-  const { readRemoteBinding } = await import("../remote/binding");
-  if (await readRemoteBinding(config)) throw new Error("This profile is a client of a shared hub and cannot start a local library.");
-  await assertAuthority(config);
   await prepareConfig(config);
-  const { readSharedConfig, startSharedProfile } = await import("./shared-profile");
-  const sharedConfig = await readSharedConfig(config);
-  if (sharedConfig && !sharedConfig.active) throw new Error("Restored shared service is fenced. Stop the previous authority and run tether shared activate --confirm.");
   const listenerPath = join(config.runtimeDir, "listener.json");
   let port = options.port;
   if (port === undefined) {
@@ -2492,7 +2409,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
       if (Number.isSafeInteger(saved.port) && saved.port > 0 && saved.port < 65536) port = saved.port;
     } catch { /* First launch allocates a port and remembers it. */ }
   }
-  let configured = { ...options, config, port, keepAlive: options.keepAlive || !!sharedConfig, persistentViews: options.persistentViews ?? true };
+  let configured = { ...options, config, port, keepAlive: options.keepAlive, persistentViews: options.persistentViews ?? true };
   if (!configured.web) {
     const { createWebBundleResponder } = await import("../web/bundle");
     const responder = await createWebBundleResponder(join(config.runtimeDir, "web-assets"));
@@ -2512,7 +2429,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
     // can publish discovery and let a launcher observe a successful startup.
     writeFileSync(listenerPath, JSON.stringify({ port: daemon.port }), { mode: 0o600 });
     await daemon.ready;
-    if (sharedConfig) daemon.shared = await startSharedProfile(daemon, sharedConfig);
     return daemon;
   } catch (cause) {
     await daemon.stop().catch(() => {});

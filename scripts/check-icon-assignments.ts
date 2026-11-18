@@ -63,7 +63,7 @@ async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
   const controls = await page.locator('svg.lucide, svg.phosphor, svg[data-tether-icon]').evaluateAll(icons => icons.flatMap(svg => {
     const control = svg.closest('button, summary, [role="menuitem"]');
-    if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack, .wm-phone-controls')) return [];
+    if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack')) return [];
     const icon = svg.getAttribute('data-tether-icon') ?? [...svg.classList].find(name => /^(lucide|phosphor)-/.test(name))?.replace(/^(lucide|phosphor)-/, '');
     let label = control.getAttribute('aria-label') || control.textContent?.trim() || control.getAttribute('title');
     if (control.matches('[data-view="archive"]')) label = 'Show archive';
