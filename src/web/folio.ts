@@ -26,6 +26,7 @@ import type {
 } from "../recents/registry";
 
 import type { FolioSnapshot } from "../recents/service";
+import { FOLIO_UNAVAILABLE_MESSAGE } from "../shared/errors";
 import type { folioTheme } from "./folio-page";
 type Preferences = ReturnType<typeof folioTheme> & {
   uiScale?: number;
@@ -1621,12 +1622,15 @@ export function mountFolio(
       recoveryRetry.hidden = false;
       render();
       freshness.hidden = false;
-      if (error?.status === 401 || error?.status === 403) {
+      const status = (error as { status?: number }).status;
+      if (status === 401 || status === 403) {
         freshness.textContent =
           "This view no longer has access. Open it again from Tether.";
-      } else
+      } else if (status === undefined)
         freshness.textContent =
           "Reconnecting to Tether… This page will retry automatically. If Tether was explicitly stopped, launch it again.";
+      // Tether answered, so it is reachable; say what it answered.
+      else freshness.textContent = `${FOLIO_UNAVAILABLE_MESSAGE} ${error.message}`;
     },
   });
   const wakeSnapshot = (invalidate = false) => {

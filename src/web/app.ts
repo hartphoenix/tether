@@ -54,6 +54,8 @@ import { createAgentMenu } from "./agent-menu";
 import type { Identity } from "../shared/agent-identity";
 import { createAnnotationUi, captureAnchor, captureRange, registerDocumentRevision, type AnnotationThread, type AnnotationUiController } from "./annotations-ui";
 import { apiErrorMessage } from "./api-error";
+import { describeError, errorFacts, UNREACHABLE_CODE, type ErrorAction } from "../shared/errors";
+import type { NoticeAction } from "./reader-notices";
 import { createChromeControls } from "./chrome-controls";
 import { createCanvas } from './canvas';
 import { scrollSelectionIntoView } from './scroll-geometry';
@@ -488,31 +490,38 @@ function labelCrepeTools(): void {
   });
 }
 
-async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<Response> {
-  const response = await fetch(apiPath(pathname), {
-    ...init,
-    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
-    credentials: "same-origin",
-    headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(currentLocationVersion === undefined || pathname === "api/bootstrap" ? {} : { "x-tether-location-version": String(currentLocationVersion) }), ...init.headers },
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    const error = new Error(apiErrorMessage(text, response.statusText)) as Error & { status?: number; code?: string; details?: unknown };
-    error.status = response.status;
-    try { const payload = JSON.parse(text); error.code = payload.error?.code; error.details = payload.error?.details; } catch {}
-    throw error;
+type ApiFailure = Error & { status?: number; code?: string; details?: unknown };
+/** A request that never got an answer is the only failure that means Tether can't be reached. */
+async function request(pathname: string, init: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetch(apiPath(pathname), {
+      ...init,
+      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+      credentials: "same-origin",
+      headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(currentLocationVersion === undefined || pathname === "api/bootstrap" ? {} : { "x-tether-location-version": String(currentLocationVersion) }), ...init.headers },
+    });
+  } catch (cause) {
+    if (init.signal?.aborted) throw cause;
+    throw Object.assign(new Error("Tether can't be reached.", { cause }), { code: UNREACHABLE_CODE });
   }
+}
+async function responseFailure(response: Response): Promise<ApiFailure> {
+  const text = await response.text();
+  const error: ApiFailure = new Error(apiErrorMessage(text, response.statusText));
+  error.status = response.status;
+  try { const payload = JSON.parse(text); error.code = payload.error?.code; error.details = payload.error?.details; } catch {}
+  return error;
+}
+async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<Response> {
+  const response = await request(pathname, init);
+  if (!response.ok) throw await responseFailure(response);
   return response;
 }
 
 async function loadDocument(): Promise<DocumentResponse> {
-  const response = await fetch(apiPath("api/file"), {
-    credentials: "same-origin", signal: AbortSignal.timeout(10_000),
-    headers: currentLocationVersion === undefined ? {} : { "x-tether-location-version": String(currentLocationVersion) },
-  });
+  const response = await request("api/file");
   if (response.ok || response.status === 422) return await response.json() as DocumentResponse;
-  const text = await response.text();
-  throw new Error(text || response.statusText);
+  throw await responseFailure(response);
 }
 async function api<T>(pathname: string, init: RequestInit = {}): Promise<T> {
   return await (await fetchResponse(pathname, init)).json() as T;
@@ -616,10 +625,9 @@ async function persistDraft(strict = false): Promise<void> {
     scroll: canvas?.scroller.scrollTop ?? 0,
   }, strict);
 }
-function isUnconfirmedSaveFailure(failure: { status?: number; code?: string; details?: { outcome?: string } }): boolean {
-  return ((!failure.status || failure.status >= 500) && failure.details?.outcome !== "not_applied")
-    || failure.details?.outcome === "outcome_unknown"
-    || ["save_unconfirmed", "outcome_unknown"].includes(failure.code ?? "");
+/** A save that may have landed is verified against the file, never shown as failed or as a lost connection. */
+function isUnconfirmedSaveFailure(failure: ApiFailure): boolean {
+  return errorFacts(failure.status ?? 0, failure.details).outcome === "outcome_unknown";
 }
 async function save(): Promise<boolean> {
   if (!crepe || !currentPath) return true;
@@ -650,8 +658,8 @@ async function save(): Promise<boolean> {
     if (currentMarkdown() === markdown) await draftPersistence.clear();
   } catch (error) {
     succeeded = false;
-    const failure = error as Error & { status?: number; code?: string; details?: {outcome?:string} };
-    if (sharedReader && isUnconfirmedSaveFailure(failure)) {
+    const failure = error as ApiFailure;
+    if (isUnconfirmedSaveFailure(failure)) {
       unconfirmedSave = attempted;
       chrome.setNotice("Save not yet confirmed. Your edit is retained here.", 0);
     } else if (failure.status === 409) showConflict();
@@ -1083,7 +1091,6 @@ async function lease(generation = documentGeneration, path = currentPath, signal
       return;
     }
     disconnected = true;
-    chrome.setNotice(`Disconnected: ${(error as Error).message}`, 0);
     if (sharedReader) {
       const hasDraft = currentMarkdown() !== savedEditorMarkdown || !!unconfirmedSave;
       editorRoot.hidden = !hasDraft; annotationsRoot.hidden = true;
@@ -1327,11 +1334,13 @@ const reportSeen = createSeenReporter(
 addEventListener("focus", () => { void reportSeen(); });
 document.addEventListener("visibilitychange", () => { void reportSeen(); });
 addEventListener("tether-host-state", () => { void reportSeen(); });
-const recoveryRetry = document.createElement("button");
-recoveryRetry.textContent = "Retry";
-recoveryRetry.hidden = true;
-recoveryRetry.addEventListener("click", () => { if (viewIsVisible()) connection.refresh(); });
-document.body.append(recoveryRetry);
+/** A failure other than a lost connection stops the loop until the reader looks again. */
+let stoppedOnError = false, shownError = "";
+const errorActions: Record<ErrorAction, NoticeAction> = {
+  retry: { label: "Retry", run: () => { if (viewIsVisible()) connection.refresh(); } },
+  "show-in-folder": { label: "Show in Folder", run: () => { void api("api/file/reveal", { method: "POST" }).catch(error => chrome.setNotice(error.message, 0)); } },
+  reload: { label: "Reload", run: () => location.reload() },
+};
 const connection = createReconnectLoop({
   intervalMs: 1500,
   run: async signal => {
@@ -1344,14 +1353,20 @@ const connection = createReconnectLoop({
     // Retry the latest editor state, not an obsolete failed draft request.
     await persistDraft();
     await reportSeen();
-    recoveryRetry.hidden = true;
+    // Clear the error once it no longer applies, leaving any notice the recovery itself set.
+    if (shownError && notice.textContent?.startsWith(shownError)) chrome.setNotice("");
+    shownError = ""; stoppedOnError = false;
   },
   onError: error => {
-    const denied = [401, 403].includes((error as { status?: number }).status ?? 0);
-    chrome.setNotice(denied ? "This view no longer has access. Reopen it from Tether." : "Reconnecting to Tether… If you quit Tether, start it again.", 0);
-    recoveryRetry.hidden = false;
+    const failure = describeError(error as ApiFailure);
+    // Before the first load the host's abilities are unknown; the service refuses a reveal it can't do.
+    const actions = failure.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized).map(action => errorActions[action]);
+    shownError = failure.message;
+    chrome.setNotice(failure.detail ? `${failure.message} ${failure.detail}` : failure.message, 0, actions);
+    if (failure.category !== "connection") { stoppedOnError = true; connection.pause(); }
   },
 });
+addEventListener("focus", () => { if (stoppedOnError && viewIsVisible()) connection.wake(); });
 addEventListener("pageshow", () => { if (viewIsVisible()) connection.wake(); });
 addEventListener("online", () => { if (viewIsVisible()) connection.wake(); });
 let lastViewVisibility = viewIsVisible();

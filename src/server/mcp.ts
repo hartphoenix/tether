@@ -3,6 +3,7 @@ import { operations, operationArguments, checkOperationArguments, mcpCommand } f
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
 import { reviewContext } from "./review-context";
+import { withErrorFacts } from "../shared/errors";
 
 type ObjectValue = Record<string, any>;
 type Dispatch = (route: string, body: ObjectValue) => Promise<any>;
@@ -16,7 +17,7 @@ export const mcpInstructions = [
   "reply, set_status and comment take `operation_id`: choose a unique one before calling, and if the result is lost or uncertain, retry with the same ID and identical arguments, never a new one. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
   "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the two or three words just before it as `prefix` or just after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
   "acknowledge takes the `cursor` of the last review_start page you fully handled, including every thread and any body review. Continuation tokens are not cursors. Reading never acknowledges; never start a fresh review_start only to get a newer cursor.",
-  "Errors set `isError` and `error.code`; `error.details.outcome`, when present, says whether anything applied.",
+  "Errors set `isError` and `error.code`; `error.details.outcome` says whether anything applied, and `error.details.retrySafe` whether repeating the identical call is harmless.",
 ].join("\n");
 export const mcpTools = operations.map(operation => ({
   name: operation.name, description: operation.description,
@@ -99,14 +100,16 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   if (message.method === "tools/list") return reply({ tools: mcpTools });
   if (message.method !== "tools/call") return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found." } });
   let result: ObjectValue, isError = false;
+  const call = message;
   try { result = await callTool(message.params?.name, message.params?.arguments ?? {}, new URL(request.url).searchParams.get("callerAgentId"), dispatch); }
   catch (cause) {
     isError = true;
-    const error = cause as Error & { code?: string; details?: unknown };
+    const error = cause as Error & { code?: string; status?: number; details?: unknown };
     const message = error?.code === "agent_name_taken"
       ? "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor."
       : String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
-    result = { error: { code: error?.code ?? "internal_error", message, ...(error?.details ? { details: error.details } : {}) } };
+    const tool = operations.find(item => item.name === call.params?.name), args = object(call.params?.arguments) ? call.params.arguments : {};
+    result = { error: { code: error?.code ?? "internal_error", message, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
   }
   return reply({ structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });
 }

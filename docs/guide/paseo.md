@@ -37,7 +37,7 @@ After a Tether update, reload the plugin in **Settings → Plugins**, or run the
 
 ## Go
 
-An agent registers on a document with `tether turn register FILE --actor NAME`. Press its Go button to start its next turn on that document. The Paseo daemon delivers the invitation even with the app closed; no agent watcher needs to stay running. Staged chat annotations go with the invitation, which appears as a Tether document chip in chat.
+An agent registers on a document with `tether turn register FILE --actor NAME`. Press its Go button to start its next turn on that document. If a press fails, the button is outlined and its label says why until you press again. The Paseo daemon delivers the invitation even with the app closed; no agent watcher needs to stay running. Staged chat annotations go with the invitation, which appears as a Tether document chip in chat.
 
 Right-click a Go button or its role label to choose **Rename agent…** or **Copy role takeover prompt**. Paste the prompt into the replacement agent's chat. Takeover transfers that identity on every document, preserving its name, icon, color and attribution. It redirects future presses and retires outstanding invitations; it does not stop work already running in the old session.
 

@@ -54,7 +54,9 @@ If `startup status` reports `login_job_not_loaded`, the user must allow "tether"
 
 Saved views do not expire. Only panes being opened restore their requested views; saved history does not keep historical readers running. Drafts, conflict bases, positions, zoom and table layouts survive service restarts. Reloading a destroyed renderer restores persisted state; it cannot preserve an editor object or edits that were never saved as a draft.
 
-Readers and Folio retry temporary connection failures automatically while visible. Returning to a pane or restoring the network retries immediately; a visible pane already backing off may take up to 30 seconds. Use **Retry** to try immediately. A lost-access message requires reopening through an authorized Folio or CLI operation.
+Readers and Folio show “Reconnecting to Tether” only when Tether can't be reached, and retry that automatically while visible. Returning to a pane or restoring the network retries immediately; a visible pane already backing off may take up to 30 seconds. Use **Retry** to try immediately. A lost-access message requires reopening through an authorized Folio or CLI operation.
+
+When Tether is reachable but can't read the file, the reader says what happened: the file is missing from its saved location, can't be read for lack of permission, no longer a file, or too large. It offers **Retry** and **Show in Folder**, which shows the file, or the nearest folder that still exists, and checks again when you return to the reader. A folder deleted and recreated at the same path, as a Git checkout does, needs nothing more than **Retry**. Any other failure shows its message with **Reload**. A save whose answer was lost is checked against the file before you are asked to retry it.
 
 If another application occupies the saved listener port, `tether daemon status` reports the collision and verified successor address. Old tabs cannot discover that address automatically; reopen explicitly through Tether, using `--resume` to retain a reader's saved state.
 

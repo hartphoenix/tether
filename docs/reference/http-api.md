@@ -71,13 +71,13 @@ No tool sends a turn: only the human can press Go.
 
 **Identity.** When the request URL carries a nonempty `callerAgentId` query parameter, the daemon signs the caller's work as `paseo:CALLER_AGENT_ID`. The Claude Code plugin sets it from `PASEO_AGENT_ID`. Otherwise the first signed call issues an ID, returned as `agent: {id, name, issued: true}`, which the agent passes as `agent_id` from then on.
 
-**Results.** Each result is `structuredContent` plus a `text` item holding the same JSON. A failure sets `isError: true` and returns `{error: {code, message, details?}}`; `details.outcome` says whether anything was applied, when known.
+**Results.** Each result is `structuredContent` plus a `text` item holding the same JSON. A failure sets `isError: true` and returns `{error: {code, message, details}}`, with the same `details.outcome` and `details.retrySafe` as a `/control/*` error, described below.
 
 **Paging.** Results hold whole items up to a byte budget. An item too large for the budget alone arrives cut, with `truncated: true` and an `offset`. A result's `next` lists further reads, each a complete call `{tool, arguments}`. Continuation tokens use the same `p-` format and bindings as the CLI's.
 
 ## `/control/*`
 
-Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`. A successful response is the result data as JSON. The CLI wraps that data in its protocol-v1 envelope, described in [protocol details](protocol.md#responses-and-diagnostics). An error response has an HTTP error status and `{error: {code, message, details?}}`.
+Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`. A successful response is the result data as JSON. The CLI wraps that data in its protocol-v1 envelope, described in [protocol details](protocol.md#responses-and-diagnostics). An error response has an HTTP error status and `{error: {code, message, details}}`. Every error's `details` carries `outcome`, whether the change applied (`applied`, `not_applied`, `partially_applied` or `outcome_unknown`), and `retrySafe`, whether repeating the identical request is harmless. A failed read is always `not_applied`. A change whose outcome is unknown is safe to retry only with its operation ID. The reader's `/s/<view>/api/*` errors carry the same fields.
 
 Request bodies name the document with `path` or `documentId`, and the caller with `actor` and `agentId`. Each agent-facing route takes the fields of the CLI command it serves, in camel case: `--expected-thread-sequence` becomes `expectedThreadSequence`, and a `--body-file` becomes `body`. The routes the MCP tools use are listed in the tool table above. The other route groups:
 

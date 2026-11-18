@@ -21,7 +21,7 @@ export async function readSafe(path: string, parent?: DirectoryIdentity): Promis
   try {
     const before = await handle.stat();
     if (!before.isFile()) throw pathChanged();
-    if (before.size > INPUT_LIMITS.markdown) throw Object.assign(new Error("Markdown exceeds the 16 MiB read limit."), { code: "input_too_large", status: 413 });
+    if (before.size > INPUT_LIMITS.markdown) throw Object.assign(new Error("Markdown exceeds the 16 MiB read limit."), { code: "file_too_large", status: 413 });
     const value = await handle.readFile("utf8");
     const after = await handle.stat();
     const current = await stat(path);

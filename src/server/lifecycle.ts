@@ -2,6 +2,7 @@ import { viewPathPattern } from "../shared/view-path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { diagnostic, errorDetails, operationError } from "../shared/diagnostics";
+import { errorFacts } from "../shared/errors";
 import type { AccountCheck } from "./account-check";
 import { readDiscovery, acquireStartupLock, prepareConfig, readControlToken, removeStaleRuntime, resolveConfig, type TetherConfig } from "./config";
 import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/contracts";
@@ -268,12 +269,18 @@ const readRoutes = new Set(["/control/updates/check", "/control/review/threads",
 /** Bounded local control client; transport failure never implies rollback. */
 export async function controlRequest<T>(config: TetherConfig, pathname: string, body: Record<string, unknown>, options: { signal?: AbortSignal; timeoutMs?: number; start?: boolean; automatic?: boolean } = {}): Promise<T> {
   const discovery = options.start === false ? await discoverDaemon(config) : await ensureDaemon({ config, automatic: options.automatic, background: options.automatic });
-  if (!discovery) throw new ControlRequestError("daemon_unavailable", "Tether is not running.", 503);
+  if (!discovery) throw new ControlRequestError("daemon_unavailable", "Tether is not running.", 503, { outcome: "not_applied", retrySafe: true });
   const serialized = JSON.stringify(body);
-  if (Buffer.byteLength(serialized) > 40 * 1024 * 1024) throw new ControlRequestError("input_too_large", "Control request exceeds 40 MiB.", 413, { outcome: "not_applied" });
-  const outcome = readRoutes.has(pathname) ? "not_applied" : "outcome_unknown";
-  const recoveryFor = (outcome: unknown) => ({ outcome, ...(typeof body.operationId === "string" ? { operationId: body.operationId, recovery: "Look up the operation receipt or retry with the same operation ID and input." } : outcome === "outcome_unknown" ? { recovery: "Inspect current state before retrying." } : {}) });
-  const recovery = recoveryFor(outcome);
+  if (Buffer.byteLength(serialized) > 40 * 1024 * 1024) throw new ControlRequestError("input_too_large", "Control request exceeds 40 MiB.", 413, { outcome: "not_applied", retrySafe: true });
+  const request = { read: readRoutes.has(pathname), replayable: typeof body.operationId === "string" };
+  const recoveryFor = (status: number, details?: unknown) => {
+    const facts = errorFacts(status, details, request);
+    const recovery = facts.outcome !== "outcome_unknown" ? {}
+      : request.replayable ? { recovery: "Look up the operation receipt or retry with the same operation ID and input." }
+      : { recovery: "Inspect current state before retrying." };
+    return { ...facts, ...(request.replayable ? { operationId: body.operationId } : {}), ...recovery };
+  };
+  const recovery = recoveryFor(0);
   const headers = { ...await controlHeaders(config), "content-type": "application/json" };
   let response: Response;
   try {
@@ -310,12 +317,12 @@ export async function controlRequest<T>(config: TetherConfig, pathname: string, 
   }
   if (!response.ok) {
     const issue = payload && typeof payload === "object" ? (payload as { error?: { code?: unknown; message?: unknown; details?: unknown } }).error : undefined;
-    const details = { ...(response.status === 400 && issue?.code === "invalid_request" ? { outcome: "not_applied" } : {}), ...(issue?.details && typeof issue.details === "object" ? issue.details : issue?.details === undefined ? {} : { detail: issue.details }) };
+    const details = issue?.details && typeof issue.details === "object" ? issue.details as Record<string, unknown> : issue?.details === undefined ? {} : { detail: issue.details };
     throw new ControlRequestError(
       typeof issue?.code === "string" ? issue.code : "control_failed",
       typeof issue?.message === "string" ? issue.message : "The daemon control request failed.",
       response.status,
-      { ...recoveryFor("outcome" in details ? details.outcome : outcome), ...details },
+      { ...recoveryFor(response.status, details), ...details },
     );
   }
   if (!validateControlResponse(pathname, payload)) throw new ControlRequestError("invalid_response", "The daemon returned a malformed success response.", response.status, recovery);

@@ -2,6 +2,7 @@ import { mountFolio, type FolioOptions } from "./folio";
 import { openFolioBrowser } from "./folio-browser.js";
 import { createReconnectLoop } from "./reconnect";
 import { viewIsVisible } from "./view-activity";
+import { ACCESS_MESSAGE, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_MESSAGE } from "../shared/errors";
 
 const options: FolioOptions = JSON.parse(document.getElementById("folio-options")!.textContent!);
 const root = document.getElementById("folio-root")!;
@@ -26,9 +27,11 @@ const connection = createReconnectLoop({
   },
   onError: error => {
     if (!stylesLoaded()) { notice.textContent = "Tether could not load its styles. Reload to try again."; retry.textContent = "Reload Tether"; return; }
-    notice.textContent = [401, 403].includes((error as { status?: number }).status ?? 0)
-      ? "This view no longer has access. Reopen it from Tether."
-      : "Reconnecting to Tether… If you quit Tether, start it again.";
+    const status = (error as { status?: number }).status;
+    notice.textContent = status === 401 || status === 403 ? ACCESS_MESSAGE
+      : status === undefined ? CONNECTION_MESSAGE
+      // Tether answered, so it is reachable; say what it answered.
+      : `${FOLIO_UNAVAILABLE_MESSAGE} (HTTP ${status})`;
   },
 });
 retry.onclick = event => { event.preventDefault(); if (!stylesLoaded()) { location.reload(); return; } if (viewIsVisible()) connection.refresh(); };

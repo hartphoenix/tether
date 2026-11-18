@@ -1,0 +1,114 @@
+/** Real browser check: the reader says what happened, and «Reconnecting» only when Tether can't be reached. */
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { chromium, type Page } from "playwright";
+import { startDaemon } from "../src/server/server";
+import { resolveConfig } from "../src/server/config";
+import { CONNECTION_MESSAGE, UNEXPECTED_MESSAGE } from "../src/shared/errors";
+
+const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
+const directory = await mkdtemp("/tmp/tether-reader-errors-");
+const folder = join(directory, "docs"), path = join(folder, "plan.md");
+await mkdir(folder); await writeFile(path, "# Plan\n\nThe first draft.\n");
+const daemon = await startDaemon({ config: resolveConfig({ profile: "reader-errors", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true, persistentViews: false });
+const browser = await chromium.launch();
+const notice = (page: Page) => page.locator("#notice");
+const shoot = async (page: Page, name: string) => { if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`) }); };
+const shows = async (page: Page, text: string, buttons: string[]) => {
+  await notice(page).filter({ hasText: text }).waitFor({ timeout: 10_000 });
+  assert.deepEqual(await notice(page).getByRole("button").allTextContents(), buttons);
+  assert(!(await notice(page).textContent())!.includes("Reconnecting"), "A reachable service must not read as a lost connection");
+};
+try {
+  const grant = await daemon.service.open(path);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(daemon.mintTicket(grant).url);
+  await page.locator(".ProseMirror").filter({ hasText: "The first draft." }).waitFor();
+
+  // A checkout deletes the folder: the reader says the file is gone and offers what helps.
+  await rm(folder, { recursive: true });
+  await shows(page, "isn't at its saved location", ["Retry", "Show in Folder"]);
+  await shoot(page, "file-missing");
+  // The checkout recreates it: Retry opens the file again.
+  await mkdir(folder); await writeFile(path, "# Plan\n\nThe checked-out draft.\n");
+  await notice(page).getByRole("button", { name: "Retry" }).click();
+  await page.locator(".ProseMirror").filter({ hasText: "The checked-out draft." }).waitFor();
+  await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
+
+  // No permission to read it.
+  await chmod(path, 0);
+  await shows(page, "doesn't have permission", ["Retry", "Show in Folder"]);
+  await shoot(page, "file-permission");
+  await chmod(path, 0o644);
+  // Checks again when the reader regains focus.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
+
+  // Tether answered with a failure it did not expect.
+  await page.route("**/api/changes", route => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal_error", message: "The operation failed unexpectedly.", details: { outcome: "not_applied", retrySafe: true } } }) }));
+  await shows(page, UNEXPECTED_MESSAGE, ["Reload"]);
+  await shoot(page, "unexpected");
+  await page.unroute("**/api/changes");
+
+  // Only an unanswered request reads as a lost connection, and it keeps retrying.
+  await page.route("**/api/changes", route => route.abort("connectionrefused"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await notice(page).filter({ hasText: CONNECTION_MESSAGE }).waitFor();
+  await shoot(page, "connection");
+  await page.unroute("**/api/changes");
+  await page.waitForFunction(() => !document.querySelector("#notice")?.textContent, undefined, { timeout: 10_000 });
+
+  // A save that landed but whose answer was lost is verified, not reported as failed or as a lost connection.
+  await page.route("**/api/file", async route => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    await route.fetch();
+    await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "outcome_unknown", message: "Save not yet confirmed; read the current file before retrying.", details: { outcome: "outcome_unknown", retrySafe: false } } }) });
+  });
+  // The checkout's change is reviewed first, as the reader asks.
+  await page.getByRole("button", { name: "Mark all as seen" }).click();
+  await page.locator(".ProseMirror p").filter({ hasText: "The checked-out draft." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Edited.");
+  await notice(page).filter({ hasText: "Save not yet confirmed. Your edit is retained here." }).waitFor();
+  await shoot(page, "save-unconfirmed");
+  await page.unroute("**/api/file");
+  await notice(page).filter({ hasText: "The current file matches your edit." }).waitFor({ timeout: 10_000 });
+  assert.equal(await Bun.file(path).text(), "# Plan\n\nThe checked-out draft. Edited.\n");
+
+  // A failed Go says why, on its button.
+  daemon.hostTurns.lease("local", "fixture-host", "reader-errors");
+  const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
+  if (!await empty.isVisible()) await page.locator("#comment").click();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await empty.click();
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("turn assign"));
+  const assignment = await page.evaluate(() => navigator.clipboard.readText());
+  await daemon.turnOperation("assign", { handoff: /handoff:[a-f0-9-]{36}/.exec(assignment)![0], name: "Sol", agentId: "paseo:sol", hostId: "fixture-host" });
+  const go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+  await go.waitFor();
+  await page.route("**/api/turn", route => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "agent_unavailable", message: "Sol is not waiting on this document.", details: { outcome: "not_applied", retrySafe: true } } }) }));
+  await go.click();
+  const failed = page.locator(".wm-turn-agent[data-failed]");
+  await failed.waitFor();
+  assert.equal(await failed.locator(".wm-turn-button").getAttribute("aria-label"), "Sol: Go failed: Sol is not waiting on this document.");
+  await go.hover();
+  await shoot(page, "go-failed");
+  await page.unroute("**/api/turn");
+  await page.close();
+
+  // A file missing when the reader first opens it.
+  const goneLater = join(directory, "gone.md");
+  await writeFile(goneLater, "# Gone\n");
+  const goneGrant = await daemon.service.open(goneLater);
+  await rm(goneLater);
+  const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await fresh.goto(daemon.mintTicket(goneGrant).url);
+  await shows(fresh, "isn't at its saved location", ["Retry", "Show in Folder"]);
+  await shoot(fresh, "file-missing-on-open");
+  console.log("Reader errors: file missing, permission, unexpected, connection, unconfirmed save, failed Go and missing on open each show what happened.");
+} finally {
+  await browser.close();
+  await daemon.stop();
+  await rm(directory, { recursive: true, force: true });
+}

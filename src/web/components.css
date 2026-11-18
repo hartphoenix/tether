@@ -593,6 +593,8 @@ button.tether-badge { cursor: pointer; }
 .wm-turn-agent[data-state="working"] .wm-turn-button { cursor: progress; opacity: .7; }
 .wm-turn-agent[data-state="queued"] .wm-turn-button { cursor: wait; opacity: .65; }
 .wm-turn-agent[data-state="unavailable"] .wm-turn-button { cursor: not-allowed; opacity: .4; }
+/* Failed: the last press did not reach the agent; the reason is in the button's label and caption. */
+.wm-turn-agent[data-failed][data-state] .wm-turn-button { box-shadow: 0 0 0 calc(2px * var(--wm-ui-scale, 1)) var(--tether-error); }
 .wm-turn-agent[data-state="working"] .wm-turn-button::after {
   content: "";
   position: absolute;
