@@ -16,6 +16,7 @@
     "check:topbar": "bun scripts/check-top-bar.ts",
     "check:icons": "bun scripts/check-icon-assignments.ts",
     "check:reader-views": "bun scripts/check-reader-views.ts",
+    "check:loop": "bun scripts/check-loop.ts",
     "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts",
     "check:canvas": "bun scripts/check-document-canvas.ts",
     "check:codebar": "bun scripts/check-code-toolbar.ts",
