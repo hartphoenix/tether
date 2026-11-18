@@ -603,12 +603,14 @@ function isUnconfirmedSaveFailure(failure: ApiFailure): boolean {
   return errorFacts(failure.status ?? 0, failure.details).outcome === "outcome_unknown";
 }
 /** A save whose answer was lost, held until the file shows whether it landed. Saving waits meanwhile. */
-let unconfirmedSave: { markdown: string; body: string; baseRevision: string; failure: string } | null = null;
+let unconfirmedSave: { markdown: string; body: string; baseRevision: string; failure: string; sawBase?: boolean } | null = null;
 async function confirmSave(): Promise<void> {
   const attempted = unconfirmedSave;
   if (!attempted) return;
   const disk = await loadDocument();
   if (unconfirmedSave !== attempted) return;
+  // A save still queued on the service may land after the first look; look once more on the next poll.
+  if (disk.bodyRevision === attempted.baseRevision && !attempted.sawBase) { attempted.sawBase = true; return; }
   unconfirmedSave = null;
   if (disk.body === attempted.body) {
     currentBodyRevision = disk.bodyRevision; diskBody = disk.body;
