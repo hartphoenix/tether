@@ -606,13 +606,15 @@ function isUnconfirmedSaveFailure(failure: ApiFailure): boolean {
   return errorFacts(failure.status ?? 0, failure.details).outcome === "outcome_unknown";
 }
 /** A save whose answer was lost, held until the file shows whether it landed. Saving waits meanwhile. */
-let unconfirmedSave: { markdown: string; body: string; baseRevision: string; failure: string } | null = null;
+let unconfirmedSave: { markdown: string; body: string; baseRevision: string; locationVersion: number; failure: string } | null = null;
 async function confirmSave(): Promise<void> {
   const attempted = unconfirmedSave;
   if (!attempted) return;
   const disk = await loadDocument();
   if (unconfirmedSave !== attempted) return;
   unconfirmedSave = null;
+  // The document now points at a different file: matching bytes there say nothing about this save.
+  if ((disk.locationVersion ?? 0) !== attempted.locationVersion) { showConflict(); return; }
   if (disk.body === attempted.body) {
     currentBodyRevision = disk.bodyRevision; diskBody = disk.body; currentLocationVersion = disk.locationVersion ?? currentLocationVersion;
     currentLedgerRevision = disk.ledgerRevision; savedEditorMarkdown = attempted.markdown;
@@ -635,14 +637,14 @@ async function save(): Promise<boolean> {
   }
   saveInFlight = true;
   let succeeded = true;
-  const attempted = { markdown, body: currentContent(markdown), baseRevision: currentBodyRevision };
+  const attempted = { markdown, body: currentContent(markdown), baseRevision: currentBodyRevision, locationVersion: currentLocationVersion };
   // What this reader would save with no edit: the agent's diff leaves out lines that differ only by it.
   // The service keeps no history for bodies over 2 MiB, so a larger one sends none.
   const baseline = attempted.body.length < 2 * 1024 * 1024 ? currentContent(savedEditorMarkdown) : undefined;
   try {
     const result = await api<DocumentResponse>("api/file", {
       method: "PUT",
-      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision, expectedLocationVersion: currentLocationVersion }),
+      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision, expectedLocationVersion: attempted.locationVersion }),
     });
     currentBodyRevision = result.bodyRevision;
     currentLocationVersion = result.locationVersion ?? currentLocationVersion;
