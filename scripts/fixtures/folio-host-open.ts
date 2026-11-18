@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright';
 import { createDaemon } from '../../src/server/server';
 import { resolveConfig } from '../../src/server/config';
-import { controlRecentsAdd, controlRecentsLaunch, controlRequest } from '../../src/server/lifecycle';
+import { controlRecentsAdd, controlRecentsLaunch, controlRequest, statusDaemon } from '../../src/server/lifecycle';
 import { startCmuxBridge, stopCmuxBridge } from '../../src/hosts/cmux-bridge';
 import { MINIMUM_CMUX_VERSION, SUPPORTED_CMUX_BUILD, SUPPORTED_CMUX_COMMIT } from '../../src/hosts/cmux';
 import type { WebResponder } from '../../src/web/bundle';
@@ -22,6 +22,8 @@ export async function checkFolioHostOpen(browser: Browser, web: WebResponder): P
   const paseoTarget = { host: 'paseo', hostId: 'paseo-host', workspaceId };
   try {
     await daemon.ready;
+    const status = await statusDaemon(config);
+    assert(status.running && status.accountCheck);
     const path = join(directory, 'review.md');
     await writeFile(path, '# Host open regression\n\nOpen this document from Folio.\n');
     await controlRecentsAdd(config, path);
@@ -76,7 +78,9 @@ console.log(JSON.stringify(result));
     for (const intent of batch.intents) {
       assert.equal(intent.kind, 'document'); assert.equal(intent.origin, 'user');
       assert.equal(intent.documentId, grant.documentId); assert.equal(intent.path, grant.realPath); assert.deepEqual(intent.target, paseoTarget);
-      assert.equal(new URL(intent.url).pathname, '/launch');
+      const pathname = new URL(intent.url).pathname;
+      if (status.accountCheck.status === 'checked') assert.match(pathname, /^\/s\/[^/]+\/$/);
+      else assert.equal(pathname, '/launch');
     }
     const threadLaunch = batch.intents.find(intent => new URL(intent.url).hash === '#tether-threads');
     assert(threadLaunch, 'Thread badge sends a drawer-opening intent to Paseo');

@@ -43,7 +43,7 @@ Right-click a Go button or its role label to choose **Rename agent…** or **Cop
 
 When a document has no assigned agent, click its empty Go placeholder to copy an assignment prompt. The receiving agent chooses a role name and an available icon; Tether assigns its color. The prompt refuses to fill a slot another agent has since occupied. Adding an additional role to an occupied document is separate from takeover.
 
-Delivery follows the composer's synchronized steer, interrupt or queue setting; before one has been supplied, it uses steer. Subscriptions and accepted presses survive service restarts. The plugin reconnects automatically, resumes unsent work, and checks uncertain deliveries without resending them. The button shows permission requests or delivery uncertainty when attention is needed. Fly uses the same behavior through the configured shared connection.
+Delivery follows the composer's synchronized steer, interrupt or queue setting; before one has been supplied, it uses steer. Subscriptions and accepted presses survive service restarts. The plugin reconnects automatically, resumes unsent work, and checks uncertain deliveries without resending them. The button shows permission requests or delivery uncertainty when attention is needed.
 
 ## Chat annotations
 

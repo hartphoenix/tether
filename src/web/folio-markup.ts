@@ -24,8 +24,7 @@ export function folioMarkup(options: FolioPageOptions): string {
       </section>
       <section class="settings-section tether-section" aria-labelledby="archive-title"><h3 id="archive-title">Archive</h3><p class="settings-hint" id="retention-help">Delete archived conversations after this period. Markdown files are kept.</p><label for="retention-mode">Keep archived conversations</label><div class="settings-row"><select id="retention-mode" aria-describedby="retention-help"><option value="days">For a set number of days</option><option value="forever">Forever</option><option value="immediate">Delete immediately</option></select><input id="retention-days" type="number" min="1" step="1" value="30" aria-label="Retention days"></div></section>
       <div class="dialog-actions tether-dialog-actions"><span id="settings-feedback" role="status"></span><button id="settings-cancel" class="tether-button">${options.settingsOnly ? "Discard changes" : "Cancel"}</button><button id="settings-save" class="tether-button primary">Save preferences</button></div>
-    </div>${options.settingsOnly ? '<div id="fly-settings"></div>' : ""}
+    </div>
   </div>
-  ${options.shared ? '<div id="path-dialog" class="dialog tether-dialog" role="dialog" aria-modal="true" aria-label="Markdown location"><form id="path-form"><label>Machine <select id="path-machine" required></select></label><label>Markdown path <input id="path-value" required autocomplete="off" style="width:100%"></label><div class="dialog-actions tether-dialog-actions"><button type="button" id="path-cancel" class="tether-button">Cancel</button><button class="tether-button">Open</button></div></form></div>' : ""}
 `;
 }

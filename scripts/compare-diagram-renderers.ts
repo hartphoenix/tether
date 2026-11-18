@@ -167,7 +167,7 @@ try {
     annotation[r] = { snapped, region, viewBox };
     await page.keyboard.press("Escape");
   }
-  // Relayout: the same comment viewed at phone width, where Pele changes the layout.
+  // Relayout: the same comment viewed at a narrow width, where Pele changes the layout.
   await page.setViewportSize({ width: 390, height: 900 });
   for (const r of renderers) {
     await page.goto(urls[r]);

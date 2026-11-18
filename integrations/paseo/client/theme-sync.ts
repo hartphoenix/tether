@@ -1,7 +1,7 @@
 import { isViewPath } from "../../../src/shared/view-path";
 import type { PluginTheme } from '@getpaseo/plugin';
 import { tetherThemes } from './themes';
-import { sharedReaderSchema, type Intent } from '../shared/contracts';
+import type { Intent } from '../shared/contracts';
 
 declare const localStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void };
 declare const crypto: { randomUUID(): string };
@@ -43,10 +43,8 @@ export function themedLaunch(value: string): string {
 
 export function intentBrowserUrl(intent: Intent): string {
   if (intent.kind === "agent-chat") throw new Error("An agent chat intent is not a browser launch.");
-  if (!intent.sharedReader) return themedLaunch(intent.url);
-  const reader = sharedReaderSchema.parse(intent.sharedReader);
-  if (reader.url !== intent.url) throw new Error('Mismatched shared reader address');
-  return `${reader.url}?themeClient=${themeClientId()}`;
+
+  return themedLaunch(intent.url);
 }
 
 const reports = new Map<string, { theme: string | null; promise: Promise<unknown>; settled: boolean }>();

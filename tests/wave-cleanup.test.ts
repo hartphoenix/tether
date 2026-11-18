@@ -6,13 +6,10 @@ import { runCli } from "../src/cli/main";
 import { readHostPreference, hostPreference } from "../src/cli/setup";
 import { parseCommand } from "../src/cli/commands";
 import { deliveryOf, isLocalHost } from "../src/hosts/routes/local";
-import { SetupAttempts } from "../src/remote/setup-attempts";
 import { stopRetiredWaveBridge } from "../src/hosts/wave-cleanup";
-import { Database } from "bun:sqlite";
 
 test("retired host selections are rejected while saved preferences and identities remain usable", async () => {
   const directory = await mkdtemp('/tmp/tether-retired-host-');
-  const db = new Database(':memory:');
   try {
     const config = resolveConfig({ configDir: directory });
     await writeFile(join(directory, 'launch.json'), JSON.stringify({ host: 'wave' }));
@@ -22,8 +19,7 @@ test("retired host selections are rejected while saved preferences and identitie
     for (const command of ['install', 'status']) expect(() => parseCommand(['wave', command])).toThrow();
     expect(isLocalHost('tether:wave')).toBe(true);
     expect(deliveryOf('tether:wave')).toBe('pull');
-    expect(() => new SetupAttempts(db).save({ hub: 'Mac', machine: 'Mac', access: 'wave', qualifyPaths: false, internet: false })).toThrow();
-  } finally { db.close(); await rm(directory, { recursive: true, force: true }); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test("wave uninstall removes legacy widgets and authenticated bridge record, preserving other data", async () => {

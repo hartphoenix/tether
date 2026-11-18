@@ -20,7 +20,6 @@ function runPage(snapshot: Record<string, unknown>, savedView?: string, settings
     const endpoint = String(input).split("/api/")[1] ?? "";
     reads.push(endpoint);
     if (endpoint === "presence") return Response.json({ instanceId: currentSnapshot.instanceId, preferences: currentTheme });
-    if (endpoint === "fly/status") return Response.json({ configured: false, enabled: false, machines: [], clients: [], attempts: [] });
     if (endpoint === "snapshot") return Response.json({ ...currentSnapshot, preferences: currentTheme });
     if (endpoint === "preferences") return Response.json(currentTheme);
     if (init?.body) requests.push({ endpoint, body: JSON.parse(String(init.body)) });

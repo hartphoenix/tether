@@ -6,7 +6,7 @@ const pathSchema = z.string().min(1).max(32768);
 const idSchema = z.string().min(1).max(256);
 // Missing generations are accepted by validation only to return a useful reload error.
 const generationInput = { generation: z.string().max(128).optional() };
-export const connectionSchema = z.object({ generation: z.string(), tetherPath: z.string(), profile: z.string(), shared: z.boolean().optional(), libraryId: z.string().uuid().optional(), sharedOrigin: z.string().url().optional() });
+export const connectionSchema = z.object({ generation: z.string(), tetherPath: z.string(), profile: z.string() });
 export type Connection = z.infer<typeof connectionSchema>;
 
 /** The subset of a Tether Folio entry the plugin renders. */
@@ -29,23 +29,12 @@ export const folioEntrySchema = z.object({
 });
 export type FolioEntry = z.infer<typeof folioEntrySchema>;
 
-/** This address has already been authorized against the local receiver's connection. */
-export const sharedReaderSchema = z.object({ origin: z.string(), documentId: z.string().uuid(), url: z.string() }).refine(value => {
-  try {
-    const url = new URL(value.url);
-    return url.protocol === "https:" && url.origin === value.origin && !url.username && !url.password && !url.search && !url.hash
-      && url.pathname === `/reader/d/${value.documentId}/` && url.href === value.url;
-  } catch { return false; }
-}, "Invalid shared reader address");
-export type SharedReader = z.infer<typeof sharedReaderSchema>;
-
 /** A reader tab for a client that can open tabs, resolved to its Paseo workspace. */
 export const documentIntentSchema = z.object({
   kind: z.literal("document").optional(),
   id: z.string(),
   url: z.string(),
   workspaceId: z.string(),
-  sharedReader: sharedReaderSchema.optional(),
   documentId: z.string().uuid().optional(),
   /** Legacy daemons identify reader panels by canonical path. */
   path: z.string().optional(),
@@ -56,7 +45,7 @@ export type DocumentIntent = z.infer<typeof documentIntentSchema>;
 export type Intent = z.infer<typeof intentSchema>;
 
 /** A document announced to one workspace's header button. */
-export const noticeSchema = z.object({ path: z.string().optional(), name: z.string(), documentId: z.string().uuid().optional(), machineId: z.string().optional(), sharedReader: sharedReaderSchema.optional() });
+export const noticeSchema = z.object({ path: z.string().optional(), name: z.string(), documentId: z.string().uuid().optional(), machineId: z.string().optional() });
 export type Notice = z.infer<typeof noticeSchema>;
 
 export const statusSchema = z.object({
@@ -108,20 +97,13 @@ export const openRpc = defineRpc({
   output: z.object({ queued: z.boolean() }),
 });
 
-/** A human chooses a notice already held by this workspace; callers cannot supply URLs. */
-export const openNoticeRpc = defineRpc({
-  name: "tether.open-notice",
-  input: z.object({ ...generationInput, documentId: z.string().uuid(), workspaceId: idSchema }),
-  output: z.object({ queued: z.boolean() }),
-});
-
 export const pinRpc = defineRpc({
   name: "tether.pin",
   input: z.object({ ...generationInput, path: pathSchema.optional(), documentId: z.string().uuid().optional(), pinned: z.boolean() }).refine(value => Boolean(value.documentId || value.path)),
   output: z.object({ pinned: z.boolean() }),
 });
 
-export const folioViewSchema = z.object({ url: z.string().url(), expiresAt: z.number().finite(), sharedOrigin: z.string().url().optional() });
+export const folioViewSchema = z.object({ url: z.string().url(), expiresAt: z.number().finite() });
 export type FolioView = z.infer<typeof folioViewSchema>;
 
 /** Expected settings bind the launch to the client's cached connection, not a new executable. */
@@ -138,7 +120,6 @@ export const tetherSettings = defineSettings({
   schema: z.object({
     tetherPath: z.string().trim().max(32768).default(""),
     profile: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, "Use 1–64 letters, numbers, underscores or hyphens").default("preview"),
-    sharedConnection: z.string().trim().max(32768).default(""),
     buttons: z.boolean().default(true),
     readerPanels: z.boolean().default(true),
   }),

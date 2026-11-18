@@ -1,6 +1,6 @@
 import { requestConfirmation } from "./confirmation-dialog";
 import { tableLayoutsPlugin, tableBlockView, resizableTableView, columnResizingPlugin } from './table-layout';
-import { validTableLayouts, type TableLayout } from '../shared/table-layout';
+import type { TableLayout } from '../shared/table-layout';
 import { interfaceScaleFactor } from '../shared/interface-scale';
 import { mountFolioDrawer } from "./folio-drawer";
 import { openFolioBrowser } from "./folio-browser.js";
@@ -13,9 +13,7 @@ import { createSeenReporter } from "./document-seen";
 import { viewIsVisible } from "./view-activity";
 import { subscribeTurns } from "./turn-events";
 import { pollPreferences } from "./preferences-poll";
-import { mountReaderLayout } from "./reader-layout";
 import { formatMachinePath, type FileMachine } from "../shared/machine-path";
-import { mountMobileFolio } from "./mobile-folio";
 import { createSourceEditor } from './source-editor';
 import { diagramViewer, configureVisualAnnotations, setVisualThreads, revealVisualThread } from "./diagram-viewer";
 import { codeToolbar } from './code-toolbar';
@@ -66,7 +64,6 @@ import { createSelectionUi, reviewNoteIconSvg, type SelectionUiController } from
 import { createThemePicker } from "./themes";
 import { documentTabTitle, filenameStem } from "./document-title";
 import { DraftPersistence, recoverDraft } from "./draft-recovery";
-import { showHistoricalReviews } from "./historical-reviews";
 import { createReconnectLoop } from "./reconnect";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
@@ -80,7 +77,6 @@ import "./review.css";
 import "./fonts.css";
 import "./theme-maker.css";
 import "./thread-layout.css";
-import "./phone-reader.css";
 
 document.addEventListener("paste", pasteTextInput);
 
@@ -203,13 +199,6 @@ let attentionSequence = 0;
 let saveTimer: number | undefined;
 let saveInFlight = false;
 let saveAgain = false;
-let sharedReader = false;
-let currentLocationVersion: number | undefined;
-let unconfirmedSave: { body: string; markdown: string; baseRevision: string; frontmatter?: string } | null = null;
-let verifyingSave = false;
-const saveConfirmation = document.createElement("span");
-saveConfirmation.id = "save-confirmation";
-notice.after(saveConfirmation);
 let conflicted = false;
 let switching = false;
 let disconnected = false;
@@ -229,7 +218,6 @@ const chrome = createChromeControls({
   },
 });
 let themePicker: ReturnType<typeof createThemePicker> | null = null;
-let readerLayout: ReturnType<typeof mountReaderLayout> | undefined;
 const changesInspector = createChangesInspector();
 let appearanceRevision = "";
 let updateMounted = false;
@@ -493,7 +481,7 @@ async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<
     ...init,
     signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
     credentials: "same-origin",
-    headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(currentLocationVersion === undefined || pathname === "api/bootstrap" ? {} : { "x-tether-location-version": String(currentLocationVersion) }), ...init.headers },
+    headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...init.headers },
   });
   if (!response.ok) {
     const text = await response.text();
@@ -508,7 +496,6 @@ async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<
 async function loadDocument(): Promise<DocumentResponse> {
   const response = await fetch(apiPath("api/file"), {
     credentials: "same-origin", signal: AbortSignal.timeout(10_000),
-    headers: currentLocationVersion === undefined ? {} : { "x-tether-location-version": String(currentLocationVersion) },
   });
   if (response.ok || response.status === 422) return await response.json() as DocumentResponse;
   const text = await response.text();
@@ -592,15 +579,14 @@ async function refreshAnnotations(generation = documentGeneration, path = curren
 }
 
 const draftPersistence = new DraftPersistence(async (mutation) => {
-  if (sharedReader) return;
   await api("api/draft", mutation.method === "DELETE"
     ? { method: "DELETE" }
     : { method: "POST", body: JSON.stringify(mutation.draft) });
 });
 function scheduleSave(): void {
-  if (readOnly || switching || initializing || sharedReader && disconnected) return;
+  if (readOnly || switching || initializing) return;
   void persistDraft();
-  if (currentMarkdown() === savedEditorMarkdown || conflicted || unconfirmedSave) return;
+  if (currentMarkdown() === savedEditorMarkdown || conflicted) return;
   if (saveTimer != null) clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void save(), 600);
 }
@@ -616,15 +602,10 @@ async function persistDraft(strict = false): Promise<void> {
     scroll: canvas?.scroller.scrollTop ?? 0,
   }, strict);
 }
-function isUnconfirmedSaveFailure(failure: { status?: number; code?: string; details?: { outcome?: string } }): boolean {
-  return ((!failure.status || failure.status >= 500) && failure.details?.outcome !== "not_applied")
-    || failure.details?.outcome === "outcome_unknown"
-    || ["save_unconfirmed", "outcome_unknown"].includes(failure.code ?? "");
-}
 async function save(): Promise<boolean> {
   if (!crepe || !currentPath) return true;
   if (readOnly) return false;
-  if (conflicted || unconfirmedSave) return false;
+  if (conflicted) return false;
   if (saveInFlight) { saveAgain = true; return false; }
   const markdown = currentMarkdown();
   const savedDoc = sourceEditor ? undefined : getEditorView()?.state.doc;
@@ -638,7 +619,7 @@ async function save(): Promise<boolean> {
   try {
     const result = await api<DocumentResponse>("api/file", {
       method: "PUT",
-      body: JSON.stringify({ content: attempted.body, expectedBodyRevision: attempted.baseRevision, expectedLocationVersion: currentLocationVersion }),
+      body: JSON.stringify({ content: attempted.body, expectedBodyRevision: attempted.baseRevision }),
     });
     currentBodyRevision = result.bodyRevision;
     diskBody = result.body;
@@ -651,10 +632,7 @@ async function save(): Promise<boolean> {
   } catch (error) {
     succeeded = false;
     const failure = error as Error & { status?: number; code?: string; details?: {outcome?:string} };
-    if (sharedReader && isUnconfirmedSaveFailure(failure)) {
-      unconfirmedSave = attempted;
-      chrome.setNotice("Save not yet confirmed. Your edit is retained here.", 0);
-    } else if (failure.status === 409) showConflict();
+    if (failure.status === 409) showConflict();
     else chrome.setNotice(`Save failed: ${(error as Error).message}`, 0);
   } finally {
     saveInFlight = false;
@@ -663,35 +641,6 @@ async function save(): Promise<boolean> {
   return succeeded;
 }
 
-async function verifyUnconfirmedSave(): Promise<void> {
-  if (!unconfirmedSave || verifyingSave) return;
-  verifyingSave = true;
-  const attempted = unconfirmedSave;
-  try {
-    const result = await api<{outcome:"matches_edit"|"matches_base"|"diverged";document:DocumentResponse}>("api/verify-save", {
-      method: "POST", body: JSON.stringify({ body: attempted.body, expectedBodyRevision: attempted.baseRevision }),
-    });
-    if (unconfirmedSave !== attempted) return;
-    saveConfirmation.replaceChildren();
-    if (result.outcome === "matches_edit") {
-      unconfirmedSave = null;
-      if (attempted.frontmatter !== undefined) currentFrontmatter = attempted.frontmatter;
-      currentBodyRevision = result.document.bodyRevision; diskBody = result.document.body;
-      currentLedgerRevision = result.document.ledgerRevision; savedEditorMarkdown = attempted.markdown;
-      applyAnnotationState(result.document.annotations);
-      chrome.setNotice("The current file matches your edit.");
-      scheduleSave();
-    } else if (result.outcome === "matches_base") {
-      chrome.setNotice("The file still matches your edit’s base. Retry when ready.", 0);
-      const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Retry save";
-      retry.onclick = () => { if (unconfirmedSave !== attempted) return; unconfirmedSave = null; currentBodyRevision = attempted.baseRevision; saveConfirmation.replaceChildren(); void save(); };
-      saveConfirmation.append(retry);
-    } else {
-      unconfirmedSave = null;
-      showConflict("The file differs from both versions. Your draft is retained; compare it before saving.");
-    }
-  } finally { verifyingSave = false; }
-}
 async function postAnnotation(pathname: string, body: Record<string, unknown>, generation: number, path: string): Promise<void> {
   if (generation !== documentGeneration || path !== currentPath) throw new Error("The document changed before the annotation was sent.");
   const result = await api<DocumentResponse>(pathname, { method: "POST", body: JSON.stringify({ actor: localActor, ...body }) });
@@ -763,7 +712,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
         // Crepe falls back on an empty string; whitespace keeps language filters icon-free.
         [Crepe.Feature.CodeMirror]: { searchIcon: " ", renderPreview: renderMermaidPreview, previewOnlyByDefault: true, previewLoading: "Rendering diagram…" },
         [Crepe.Feature.ImageBlock]: {
-          proxyDomURL: source => loadImageDisplayUrl(source, currentLocationVersion),
+          proxyDomURL: loadImageDisplayUrl,
           onUpload: async file => {
             try {
               if (readOnly) throw new Error("This document is read-only.");
@@ -978,7 +927,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     applyAnnotationState(documentResponse.annotations);
     if (readOnly) {
       chrome.setNotice(documentResponse.bodyEditable === false && !documentResponse.readOnly
-        ? (document.documentElement.hasAttribute("data-phone-reader") ? "" : "Reading and commenting. Document editing is unavailable in this session.")
+        ? "Reading and commenting. Document editing is unavailable in this session."
         : `Read-only: ${documentResponse.ledgerError ?? "Malformed annotation ledger."}`, 0);
     } else {
       chrome.setNotice("");
@@ -1045,9 +994,8 @@ async function lease(generation = documentGeneration, path = currentPath, signal
       const view = getEditorView();
       document.title = view ? documentTabTitle(currentPath, view.state.doc) : filenameStem(currentPath);
     }
-    if (disconnected) { disconnected = false; editorRoot.hidden = false; annotationsRoot.hidden = false; document.getElementById("historical-reviews")?.remove(); chrome.setNotice(""); }
+    if (disconnected) { disconnected = false; chrome.setNotice(""); }
     if (!currentPath || saveInFlight) return;
-    if (unconfirmedSave) { await verifyUnconfirmedSave(); return; }
     if (readOnly && result.bodyRevision && result.bodyRevision !== currentBodyRevision) {
       const disk = await loadDocument();
       if (generation !== documentGeneration || path !== currentPath || !crepe) return;
@@ -1084,12 +1032,6 @@ async function lease(generation = documentGeneration, path = currentPath, signal
     }
     disconnected = true;
     chrome.setNotice(`Disconnected: ${(error as Error).message}`, 0);
-    if (sharedReader) {
-      const hasDraft = currentMarkdown() !== savedEditorMarkdown || !!unconfirmedSave;
-      editorRoot.hidden = !hasDraft; annotationsRoot.hidden = true;
-      if (hasDraft) chrome.setNotice("File unavailable. Your unsaved draft is retained here; saving is paused.", 0);
-      await showHistoricalReviews(query => api(`api/history${query ? `?${query}` : ""}`), document.body).catch(() => {});
-    }
     throw error;
   }
 }
@@ -1097,48 +1039,16 @@ let folioDrawer: ReturnType<typeof mountFolioDrawer> | undefined;
 async function start(signal: AbortSignal): Promise<void> {
   const bootstrap = await api<SessionBootstrap>("api/bootstrap", { signal });
   signal.throwIfAborted();
-  sharedReader = bootstrap.sharedReader === true;
   const folioButton = document.getElementById("toggle-folio") as HTMLButtonElement | null;
   if (folioButton && !folioDrawer) folioDrawer = mountFolioDrawer(folioButton, openFolioBrowser, bootstrap.document.documentId,
     width => api('api/preferences', { method: 'PUT', body: JSON.stringify({ folioWidth: width }) }),
     error => chrome.setNotice(`Could not save Folio width: ${String(error)}`));
-  currentLocationVersion = sharedReader ? bootstrap.document.locationVersion : undefined;
-  document.getElementById("historical-reviews")?.remove();
-  editorRoot.hidden = false; annotationsRoot.hidden = false;
-  if (sharedReader) try {
-    const position = JSON.parse(localStorage.getItem(`tether.position:${location.pathname}`) ?? "null");
-    if (position && typeof position.scroll === "number" && position.scroll >= 0) bootstrap.scroll = position.scroll;
-    if (position && validTableLayouts(position.tableLayouts)) bootstrap.tableLayouts = position.tableLayouts;
-    if (position && typeof position.zoom === "number" && position.zoom >= 75 && position.zoom <= 175) bootstrap.zoom = position.zoom;
-  } catch {}
   tableLayouts = bootstrap.tableLayouts ?? [];
-  if (!document.getElementById("phone-comment")) {
-    const button = document.createElement("button");
-    button.id = "phone-comment"; button.type = "button"; button.innerHTML = iconSvg("pencil-line");
-    button.setAttribute("aria-label", "Comment on selection");
-    button.title = "Comment on selection";
-    button.addEventListener("mousedown", event => event.preventDefault());
-    button.addEventListener("click", () => {
-      const view = getEditorView();
-      const anchor = view && captureAnchor(view, currentBodyRevision);
-      if (anchor) annotationUi?.openCommentComposer(anchor);
-      else chrome.setNotice("Select a passage first.");
-    });
-    button.className = "wm-comment-button";
-    const controls = document.createElement("nav");
-    controls.setAttribute("aria-label", "Reader comments");
-    controls.className = "wm-phone-controls";
-    controls.append(button);
-    document.body.append(controls);
-    const mobileTheme = themeButton.closest<HTMLElement>(".wm-theme-picker")!;
-    const folio = bootstrap.remoteReader ? mountMobileFolio({ settingsUrl: sharedReader ? "/settings/" : undefined, list: () => api("api/folio"), beforeOpen: () => annotationUi?.setRailOpen(false) }) : undefined;
-    readerLayout = mountReaderLayout({ controls, extras: [fileActions.root, sourceButton], comment: commentButton, theme: mobileTheme, closeFolio: () => folio?.close(false) });
-  }
   if (bootstrap.updateControls && !updateMounted) { mountUpdates(); updateMounted = true; }
   pageOpensLinks = bootstrap.capabilities?.pageOpensLinks === true;
   hostOpensWebLinks = bootstrap.capabilities?.hostOpensWebLinks === true;
   revealAvailable = bootstrap.capabilities?.revealFile === true;
-  fileActions.update(revealAvailable, readOnly || sharedReader, bootstrap.directoryPicker === true);
+  fileActions.update(revealAvailable, readOnly, bootstrap.directoryPicker === true);
   // Host-owned turn status arrives without periodic Go requests.
   stopTurns?.();
   stopTurns = subscribeTurns('api/turn-events', (value: { agents: TurnAgent[]; identityRevision?: number }) => {
@@ -1156,12 +1066,10 @@ async function start(signal: AbortSignal): Promise<void> {
   themePicker?.destroy();
   try {
     themePicker = createThemePicker(themeButton, themeMenu, editorRoot, {
-      readerLayout,
       initialTheme: bootstrap.preferences.theme,
-      hideInheritance: bootstrap.remoteReader && !sharedReader,
       paseoTheme: bootstrap.preferences.paseoTheme,
       customThemes: bootstrap.preferences.customThemes,
-      makerButton: bootstrap.remoteReader && !sharedReader ? undefined : document.querySelector<HTMLButtonElement>("#theme-maker")!,
+      makerButton: document.querySelector<HTMLButtonElement>("#theme-maker")!,
       persist: (mutation) => api("api/preferences", { method: "PUT", body: JSON.stringify(mutation) }),
       onError: (message) => chrome.setNotice(message),
     });
@@ -1200,10 +1108,6 @@ let positionTimer: number | undefined;
 function persistPosition(keepalive = false): void {
   clearTimeout(positionTimer);
   if (!initialized || initializing) return;
-  if (sharedReader) {
-    try { localStorage.setItem(`tether.position:${location.pathname}`, JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom(), tableLayouts })); } catch {}
-    return;
-  }
   void api("api/position", { method: "POST", body: JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom(), tableLayouts }), keepalive }).catch(() => {});
 }
 addEventListener("scroll", (event) => {
@@ -1286,7 +1190,7 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();
   if (pageOpensLinks && opensAsDocument(target)) {
     const opener = document.createElement("a");
-    opener.href = documentLinkPath(target) + (currentLocationVersion === undefined ? "" : `&locationVersion=${currentLocationVersion}`);
+    opener.href = documentLinkPath(target);
     opener.target = "_blank";
     opener.rel = "noopener";
     opener.click();
@@ -1336,10 +1240,7 @@ const connection = createReconnectLoop({
   intervalMs: 1500,
   run: async signal => {
     if (!viewIsVisible()) return;
-    if (!initialized) {
-      try { await start(signal); }
-      catch (error) { if (location.pathname.startsWith("/reader/d/")) await showHistoricalReviews(query => api(`api/history${query ? `?${query}` : ""}`), document.body).catch(() => {}); throw error; }
-    }
+    if (!initialized) await start(signal);
     else await lease(documentGeneration, currentPath, signal);
     // Retry the latest editor state, not an obsolete failed draft request.
     await persistDraft();
@@ -1381,7 +1282,6 @@ addEventListener("pagehide", event => {
   headingMenuCleanup?.();
   overflowMenu?.destroy();
   themePicker?.destroy();
-  readerLayout?.destroy();
   chrome.destroy();
   appearanceSizing.destroy();
   fileActions.destroy();

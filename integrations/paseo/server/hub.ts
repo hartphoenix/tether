@@ -1,6 +1,6 @@
 import { localTransport, type LibraryTransport } from "./transport";
 import type { Connection, FolioEntry, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
-import { folioEntrySchema, folioViewSchema, sharedReaderSchema, type SharedReader, type FolioView } from "../shared/contracts";
+import { folioEntrySchema, folioViewSchema, type FolioView } from "../shared/contracts";
 import type { TetherRunner } from "./tether-cli";
 
 /** One intent as `tether paseo wait` returns it. */
@@ -11,14 +11,13 @@ type TetherIntent = {
   path?: string;
   documentId?: string;
   machineId?: string;
-  sharedReader?: SharedReader;
   kind: "document" | "recents" | "agent-chat";
   roleId?: string;
   origin: "user" | "agent";
   target?: Record<string, string>;
   expiresAt: number;
 };
-export type WaitBatch = { libraryId?: string; origin?: string; cursor: number; folio: number; intents: TetherIntent[]; instanceId: string };
+export type WaitBatch = { cursor: number; folio: number; intents: TetherIntent[]; instanceId: string };
 
 /** The Paseo lookup the hub needs, supplied from a handler context. */
 export type PaseoLookup = {
@@ -27,7 +26,6 @@ export type PaseoLookup = {
 
 export type HubOptions = {
   run: TetherRunner;
-  transport?: LibraryTransport;
   connection?: Connection;
   now?: () => number;
   leaseMs?: number;
@@ -43,8 +41,8 @@ export type HubOptions = {
   readerHost?: () => Promise<string>;
 };
 
-type Held = { intent: Intent; leaseUntil: number; expiresAt: number; notices: Map<string, Announced>; local?: boolean };
-type Announced = { path?: string; documentId?: string; machineId?: string; sharedReader?: SharedReader; at: number };
+type Held = { intent: Intent; leaseUntil: number; expiresAt: number; notices: Map<string, Announced> };
+type Announced = { path?: string; documentId?: string; machineId?: string; at: number };
 
 function fileName(path: string): string {
   return path.split("/").pop()?.replace(/\.(md|markdown)$/i, "") ?? path;
@@ -93,7 +91,7 @@ export class Hub {
   private status: HubStatus = { connected: false, tether: null, error: null };
 
   constructor(private readonly options: HubOptions) {
-    this.transport = options.transport ?? localTransport(options.run, options.readerHost);
+    this.transport = localTransport(options.run, options.readerHost);
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }
@@ -157,10 +155,6 @@ export class Hub {
     this.assertActive();
     const batch = await this.transport.pull(this.cursor, this.folioVersion, this.options.waitSeconds ?? 20, this.agentChatUntil > this.now() ? this.options.agentChatHost?.() : undefined);
     this.assertActive();
-    if (this.options.connection?.shared && batch.libraryId && batch.origin) {
-      if (!/^[a-f0-9-]{36}$/i.test(batch.libraryId) || new URL(batch.origin).origin !== batch.origin || !batch.origin.startsWith("https://")) throw new Error("Invalid shared library identity.");
-      Object.assign(this.options.connection, { libraryId: batch.libraryId, sharedOrigin: batch.origin });
-    }
     if (batch.instanceId !== this.instanceId) {
       // A restarted daemon numbers intents and Folio versions from scratch.
       this.instanceId = batch.instanceId;
@@ -185,7 +179,7 @@ export class Hub {
       }
       if (intent.origin === "agent" || intent.kind !== "document") {
         acknowledged.push(intent.id);
-        if (intent.origin === "agent" && (intent.path || intent.sharedReader)) {
+        if (intent.origin === "agent" && intent.path) {
           const workspace = await this.workspaceFor(intent.target);
           this.assertActive();
           this.announce(intent, workspace);
@@ -196,7 +190,7 @@ export class Hub {
       this.assertActive();
       if (!workspaceId || !intent.url) { acknowledged.push(intent.id); continue; }
       this.held.set(intent.id, { intent: { id: intent.id, url: intent.url, workspaceId, ...(intent.path ? { path: intent.path } : {}), ...(intent.documentId ? { documentId: intent.documentId } : {}) }, leaseUntil: 0, expiresAt: intent.expiresAt,
-        notices: new Map([...this.notices].filter(([, notice]) => !notice.sharedReader && (notice.documentId ? notice.documentId === intent.documentId : notice.path === intent.path))),
+        notices: new Map([...this.notices].filter(([, notice]) => (notice.documentId ? notice.documentId === intent.documentId : notice.path === intent.path))),
       });
       this.changed();
     }
@@ -221,15 +215,13 @@ export class Hub {
 
   /** Named from Folio when it knows the document, so the title stays current. */
   private notice(value: Announced): Notice {
-    if (value.sharedReader) return { sharedReader: value.sharedReader, documentId: value.sharedReader.documentId, name: `Shared document (${new URL(value.sharedReader.origin).host})` };
     const entry = this.folio?.find(entry => value.documentId ? entry.documentId === value.documentId : entry.path === value.path);
     return { path: value.path, ...(value.documentId ? { documentId: value.documentId } : {}), ...(value.machineId ? { machineId: value.machineId } : {}), name: entry?.name ?? fileName(value.path ?? "Document") };
   }
 
   private announce(intent: TetherIntent, workspaceId: string | null): void {
     if (!workspaceId) return;
-    const sharedReader = intent.sharedReader ? sharedReaderSchema.parse(intent.sharedReader) : undefined;
-    this.notices.set(workspaceId, { ...(sharedReader ? { sharedReader } : { path: intent.path, documentId: intent.documentId, machineId: intent.machineId }), at: this.now() });
+    this.notices.set(workspaceId, { path: intent.path, documentId: intent.documentId, machineId: intent.machineId, at: this.now() });
     this.changed();
   }
 
@@ -241,7 +233,7 @@ export class Hub {
     this.folioRevision += 1;
     // A notice lasts until its document is opened anywhere, which records a newer open.
     for (const [workspaceId, notice] of this.notices) {
-      if (!notice.sharedReader && (entries.find(entry => notice.documentId ? entry.documentId === notice.documentId : entry.path === notice.path)?.openedAt ?? 0) > notice.at) this.notices.delete(workspaceId);
+      if ((entries.find(entry => notice.documentId ? entry.documentId === notice.documentId : entry.path === notice.path)?.openedAt ?? 0) > notice.at) this.notices.delete(workspaceId);
     }
     this.changed();
   }
@@ -304,8 +296,7 @@ export class Hub {
     const done = ids.filter(id => this.held.has(id));
     for (let index = 0; index < done.length; index += 256) {
       const chunk = done.slice(index, index + 256);
-      const daemonIds = chunk.filter(id => !this.held.get(id)?.local);
-      if (daemonIds.length) await this.transport.acknowledge(daemonIds);
+      await this.transport.acknowledge(chunk);
       this.assertActive();
       for (const id of chunk) {
         const held = this.held.get(id);
@@ -326,33 +317,14 @@ export class Hub {
   /** Open a document for the user; the tab returns through `pump` as an intent. */
   async open(path: string, workspaceId: string, openThreads = false): Promise<void> {
     this.assertActive();
-    const reader = await this.transport.open(path, workspaceId, openThreads);
+    await this.transport.open(path, workspaceId, openThreads);
     this.assertActive();
-    if (reader) {
-      sharedReaderSchema.parse(reader);
-      const id = crypto.randomUUID();
-      this.held.set(id, { intent: { id, url: reader.url, workspaceId, sharedReader: reader }, leaseUntil: 0, expiresAt: this.now() + 30_000,
-        notices: new Map([...this.notices].filter(([, notice]) => notice.sharedReader?.documentId === reader.documentId)), local: true });
-      this.changed();
-    }
-  }
-
-  /** Only the human's notice click creates a browser intent for a shared reader. */
-  async openNotice(documentId: string, workspaceId: string): Promise<void> {
-    this.assertActive();
-    const notice = this.notices.get(workspaceId), reader = notice?.sharedReader;
-    if (!reader || reader.documentId !== documentId) throw new Error("This shared reader notice is no longer available.");
-    // Repeated clicks before tab acknowledgement reuse the same delivery.
-    if ([...this.held.values()].some(held => held.local && held.notices.get(workspaceId) === notice)) return;
-    const id = crypto.randomUUID();
-    this.held.set(id, { intent: { id, url: reader.url, sharedReader: reader, workspaceId }, leaseUntil: 0, expiresAt: this.now() + 30_000, notices: new Map([[workspaceId, notice!]]), local: true });
-    this.changed();
   }
 
   async agentChat(documentId: string, roleId: string) {
     this.assertActive();
     const hostId = this.options.agentChatHost?.();
-    if (!hostId || !this.transport.agentChat) throw new Error("Agent chat navigation is unavailable.");
+    if (!hostId) throw new Error("Agent chat navigation is unavailable.");
     const receiver = await this.transport.agentChat(documentId, roleId, hostId);
     this.assertActive();
     if (receiver.hostId !== this.options.agentChatHost?.()) throw new Error("The role changed Paseo hosts.");

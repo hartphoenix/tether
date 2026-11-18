@@ -149,7 +149,6 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
   mounts.add(dispose);
 
   function begin(cached?: string): void {
-    let sharedOrigin: string | undefined;
     stopAttempt();
     options.onState("loading");
     let active = true;
@@ -171,9 +170,9 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     const sendHostState = () => {
       if (!live() || !domReady || !finalUrl || !guest?.executeJavaScript) return;
       const state = getState();
-      // The plugin's authenticated shared connection carries only an invalidation
+      // The plugin carries only an invalidation
       // token here. Each page still fetches through its own scoped session.
-      const folioRevision = visible && state.status.connected && !sharedOrigin && state.folioRevision !== undefined
+      const folioRevision = visible && state.status.connected && state.folioRevision !== undefined
         ? JSON.stringify([state.connection?.generation, state.status.tether, state.folioRevision]) : undefined;
       const writer = themeChannel ? paseoThemeWriter() : undefined;
       const payload = JSON.stringify({ visible, folioRevision, ...(writer ? { paseoTheme: { channel: themeChannel, writer } } : {}) });
@@ -209,31 +208,18 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       retryPending = true;
       scheduleRetry();
     };
-    timer = setTimeout(fail, cached ? options.loadTimeoutMs ?? (sharedOrigin ? 120_000 : 5_000) : options.launchTimeoutMs ?? 15_000);
+    timer = setTimeout(fail, cached ? options.loadTimeoutMs ?? 5_000 : options.launchTimeoutMs ?? 15_000);
 
-    const sharedUrl = (value: string) => {
-      const url = new URL(value);
-      if (url.protocol !== "https:" || url.origin !== sharedOrigin || url.username || url.password || url.hash
-        || !/^(?:\/folio\/?|\/settings\/?|\/auth\/login|\/reader\/d\/[a-f0-9-]{36}\/)$/.test(url.pathname)
-        || [...url.searchParams.keys()].some(key => key !== "next" && key !== "themeClient" && key !== "embedded")
-        || url.searchParams.has("themeClient") && !/^[a-f0-9-]{36}$/i.test(url.searchParams.get("themeClient")!)) throw new Error("Invalid shared Folio address");
-      if (url.searchParams.has("next")) {
-        const next = new URL(url.searchParams.get("next")!, sharedOrigin);
-        if (next.origin !== sharedOrigin || !/^\/(?:folio|settings)\/?$/.test(next.pathname) || [...next.searchParams.keys()].some(key => key !== "themeClient" && key !== "embedded") || next.hash) throw new Error("Invalid sign-in destination");
-      }
-      return url;
-    };
     const attach = (value: string) => {
       if (!live()) return;
       try {
-        const url = sharedOrigin ? sharedUrl(value) : cached ? localUrl(value, kind) : launchUrl(value, kind);
-        if (sharedOrigin) { if (url.pathname !== "/folio/") throw new Error("Invalid shared Folio launch"); }
-        else if (cached) {
+        const url = cached ? localUrl(value, kind) : launchUrl(value, kind);
+        if (cached) {
           if (isSessionPath(url.pathname, kind) && (url.searchParams.has("surface") || url.searchParams.has("themeClient"))) launchUrl(value, kind);
           else sessionUrl(value, url.origin, kind);
         }
         if (typeof document === "undefined" || !container || typeof (container as Container).appendChild !== "function") throw new Error("Webview unavailable");
-        if (!sharedOrigin && isSessionPath(url.pathname, kind)) directUrl = url.href;
+        if (isSessionPath(url.pathname, kind)) directUrl = url.href;
         guest = document.createElement("webview");
         const listen = (name: string, listener: Listener) => {
           listeners.set(name, listener);
@@ -244,7 +230,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
           clearTimeout(timer);
           retryDelay = 500;
           retryPending = false;
-          if (!sharedOrigin) sessions.set(options.cacheKey, finalUrl);
+          sessions.set(options.cacheKey, finalUrl);
           committedUrl = finalUrl;
           options.onSession?.(finalUrl);
           options.onState("ready");
@@ -283,11 +269,8 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
           try {
             const current = new URL(committedUrl), source = new URL(event.sourceId ?? "");
             if (!isFolioBridgeSource(source, current, kind)) return;
-            const target = sharedOrigin ? sharedUrl(event.message.slice(prefix.length)) : localUrl(event.message.slice(prefix.length), kind);
-            if (sharedOrigin) {
-              if (current.pathname !== "/folio/" || !(target.pathname === "/settings/" || target.pathname.startsWith("/reader/")) || target.searchParams.has("next")) return;
-              target.searchParams.delete("embedded");
-            } else if (target.origin !== current.origin || target.pathname !== current.pathname + (kind === "reader" ? "folio/settings" : "settings") || target.search || target.hash) return;
+            const target = localUrl(event.message.slice(prefix.length), kind);
+            if (target.origin !== current.origin || target.pathname !== current.pathname + (kind === "reader" ? "folio/settings" : "settings") || target.search || target.hash) return;
             options.onOpenBrowser(target.href);
           } catch { /* Ignore unrelated or invalid guest messages without replacing Folio. */ }
         });
@@ -298,13 +281,13 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
           lastHostState = "";
           finalUrl = undefined;
           clearTimeout(timer);
-          timer = setTimeout(fail, options.loadTimeoutMs ?? (sharedOrigin ? 120_000 : 5_000));
+          timer = setTimeout(fail, options.loadTimeoutMs ?? 5_000);
         });
         listen("did-frame-navigate", event => {
           if (!live() || !event.isMainFrame) return;
           try {
             if (!event.httpResponseCode || event.httpResponseCode < 200 || event.httpResponseCode >= 300) throw new Error("Tether navigation failed");
-            finalUrl = sharedOrigin ? sharedUrl(event.url ?? "").href : sessionUrl(event.url ?? "", url.origin, kind);
+            finalUrl = sessionUrl(event.url ?? "", url.origin, kind);
             ready();
           } catch { fail(); }
         });
@@ -334,7 +317,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         Object.assign(guest.style, { width: "100%", height: "100%", display: "flex", flex: "1" });
         guest.setAttribute("src", url.href);
         clearTimeout(timer);
-        timer = setTimeout(fail, options.loadTimeoutMs ?? (sharedOrigin ? 120_000 : 5_000));
+        timer = setTimeout(fail, options.loadTimeoutMs ?? 5_000);
         (container as Container).appendChild(guest);
         stopVisibility = observePaneVisibility(container, value => { visible = value; sendHostState(); });
         stopState = subscribeState(sendHostState);
@@ -347,11 +330,6 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       void Promise.resolve().then(() => live() ? options.launch() : undefined).then(launch => {
         if (!live() || !launch) return;
         if (!Number.isFinite(launch.expiresAt) || launch.expiresAt <= Date.now()) { fail(); return; }
-        if (launch.sharedOrigin) {
-          const origin = new URL(launch.sharedOrigin);
-          if (origin.protocol !== "https:" || origin.origin !== launch.sharedOrigin) { fail(); return; }
-          sharedOrigin = origin.origin;
-        }
         attach(launch.url);
       }).catch(fail);
     }

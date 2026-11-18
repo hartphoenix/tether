@@ -54,7 +54,6 @@ try {
       await library.locator('#freshness').waitFor({ state: 'hidden' });
       const openSettings = async () => {
         await folio.locator('#settings-dialog').waitFor({ state: 'visible' });
-        await folio.getByRole('button', { name: 'Set up Tether Fly', exact: true }).waitFor();
         await folio.evaluate(() => document.fonts.ready);
       };
       const scale = async (value: number) => folio.locator('#ui-scale').evaluate((el, value) => { (el as HTMLInputElement).value = String(value); el.dispatchEvent(new Event('input')); }, value);

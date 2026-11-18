@@ -4,7 +4,7 @@ import { connectTurnTransport } from "./turn-transport";
 import { TurnDispatcher, waitForTurnConnection } from "./turn-dispatcher";
 
 /** One host-owned connection, restarted automatically without agent turns. */
-export function startTurnAdapter(run: TetherRunner, connection: string, lifetime: AbortSignal) {
+export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
   const instance = crypto.randomUUID();
   let stage = "host", connections = 0;
   let connected: { hostId: string; transport: Awaited<ReturnType<typeof connectTurnTransport>> } | undefined;
@@ -22,7 +22,7 @@ export function startTurnAdapter(run: TetherRunner, connection: string, lifetime
         stage = "host"; host = await connectTurnHost();
         signal.throwIfAborted();
         stage = "tether";
-        const transport = await connectTurnTransport(run, connection, signal);
+        const transport = await connectTurnTransport(run, signal);
         stage = "lease";
         let lease = await transport.command({ action: "lease", hostId: host.hostId, instance });
         connections++;
