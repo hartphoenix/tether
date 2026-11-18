@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { runtimeRoot } from "./runtime-paths";
+import { atomicWrite } from "./cli/harness-config";
 import type { TetherConfig } from "./server/config";
 
 /** The guide a fresh setup seeds, as it should read now. */
@@ -38,8 +39,9 @@ export async function guideState(config: TetherConfig, root = runtimeRoot()) {
 export async function writeGuide(config: TetherConfig, root = runtimeRoot()): Promise<string> {
   await seedGuideAssets(config, root);
   const { path, content } = await welcomeGuide(config, root);
-  await writeFile(path, content, { mode: 0o600 });
-  await writeFile(guideRecord(config), JSON.stringify({ sha256: sha256(content) }) + "\n", { mode: 0o600 });
+  // A crash mid-write must never leave a truncated guide in the person's documents.
+  await atomicWrite(path, content);
+  await atomicWrite(guideRecord(config), JSON.stringify({ sha256: sha256(content) }) + "\n");
   return path;
 }
 
