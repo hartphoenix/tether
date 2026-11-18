@@ -1,7 +1,6 @@
 import { isViewPath } from "../shared/view-path";
 import { secureReaderHtml } from "./csp";
 import { listenerCollisionMessage } from "../shared/listener-collision";
-import { reviewContext } from "./review-context";
 import { handleMcp } from "./mcp";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
@@ -1100,16 +1099,15 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         instructions: [
           recipientInstruction(recipientId),
           `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity.`,
-          "Read the returned document and threads; follow all continuation arguments and handle each thread before acknowledging the last fully handled pending page’s cursor. Use the same CLI and profile. Acknowledgement records review, not registration.",
+          "Read `context`: the document and its review. Handle each thread, then acknowledge the review's cursor; a `continuation` gives the rest with `pending --continuation`, and a cut body is whole in `document read`. Use the same CLI and profile. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
         ] };
       try {
         await bodyAttribution.sync();
-        const context = await reviewContext(unsignedOperation, { documentId: grant.documentId, actor: receipt.roleId }, "fragments", read => {
-          if (read.kind === "thread") return ["thread", reference, read.id, ...(read.continuation ? ["--continuation", read.continuation] : [])];
-          if (read.kind === "event") return ["event", reference, read.id, "--offset", String(read.offset)];
-          return ["pending", reference, "--actor", identity.name, "--continuation", read.continuation];
-        });
+        const context = {
+          document: await unsignedOperation("/control/document/read", { documentId: grant.documentId, pageMode: "whole" }),
+          review: await unsignedOperation("/control/review/pending", { documentId: grant.documentId, actor: receipt.roleId }),
+        };
         return { ...result, context };
       } catch (cause) {
         return { ...result, warnings: [{ code: "onboarding_incomplete", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) }],
@@ -1407,6 +1405,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (typeof body.body !== "string" || typeof body.expectedBodyRevision !== "string") throw invalidRequest("Document save requires body and expectedBodyRevision.");
         await bodyAttribution.flush();
         const saved = await service.saveBody({ session: grant, body: body.body, authorId: typeof body.actor === "string" ? body.actor : null, expectedBodyRevision: body.expectedBodyRevision, expectedLocationVersion: typeof body.expectedLocationVersion === "number" ? body.expectedLocationVersion : undefined });
+        agentReads.saved({ documentId: grant.documentId! }, body.expectedBodyRevision, body.body, null);
         return { documentId: saved.documentId, machineId: saved.machineId, locationVersion: saved.locationVersion, path: saved.path, bodyRevision: saved.bodyRevision };
       }
       const action = /^\/control\/review\/(edit|delete|reanchor)$/.exec(pathname)?.[1];
@@ -1600,7 +1599,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const expected = expectedBodyRevision(body);
         if (content === undefined || !expected) return error("invalid_request", "A body and expectedBodyRevision are required.", 400);
         await bodyAttribution.flush();
-        return json(await service.saveBody({ session: session.grant, body: content, authorId: HUMAN_ID, expectedBodyRevision: expected, expectedLocationVersion:typeof body.expectedLocationVersion === "number" ? body.expectedLocationVersion : undefined }));
+        const saved = await service.saveBody({ session: session.grant, body: content, authorId: HUMAN_ID, expectedBodyRevision: expected, expectedLocationVersion:typeof body.expectedLocationVersion === "number" ? body.expectedLocationVersion : undefined });
+        // The reader's baseline is the text it would have saved with no edit; an agent's diff leaves out what it respelled.
+        agentReads.saved({ documentId: session.grant.documentId! }, expected, content, typeof body.baseline === "string" ? body.baseline : null);
+        return json(saved);
       }
       if (apiPath === "/annotations" && request.method === "GET") {
         const actor = new URL(request.url).searchParams.get("actor") ?? options.actor ?? "assistant";

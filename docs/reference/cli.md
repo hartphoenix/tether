@@ -12,7 +12,7 @@ Start with `tether --help` to find a command group, then use focused help such a
 
 ## Review comments
 
-Pending identifies changed events without returning their bodies or anchors. Read each affected thread once when current text is needed. If you're missing passage context, ask for nearby text or an outline before reading the full document.
+`pending` is the review: each thread with events you have not acknowledged, in the order those events began. An open thread carries its passage once and its new messages, after the one message they follow; `earlier` counts the older messages, which `thread` returns. A resolved or deleted thread is one line: `{id, status, sequence}`. Read nearby text or an outline only when a message needs it, before reading the full document.
 Document and review commands accept either a Markdown path or `id:UUID` for an existing document, including the ID in a Go turn message. `document move` and `document create` require paths.
 
 ```sh
@@ -22,9 +22,11 @@ tether document context /path/to/doc.md THREAD_ID
 tether document outline /path/to/doc.md
 ```
 
-Follow every continuation before acknowledging. Each page of pending events has its own review cursor. Once you've handled that page and all preceding pages, acknowledge the last fully reviewed page's cursor. Don't start a fresh pending read just to get a newer cursor.
+A page holds whole threads. `continuation` appears only when threads did not fit; `pending --continuation TOKEN` returns the rest. Each page has its own `cursor`, which covers only the threads shown so far. Acknowledge the cursor of the last page you handled; don't start a fresh pending read just to get a newer cursor.
 
-An index is not completed review. Handle every listed event or assign a clear next owner before acknowledging. Check `reviewState` even when `events` is empty: `changed` supplies `acknowledgedBodyRevision` for `document diff --from-revision`; if that revision is unavailable, inspect relevant body content. `never_reviewed` requires inspecting relevant document content before acknowledging. A later thread read may contain newer events; keep using the original pending cursor.
+Handle every thread or assign a clear next owner before acknowledging. Check `reviewState` even when `threads` is empty. `changed` comes with `acknowledgedBodyRevision`, for `document diff --from-revision`; if that revision is unavailable, inspect relevant body content. `never_reviewed` requires inspecting relevant document content before acknowledging.
+
+A message longer than 4 KiB arrives cut, with `truncated: true` and an `offset`. `event FILE ID --offset OFFSET` returns the rest, from `event` when the message was edited, else from its `id`.
 
 Use `event FILE EVENT_ID` for immutable historical details when current thread text is insufficient. An edit event contains its edited text; a deletion identifies its target. Reading that `targetId` returns the original message, so inspect intervening edit events when their text matters. Resolution/deletion metadata alone may suffice when no text-dependent action remains.
 
@@ -49,9 +51,9 @@ Use `--expected-thread-sequence` to reject stale replies, edits, deletions, reso
 
 ### Selected passages
 
-`pending` comment events, `threads` summaries and `thread.thread` include `selection: {text, truncated, status, projectionStart, projectionEnd, lastKnown}`. `text` is the saved selected text, excerpted to 240 JSON-encoded bytes in these compact views. `status` is `located`, `orphaned`, `ambiguous`, or `unavailable` (history without the current body). Current offsets are null unless located; otherwise they are UTF-16 offsets into the rendered text projection, not Markdown source offsets. `lastKnown`, present when the selection is not located, retains the stored `{bodyRevision, projectionStart, projectionEnd}`. Orphaned selections retain their last-known text.
+`pending` threads, `threads` summaries and `thread.thread` include `selection: {text, truncated, status, projectionStart, projectionEnd, lastKnown}`. `text` is the saved selected text, excerpted to 240 JSON-encoded bytes in these compact views. `status` is `located`, `orphaned`, `ambiguous`, or `unavailable` (history without the current body). Current offsets are null unless located; otherwise they are UTF-16 offsets into the rendered text projection, not Markdown source offsets. `lastKnown`, present when the selection is not located, retains the stored `{bodyRevision, projectionStart, projectionEnd}`. Orphaned selections retain their last-known text.
 
-`thread` also includes the complete selection in its root comment message's `selectedText`, using the latest reanchor captured by that read. Follow continuations and reconstruct JSON message fragments when present to retrieve long selections without truncation. Pending comment events describe their original selection; thread reads describe the latest anchor. Existing visual retrieval fields remain available for visual anchors.
+Each describes the latest anchor. For the whole of a long selection, read the passage with `document context`, or the comment's stored `anchor` with `event`. Visual anchors add their visual retrieval fields.
 
 `document read` adds `review`, a bounded first page with the same `{bodyRevision, threads, continuation}` contract as `threads`. Continue it with `threads --continuation TOKEN`; use `thread` for full selected text.
 
@@ -107,7 +109,7 @@ For a pulled turn, `turn wait` returns a `pull:` cursor. Rerunning it with `--af
 
 Takeover retires outstanding invitations without replaying them. It does not stop work already begun by the previous session or transfer that session's private memory. Future mention tokens can continue to target the unchanged role ID.
 
-`assign` and handoff-based `takeover` require a connected Paseo turn adapter. Assignment atomically checks the empty slot, preserves an existing caller identity or creates one using the document title, available icon and color rotation. Optional `--name` and `--icon` apply to new identities. Both commands return identity, registrations, document text, a bounded pending page and up to three thread pages in `context`. `context.next` contains CLI argument arrays for remaining pages; use the same executable and profile. Review the content before acknowledging its cursor.
+`assign` and handoff-based `takeover` require a connected Paseo turn adapter. Assignment atomically checks the empty slot, preserves an existing caller identity or creates one using the document title, available icon and color rotation. Optional `--name` and `--icon` apply to new identities. Both commands return identity, registrations and `context`: `document`, a page of the body (whole with `document read`), and `review`, the result of `pending`. Use the same executable and profile for its continuation. Review the content before acknowledging its cursor.
 
 The daemon stores the mutation and handoff receipt together. Repeating the same command verifies the current receiver and retrieves context without repeating assignment. The CLI automatically retries once after an uncertain response. If setup succeeds but context retrieval fails, the result reports `outcome: applied`, an `onboarding_incomplete` warning and `resume` arguments. `turn resume` only verifies the receipt and reads context. A different caller, expired reference or subsequently changed assignment is refused.
 

@@ -12,44 +12,101 @@ function fixture(text="A question",replyCount=0) {
   store.replaceEvents(path,events);return {store,reads:new AgentReads(store)};
 }
 const size=(value:unknown)=>Buffer.byteLength(JSON.stringify(value));
-describe("bounded agent reads",()=>{
-  test("pending pages include no unseen sequence in their acknowledgement",()=>{
-    const {store,reads}=fixture("Question",8);
-    const first=reads.pending(path,body,{limit:2,maxBytes:2048});expect(first.events).toHaveLength(2);expect(first.throughSequence).toBe(2);expect(first.reviewState).toBe("never_reviewed");
-    expect(first.continuation).toStartWith("p-");expect(first.cursor).toStartWith("r-");
+const now=()=>new Date().toISOString();
+function replace(store:PrivateStore,events:AnnotationEvent[]){store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);}
+describe("review",()=>{
+  test("open threads carry new messages after the one they follow; resolved and deleted threads are one line",()=>{
+    const {store,reads}=fixture("Question",3);
+    const first=reads.pending(path,body);store.acknowledge(path,"assistant","assistant",first.cursor);
+    const events=store.events(path),stamp={createdAt:now()};
+    events.push({...stamp,type:"reply",id:"new-1",seq:5,actor:"hart",threadId:"comment-1",body:"Follow-up"});
+    events.push({...stamp,type:"comment",id:"comment-2",seq:6,actor:"hart",anchor:(events[0] as any).anchor,body:"Second"});
+    events.push({...stamp,type:"resolve",id:"resolve-2",seq:7,actor:"hart",threadId:"comment-2"});
+    events.push({...stamp,type:"comment",id:"comment-3",seq:8,actor:"hart",anchor:(events[0] as any).anchor,body:"Third"});
+    events.push({...stamp,type:"delete",id:"delete-3",seq:9,actor:"hart",threadId:"comment-3",targetId:"comment-3"});
+    replace(store,events);
+    const review=reads.pending(path,body);
+    expect(review.threads).toEqual([
+      {id:"comment-1",status:"open",sequence:5,selection:expect.any(Object),earlier:3,messages:[{id:"reply-2",actor:"hart",body:"Reply 2"},{id:"new-1",actor:"hart",body:"Follow-up"}]},
+      {id:"comment-2",status:"resolved",sequence:7},
+      {id:"comment-3",status:"deleted",sequence:9},
+    ]);
+    expect(review).not.toHaveProperty("continuation");
+    expect(JSON.stringify(review)).not.toContain("Second");
+    store.close();
+  });
+  test("the agent's own events are not new; an edit to an older message is, marked as edited",()=>{
+    const {store,reads}=fixture("Question",2);
+    store.acknowledge(path,"assistant","assistant",reads.pending(path,body).cursor);
+    const events=store.events(path);
+    events.push({type:"reply",id:"own",seq:4,actor:"assistant",createdAt:now(),threadId:"comment-1",body:"Mine"});
+    replace(store,events);
+    expect(reads.pending(path,body).threads).toEqual([]);
+    events.push({type:"edit",id:"edit-1",seq:5,actor:"hart",createdAt:now(),threadId:"comment-1",targetId:"comment-1",body:"Revised question"});
+    replace(store,events);
+    expect((reads.pending(path,body).threads[0] as any).messages).toEqual([{id:"comment-1",actor:"hart",body:"Revised question",edited:true},{id:"reply-0",actor:"hart",body:"Reply 0"},{id:"reply-1",actor:"assistant",body:"Reply 1"},{id:"own",actor:"assistant",body:"Mine"}]);
+    store.close();
+  });
+  test("a reopened thread with no new message shows its last message",()=>{
+    const {store,reads}=fixture("Question",2);
+    const events=store.events(path);events.push({type:"resolve",id:"r",seq:4,actor:"hart",createdAt:now(),threadId:"comment-1"});replace(store,events);
+    store.acknowledge(path,"assistant","assistant",reads.pending(path,body).cursor);
+    events.push({type:"reopen",id:"o",seq:5,actor:"hart",createdAt:now(),threadId:"comment-1"});replace(store,events);
+    expect(reads.pending(path,body).threads).toEqual([{id:"comment-1",status:"open",sequence:5,selection:expect.any(Object),earlier:2,messages:[{id:"reply-1",actor:"assistant",body:"Reply 1"}]}]);
+    store.close();
+  });
+  test("pages hold whole threads; a page's cursor covers only threads it showed",()=>{
+    const {store,reads}=fixture("Question");const events=store.events(path);
+    for(let i=2;i<=4;i++)events.push({...events[0]!,id:`comment-${i}`,seq:i,body:"x".repeat(900)} as AnnotationEvent);
+    replace(store,events);
+    const first=reads.pending(path,body,{maxBytes:2048});
+    expect(size(first)).toBeLessThanOrEqual(2048);expect(first.continuation).toStartWith("p-");
+    const shown=first.threads.length;expect(shown).toBeLessThan(4);
     store.acknowledge(path,"assistant","assistant",first.cursor);
-    const next=reads.pending(path,body,{limit:2,maxBytes:2048,continuation:first.continuation!});expect(next.throughSequence).toBe(6);expect(size(next)).toBeLessThanOrEqual(2048);
+    expect(store.acknowledgement(path,"assistant")?.throughSeq).toBe(shown);
+    const next=reads.pending(path,body,{maxBytes:2048,continuation:first.continuation!});
+    expect((next.threads[0] as any).id).toBe(`comment-${shown+1}`);
     expect(()=>reads.pending(path,body,{actor:"different",continuation:first.continuation!})).toThrow("does not match");
     expect(()=>reads.pending(path,body+"changed",{continuation:first.continuation!})).toThrow("document changed");
-    expect(()=>store.acknowledge(path,"assistant","assistant",first.continuation!)).toThrow();store.close();
+    expect(()=>store.acknowledge(path,"assistant","assistant",first.continuation!)).toThrow();
+    expect(reads.pending(path,body,{limit:1}).threads).toHaveLength(1);
+    store.close();
   });
-  test("raw event fragments reconstruct the original without acknowledging it",()=>{
+  test("a long message is cut with a mark, and read whole by event offset",()=>{
     const text='😀 \\"\n'.repeat(3000),{store,reads}=fixture(text);
-    let offset=0,joined="",pages=0;
-    do {
-      const result=reads.event(path,"comment-1",{maxBytes:2048,offset});
-      expect(size(result)).toBeLessThanOrEqual(2048);
-      if (!("fragment" in result)) throw new Error("Expected a fragment");
-      expect(result.fragment.offset).toBe(joined.length);
-      joined+=result.fragment.text;offset=result.fragment.nextOffset??0;
-      expect(++pages).toBeLessThan(200);
-    }while(offset);
-    expect(JSON.parse(joined).body).toBe(text);
-    expect(store.acknowledgement(path,"assistant")).toBeNull();store.close();
+    const review=reads.pending(path,body,{maxBytes:2048});expect(size(review)).toBeLessThanOrEqual(2048);
+    expect((review.threads[0] as any).messages[0]).toMatchObject({id:"comment-1",truncated:true});
+    let offset:number|null=0,joined="";
+    while(offset!==null){const {event}=reads.event(path,"comment-1",{maxBytes:2048,offset});joined+=event.body;offset=event.truncated?event.offset:null;}
+    expect(joined).toBe(text);expect(store.acknowledgement(path,"assistant")).toBeNull();store.close();
   });
+  test("review state names the acknowledged revision only when the body changed",()=>{
+    const store=new PrivateStore();store.ensureDocument(path);const reads=new AgentReads(store);
+    const first=reads.pending(path,body);
+    expect(first).toEqual({bodyRevision:revision,reviewState:"never_reviewed",threads:[],cursor:expect.any(String)});
+    store.acknowledge(path,"assistant","assistant",first.cursor);
+    expect(reads.pending(path,body)).not.toHaveProperty("acknowledgedBodyRevision");
+    expect(reads.pending(path,body+"More text\n")).toMatchObject({reviewState:"changed",acknowledgedBodyRevision:revision});
+    store.close();
+  });
+});
+
+describe("history reads",()=>{
   test("thread messages paginate and include current edits, suppress deleted replies",()=>{
     const {store,reads}=fixture("Question",4);
-    const events=store.events(path);events.push({type:"edit",id:"edit-1",seq:6,actor:"hart",createdAt:new Date().toISOString(),threadId:"comment-1",targetId:"reply-0",body:"Edited"});
-    events.push({type:"delete",id:"delete-1",seq:7,actor:"assistant",createdAt:new Date().toISOString(),threadId:"comment-1",targetId:"reply-1"});
-    store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
-    const first=reads.thread(path,body,"comment-1",{limit:2,maxBytes:2048});expect((first.messages[1] as {body:string}).body).toBe("Edited");
+    const events=store.events(path);events.push({type:"edit",id:"edit-1",seq:6,actor:"hart",createdAt:now(),threadId:"comment-1",targetId:"reply-0",body:"Edited"});
+    events.push({type:"delete",id:"delete-1",seq:7,actor:"assistant",createdAt:now(),threadId:"comment-1",targetId:"reply-1"});
+    replace(store,events);
+    const first=reads.thread(path,body,"comment-1",{limit:2,maxBytes:2048});expect(first.messages[1]).toEqual({id:"reply-0",seq:2,actor:"hart",body:"Edited",edited:true});
+    expect(first.messages[0]).not.toHaveProperty("selectedText");
     const next=reads.thread(path,body,"comment-1",{limit:2,maxBytes:2048,continuation:first.continuation!});expect(next.messages.map(v=>(v as {id:string}).id)).toEqual(["reply-2","reply-3"]);
+    expect(next).not.toHaveProperty("continuation");
     expect(reads.thread(path,body,"comment-1",{beforeSequence:2}).messages).toHaveLength(1);store.close();
   });
   test("thread summaries are sorted by last event and contain no full messages",()=>{
     const {store,reads}=fixture("long ".repeat(1000),3);
-    const events=store.events(path);events.push({...events[0]!,id:"comment-2",seq:5} as AnnotationEvent);events.push({type:"resolve",id:"resolve-1",seq:6,actor:"hart",createdAt:new Date().toISOString(),threadId:"comment-1"});
-    store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
+    const events=store.events(path);events.push({...events[0]!,id:"comment-2",seq:5} as AnnotationEvent);events.push({type:"resolve",id:"resolve-1",seq:6,actor:"hart",createdAt:now(),threadId:"comment-1"});
+    replace(store,events);
     const result=reads.threads(path,body,{limit:1,maxBytes:2048});expect(result.threads[0]?.id).toBe("comment-1");expect(result.threads[0]?.excerpt.length).toBeLessThanOrEqual(160);expect(size(result)).toBeLessThanOrEqual(2048);
     const next=reads.threads(path,body,{limit:1,maxBytes:2048,continuation:result.continuation!});expect(next.threads[0]?.id).toBe("comment-2");expect(next.continuation).toBeNull();
     expect(reads.threads(path,body,{status:"open"}).threads.map(t=>t.id)).toEqual(["comment-2"]);store.close();
@@ -68,137 +125,77 @@ describe("bounded agent reads",()=>{
     expect(reads.outline(path,source,{offset:2}).headings).toEqual(headings.slice(2));
     store.close();
   });
-  test("observed revisions support bounded change recovery without persistent history",()=>{
-    const {store,reads}=fixture();reads.pending(path,body);
-    const changed=reads.diff(path,body.replace("unique","different"),revision,{maxBytes:2048});expect(changed.status).toBe("changed");expect("changes" in changed && changed.changes?.[0]).toMatchObject({before:"unique",after:"different",beforeOmitted:0,afterOmitted:0});
-    const oversized=reads.diff(path,"X".repeat(10000),revision,{maxBytes:2048});expect(size(oversized)).toBeLessThanOrEqual(2048);expect("changes" in oversized && oversized.changes?.[0]?.afterOmitted).toBeGreaterThan(0);
-    expect(new AgentReads(store).diff(path,"new",revision).status).toBe("revision_unavailable");store.close();
-  });
   test("same-sequence observations cannot regress reviewed body even when timestamps are equal",()=>{
-    const {store}=fixture();const now=Date.now();const old=store.observe(path,"assistant",1,"old",now),newer=store.observe(path,"assistant",1,"new",now);
-    store.acknowledge(path,"assistant","assistant",newer.cursor,now);expect(()=>store.acknowledge(path,"assistant","assistant",old.cursor,now)).toThrow("older observation");
+    const {store}=fixture();const stamp=Date.now();const old=store.observe(path,"assistant",1,"old",stamp),newer=store.observe(path,"assistant",1,"new",stamp);
+    store.acknowledge(path,"assistant","assistant",newer.cursor,stamp);expect(()=>store.acknowledge(path,"assistant","assistant",old.cursor,stamp)).toThrow("older observation");
     expect(store.acknowledgement(path,"assistant")?.bodyRevision).toBe("new");store.close();
   });
   test("cursor expiry is explicit; missing receipts don't claim nonapplication",()=>{
-    const {store}=fixture();const now=Date.now(),old=store.observe(path,"assistant",1,revision,now-REVIEW_CURSOR_LIFETIME_MS-1);
-    expect(()=>store.observation(path,"assistant",old.cursor,now)).toThrow("expired");expect(store.lookupMutation(path,"unknown").outcome).toBe("outcome_unknown");store.observe(path,"assistant",1,revision,now);
+    const {store}=fixture();const stamp=Date.now(),old=store.observe(path,"assistant",1,revision,stamp-REVIEW_CURSOR_LIFETIME_MS-1);
+    expect(()=>store.observation(path,"assistant",old.cursor,stamp)).toThrow("expired");expect(store.lookupMutation(path,"unknown").outcome).toBe("outcome_unknown");store.observe(path,"assistant",1,revision,stamp);
     expect(store.db.query("SELECT COUNT(*) AS count FROM review_observations").get()).toEqual({count:1});store.close();
   });
 });
 
-describe("pending index", () => {
-  test("large bodies become bounded references while raw events remain lossless", () => {
-    const text = '😀 \\"\n'.repeat(3000);
-    const { store, reads } = fixture(text);
-    const page = reads.pending(path, body, { maxBytes: 2048 });
-    expect(page.events).toMatchObject([{ id: "comment-1", seq: 1, type: "comment", actor: "hart", threadId: "comment-1" }]);
-    expect(page.continuation).toBeNull();
-    expect(page.throughSequence).toBe(1);
-    expect(size(page)).toBeLessThanOrEqual(2048);
-    expect(store.acknowledgement(path, "assistant")).toBeNull();
-    expect(reads.event(path, "comment-1", { maxBytes: 2048 })).toHaveProperty("fragment");
-    expect(store.events(path)[0]).toHaveProperty("body", text);
+describe("diff",()=>{
+  const lines=(count:number)=>Array.from({length:count},(_,i)=>`Paragraph ${i} is unchanged prose.\n`).join("\n");
+  const changed=(result:any)=>(result.diff as string).split("\n").filter(line=>/^[-+]/.test(line));
+  test("an edit to one line yields one changed line, with a line of context",()=>{
+    const {store,reads}=fixture(),from=lines(40);reads.pending(path,from);
+    const to=from.replace("Paragraph 20 is","Paragraph 20 was");
+    const result=reads.diff(path,to,bodyRevision(from));
+    expect(result).toMatchObject({status:"changed",bodyRevision:bodyRevision(to),fromRevision:bodyRevision(from)});
+    expect(result).not.toHaveProperty("truncated");
+    expect((result as any).diff).toBe("@@ -39,5 +39,5 @@\n Paragraph 19 is unchanged prose.\n \n-Paragraph 20 is unchanged prose.\n+Paragraph 20 was unchanged prose.\n \n Paragraph 21 is unchanged prose.\n");
     store.close();
   });
-
-  test("every change kind remains discoverable, including deleted roots and historical edits", () => {
-    const { store, reads } = fixture("Original", 1);
-    const events = store.events(path);
-    const stamp = { actor: "hart", createdAt: new Date().toISOString(), threadId: "comment-1" };
-    events.push({ ...stamp, type: "edit", id: "edit", seq: 3, targetId: "reply-0", body: "Revised" });
-    events.push({ ...stamp, type: "delete", id: "delete-reply", seq: 4, targetId: "reply-0" });
-    events.push({ ...stamp, type: "resolve", id: "resolve", seq: 5 });
-    events.push({ ...stamp, type: "reopen", id: "reopen", seq: 6 });
-    events.push({ ...stamp, type: "delete", id: "delete-root", seq: 7, targetId: "comment-1" });
-    store.db.query("DELETE FROM annotation_events").run(); store.replaceEvents(path, events);
-    const page = reads.pending(path, body);
-    expect(page.events.map((event: any) => event.type)).toEqual(["comment", "reply", "edit", "delete", "resolve", "reopen", "delete"]);
-    expect(page.events[2]).toMatchObject({ id: "edit", threadId: "comment-1", targetId: "reply-0" });
-    expect(page.events[6]).toMatchObject({ targetId: "comment-1" });
-    expect(JSON.stringify(page.events)).not.toContain("Revised");
-    expect(reads.thread(path, body, "comment-1").messages).toEqual([]);
-    expect(reads.event(path, "edit")).toMatchObject({ event: { body: "Revised" } });
-    expect(reads.event(path, "reply-0")).toMatchObject({ event: { body: "Reply 0" } });
+  test("two distant edits omit the text between them",()=>{
+    const {store,reads}=fixture(),from=lines(200);reads.pending(path,from);
+    const to=from.replace("Paragraph 3 is","Paragraph 3 was").replace("Paragraph 190 is","Paragraph 190 was");
+    const result=reads.diff(path,to,bodyRevision(from)) as any;
+    expect(changed(result)).toHaveLength(4);expect(result.diff).not.toContain("Paragraph 100");
     store.close();
   });
-
-  test("index continuations bind kind, actor, consumer, body and snapshot", () => {
-    const { store, reads } = fixture("Question", 4);
-    const first = reads.pending(path, body, { consumer: "reviewer", limit: 1 });
-    const continuation = first.continuation!;
-    expect(first.throughSequence).toBe(1);
-    for (const options of [{}, { consumer: "reviewer", actor: "other" }]) {
-      expect(() => reads.pending(path, body, { ...options, continuation })).toThrow("does not match");
-    }
-    expect(() => reads.pending(path, body + " changed", { consumer: "reviewer", continuation })).toThrow("document changed");
-    // Old raw-event continuations must never reuse their fragment offsets as index offsets.
-    const legacy = reads.pending(path, body, { limit: 1 }).continuation!;
-    const row = store.db.query("SELECT payload_json FROM agent_continuations WHERE cursor=?").get(legacy) as { payload_json: string };
-    store.db.query("UPDATE agent_continuations SET payload_json=? WHERE cursor=?").run(JSON.stringify({ ...JSON.parse(row.payload_json), kind: "pending", fragmentOffset: 10 }), legacy);
-    expect(() => reads.pending(path, body, { continuation: legacy })).toThrow("does not match");
-    const events = store.events(path);
-    events.push({ type: "reply", id: "late", seq: 6, actor: "hart", createdAt: new Date().toISOString(), threadId: "comment-1", body: "Late" });
-    store.db.query("DELETE FROM annotation_events").run(); store.replaceEvents(path, events);
-    const last = reads.pending(path, body, { consumer: "reviewer", continuation });
-    expect(last.events.map((event: any) => event.seq)).toEqual([2, 4]);
-    expect(last.throughSequence).toBe(5);
-    store.acknowledge(path, "reviewer", "assistant", last.cursor);
-    expect(reads.pending(path, body, { consumer: "reviewer" }).events).toMatchObject([{ id: "late" }]);
-    expect(reads.pending(path, body).events).toHaveLength(4);
+  test("a reader save's respelling is left out; a respelled line the user also changed shows",()=>{
+    const {store,reads}=fixture(),from="* one\n* two\n\n***\n\nKeep this.\n\n* three\n";reads.pending(path,from);
+    const baseline="- one\n- two\n\n---\n\nKeep this.\n\n- three\n";
+    const saved=baseline.replace("Keep this.","Keep that.").replace("- two","- two, revised");
+    reads.saved(path,bodyRevision(from),saved,baseline);
+    const result=reads.diff(path,saved,bodyRevision(from)) as any;
+    expect(changed(result)).toEqual(["-* two","+- two, revised","-Keep this.","+Keep that."]);
+    // Respelled lines appear only as context, in their current spelling.
+    expect(result.diff).not.toContain("* three");expect(result.diff).not.toContain("***");
     store.close();
   });
-
-  test("oversized index entries fragment without truncation or premature acknowledgement", () => {
-    const { store, reads } = fixture();
-    const events = store.events(path); events[0]!.actor = '😀"'.repeat(3000);
-    store.db.query("DELETE FROM annotation_events").run(); store.replaceEvents(path, events);
-    let continuation: string | undefined, joined = "", pages = 0;
-    do {
-      const page = reads.pending(path, body, { maxBytes: 2048, continuation });
-      expect(size(page)).toBeLessThanOrEqual(2048);
-      const fragment = (page.events[0] as any).fragment;
-      expect(fragment.offset).toBe(joined.length);
-      joined += fragment.text;
-      continuation = page.continuation ?? undefined;
-      expect(page.throughSequence).toBe(continuation ? 0 : 1);
-      expect(++pages).toBeLessThan(200);
-    } while (continuation);
-    expect(JSON.parse(joined).actor).toBe(events[0]!.actor);
+  test("across several saves, only lines the user changed show; a write with no save shows as it is",()=>{
+    const {store,reads}=fixture(),from="* a\n\nb\n\n* c\n";reads.pending(path,from);
+    const v1="- a\n\nb\n\n- c\n";reads.saved(path,bodyRevision(from),v1,v1);
+    expect(reads.diff(path,v1,bodyRevision(from))).toEqual({bodyRevision:bodyRevision(v1),fromRevision:bodyRevision(from),status:"unchanged"});
+    const v2="- a\n\nB\n\n- c\n";reads.saved(path,bodyRevision(v1),v2,v1);
+    const v3="- a\n\nB\n\n- c\n\nd\n";reads.saved(path,bodyRevision(v2),v3,null);
+    expect(changed(reads.diff(path,v3,bodyRevision(from)))).toEqual(["-b","+B","+d","+"]);
+    // An external write breaks the chain: everything since the acknowledged version shows.
+    const outside="- a\n\nB\n\n- c\n\ne\n";
+    expect(changed(reads.diff(path,outside,bodyRevision(from)))).toEqual(["-* a","+- a","-b","+B","-* c","+- c","+","+e"]);
     store.close();
   });
-
-  test("empty indexes retain the revision needed to inspect body-only changes", () => {
-    const store = new PrivateStore(); store.ensureDocument(path); const reads = new AgentReads(store);
-    const first = reads.pending(path, body);
-    expect(first).toMatchObject({ events: [], reviewState: "never_reviewed", acknowledgedBodyRevision: null });
-    store.acknowledge(path, "assistant", "assistant", first.cursor);
-    expect(reads.pending(path, body)).toMatchObject({ events: [], reviewState: "current", acknowledgedBodyRevision: revision });
-    const changed = reads.pending(path, body + "More text");
-    expect(changed).toMatchObject({ events: [], reviewState: "changed", acknowledgedBodyRevision: revision });
-    expect(reads.diff(path, body + "More text", changed.acknowledgedBodyRevision!)).toMatchObject({ status: "changed" });
-    expect(store.acknowledgement(path, "assistant")?.bodyRevision).toBe(revision);
+  test("a body too large to cache diffs as a write with no recorded save",()=>{
+    const {store,reads}=fixture(),from=lines(20);reads.pending(path,from);
+    const to=from+"x".repeat(2.1*1024*1024)+"\n";
+    const result=reads.diff(path,to,bodyRevision(from),{maxBytes:2048}) as any;
+    expect(result).toMatchObject({status:"changed",truncated:true});expect(size(result)).toBeLessThanOrEqual(2048);
+    store.close();
+  });
+  test("a diff over its budget keeps whole hunks and marks what it left out",()=>{
+    const {store,reads}=fixture(),from=lines(400);reads.pending(path,from);
+    const to=from.replaceAll(" is "," was ");
+    const result=reads.diff(path,to,bodyRevision(from),{maxBytes:2048}) as any;
+    expect(size(result)).toBeLessThanOrEqual(2048);expect(result.truncated).toBe(true);
+    expect(result.diff.endsWith("\n")).toBe(true);
+    expect(new AgentReads(store).diff(path,to,bodyRevision(from)).status).toBe("revision_unavailable");
     store.close();
   });
 });
-
-test("thread reads budget emitted metadata, not unused escaped summary text", () => {
-  const { store, reads } = fixture("\u0001".repeat(160));
-  const events = store.events(path); events[0]!.actor = "\u0001".repeat(128);
-  store.db.query("DELETE FROM annotation_events").run(); store.replaceEvents(path, events);
-  expect(() => reads.threads(path, body)).toThrow("Thread metadata exceeds");
-  let continuation: string | undefined, joined = "";
-  do {
-    const page = reads.thread(path, body, "comment-1", { maxBytes: 2048, continuation });
-    expect(size(page)).toBeLessThanOrEqual(2048);
-    expect(page.thread).toMatchObject({ id: "comment-1", status: "open", sequence: 1 });
-    const fragment = (page.messages[0] as any).fragment;
-    expect(fragment.offset).toBe(joined.length); joined += fragment.text;
-    continuation = page.continuation ?? undefined;
-  } while (continuation);
-  expect(JSON.parse(joined)).toMatchObject({ body: "\u0001".repeat(160), actor: events[0]!.actor });
-  store.close();
-});
-
 
 describe("selection metadata", () => {
   test("list-item selections retain current and last-known locations across reads", () => {
@@ -210,15 +207,14 @@ describe("selection metadata", () => {
     (events[0] as any).anchor = anchor;
     store.db.query("DELETE FROM annotation_events").run(); store.replaceEvents(path, events);
     const expected = {text: "Second item", truncated: false, status: "located", projectionStart: anchor.projectionStart, projectionEnd: anchor.projectionEnd};
-    expect(reads.pending(path,source).events[0]).toMatchObject({selection: expected});
+    expect(reads.pending(path,source).threads[0]).toMatchObject({selection: expected});
     expect(reads.threads(path,source).threads[0]).toMatchObject({selection: expected});
     const thread = reads.thread(path,source,"comment-1");
     expect(thread.thread.selection).toEqual(expected);
-    expect(thread.messages[0]).toMatchObject({selectedText: expected.text});
     const moved = "Intro\n\n" + source;
     expect(reads.thread(path,moved,"comment-1").thread.selection).toMatchObject({status:"located",projectionStart:anchor.projectionStart+6});
     const orphan = {...expected,status:"orphaned",projectionStart:null,projectionEnd:null, lastKnown:{bodyRevision:anchor.bodyRevision,projectionStart:anchor.projectionStart,projectionEnd:anchor.projectionEnd}};
-    expect(reads.pending(path,"Removed").events[0]).toMatchObject({selection:orphan});
+    expect(reads.pending(path,"Removed").threads[0]).toMatchObject({selection:orphan});
     expect(reads.threads(path,"Removed").threads[0]).toMatchObject({selection:orphan});
     expect(reads.thread(path,"Removed","comment-1").thread.selection).toEqual(orphan);
     expect(reads.thread(path,null,"comment-1").thread.selection).toMatchObject({text:"Second item",status:"unavailable",projectionStart:null});
@@ -239,27 +235,20 @@ describe("selection metadata", () => {
       anchor:createAnchor("Heading\nA unique passage.",0,7,revision)});
     store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
     expect(reads.threads(path,body).threads[0]?.selection?.text).toBe("Heading");
-    expect(reads.thread(path,body,"comment-1").messages[0]).toMatchObject({selectedText:"Heading"});
-    expect(reads.pending(path,body).events[0]).toMatchObject({selection:{text:"A unique passage"}});
+    expect(reads.thread(path,body,"comment-1").thread.selection?.text).toBe("Heading");
+    expect(reads.pending(path,body).threads[0]).toMatchObject({selection:{text:"Heading"}});
     store.close();
   });
-  test("long selections are compact in indexes and lossless through thread fragments", () => {
+  test("long selections are compact in the review and whole in the stored event",()=>{
     const {store,reads}=fixture(); const text='😀 \"\n'.repeat(3000), source="- "+text;
     const events=store.events(path); (events[0] as any).anchor=createAnchor(text,0,text.length,bodyRevision(source));
-    store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
-    const pending=reads.pending(path,source,{maxBytes:2048});
-    expect(size(pending)).toBeLessThanOrEqual(2048);
-    expect(pending.events[0]).toMatchObject({selection:{truncated:true}});
+    replace(store,events);
+    const review=reads.pending(path,source,{maxBytes:2048});
+    expect(size(review)).toBeLessThanOrEqual(2048);
+    expect(review.threads[0]).toMatchObject({selection:{truncated:true}});
     expect(reads.threads(path,source,{maxBytes:2048}).threads[0]?.selection?.truncated).toBe(true);
-    let continuation: string|undefined, joined="";
-    do {
-      const page=reads.thread(path,"Removed","comment-1",{maxBytes:2048,continuation});
-      expect(size(page)).toBeLessThanOrEqual(2048);
-      const fragment=(page.messages[0] as any).fragment;
-      expect(fragment.offset).toBe(joined.length);joined+=fragment.text;
-      continuation=page.continuation??undefined;
-    } while(continuation);
-    expect(JSON.parse(joined).selectedText).toBe(text);
+    expect(reads.event(path,"comment-1",{maxBytes:65536}).event.anchor.exact).toBe(text);
     store.close();
   });
+
 });

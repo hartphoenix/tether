@@ -135,11 +135,11 @@ test("agents sign comments with their IDs; pending and acknowledgement key on th
   const clash = await cli(["pending", path, "--actor", "reviewer"], agentB);
   expect(clash.error).toMatchObject({ code: "agent_name_taken" });
   const pendingB = await cli(["pending", path, "--actor", "Editor"], agentB);
-  expect(pendingB.data.events).toEqual([expect.objectContaining({ type: "comment", actor: "claude:session-a" })]);
+  expect(pendingB.data.threads).toEqual([expect.objectContaining({ messages: [expect.objectContaining({ actor: "claude:session-a" })] })]);
   // Own events are excluded by ID.
-  expect((await cli(["pending", path, "--actor", "Reviewer"], agentA)).data.events).toEqual([]);
+  expect((await cli(["pending", path, "--actor", "Reviewer"], agentA)).data.threads).toEqual([]);
   expect((await cli(["acknowledge", path, "--actor", "Editor", "--cursor", pendingB.data.cursor, "--operation-id", "ack-b"], agentB)).ok).toBe(true);
-  expect((await cli(["pending", path, "--actor", "Editor"], agentB)).data.events).toEqual([]);
+  expect((await cli(["pending", path, "--actor", "Editor"], agentB)).data.threads).toEqual([]);
   // Hart renames agent A; A's own --actor no longer changes it, and every message shows the new name.
   const renamed = await (await api("api/identities/rename", { method: "POST", body: JSON.stringify({ id: "claude:session-a", name: "Security sweep" }) })).json() as { identity: { name: string } };
   expect(renamed.identity.name).toBe("Security sweep");
@@ -148,8 +148,8 @@ test("agents sign comments with their IDs; pending and acknowledgement key on th
   expect((await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Array<{ name: string }> }).identities[0]!.name).toBe("Security sweep");
   // The human's own CLI comments stay the human's.
   expect((await cli(["comment", path, "--actor", "human", "--quote", "unique passage", "--body-file", "-", "--operation-id", "h1"], agentA)).ok).toBe(true);
-  const events = (await cli(["pending", path, "--actor", "Editor"], agentB)).data.events as Array<{ actor: string }>;
-  expect(events.map(event => event.actor)).toEqual(["claude:session-a", "human"]);
+  const threads = (await cli(["pending", path, "--actor", "Editor"], agentB)).data.threads as Array<{ messages: Array<{ actor: string }> }>;
+  expect(threads.map(thread => thread.messages.at(-1)!.actor)).toEqual(["claude:session-a", "human"]);
 });
 
 test("legacy actor strings without an agent ID stay both ID and name", async () => {
@@ -158,9 +158,9 @@ test("legacy actor strings without an agent ID stay both ID and name", async () 
   const control = (route: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/review/${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path, ...body }) }).then(response => response.json() as Promise<any>);
   await cli(["comment", path, "--actor", "human", "--quote", "unique passage", "--body-file", "-", "--operation-id", "h1"]);
   const pending = await control("pending", { actor: "assistant" });
-  expect(pending.events).toEqual([expect.objectContaining({ actor: "human" })]);
-  await control("reply", { actor: "assistant", threadId: pending.events[0].threadId, body: "Legacy reply.", operationId: "legacy" });
-  expect((await control("pending", { actor: "assistant" })).events).toHaveLength(1);
+  expect(pending.threads).toEqual([expect.objectContaining({ messages: [expect.objectContaining({ actor: "human" })] })]);
+  await control("reply", { actor: "assistant", threadId: pending.threads[0].id, body: "Legacy reply.", operationId: "legacy" });
+  expect((await control("pending", { actor: "assistant" })).threads).toHaveLength(1);
   expect(daemon.service.store.identities.resolve(["assistant"])[0]).toMatchObject({ id: "assistant", name: "assistant", kind: "agent" });
 });
 

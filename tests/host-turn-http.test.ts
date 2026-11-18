@@ -37,7 +37,7 @@ test("clipboard prompts and CLI takeover preserve identity everywhere and sign n
     expect(taken.ok).toBe(true);
     expect(taken.data.identity).toEqual(identity);
     expect(taken.data.registrations).toHaveLength(2);
-    expect(taken.data.instructions.join("\n")).toContain("document read");
+    expect(taken.data.instructions.join("\n")).toContain("Run pending on");
     expect(taken.data.instructions.join("\n")).toContain("--actor 'Builder'");
     expect(taken.data.instructions.join("\n")).toContain("Do not send a turn yourself");
     expect((await cli(args, "new")).ok).toBe(true); // Lost-response retry.

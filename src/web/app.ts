@@ -616,10 +616,13 @@ async function save(): Promise<boolean> {
   saveInFlight = true;
   let succeeded = true;
   const attempted = { markdown, body: currentContent(markdown), baseRevision: currentBodyRevision };
+  // What this reader would save with no edit: the agent's diff leaves out lines that differ only by it.
+  // The service keeps no history for bodies over 2 MiB, so a larger one sends none.
+  const baseline = attempted.body.length < 2 * 1024 * 1024 ? currentContent(savedEditorMarkdown) : undefined;
   try {
     const result = await api<DocumentResponse>("api/file", {
       method: "PUT",
-      body: JSON.stringify({ content: attempted.body, expectedBodyRevision: attempted.baseRevision }),
+      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision }),
     });
     currentBodyRevision = result.bodyRevision;
     diskBody = result.body;
