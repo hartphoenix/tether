@@ -32,7 +32,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto(daemon.mintTicket(grant).url);
+  await page.goto((await daemon.launchView(grant.documentId)).url);
   const canvasSvg = page.locator('.milkdown-code-block .wm-pele svg');
   await canvasSvg.waitFor(); await page.evaluate(() => document.fonts.ready);
   await page.locator('.milkdown-code-block .wm-visual-comment').click();
@@ -47,7 +47,7 @@ try {
   await viewer.getByRole('textbox', { name: 'Comment', exact: true }).fill('Two nodes drawn in the viewer');
   await viewer.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
   await viewer.getByText('Saved', { exact: true }).waitFor();
-  const created = ((await daemon.service.read(grant)).annotations.threads as DerivedThread[])[0]!;
+  const created = ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[])[0]!;
   const visual = created.anchor.visual;
   assert(visual);
   const targets = visual.targets;
@@ -111,12 +111,12 @@ try {
   assert.deepEqual(afterReply, current);
   await coversNodes(viewer); await close(); await coversNodes(canvas);
   assert.equal(await cardAnchor.evaluate(node => (node as HTMLElement).hidden), true);
-  const saved = ((await daemon.service.read(grant)).annotations.threads as DerivedThread[])[0]!;
+  const saved = ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[])[0]!;
   assert.equal(saved.replies.length, 1);
   assert.equal(saved.replies[0]!.body, 'Reply must not change region matching');
   assert.deepEqual(saved.anchor, created.anchor, 'Viewing/replying must not redraw the region');
   assert.equal(saved.anchorHistory.length, 0);
-  assert.equal((await daemon.service.read(grant)).annotations.threads.length, 1);
+  assert.equal((await daemon.service.read(grant.documentId)).annotations.threads.length, 1);
   assert.equal(await readFile(path, 'utf8'), body);
   assert.deepEqual(errors, []);
   await page.close();

@@ -43,6 +43,8 @@ A page from any website, open in the user's browser, can send requests to `127.0
 * **Origin.** The daemon refuses a request that changes state unless it comes from the daemon's own origin. This stops a page on another site from submitting changes.
 * **Content security policy.** The reader's pages carry a policy that lets only Tether's scripts run, and forbids other sites from framing them.
 
+The cmux bridge, a helper Tether starts to type into cmux, runs a second `127.0.0.1` listener. No browser ever calls it. On macOS it applies the account check and the Host check, and refuses any request that carries an `Origin`, which every web page's request does. On other platforms it requires the control token.
+
 ### Document content
 
 A document may contain HTML, links and images written by someone else. The reader displays them and must never run script from a document. The content security policy enforces this by allowing only scripts that Tether has marked as its own. Tether applies that mark to its own HTML and never to document content.
@@ -50,7 +52,7 @@ A document may contain HTML, links and images written by someone else. The reade
 ### Other machines and other platforms
 
 * **Remote access.** Tether serves no other machine. If it does again, that deployment has its own boundary, in which every caller signs in. The rule that a same-account program is trusted describes the local daemon only.
-* **Platforms other than macOS.** There the daemon cannot verify which account owns a connection, so each reader view is tied to a cookie. That stays until the maintainer approves a replacement.
+* **Platforms other than macOS.** There the daemon cannot verify which account owns a connection. So each reader view is tied to a cookie, which a one-use launch ticket sets, and the control routes and the agent tools require the control token. On macOS the account check does that work, and none of the three exists. They stay elsewhere until the maintainer approves a replacement.
 * **Updates.** An installed Tether accepts an update only when its signed metadata verifies against the trust material already installed. Nothing on this page loosens that.
 
 ## Checks that protect work, not secrets
@@ -58,6 +60,7 @@ A document may contain HTML, links and images written by someone else. The reade
 Some checks exist to stop lost work, and need no attacker to justify them:
 
 * A save states the revision it expects, and Tether refuses it when the file has changed since.
+* A save states the locator generation it was aimed at, and Tether refuses it after the document has been pointed at a different file. A move keeps the generation.
 * A save replaces the file in one step.
 * Changes to one path run one at a time.
 * Within a single read or save, Tether confirms that the file it opened is the file it acts on.

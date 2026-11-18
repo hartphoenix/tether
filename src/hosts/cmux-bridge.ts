@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { readControlToken, readDiscovery, type TetherConfig } from "../server/config";
+import { checkAccounts } from "../server/account-check";
 import { runtimeEntry } from "../runtime-paths";
 import type { OpenLocalFileRequest, OpenViewRequest, OpenViewResult } from "./host-adapter";
 import { DeliveryError } from "./routes/local";
@@ -129,12 +130,14 @@ export async function removeCmuxBridge(config: TetherConfig, instanceId?: string
 }
 
 async function bridgeRequest(config: TetherConfig, pathname: string, body?: unknown): Promise<Response> {
-  const [record, token] = await Promise.all([readCmuxBridge(config), readControlToken(config)]);
-  if (!record || !token) throw new CmuxBridgeError("bridge_relaunch_required", RELAUNCH);
+  // On macOS the bridge identifies this account by the account check; only Linux sends the control token.
+  const checked = checkAccounts().status === "checked";
+  const [record, token] = await Promise.all([readCmuxBridge(config), checked ? null : readControlToken(config)]);
+  if (!record || (!checked && !token)) throw new CmuxBridgeError("bridge_relaunch_required", RELAUNCH);
   try {
     return await fetch(`${record.origin}${pathname}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(2_000),
     });

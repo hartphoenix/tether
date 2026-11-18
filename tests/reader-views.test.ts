@@ -21,7 +21,7 @@ async function fixture() {
 test("cookie-free reader and Folio URLs survive restart, preserving scoped state and presentation", async () => {
   const f = await fixture(); let daemon = await f.start();
   const launch = await controlLaunch(f.config, f.path, { host: "paseo", workspaceId: "workspace" });
-  expect(launch.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
+  expect(launch).not.toHaveProperty("expiresAt");
   expect(new URL(launch.url).pathname).toMatch(/^\/s\/[^/]+\/$/);
   expect(new URL(launch.url).search).toBe("");
   const id = new URL(launch.url).pathname.split("/")[2]!;
@@ -36,7 +36,7 @@ test("cookie-free reader and Folio URLs survive restart, preserving scoped state
   store.saveDraft(id, { body: "unsaved", baseRevision: "base", scroll: 42, updatedAt: Date.now() });
   store.savePosition(id, 42, 150);
   const folio = await controlRecentsLaunch(f.config);
-  expect(folio.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
+  expect(folio).not.toHaveProperty("expiresAt");
   expect(new URL(folio.url).pathname).toMatch(/^\/r\/[^/]+\/$/);
   await daemon.stop(); daemon = await f.start();
   const response = await fetch(new URL("api/bootstrap", launch.url));
@@ -52,44 +52,12 @@ test("cookie-free reader and Folio URLs survive restart, preserving scoped state
   expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(401);
 });
 
-test("legacy ticket URLs still exchange once and log the deprecation without credential values", async () => {
+test("on macOS a launch is the view itself: no ticket, no launch route, no expiry", async () => {
   const f = await fixture(), daemon = await f.start();
-  const log = spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    const ticket = daemon.mintTicket(await daemon.service.open(f.path));
-    const response = await fetch(ticket.url, { redirect: "manual" });
-    expect(response.status).toBe(302);
-    expect(log).toHaveBeenCalledWith("/launch?ticket= is deprecated and will be removed in a later release; open the /s/VIEW_ID/ URL that tether open returns.");
-    expect((await fetch(new URL("api/bootstrap", new URL(response.headers.get("location")!, daemon.origin)))).status).toBe(200);
-    expect((await fetch(ticket.url, { redirect: "manual" })).status).toBe(401);
-    const destination = new URL("api/bootstrap", new URL(response.headers.get("location")!, daemon.origin));
-    await daemon.stop(); await f.start();
-    expect((await fetch(destination)).status).toBe(200);
-  } finally { log.mockRestore(); }
-});
-
-test("resuming a plain handle fences an older restoration without using a rotating cookie", async () => {
-  const f = await fixture(); let daemon = await f.start();
-  const launch = await controlLaunch(f.config, f.path, { host: "paseo", workspaceId: "old" });
-  const id = new URL(launch.url).pathname.split("/")[2]!;
-  await daemon.stop(); daemon = await f.start();
-  const open = daemon.service.open.bind(daemon.service);
-  let release!: () => void, entered!: () => void, first = true;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const started = new Promise<void>(resolve => { entered = resolve; });
-  daemon.service.open = async (...args) => {
-    if (first) { first = false; entered(); await gate; }
-    return open(...args);
-  };
-  const pending = fetch(new URL("api/bootstrap", launch.url));
-  await started;
-  try {
-    const resumed = await controlLaunch(f.config, f.path, { host: "paseo", workspaceId: "new" }, id);
-    expect(resumed.url).toBe(launch.url);
-  } finally { release(); }
-  expect((await pending).status).toBe(401);
-  expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(200);
-  expect(daemon.sessions.get(id)?.target?.workspaceId).toBe("new");
+  const launch = await daemon.launchView((await daemon.service.open(f.path)).documentId);
+  expect(launch).toEqual({ viewId: expect.any(String), url: `${daemon.origin}/s/${launch.viewId}/` });
+  expect((await fetch(`${daemon.origin}/launch?ticket=anything`, { redirect: "manual" })).status).toBe(404);
+  expect((await fetch(`${daemon.origin}/recents/launch?ticket=anything`, { redirect: "manual" })).status).toBe(404);
 });
 
 test("resumed views retain their draft when placement is unused or fails", async () => {
@@ -100,8 +68,8 @@ test("resumed views retain their draft when placement is unused or fails", async
   const store = new ViewStore(daemon.service.store.db);
   const draft = { body: "unsaved", baseRevision: "conflict-base", scroll: 14, updatedAt: Date.now() };
   store.saveDraft(id, draft);
-  const resumed = await controlRequest<{ revocable: boolean }>(f.config, "/control/launch", { path: f.path, resumeId: id });
-  expect(resumed.revocable).toBe(true);
+  const resumed = await controlRequest<{ url: string }>(f.config, "/control/launch", { path: f.path, resumeId: id });
+  expect(resumed.url).toBe(launch.url);
   expect(await controlRequest<{ cancelled: boolean }>(f.config, "/control/cancel", { ticket: id })).toEqual({ cancelled: false });
   for (const fails of [false, true]) {
     const result = await runCli(["open", f.path, "--resume", id], { config: f.config, host: {

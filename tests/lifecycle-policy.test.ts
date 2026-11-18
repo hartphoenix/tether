@@ -19,7 +19,7 @@ test("deliberate quit persists across discovery and background reconnects; expli
     let starts = 0;
     await expect(ensureDaemon({ config, automatic: true, spawn: () => { starts++; } })).rejects.toMatchObject({ code: "daemon_stopped" });
     for (const args of [["paseo", "wait", "--timeout", "0"], ["paseo", "turn-connection"]]) {
-      expect((await runCli(args, { config })).response).toMatchObject({ ok: false, error: { code: "daemon_stopped" } });
+      expect((await runCli(args, { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } })).response).toMatchObject({ ok: false, error: { code: "daemon_stopped" } });
     }
     expect(starts).toBe(0); expect(await deliberatelyStopped(config)).toBe(true);
     // The explicit-start lane clears policy, including when a successor already runs.

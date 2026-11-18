@@ -46,7 +46,7 @@ try {
       const path = join(scratch, `${scenario}.md`), body = '# Interface scale\n\nDocument text keeps its size.\n';
       await writeFile(path, body);
       const reader = await context.newPage();
-      await reader.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
       await reader.locator('.ProseMirror').waitFor();
       const controlWidth = async () => (await reader.locator('#source').boundingBox())!.width;
       near(await controlWidth(), 32 * factor, `${scenario} rendered size`);

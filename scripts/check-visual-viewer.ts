@@ -47,13 +47,13 @@ try {
       const markdown = '# Visual review\n\n![Banner](image.png)\n\n```mermaid\nflowchart LR\n A[Draft] --> B[Review] --> C[Publish]\n```\n';
       await writeFile(path, markdown);
       const grant = await daemon.service.open(path);
-      const snapshot = await daemon.service.read(grant);
+      const snapshot = await daemon.service.read(grant.documentId);
       const { projection, blocks } = markdownProjectionDetails(snapshot.body);
       const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
       page.setDefaultTimeout(15000);
       page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
-      await page.goto(daemon.mintTicket(grant).url);
+      await page.goto((await daemon.launchView(grant.documentId)).url);
       await page.locator('.wm-mermaid svg').waitFor();
       await page.addScriptTag({ content: captureScript });
       await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
@@ -67,19 +67,19 @@ try {
         }, kind);
         ids[kind] = [];
         for (let index = 0; index < 3; index++) {
-          const result = await daemon.service.appendComment({ session: grant, actor: 'assistant', body: `${kind} ${index}: Please review this region.`, expectedBodyRevision: snapshot.bodyRevision,
+          const result = await daemon.service.appendComment({ documentId: grant.documentId, actor: 'assistant', body: `${kind} ${index}: Please review this region.`, expectedBodyRevision: snapshot.bodyRevision,
             currentVisualRevision: capture.layoutRevision, evidenceData: capture.png,
             anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision),
               visual: { version: 1, kind, source: block.source, occurrences: 1, ...capture, ...(kind === 'image' ? { sourceRevision } : {}), region: { x: .05 + index * .3, y: .2, width: .2, height: .6 } } } });
           const thread = (result.annotations.threads as DerivedThread[]).at(-1)!;
           ids[kind]!.push(thread.id);
-          if (index === 2) await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
+          if (index === 2) await daemon.service.resolve({ documentId: grant.documentId, actor: 'human', threadId: thread.id });
         }
       }
-      const seen = await daemon.service.read(grant);
-      await daemon.service.markSeen(grant, { bodyRevision: seen.bodyRevision, threadSequence: seen.annotations.maxSequence });
+      const seen = await daemon.service.read(grant.documentId);
+      await daemon.service.markSeen(grant.documentId, { bodyRevision: seen.bodyRevision, threadSequence: seen.annotations.maxSequence });
       for (const kind of ['image', 'mermaid']) for (const id of ids[kind]!.slice(0, 2)) {
-        await daemon.service.reply({ session: grant, actor: 'assistant', threadId: id, body: `${kind}: New agent activity` });
+        await daemon.service.reply({ documentId: grant.documentId, actor: 'assistant', threadId: id, body: `${kind}: New agent activity` });
       }
       // Reload only after startup traffic finishes; the suite keeps every page error.
       await page.waitForLoadState('networkidle');
@@ -130,13 +130,13 @@ try {
           assert.equal(await card(first!).locator('.tether-reply.is-active').count(), 0);
           await card(first!).getByRole('button', { name: 'Resolve', exact: true }).click({ delay: 120 });
           await card(first!).waitFor({ state: 'detached' });
-          assert.equal((await daemon.service.thread(grant, first!)).thread.status, 'resolved');
+          assert.equal((await daemon.service.thread(grant.documentId, first!)).thread.status, 'resolved');
           await filter.click(); await chip('Resolved').click();
           await region(first!).locator('button').click();
           assert.equal(await card(first!).locator('.tether-reply.is-active').count(), 0);
           await card(first!).getByRole('button', { name: 'Reopen', exact: true }).click({ delay: 120 });
           await card(first!).waitFor({ state: 'detached' });
-          assert.equal((await daemon.service.thread(grant, first!)).thread.status, 'open');
+          assert.equal((await daemon.service.thread(grant.documentId, first!)).thread.status, 'open');
           await filter.click(); await region(first!).locator('button').click();
           await card(first!).locator('.wm-thread-details [data-author-id]').first().click({ button: 'right' });
           await viewer.locator('.wm-agent-menu').getByRole('menuitem', { name: 'Rename agent…', exact: true }).waitFor();
@@ -169,7 +169,7 @@ try {
           await reply.fill(`Reply from ${theme}`);
           await card(first!).getByRole('button', { name: 'Reply', exact: true }).click();
           await card(first!).locator('.wm-thread-details').getByText(`Reply from ${theme}`, { exact: true }).waitFor({ state: 'attached' });
-          const stored = await daemon.service.thread(grant, first!);
+          const stored = await daemon.service.thread(grant.documentId, first!);
           assert.equal(stored.thread.replies.at(-1)?.body, `Reply from ${theme}`);
           await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
           await card(second!).getByRole('checkbox').check();
@@ -219,8 +219,8 @@ try {
       await imageViewer.getByRole('button', { name: 'Close', exact: true }).click();
       // A viewer opened directly has no initial thread. Redraw must follow the
       // stale card selected later, rather than whichever thread opened a prior viewer.
-      const beforeChange = await daemon.service.read(grant);
-      await daemon.service.saveBody(grant, markdown.replace('A[Draft]', 'A[Updated draft]'), beforeChange.bodyRevision);
+      const beforeChange = await daemon.service.read(grant.documentId);
+      await daemon.service.saveBody({ documentId: grant.documentId, body: markdown.replace('A[Draft]', 'A[Updated draft]'), expectedBodyRevision: beforeChange.bodyRevision, expectedLocationVersion: grant.locationVersion });
       await page.waitForLoadState('networkidle'); await page.reload();
       await page.locator('.wm-mermaid svg').waitFor();
       await page.getByRole('button', { name: 'Expand diagram', exact: true }).click();
@@ -253,14 +253,14 @@ try {
       await page.mouse.move(bounds.x + bounds.width * .3, bounds.y + bounds.height * .2); await page.mouse.down();
       await page.mouse.move(bounds.x + bounds.width * .6, bounds.y + bounds.height * .8); await page.mouse.up();
       await staleViewer.getByText('Saved', { exact: true }).waitFor();
-      assert.equal((await daemon.service.thread(grant, target)).thread.anchorHistory.length, 1);
-      assert.equal((await daemon.service.thread(grant, ids.mermaid![0]!)).thread.anchorHistory.length, 0, 'Redraw changed the wrong thread');
+      assert.equal((await daemon.service.thread(grant.documentId, target)).thread.anchorHistory.length, 1);
+      assert.equal((await daemon.service.thread(grant.documentId, ids.mermaid![0]!)).thread.anchorHistory.length, 0, 'Redraw changed the wrong thread');
       await staleViewer.getByRole('button', { name: 'Close', exact: true }).click();
 
       // A card must open a diagram before its first lazy mount, and after teardown.
-      const beforeLazy = await daemon.service.read(grant);
+      const beforeLazy = await daemon.service.read(grant.documentId);
       const lazyBody = '# Offscreen navigation\n\n' + 'Context before the diagram.\n\n'.repeat(65) + beforeLazy.body;
-      await daemon.service.saveBody(grant, lazyBody, beforeLazy.bodyRevision);
+      await daemon.service.saveBody({ documentId: grant.documentId, body: lazyBody, expectedBodyRevision: beforeLazy.bodyRevision, expectedLocationVersion: grant.locationVersion });
       await page.waitForLoadState('networkidle'); await page.reload();
       await page.locator('.ProseMirror').waitFor();
       assert.equal(await page.locator('#editor .wm-mermaid > svg').count(), 0, 'Fixture must start with an unmounted diagram');
@@ -282,7 +282,7 @@ try {
       assert.equal(await lazyViewer.getAttribute('data-thread-id'), earlierId);
       await lazyViewer.getByRole('button', { name: 'Close', exact: true }).click();
       assert.equal(await Bun.file(path).text(), lazyBody, 'Navigation and cancelling redraw must not write the document');
-      assert.equal((await daemon.service.thread(grant, earlierId)).thread.anchorHistory.length, 0, 'Opening redraw must not change the region');
+      assert.equal((await daemon.service.thread(grant.documentId, earlierId)).thread.anchorHistory.length, 0, 'Opening redraw must not change the region');
 
       assert.deepEqual(errors, []);
       console.log(`PASS ${engineName}: card redraw, lazy first mount/remount, selected target and write-free review`);

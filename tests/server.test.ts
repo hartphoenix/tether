@@ -1,3 +1,4 @@
+import { ViewStore } from "../src/server/view-store";
 import { mountFolioPage } from "./folio-client";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -6,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { PrivateStore } from "../src/storage/private-store";
 import { RecentsRegistry } from "../src/recents/registry";
 import { bodyRevision } from "../src/core/annotation-ledger";
-import { DocumentAccessError, DocumentService } from "../src/documents/document-service";
+import { DocumentService } from "../src/documents/document-service";
 import { ensureControlToken, resolveConfig } from "../src/server/config";
 import { createDaemon as createDaemonWithAccountCheck, type TetherDaemon } from "../src/server/server";
 import { UpdateService } from "../src/server/updates";
@@ -41,9 +42,12 @@ async function fixture(source = "Original body\n") {
   return { directory, path: await realpath(path), other: await realpath(other), config };
 }
 
+/** Reader views the daemon holds; each is one row, looked up by ID on every request. */
+const documentViews = (daemon: TetherDaemon) => (daemon.service.store.db.query("SELECT COUNT(*) AS n FROM reader_views WHERE kind='document'").get() as { n: number }).n;
+
 async function exchange(daemon: TetherDaemon, path: string) {
   const grant = await daemon.service.open(path);
-  const launch = daemon.mintTicket(grant);
+  const launch = (await daemon.launchView(grant.documentId));
   const response = await fetch(launch.url, { redirect: "manual" });
   const location = response.headers.get("location")!;
   const setCookie = response.headers.get("set-cookie")!;
@@ -128,7 +132,7 @@ test("local control and MCP ignore Authorization and do not need the token file"
   const daemon = createDaemon({ accountCheck: { status: "checked" }, config: file.config });
   daemons.push(daemon);
   await daemon.ready;
-  await unlink(file.config.controlPath);
+  expect(await Bun.file(file.config.controlPath).exists()).toBe(false);
   for (const authorization of [undefined, "Bearer obsolete", "Basic ignored"]) {
     const headers: Record<string, string> = { "content-type": "application/json", ...(authorization ? { authorization } : {}) };
     const status = await fetch(`${daemon.origin}/control/status`, { headers });
@@ -152,7 +156,7 @@ test("control requests refuse a foreign Origin and accept none", async () => {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
   });
   const comment = await (await control("/control/review/comment", { path: file.path, actor: "assistant", body: "A note", quote: "Target", operationId: "origin-comment" })).json() as { mutation: { appliedEventId: string } };
-  const ledger = async () => JSON.stringify((await daemon.service.read(await daemon.service.open(file.path))).annotations);
+  const ledger = async () => JSON.stringify((await daemon.service.read((await daemon.service.open(file.path)).documentId)).annotations);
   const reply = { path: file.path, actor: "assistant", threadId: comment.mutation.appliedEventId, body: "An answer", operationId: "origin-reply" };
   const refused = await control("/control/review/reply", reply, { origin: "http://unrelated.invalid" });
   expect(refused.status).toBe(403);
@@ -218,9 +222,10 @@ test("shutdown drains in-flight requests before closing the document store", asy
   let release!: () => void, entered!: () => void;
   const blocked = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { entered = resolve; });
-  const daemon = createDaemon({ config: file.config, web: async (_request, session) => {
+  const daemon = createDaemon({ config: file.config, web: async request => {
     entered(); await blocked;
-    return Response.json(await daemon.service.read(session.grant));
+    const view = new ViewStore(daemon.service.store.db).get(new URL(request.url).pathname.split("/")[2]!)!;
+    return Response.json(await daemon.service.read(view.documentId!));
   } });
   daemons.push(daemon); await daemon.ready;
   const session = await exchange(daemon, file.path);
@@ -426,11 +431,11 @@ describe("browser launch authorization", () => {
     daemons.push(daemon);
     await daemon.ready;
     const grant = await daemon.service.open(file.path);
-    const launch = daemon.mintTicket(grant, { host: "browser" });
+    const launch = (await daemon.launchView(grant.documentId, { host: "browser" }));
 
     const response = await fetch(launch.url, { redirect: "manual" });
     expect(response.status).toBe(302);
-    expect(daemon.sessions.size).toBe(1);
+    expect(documentViews(daemon)).toBe(1);
   });
 
   test("scopes the Recents page and opens only registered files in a new view", async () => {
@@ -594,12 +599,11 @@ describe("browser launch authorization", () => {
     await daemon.ready;
 
     const expiredGrant = await daemon.service.open(file.path);
-    const expired = daemon.mintTicket(expiredGrant);
+    const expired = (await daemon.launchView(expiredGrant.documentId));
     now += 11;
     const expiredResponse = await fetch(expired.url, { redirect: "manual" });
     expect(expiredResponse.status).toBe(401);
     expect((await expiredResponse.json() as { error: { code: string } }).error.code).toBe("ticket_expired");
-    await expect(daemon.service.read(expiredGrant)).rejects.toBeInstanceOf(DocumentAccessError);
 
     const first = await exchange(daemon, file.path);
     expect(first.response.status).toBe(302);
@@ -633,7 +637,7 @@ describe("browser launch authorization", () => {
     const attempted = await sessionFetch(daemon, session.location, session.cookie, "api/file", {
       method: "PUT",
       headers: { origin: daemon.origin },
-      body: JSON.stringify({ path: file.other, content: "Changed granted file\n", expectedBodyRevision: bodyRevision("Original body\n") }),
+      body: JSON.stringify({ path: file.other, content: "Changed granted file\n", expectedBodyRevision: bodyRevision("Original body\n"), expectedLocationVersion: 1 }),
     });
     expect(attempted.status).toBe(200);
     expect(await readFile(file.path, "utf8")).toBe("Changed granted file\n");
@@ -652,7 +656,7 @@ describe("browser launch authorization", () => {
     const baseline = "- one\n- two\n\nKeep this.\n";
     const saved = await sessionFetch(daemon, session.location, session.cookie, "api/file", {
       method: "PUT", headers: { origin: daemon.origin },
-      body: JSON.stringify({ content: baseline.replace("Keep this.", "Keep that."), baseline, expectedBodyRevision: seen.bodyRevision }),
+      body: JSON.stringify({ content: baseline.replace("Keep this.", "Keep that."), baseline, expectedBodyRevision: seen.bodyRevision, expectedLocationVersion: 1 }),
     });
     expect(saved.status).toBe(200);
     const diff = await control("document/diff", { fromRevision: seen.bodyRevision });
@@ -720,14 +724,14 @@ describe("session API", () => {
     const original = await (await sessionFetch(daemon, session.location, session.cookie, "api/file")).json() as { path: string };
     expect(original.path).toBe(file.path);
 
-    expect((await sessionFetch(daemon, session.location, session.cookie, "api/lease", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "browser" }) })).status).toBe(200);
+    expect((await sessionFetch(daemon, session.location, session.cookie, "api/changes", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "browser" }) })).status).toBe(200);
     expect((await sessionFetch(daemon, session.location, session.cookie, "api/release", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "browser" }) })).status).toBe(200);
     // Cross at least one 500 ms sweeper tick. Reload must not depend on racing
     // the release beacon against the replacement page's bootstrap request.
     await Bun.sleep(750);
     expect((await sessionFetch(daemon, session.location, session.cookie, "api/bootstrap")).status).toBe(200);
-    expect((await sessionFetch(daemon, session.location, session.cookie, "api/lease", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "replacement-page" }) })).status).toBe(200);
-    expect(daemon.sessions.size).toBe(2);
+    expect((await sessionFetch(daemon, session.location, session.cookie, "api/changes", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "replacement-page" }) })).status).toBe(200);
+    expect(documentViews(daemon)).toBe(2);
   });
 });
 
@@ -737,7 +741,6 @@ test("browser sessions survive expired presence leases", async () => {
   const daemon = createDaemon({
     config: file.config,
     now: () => now,
-    leaseMs: 10,
     startupGraceMs: 0,
     idleMs: 0,
     web: () => new Response("web"),
@@ -746,7 +749,7 @@ test("browser sessions survive expired presence leases", async () => {
   await daemon.ready;
   const session = await exchange(daemon, file.path);
   const origin = { origin: daemon.origin };
-  expect((await sessionFetch(daemon, session.location, session.cookie, "api/lease", {
+  expect((await sessionFetch(daemon, session.location, session.cookie, "api/changes", {
     method: "POST",
     headers: origin,
     body: JSON.stringify({ clientId: "suspended-browser" }),
@@ -757,7 +760,7 @@ test("browser sessions survive expired presence leases", async () => {
   now += 6_000;
   await Bun.sleep(600);
 
-  expect(daemon.sessions.size).toBe(1);
+  expect(documentViews(daemon)).toBe(1);
   expect((await sessionFetch(daemon, session.location, session.cookie, "api/bootstrap")).status).toBe(200);
 });
 
@@ -767,7 +770,6 @@ test("Recents sessions survive expired presence leases", async () => {
   const daemon = createDaemon({
     config: file.config,
     now: () => now,
-    leaseMs: 10,
     startupGraceMs: 0,
     idleMs: 0,
     web: () => new Response("web"),
@@ -884,7 +886,7 @@ test("local links reveal non-Markdown files without creating document sessions",
   expect((await open("transcript with spaces.txt|Transcript", "wikilink")).status).toBe(200);
   expect(revealed).toEqual([await realpath(transcript), await realpath(transcript)]);
   expect(opened).toHaveLength(0);
-  expect(daemon.sessions.size).toBe(1);
+  expect(documentViews(daemon)).toBe(1);
   expect((await open("missing.txt", "markdown")).status).not.toBe(200);
   revealAvailable = false;
   const unavailable = await open("transcript with spaces.txt", "markdown");
@@ -1132,7 +1134,7 @@ test('combined changes distinguish body, conversation and appearance; conditiona
   const unchanged = await sessionFetch(daemon, session.location, session.cookie, 'api/file', { headers: { 'if-none-match': etag } });
   expect(unchanged.status).toBe(304);
   expect(await unchanged.text()).toBe('');
-  daemon.revokeSession(session.location.split('/')[2]!);
+  daemon.revokeView(session.location.split('/')[2]!);
   expect((await sessionFetch(daemon, session.location, session.cookie, 'api/file', { headers: { 'if-none-match': etag } })).status).toBe(401);
 });
 

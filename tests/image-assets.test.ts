@@ -21,7 +21,7 @@ async function fixture(markdown: string, options: Pick<DaemonOptions, "accountCh
   const daemon = createDaemon({ accountCheck: { status: "not_applicable" }, ...options, config: resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") }) });
   daemons.push(daemon); await daemon.ready;
   const grant = await daemon.service.open(path);
-  const response = await fetch(daemon.mintTicket(grant).url, { redirect: "manual" });
+  const response = await fetch((await daemon.launchView(grant.documentId)).url, { redirect: "manual" });
   const base = new URL(response.headers.get("location")!, daemon.origin);
   const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
   const image = (src: string, headers: Record<string, string> = {}) => fetch(new URL(imageDisplayUrl(src), base), { headers: { cookie, ...headers } });
@@ -113,7 +113,7 @@ test("colon-bearing upload names remain relative through save, collision and ima
   const markdown = sources.map(source => `![1.00](${source})`).join("\n\n") + "\n";
   const saved = await fetch(new URL("api/file", f.base), {
     method: "PUT", headers: { cookie: f.cookie, origin: f.daemon.origin, "content-type": "application/json" },
-    body: JSON.stringify({ body: markdown, expectedBodyRevision: snapshot.bodyRevision }),
+    body: JSON.stringify({ body: markdown, expectedBodyRevision: snapshot.bodyRevision, expectedLocationVersion: 1 }),
   });
   expect(saved.status).toBe(200);
   expect(await readFile(f.path, "utf8")).toBe(markdown);

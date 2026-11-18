@@ -44,7 +44,7 @@ try {
       library.on('pageerror', error => errors.push(error.message));
       const path = join(scratch, `${name}.md`);
       await writeFile(path, original);
-      const launch = daemon.mintTicket(await daemon.service.open(path));
+      const launch = (await daemon.launchView((await daemon.service.open(path)).documentId));
       await reader.goto(launch.url);
       await reader.locator('.ProseMirror').waitFor();
       await folio.goto((await controlRecentsLaunch(config)).url);

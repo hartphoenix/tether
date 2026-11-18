@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,8 +21,7 @@ async function fixture() {
 
 test("recovery inventory retains view identity without registration or new authority", async () => {
   const f = await fixture(); let daemon = await startDaemon({ config: f.config, web: () => new Response("reader") }); daemons.push(daemon);
-  const exchange = await fetch(daemon.mintTicket(await daemon.service.open(f.path)).url, { redirect: "manual" });
-  const route = exchange.headers.get("location")!, cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+  const { location: route, cookie } = await openReader(daemon, (await daemon.service.open(f.path)).documentId);
   const id = recoveryRoute(daemon.origin + route)!.id;
   const folio = await controlRecentsLaunch(f.config); await fetch(folio.url, { redirect: "manual" });
   const before = daemon.service.store.db.query("SELECT * FROM documents").all();
@@ -29,7 +29,7 @@ test("recovery inventory retains view identity without registration or new autho
   const inventory = await controlRequest<any>(f.config, "/control/recovery/views", {}, { start: false });
   expect(inventory.views.find((v: any) => v.id === id)).toEqual({ id, kind: "document", url: daemon.origin + route });
   expect(JSON.stringify(inventory)).not.toContain(f.path);
-  expect(JSON.stringify(inventory)).not.toContain(cookie);
+  if (cookie) expect(JSON.stringify(inventory)).not.toContain(cookie);
   expect(daemon.service.store.db.query("SELECT * FROM documents").all()).toEqual(before);
   expect((await fetch(daemon.origin + route)).status).toBe(200);
   expect((await fetch(daemon.origin + route, { headers: { cookie } })).status).toBe(200);

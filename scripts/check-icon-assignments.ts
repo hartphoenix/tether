@@ -156,7 +156,7 @@ try {
       const assignments = new Map<string, Set<string>>();
       const path = join(scratch, `${name}.md`);
       await writeFile(path, '# Icon assignments\n\nFirst original paragraph.\n\nUnchanged separator.\n\nSecond original paragraph.\n');
-      await reader.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
       await reader.locator('.ProseMirror').waitFor();
       await folio.goto((await controlRecentsLaunch(config)).url);
       await folio.locator('#freshness').waitFor({ state: 'hidden' });
@@ -258,7 +258,7 @@ try {
       };
       await run(['turn', 'register', path, '--actor', `Builder ${name}`]);
       await run(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'icon-host']);
-      await reader.goto(daemon.mintTicket(await daemon.service.open(path), { host: 'paseo', hostId: 'icon-host', workspaceId: 'workspace' }).url);
+      await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId, { host: 'paseo', hostId: 'icon-host', workspaceId: 'workspace' })).url);
       await reader.locator('.ProseMirror').waitFor();
       await reader.locator('#comment').click();
       // Chat navigation does not provide a Go delivery adapter; its menu remains accessible.
@@ -281,7 +281,7 @@ try {
       // The code-language picker remains functional without a search magnifier.
       const codePath = join(scratch, `${name}-code.md`);
       await writeFile(codePath, '# Code languages\n\n```typescript\nconst answer = 42;\n```\n');
-      await reader.goto(daemon.mintTicket(await daemon.service.open(codePath)).url);
+      await reader.goto((await daemon.launchView((await daemon.service.open(codePath)).documentId)).url);
       await reader.locator('.language-button').click();
       const languagePicker = reader.locator('.language-picker');
       await languagePicker.locator('.search-input').fill('python');

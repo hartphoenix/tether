@@ -8,24 +8,29 @@ export type TurnTransport = {
   command(input: Record<string, unknown>, signal?: AbortSignal): Promise<any>;
   events(hostId: string, receive: (snapshot: TurnSnapshot) => void): Promise<void>;
 };
-type Endpoint = { origin: string; credentialPath: string };
+type Endpoint = { origin: string; credentialPath?: string };
 
-/** Read the private credential in the plugin process; CLI output contains paths only. */
+/** Read the private credential in the plugin process; CLI output contains paths only. Only Linux offers one. */
+async function readCredential(path: string): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077 || stat.size > 8192) throw new Error("Unsafe turn connection credential.");
+    const token = (await file.readFile("utf8")).trim();
+    if (!/^[A-Za-z0-9_-]{40,}$/.test(token)) throw new Error("Invalid turn credential.");
+    return token;
+  } finally { await file.close(); }
+}
+
+/** On macOS Tether identifies the plugin by the account check and offers no credential. */
 export async function connectTurnTransport(run: TetherRunner, signal: AbortSignal): Promise<TurnTransport> {
   const endpoint = await run(["paseo", "turn-connection"]) as Endpoint;
   const origin = new URL(endpoint.origin);
   if (origin.origin !== endpoint.origin || origin.protocol !== "http:" || origin.hostname !== "127.0.0.1") throw new Error("Invalid Tether turn endpoint.");
-  const file = await open(endpoint.credentialPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let token: string;
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077 || stat.size > 8192) throw new Error("Unsafe turn connection credential.");
-    token = (await file.readFile("utf8")).trim();
-    if (!/^[A-Za-z0-9_-]{40,}$/.test(token)) throw new Error("Invalid turn credential.");
-  } finally { await file.close(); }
+  const token = endpoint.credentialPath ? await readCredential(endpoint.credentialPath) : undefined;
   const request = async (path: string, init: RequestInit) => {
     const response = await fetch(endpoint.origin + path, { ...init, redirect: "manual", signal: init.signal ?? signal,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...init.headers } });
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json", ...init.headers } });
     if (!response.ok) { await response.body?.cancel(); throw Object.assign(new Error("Tether turn connection rejected the request."), { status: response.status }); }
     return response;
   };

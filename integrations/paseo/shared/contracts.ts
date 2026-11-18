@@ -103,7 +103,7 @@ export const pinRpc = defineRpc({
   output: z.object({ pinned: z.boolean() }),
 });
 
-export const folioViewSchema = z.object({ url: z.string().url(), expiresAt: z.number().finite() });
+export const folioViewSchema = z.object({ url: z.string().url(), expiresAt: z.number().finite().optional() });
 export type FolioView = z.infer<typeof folioViewSchema>;
 
 /** Expected settings bind the launch to the client's cached connection, not a new executable. */

@@ -95,7 +95,7 @@ test("registrations, endpoints and views written as the conversion writes them a
   expect(new HostTurns(store.db).subscriptions()).toEqual([{ documentId: hosted.id, path: "/notes/hosted.md", machineId: store.localMachineId,
     agentId: "role-1", recipientId: "paseo:session", hostId: "paseo-daemon", owner: "local", label: "Reviewer", behavior: "steer" }]);
   expect(store.identities.signingId("paseo:session")).toBe("role-1");
-  expect(new TurnStore(store.db).restore()).toEqual([{ path: "/notes/waiting.md", agentId: "terminal-agent", state: "ready" }]);
+  expect(new TurnStore(store.db).restore()).toEqual([{ documentId: waiting.id, agentId: "terminal-agent", state: "ready" }]);
   const views = new ViewStore(store.db);
   expect(views.get("view")).toMatchObject({ kind: "document", documentId: hosted.id, path: "/notes/hosted.md" });
   expect(views.get("folio")).toMatchObject({ kind: "folio", documentId: null, path: null });
@@ -110,24 +110,24 @@ test("a turn-wait unregister never removes a host-delivered registration", () =>
   const document = store.ensureDocument("/notes/a.md");
   const turns = new TurnStore(store.db), hosts = new HostTurns(store.db);
   hosts.register({ documentId: document.id, path: document.path, machineId: document.machine_id, agentId: "agent", hostId: "paseo-daemon", owner: "local", behavior: "steer" });
-  turns.remove(document.path, "agent");
+  turns.remove(document.id, "agent");
   expect(hosts.subscriptions()).toHaveLength(1);
   hosts.unregister(document.id, "agent");
-  turns.save({ path: document.path, agentId: "waiter", state: "ready" });
-  expect(turns.restore()).toEqual([{ path: document.path, agentId: "waiter", state: "ready" }]);
-  turns.remove(document.path, "waiter");
+  turns.save({ documentId: document.id, agentId: "waiter", state: "ready" });
+  expect(turns.restore()).toEqual([{ documentId: document.id, agentId: "waiter", state: "ready" }]);
+  turns.remove(document.id, "waiter");
   expect(turns.restore()).toEqual([]);
   // A participant whose last host registration went now waits; its registration persists.
-  turns.save({ path: document.path, agentId: "agent", state: "ready" });
-  expect(turns.restore()).toEqual([{ path: document.path, agentId: "agent", state: "ready" }]);
+  turns.save({ documentId: document.id, agentId: "agent", state: "ready" });
+  expect(turns.restore()).toEqual([{ documentId: document.id, agentId: "agent", state: "ready" }]);
   expect(hosts.subscriptions()).toEqual([]);
   // A participant with a host registration elsewhere: the new registration persists and is host-delivered.
   const other = store.ensureDocument("/notes/b.md");
-  turns.remove(document.path, "agent");
+  turns.remove(document.id, "agent");
   hosts.register({ documentId: other.id, path: other.path, machineId: other.machine_id, agentId: "agent", hostId: "paseo-daemon", owner: "local", behavior: "steer" });
-  turns.save({ path: document.path, agentId: "agent", state: "ready", signalId: "turn-signal" });
+  turns.save({ documentId: document.id, agentId: "agent", state: "ready", signalId: "turn-signal" });
   expect(hosts.subscriptions().map(s => s.documentId).sort()).toEqual([document.id, other.id].sort());
-  turns.save({ path: other.path, agentId: "agent", state: "ready", signalId: "turn-signal" });
+  turns.save({ documentId: other.id, agentId: "agent", state: "ready", signalId: "turn-signal" });
   expect(hosts.subscriptions().every(s => s.signalId === undefined)).toBe(true);
   store.close();
 });

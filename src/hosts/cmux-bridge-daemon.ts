@@ -5,6 +5,8 @@ import { PROTOCOL_VERSION, SERVICE_ID } from "../shared/contracts";
 import { createCmuxHost, observedInputBlocker, promptAcceptsTyping, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "./cmux";
 import { fingerprintCmuxSocket, removeCmuxBridge, writeCmuxBridge } from "./cmux-bridge";
 import { prepareConfig, readControlToken, readDiscovery, resolveConfig } from "../server/config";
+import { checkAccounts } from "../server/account-check";
+import { connectionAccountGate } from "../server/connection-owner";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -14,8 +16,10 @@ import { controlRequest } from "../server/lifecycle";
 await registerMacIdentity();
 const config = resolveConfig();
 await prepareConfig(config);
-const [token, currentDiscovery] = await Promise.all([readControlToken(config), readDiscovery(config)]);
-if (!token || !currentDiscovery) throw new Error("cmux bridge credentials or daemon discovery are unavailable.");
+// On macOS the account check identifies callers; only an unchecked platform (Linux) has a control token.
+const checked = checkAccounts().status === "checked";
+const [token, currentDiscovery] = await Promise.all([checked ? null : readControlToken(config), readDiscovery(config)]);
+if ((!checked && !token) || !currentDiscovery) throw new Error("cmux bridge credentials or daemon discovery are unavailable.");
 let discovery = currentDiscovery;
 if (process.env.TETHER_DAEMON_INSTANCE_ID !== discovery.instanceId || process.env.TETHER_DAEMON_ORIGIN !== discovery.origin) {
   throw new Error("cmux bridge daemon identity does not match current discovery.");
@@ -68,7 +72,20 @@ const eventAbort = new AbortController();
 let eventTask: Promise<void> | undefined;
 let resolveClosed!: () => void;
 const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
-const authorized = (request: Request) => request.headers.get("authorization") === `Bearer ${token}`;
+const accountAllows = connectionAccountGate();
+/**
+ * Callers are the Tether CLI and service of this account; no browser ever calls this listener.
+ * The account check refuses other accounts on this Mac. The Host check refuses a hostile hostname
+ * made to resolve to 127.0.0.1, and refusing any Origin refuses a web page in the user's browser,
+ * which passes the account check. Ordinary use these could refuse: none, since only Tether calls it.
+ * Without the account check (Linux) the control token does this work.
+ */
+async function authorized(request: Request, server: { port?: number; requestIP(request: Request): { address: string; port: number } | null }): Promise<boolean> {
+  if (!checked) return request.headers.get("authorization") === `Bearer ${token}`;
+  if (request.headers.has("origin") || request.headers.get("host") !== `127.0.0.1:${server.port}`) return false;
+  const peer = server.requestIP(request);
+  return accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! });
+}
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -168,7 +185,7 @@ async function currentDaemon(): Promise<boolean> {
     // Verify a successor through the same profile's authenticated control API.
     // Keep the in-memory host capability while the service is unavailable.
     const response = await fetch(`${current.origin}/control/status`, {
-      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1000),
+      headers: token ? { authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(1000),
     });
     if (!response.ok) return false;
     const status = await response.json() as Record<string, unknown>;
@@ -182,9 +199,9 @@ async function currentDaemon(): Promise<boolean> {
   finally { refreshing = undefined; }
 }
 
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request, listener) {
   const url = new URL(request.url);
-  if (!authorized(request)) return json({ error: { code: "unauthorized", message: "Unauthorized." } }, 401);
+  if (!await authorized(request, listener)) return json({ error: { code: "unauthorized", message: "Unauthorized." } }, 401);
   if (request.method === "GET" && url.pathname === "/health") {
     try {
       if (!await currentDaemon()) {
@@ -251,7 +268,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
       const body = object(await request.json());
       if (!body || Object.keys(body).some((key) => key !== "ticket") || typeof body.ticket !== "string") throw new BridgeServiceError("invalid_request", "A delivery ticket is required.", 400);
       const redeemed = await fetch(`${discovery.origin}/control/delivery/redeem`, { method: "POST", signal: AbortSignal.timeout(2000),
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ ticket: body.ticket, kind: "cmux-send" }) });
+        headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" }, body: JSON.stringify({ ticket: body.ticket, kind: "cmux-send" }) });
       if (!redeemed.ok) throw new BridgeServiceError("ticket_invalid", "The daemon refused the delivery ticket.", 403);
       const ticket = object(await redeemed.json());
       if (!ticket || !UUID.test(String(ticket.workspaceId ?? "")) || !UUID.test(String(ticket.surfaceId ?? "")) || typeof ticket.text !== "string" || (ticket.agent !== "claude" && ticket.agent !== "codex")) {

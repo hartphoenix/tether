@@ -548,7 +548,8 @@ export class RecentsRegistry {
       checkHistory();
       await this.deletePrivateData(found.path, onlyWithoutConversation, found.id);
       checkHistory();
-      if (this.database.query("DELETE FROM documents WHERE id=?").run(found.id).changes !== 1) throw Object.assign(new Error("The Folio entry no longer exists."), { code: "folio_entry_missing", status: 404 });
+      // Bun counts the rows the delete cascades to (views, registrations), so only zero means the entry was gone.
+      if (this.database.query("DELETE FROM documents WHERE id=?").run(found.id).changes === 0) throw Object.assign(new Error("The Folio entry no longer exists."), { code: "folio_entry_missing", status: 404 });
       deleted.push(found.path);
     }
     return { deleted };

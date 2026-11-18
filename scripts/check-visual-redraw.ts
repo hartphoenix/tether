@@ -30,10 +30,10 @@ try {
   const path = join(scratch, 'redraw.md');
   const body = '# Offscreen redraw\n\n' + 'Context paragraph.\n\n'.repeat(100) + '```mermaid\nflowchart LR\n A[Repeated first diagram node with long wording] --> B[Repeated second diagram node with long wording]\n B --> C[Repeated third diagram node with long wording]\n```\n';
   await writeFile(path, body);
-  const grant = await daemon.service.open(path), snapshot = await daemon.service.read(grant);
+  const grant = await daemon.service.open(path), snapshot = await daemon.service.read(grant.documentId);
   const page = await browser.newPage({ viewport: { width: 1280, height: 700 } });
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
-  await page.goto(daemon.mintTicket(grant).url);
+  await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator('.milkdown-code-block').scrollIntoViewIfNeeded();
   await page.locator('#editor .wm-mermaid > svg').waitFor();
   await page.addScriptTag({ content: captureScript });
@@ -43,7 +43,7 @@ try {
   const { projection, blocks } = markdownProjectionDetails(body), block = blocks[0]!;
   const ids: string[] = [];
   for (const label of ['Target region', 'Other region']) {
-    const result = await daemon.service.appendComment({ session: grant, actor: 'assistant', body: label, expectedBodyRevision: snapshot.bodyRevision,
+    const result = await daemon.service.appendComment({ documentId: grant.documentId, actor: 'assistant', body: label, expectedBodyRevision: snapshot.bodyRevision,
       currentVisualRevision: capture.layoutRevision, evidenceData: capture.png,
       anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision), visual: { version: 1, kind: 'mermaid', source: block.source, occurrences: 1, ...capture, region: { x: .1, y: .1, width: .3, height: .5 } } } });
     ids.push((result.annotations.threads as DerivedThread[]).at(-1)!.id);
@@ -74,8 +74,8 @@ try {
   await viewer.locator('.wm-region-select').click();
   await page.waitForFunction(() => !document.querySelector('dialog')?.classList.contains('is-selecting-region'));
   await viewer.getByRole('button', { name: 'Close', exact: true }).click(); await viewer.waitFor({ state: 'detached' });
-  assert.equal((await daemon.service.thread(grant, ids[0]!)).thread.anchorHistory.length, 0);
-  assert.equal((await daemon.service.read(grant)).annotations.threads.length, 2);
+  assert.equal((await daemon.service.thread(grant.documentId, ids[0]!)).thread.anchorHistory.length, 0);
+  assert.equal((await daemon.service.read(grant.documentId)).annotations.threads.length, 2);
   // Replay the real wide rendering at the click boundary. This deterministically
   // exercises reflow winning the race after stale classification but before open,
   // without relying on a particular engine's ResizeObserver scheduling.
@@ -94,9 +94,9 @@ try {
   await page.mouse.move(bounds.x + bounds.width * .6, bounds.y + bounds.height * .8, { steps: 5 }); await page.mouse.up();
   assert.equal((await saved).status(), 200);
   await viewer.getByText('Saved', { exact: true }).waitFor();
-  assert.equal((await daemon.service.thread(grant, ids[0]!)).thread.anchorHistory.length, 1);
-  assert.equal((await daemon.service.thread(grant, ids[1]!)).thread.anchorHistory.length, 0);
-  assert.equal((await daemon.service.read(grant)).annotations.threads.length, 2, 'Redraw must not create a new comment');
+  assert.equal((await daemon.service.thread(grant.documentId, ids[0]!)).thread.anchorHistory.length, 1);
+  assert.equal((await daemon.service.thread(grant.documentId, ids[1]!)).thread.anchorHistory.length, 0);
+  assert.equal((await daemon.service.read(grant.documentId)).annotations.threads.length, 2, 'Redraw must not create a new comment');
   await viewer.getByRole('button', { name: 'Close', exact: true }).click(); await viewer.waitFor({ state: 'detached' });
   await page.waitForFunction(id => document.querySelector(`#annotations [data-thread-id="${id}"] .wm-thread-anchor`)?.hasAttribute('hidden'), ids[0]);
   assert.equal(await readFile(path, 'utf8'), body);

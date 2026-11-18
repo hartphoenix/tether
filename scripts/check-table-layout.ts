@@ -26,7 +26,7 @@ try {
   const grant = await daemon.service.open(path);
   const page = await browser.newPage({viewport:{width:1600,height:900}});
   page.on('pageerror', error => console.error(error.message));
-  await page.goto(daemon.mintTicket(grant).url);
+  await page.goto((await daemon.launchView(grant.documentId)).url);
   const table = page.locator('table.children');
   await table.waitFor();
   await page.waitForTimeout(500);

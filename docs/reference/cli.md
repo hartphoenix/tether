@@ -152,9 +152,10 @@ Use `document context`, `outline`, or `diff` to read just what you need. When yo
 
 ```sh
 tether document save /path/to/doc.md --expected-body-revision BODY_REVISION --body-file /tmp/revised.md
+tether document save id:UUID --expected-body-revision BODY_REVISION --expected-location-version N --body-file /tmp/revised.md
 ```
 
-Pass the `sha256:` revision you read; Tether rejects a save if it's stale. If you're unsure whether a save succeeded, check the current body and revision before retrying.
+Pass the `sha256:` revision you read; Tether rejects a save if it's stale. A save names the file it was aimed at: a path does that itself, and a save by `id:UUID` also passes `--expected-location-version` with the `locationVersion` that `document read` returned, so that after the document is pointed at a different file the save is refused rather than written there. If you're unsure whether a save succeeded, check the current body and revision before retrying.
 
 ## Register finished documents
 
@@ -172,7 +173,7 @@ When an agent session runs `recents add`, `folio add`, `folio restore` or `open`
 
 `folio import`, `folio locate` and `document move` never register Go.
 
-For local embedding, `tether folio --url` (also `tether recents --url`) returns `{url, expiresAt}` in the usual result envelope without opening a view or starting a host bridge. `--host` selects the target for subsequent document opens; focus flags have no placement effect with `--url`. The URL contains a one-use launch ticket, valid for 30 seconds: consume it immediately and do not log or persist it. Its redirect establishes a scoped browser cookie; the final Folio URL requires that cookie to work.
+For local embedding, `tether folio --url` (also `tether recents --url`) returns `{url}` in the usual result envelope without opening a view or starting a host bridge. `--host` selects the target for subsequent document opens; focus flags have no placement effect with `--url`. On macOS the URL is the Folio view itself and stays valid. On Linux it is a one-use launch ticket, valid for 30 seconds, and the result adds its `expiresAt`: consume it immediately and do not log or persist it. Its redirect sets a browser cookie that the final Folio URL requires.
 
 ## Folio and file operations
 
@@ -180,7 +181,7 @@ Conversations have stable document IDs; local commands also accept canonical fil
 
 Use `folio list --view active --open-threads` to find active entries with open conversations. Omit `--view active` to include archived entries. Focused help lists directory and repository filters and sort options. Address documents by path, since positions in the recent list can change.
 
-Use `folio add` to register files without opening a reader. Registration alone doesn't grant browser access; `open` creates a browser session for that document. Archiving hides an active item and keeps its conversation indefinitely by default. Expiry is optional, and restoring an item cancels it. Conversation deletion and retention remove private review data while leaving Markdown files in place.
+Use `folio add` to register files without opening a reader; `open` creates a reader view for that document. Archiving hides an active item and keeps its conversation indefinitely by default. Expiry is optional, and restoring an item cancels it. Conversation deletion and retention remove private review data while leaving Markdown files in place.
 
 Use `tether document move <source> <destination>` when you know a document is active in Folio and want to move it with its conversation. You don't need to check Folio before ordinary file moves or handle archived documents specially.
 
@@ -238,7 +239,10 @@ The Tether plugin for Paseo uses these commands. Paseo can't be driven from outs
 - `tether paseo status`: report whether a plugin is connected (`present`) and how many intents are pending. It never starts the service.
 - `tether paseo wait [--after <cursor>] [--folio <version>] [--timeout <seconds>] [--agent-chat-host <id>]`: return intents newer than `--after`. It returns early when an intent arrives or Folio changes past `--folio`. The timeout is at most 25 seconds. A wait marks the plugin connected for 30 seconds.
 - `tether paseo agent-chat <document-id> <role-id> --host-id <id>`: resolve a role to its current Paseo `agentId` and `hostId` immediately before navigation; refuse registrations on another host. This command does not navigate or send a turn.
-- `tether paseo ack <intent-id>...`: remove intents the plugin has handled. An unacknowledged intent expires with its launch ticket.
+- `tether paseo ack <intent-id>...`: remove intents the plugin has handled. An unacknowledged intent expires after 30 seconds.
+- `tether paseo turn-connection`: the service's address for the plugin's Go connection, and on Linux the path of the control token it reads.
+
+`paseo turn-connection` and `folio --url --host paseo` answer only the plugin version this Tether ships with, which its runner names in `TETHER_PASEO_PLUGIN`. An older plugin gets a `usage` error: «Reload the Tether plugin in Paseo; it is older than this Tether.»
 - `tether paseo theme <client-id> <theme-id|unknown>`: report the mounted desktop client’s palette for optional theme inheritance. The client ID is a persistent UUID, not an authorization token; unknown palettes preserve the last inherited theme.
 
 A plugin announces `agent-chat` support with `--agent-chat-host`, only while a mounted panel supplies `navigation.openAgent`. The daemon queues that kind only for an announced host, and filters it out of every poll without the matching announcement, including concurrent older plugins. Capability leases expire after the wait plus 30 seconds. Chat intents carry `roleId` and `documentId`, never a resolved session or browser URL. The plugin's `tether.pump` additionally requires `agentChat: true` before delivering that kind to a client. The client resolves the role through `tether.agent-chat`, then calls `openAgent`; acknowledgement follows successful navigation.

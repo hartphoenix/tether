@@ -41,7 +41,7 @@ try {
         if (!/api\/(?:draft|changes) due to access control checks/.test(error.message)) errors.push(error.message);
       });
       const grant = await daemon.service.open(path);
-      await page.goto(daemon.mintTicket(grant).url);
+      await page.goto((await daemon.launchView(grant.documentId)).url);
       await page.waitForSelector(".ProseMirror[contenteditable=true]");
       const transfer = async (event: "drop" | "paste", bytes = png, includeRejected = false, atEnd = false) => {
         const paragraphs = page.locator(".ProseMirror p");
@@ -85,7 +85,7 @@ try {
         const response = await comment(`Fresh ${event} region`);
         check(response.ok(), `Fresh ${event} comment failed: ${await response.text()}`);
         await viewer.getByText("Saved", {exact:true}).waitFor();
-        check((await daemon.service.read(grant)).annotations.threads.length === count, "Fresh region was not persisted");
+        check((await daemon.service.read(grant.documentId)).annotations.threads.length === count, "Fresh region was not persisted");
         const source = count === 1 ? "./diagram%3Aoverview%20photo.png" : "./diagram%3Aoverview%20photo-1.png";
         const filename = count === 1 ? "diagram:overview photo.png" : "diagram:overview photo-1.png";
         const visual = response.request().postDataJSON().anchor.visual;
@@ -96,7 +96,7 @@ try {
         check(await page.evaluate(async source => (await fetch(`api/image?src=${encodeURIComponent(source)}`)).ok, source), "Replacement image did not load");
         const stale = await comment("Reject this stale preview");
         check(stale.status() === 409 && (await stale.text()).includes("The image changed since it was loaded"), "Changed upload bytes accepted a stale comment");
-        check((await daemon.service.read(grant)).annotations.threads.length === count, "Stale comment was persisted");
+        check((await daemon.service.read(grant.documentId)).annotations.threads.length === count, "Stale comment was persisted");
         await writeFile(join(directory, filename), png);
         await composer.getByRole("button", {name:"Cancel",exact:true}).click();
         await viewer.getByRole("button", {name:"Close",exact:true}).click();
@@ -139,7 +139,7 @@ try {
           const response = await comment(`${phase} consecutive image ${index + 1}`);
           check(response.ok(), `Consecutive ${phase} image ${index + 1} failed: ${await response.text()}`);
           await viewer.getByText("Saved", {exact:true}).waitFor();
-          const threads = (await daemon.service.read(grant)).annotations.threads;
+          const threads = (await daemon.service.read(grant.documentId)).annotations.threads;
           check(threads.length === (phase === "fresh" ? 0 : 2) + index + 1, "Consecutive region was not persisted");
           await viewer.getByRole("button", {name:"Close",exact:true}).click();
         }

@@ -105,7 +105,7 @@ export async function readDiscovery(config: TetherConfig): Promise<DiscoveryReco
       typeof value.startedAt !== "string") throw new Error("Invalid daemon discovery record.");
     const origin = new URL(value.origin);
     if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1" || !origin.port) throw new Error("Invalid daemon discovery address.");
-    return { protocol: PROTOCOL_VERSION, instanceId: value.instanceId, pid, origin: value.origin, startedAt: value.startedAt };
+    return { protocol: PROTOCOL_VERSION, instanceId: value.instanceId, pid, origin: value.origin, startedAt: value.startedAt, ...(value.controlToken === true ? { controlToken: true as const } : {}) };
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw operationError(cause, { stage: "discovery", path: config.discoveryPath, outcome: "not_applied" });

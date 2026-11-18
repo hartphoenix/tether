@@ -28,7 +28,7 @@ try {
     try {
       const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
       const grant = await daemon.service.open(path);
-      await page.goto(daemon.mintTicket(grant).url);
+      await page.goto((await daemon.launchView(grant.documentId)).url);
       await page.waitForSelector(".milkdown-code-block .cm-content");
       const lineHeight = (await page.locator(".cm-line").first().boundingBox())!.height;
 
@@ -54,8 +54,8 @@ try {
         await page.locator(".wm-comment-popover").getByRole("button", { name: "Cancel" }).click();
         await page.locator(".wm-comment-popover").waitFor({ state: "hidden" });
       }
-      const thread = ((await daemon.service.read(grant)).annotations.threads as DerivedThread[])[0]!;
-      await daemon.service.reply({ session: grant, actor: 'human', threadId: thread.id, body: 'Received follow-up' });
+      const thread = ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[])[0]!;
+      await daemon.service.reply({ documentId: grant.documentId, actor: 'human', threadId: thread.id, body: 'Received follow-up' });
       await page.locator('.wm-thread-count').filter({ hasText: /^2$/ }).waitFor({ state: 'attached' });
       await page.locator('.cm-line .wm-annotation-highlight').first().click();
       check(await page.locator('.wm-annotation-rail').getAttribute('data-open') === 'true', `${name}: received code thread did not open the drawer`);

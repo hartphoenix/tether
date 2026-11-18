@@ -22,7 +22,7 @@ try {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(daemon.mintTicket(grant).url);
+  await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator(".ProseMirror").waitFor();
   await page.bringToFront();
   await page.locator(".ProseMirror").click();
@@ -32,7 +32,7 @@ try {
   await page.evaluate(() => Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false }));
   const second = "# Seen marker\n\nChanged by another author.\n";
   await writeFile(path, second);
-  await daemon.service.read(grant);
+  await daemon.service.read(grant.documentId);
   await page.waitForTimeout(2500);
   assert.deepEqual(daemon.service.store.seen.marker(id), initial);
   assert.equal(daemon.service.store.seen.unread(id), true);
@@ -62,8 +62,8 @@ try {
   await page.route("**/api/file", async route => {
     if (route.request().method() === "PUT" && !added) {
       added = true;
-      const snapshot = await daemon.service.read(grant);
-      await daemon.service.appendComment({ session: grant, actor: "paseo:race-agent", body: message,
+      const snapshot = await daemon.service.read(grant.documentId);
+      await daemon.service.appendComment({ documentId: grant.documentId, actor: "paseo:race-agent", body: message,
         anchor: { exact: "Changed", prefix: "", suffix: " by another author.", projectionStart: 13, projectionEnd: 20, bodyRevision: snapshot.bodyRevision },
         expectedBodyRevision: snapshot.bodyRevision, operationId: "autosave-race-comment" });
     }

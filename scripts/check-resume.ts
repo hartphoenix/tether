@@ -48,7 +48,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
       else await route.continue();
     });
     const grant = await daemon.service.open(path);
-    await page.goto(daemon.mintTicket(grant).url);
+    await page.goto((await daemon.launchView(grant.documentId)).url);
     await loaded(page);
     check(attempts === 3, "bootstrap did not retry automatically");
     check(await page.locator(".ProseMirror").count() === 1, "duplicate editor after retry");

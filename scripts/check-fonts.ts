@@ -41,7 +41,7 @@ try {
     try {
       const pages = await Promise.all([baseline, current].map(async daemon => {
         const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-        await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+        await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
         await page.locator('.katex').first().waitFor();
         return page;
       }));

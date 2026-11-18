@@ -38,7 +38,7 @@ async function service() {
   const directory = await mkdtemp("/tmp/tether-errors-"); directories.push(directory);
   const path = join(directory, "document.md"); await writeFile(path, "# Errors\n");
   const config = resolveConfig({ profile: "errors-test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = await startDaemon({ config, keepAlive: true, persistentViews: false });
+  const daemon = await startDaemon({ config, keepAlive: true });
   return { directory, path, config, daemon };
 }
 
@@ -46,10 +46,7 @@ test("a file the reader can't read reaches it with cause, outcome and retry safe
   const { path, daemon } = await service();
   try {
     const grant = await daemon.service.open(path);
-    const ticket = new URL(daemon.mintTicket(grant).url);
-    const opened = await fetch(ticket, { redirect: "manual" });
-    const cookie = opened.headers.get("set-cookie")?.split(";")[0] ?? "";
-    const base = new URL(opened.headers.get("location")!, ticket).href.replace(/\/?$/, "/");
+    const base = (await daemon.launchView(grant.documentId)).url, cookie = "";
     const get = async (route: string) => { const response = await fetch(base + route, { headers: { cookie } }); return { status: response.status, body: await response.json() as any }; };
     await rm(path);
     expect(await get("api/bootstrap")).toMatchObject({ status: 404, body: { error: { code: "file_missing", details: { outcome: "not_applied", retrySafe: true } } } });

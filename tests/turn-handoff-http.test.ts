@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,10 +15,7 @@ async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}
   const cli = async (args: string[], session = "agent") => (await runCli(args, { config, env: { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: "host" } })).response as any;
   const lease = () => daemon.hostTurns.lease("local", "host", "plugin");
   async function prompt(role?: string, additional = false) {
-    const ticket = daemon.mintTicket(await daemon.service.open(path));
-    const launch = await fetch(ticket.url, { redirect: "manual" });
-    const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const base = `${daemon.origin}${launch.headers.get("location")!}`;
+    const { cookie, base: base } = await openReader(daemon, (await daemon.service.open(path)).documentId);
     const response = await fetch(new URL(`api/turn-prompt${additional ? "?add=1" : role ? `?agentId=${encodeURIComponent(role)}` : ""}`, base), { headers: { cookie } });
     expect(response.ok).toBe(true);
     const { prompt } = await response.json() as { prompt: string };
@@ -230,9 +228,7 @@ test('reader handoffs require its Paseo host and only the recipient registers af
     f.daemon.hostTurns.reportInventory('local', 'host', lease.token, { agents: [{ id: 'paseo:receiver', name: 'Receiver', workspaceId: 'workspace' }], workspaces: [{ id: 'workspace', projectId: 'project' }] });
     const grant = await f.daemon.service.open(f.path);
     const open = async (target?: Record<string, string>) => {
-      const launch = await fetch(f.daemon.mintTicket(grant, target).url, { redirect: 'manual' });
-      const cookie = launch.headers.get('set-cookie')!.split(';', 1)[0]!;
-      const base = `${f.daemon.origin}${launch.headers.get('location')!}`;
+      const { cookie, base: base } = await openReader(f.daemon, grant.documentId, target);
       return (body?: object) => fetch(new URL('api/agent-reach', base), { method: body ? 'POST' : 'GET', headers: { cookie, origin: f.daemon.origin, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     };
     const browser = await open();
@@ -367,7 +363,6 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
       expect(thread.structuredContent.messages.at(-1).actor).toBe(role);
       const grant = await f.daemon.service.open(f.path);
       expect(f.daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
-      f.daemon.service.close(grant);
     };
     await review(assigned.data.recipientId);
     const takeover = await f.prompt(role);

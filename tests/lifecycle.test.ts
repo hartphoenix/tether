@@ -178,8 +178,12 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
   daemonPids.add(discovery!.pid);
   expect(discovery!.instanceId).not.toBe("stale");
   expect((await stat(config.discoveryPath)).mode & 0o077).toBe(0);
-  expect((await stat(config.controlPath)).mode & 0o077).toBe(0);
-  expect(await readFile(config.discoveryPath, "utf8")).not.toContain(await readFile(config.controlPath, "utf8"));
+  // Only Linux has a control token; it stays private and out of discovery.
+  if (process.platform === "darwin") expect(await Bun.file(config.controlPath).exists()).toBe(false);
+  else {
+    expect((await stat(config.controlPath)).mode & 0o077).toBe(0);
+    expect(await readFile(config.discoveryPath, "utf8")).not.toContain(await readFile(config.controlPath, "utf8"));
+  }
 
   const agentRead = await command(["mdreview", "document", "read", path], env);
   expect(agentRead.stderr).toBe("");
@@ -252,7 +256,7 @@ test("a real idle daemon stays resident until explicitly stopped", async () => {
 });
 
 
-test("all lifecycle control paths work when the token is missing", async () => {
+test("on macOS every lifecycle control path works with no control token", async () => {
   const directory = await mkdtemp("/tmp/tether-tokenless-lifecycle-");
   directories.push(directory);
   const config = resolveConfig({ runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
@@ -261,7 +265,7 @@ test("all lifecycle control paths work when the token is missing", async () => {
   const daemon = createDaemon({ config, accountCheck: { status: "checked" } });
   try {
     await daemon.ready;
-    await rm(config.controlPath);
+    expect(await Bun.file(config.controlPath).exists()).toBe(false);
     const clientConfig = config;
     expect(await statusDaemon(clientConfig)).toMatchObject({ running: true, instanceId: daemon.instanceId });
     expect(await controlRequest(clientConfig, "/control/document/read", { path })).toMatchObject({ body: "# Tokenless\n" });

@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,10 +15,7 @@ test("clipboard prompts and CLI takeover preserve identity everywhere and sign n
   await daemon.ready;
   const cli = async (args: string[], session = "old") => (await runCli(args, { config, env: { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: "host" } })).response as any;
   try {
-    const ticket = daemon.mintTicket(await daemon.service.open(path));
-    const launch = await fetch(ticket.url, { redirect: "manual" });
-    const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const base = `${daemon.origin}${launch.headers.get("location")!}`;
+    const { cookie, base: base } = await openReader(daemon, (await daemon.service.open(path)).documentId);
     const prompt = async (suffix = "") => {
       const response = await fetch(new URL(`api/turn-prompt${suffix}`, base), { headers: { cookie } });
       return { status: response.status, body: await response.json() as any };
@@ -83,17 +81,14 @@ test("CLI registration, reader events, idempotent sends and adapter receipts use
     const cliHeld = await call("send", { path, agentId: "paseo:agent", operationId: "cli-cancel-operation" });
     expect((await runCli(["turn", "cancel", path, "--agent-id", "paseo:agent", "--signal-id", cliHeld.signalId], { config })).response).toMatchObject({ ok: true, data: { cancelled: true, signalId: cliHeld.signalId } });
     expect((await call("status", { path })).agents[0].state).toBe("ready");
-    const grant = await daemon.service.open(path), ticket = daemon.mintTicket(grant);
-    const launched = await fetch(ticket.url, { redirect: "manual" });
-    const cookie = launched.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const readerBase = `${daemon.origin}${launched.headers.get("location")!}`;
+    const { cookie, base: readerBase } = await openReader(daemon, (await daemon.service.open(path)).documentId);
     const readerHeld = await call("send", { path, agentId: "paseo:agent", operationId: "reader-cancel-operation" });
     const cancelled = await fetch(new URL("api/turn-cancel", readerBase), { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ agentId: "paseo:agent", signalId: readerHeld.signalId }) });
     expect(cancelled.status).toBe(200);
     expect(await cancelled.json()).toEqual({ cancelled: true, signalId: readerHeld.signalId });
     expect((await call("status", { path })).agents[0].state).toBe("ready");
     const sent = await call("send", { path, agentId: "paseo:agent", operationId: "human-operation" });
-    expect(sent.state).toBe("pending");
+    expect(sent).toMatchObject({ agentId: "paseo:agent", state: "queued" });
     expect((await call("send", { path, agentId: "paseo:agent", operationId: "human-operation" })).signalId).toBe(sent.signalId);
     await call("adapter", { action: "claim", hostId: "host", token: lease.token, signalId: sent.signalId, position: { epoch: "session", seq: 0 } });
     await daemon.stop();

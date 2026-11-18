@@ -359,13 +359,6 @@ export class PrivateStore {
     }).immediate();
   }
 
-  reserveLocationVersion(documentId: string, expectedVersion: number): PrivateDocumentRow {
-    const row = this.db.query("UPDATE documents SET location_version=location_version+1 WHERE id=? AND location_version=? RETURNING *")
-      .get(documentId,expectedVersion) as PrivateDocumentRow|null;
-    if (!row) throw new PrivateStoreConflictError("The document location changed; reopen it.");
-    return row;
-  }
-
   deleteConversation(path: DocumentReference): boolean {
     const document = this.document(path);
     if (!document) return false;

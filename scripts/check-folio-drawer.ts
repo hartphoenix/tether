@@ -44,7 +44,7 @@ try {
   context.setDefaultTimeout(12000);
   const page = await context.newPage();
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto(daemon.mintTicket(grants[0]!, target).url);
+  await page.goto((await daemon.launchView(grants[0]!.documentId, target)).url);
   await page.locator('.ProseMirror').waitFor();
   await page.evaluate(async () => {
     for (const text of ['design', 'review', 'docs', 'archive', 'workspace', 'long-project-name']) {
@@ -232,14 +232,14 @@ try {
   // Shared workspace state survives moving to another document and differs in another workspace.
   await drawer.locator('[data-folio-id="filter"]').fill('Document 2');
   const second = await context.newPage();
-  await second.goto(daemon.mintTicket(grants[1]!, target).url); await second.locator('.ProseMirror').waitFor(); await second.locator('#toggle-folio').click();
+  await second.goto((await daemon.launchView(grants[1]!.documentId, target)).url); await second.locator('.ProseMirror').waitFor(); await second.locator('#toggle-folio').click();
   await second.locator('#folio-drawer .file').waitFor();
   assert.equal(await second.locator('[data-folio-id="filter"]').inputValue(), 'Document 2');
   assert.equal(await second.locator('#folio-drawer .is-current').getAttribute('data-document-id'), grants[1]!.documentId, 'Each reader marks its own document');
   await second.locator('[data-folio-id="filter"]').fill('Document');
   await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-folio-id="filter"]')?.value === 'Document');
   await second.close();
-  const other = await context.newPage(); await other.goto(daemon.mintTicket(grants[1]!, { ...target, workspaceId: 'other' }).url); await other.locator('.ProseMirror').waitFor(); await other.locator('#toggle-folio').click();
+  const other = await context.newPage(); await other.goto((await daemon.launchView(grants[1]!.documentId, { ...target, workspaceId: 'other' })).url); await other.locator('.ProseMirror').waitFor(); await other.locator('#toggle-folio').click();
   await other.locator('#folio-drawer .file').first().waitFor(); assert.equal(await other.locator('[data-folio-id="filter"]').inputValue(), ''); await other.close();
   await page.bringToFront();
   await drawer.locator('[data-folio-id="filter-clear"]').click();
@@ -271,8 +271,8 @@ try {
   assert.equal(await standalone.locator('.wm-agent-menu').count(), 0);
 
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');
-  const changed = await daemon.service.read(grants[1]!);
-  await daemon.service.appendComment({ session: grants[1]!, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
+  const changed = await daemon.service.read(grants[1]!.documentId);
+  await daemon.service.appendComment({ documentId: grants[1]!.documentId, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
   await runCli(["recents", "add", paths[1]!], { config });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await row.locator('.attention').waitFor();
@@ -342,7 +342,7 @@ try {
   await settingsPage.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   await settingsPage.close();
   const panelPage = await context.newPage();
-  const panelLaunch = new URL(daemon.mintTicket(grants[0]!, target).url);
+  const panelLaunch = new URL((await daemon.launchView(grants[0]!.documentId, target)).url);
   panelLaunch.searchParams.set('surface', 'panel');
   await panelPage.goto(panelLaunch.href);
   await panelPage.locator('.ProseMirror').waitFor();
@@ -351,7 +351,7 @@ try {
   await panelPage.close();
   const reopened = await context.newPage();
   const seen = reopened.waitForResponse(response => response.url().endsWith('/api/seen') && response.ok());
-  await reopened.goto(daemon.mintTicket(await daemon.service.open(paths[1]!), target).url);
+  await reopened.goto((await daemon.launchView((await daemon.service.open(paths[1]!)).documentId, target)).url);
   await reopened.locator('.ProseMirror').waitFor();
   await reopened.locator('.ProseMirror').click();
   await seen;

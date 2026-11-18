@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,10 +31,7 @@ async function fixture() {
 }
 
 async function session(daemon: TetherDaemon, path: string) {
-  const launch = daemon.mintTicket(await daemon.service.open(path));
-  const response = await fetch(launch.url, { redirect: "manual" });
-  const location = response.headers.get("location")!;
-  const cookie = response.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const { location, cookie } = await openReader(daemon, (await daemon.service.open(path)).documentId);
   return (pathname: string, init: RequestInit = {}) => fetch(new URL(pathname, `${daemon.origin}${location}`).href, {
     ...init, headers: { cookie, origin: daemon.origin, "content-type": "application/json", ...init.headers },
   });
@@ -45,7 +43,7 @@ async function controlWait(daemon: TetherDaemon, body: Record<string, unknown>, 
 }
 
 test("each agent on a document receives only its own presses", async () => {
-  const turns = new TurnSignals("instance-a");
+  const turns = new TurnSignals("instance-a", Date.now, { pathOf: id => id });
   const security = turns.wait("/doc.md", "security", "Security sweep", undefined, 5_000);
   const elegance = turns.wait("/doc.md", "elegance", undefined, undefined, 50);
   expect(turns.agents("/doc.md")).toEqual([{ agentId: "elegance", state: "ready" }, { agentId: "security", label: "Security sweep", state: "ready" }]);
@@ -63,7 +61,7 @@ test("each agent on a document receives only its own presses", async () => {
 
 test("agents move ready to working to ready across a re-arm, and expire", async () => {
   let now = 1_000_000;
-  const turns = new TurnSignals("i", () => now);
+  const turns = new TurnSignals("i", () => now, { pathOf: id => id });
   expect(await turns.wait("/d.md", "agent", undefined, undefined, 10)).toEqual({ turn: null, cursor: "i:0" });
   expect(turns.agents("/d.md")).toEqual([{ agentId: "agent", state: "ready" }]);
   turns.request("/d.md", "agent");
@@ -92,7 +90,7 @@ test("agents move ready to working to ready across a re-arm, and expire", async 
 
 test("an agent dropped while its watcher was away resumes from its cursor", async () => {
   let now = 1_000_000;
-  const turns = new TurnSignals("i", () => now);
+  const turns = new TurnSignals("i", () => now, { pathOf: id => id });
   await turns.wait("/d.md", "agent", undefined, undefined, 0);
   turns.request("/d.md", "agent");
   turns.request("/d.md", "agent");
@@ -109,7 +107,7 @@ test("an agent dropped while its watcher was away resumes from its cursor", asyn
 });
 
 test("a deliberate stop releases waiters with stopped and refuses new waits", async () => {
-  const turns = new TurnSignals("i");
+  const turns = new TurnSignals("i", Date.now, { pathOf: id => id });
   const open = turns.wait("/d.md", "agent", undefined, undefined, 5_000);
   turns.close(true);
   expect(await open).toEqual({ turn: null, stopped: true });
@@ -178,4 +176,19 @@ test("every registry icon name has its own Go icon", () => {
     expect(turnIcons[index]).toMatch(new RegExp(`class="tether-icon (lucide lucide|tether-turn)-${name}"`));
     expect(turnIcon(name)).toBe(turnIcons[index]!);
   });
+});
+
+test("a move keeps a waiting agent's Go button, and the press reaches it at the new path", async () => {
+  const { path, config, daemon } = await fixture();
+  const api = await session(daemon, path);
+  const agents = async () => (await (await api("api/turns")).json() as { agents: Array<{ agentId: string; state: string }> }).agents;
+  const waiting = controlWait(daemon, { path, actor: "watcher", timeoutMs: 10_000 });
+  for (let i = 0; i < 50 && !(await agents()).length; i++) await Bun.sleep(10);
+  const moved = join(path, "..", "moved.md");
+  expect((await runCli(["document", "move", path, moved], { config })).exitCode).toBe(0);
+  // The registration is keyed by the document's ID: the open view still shows the button.
+  expect(await agents()).toEqual([{ agentId: "watcher", state: "ready" }]);
+  const pressed = await (await api("api/turn", { method: "POST", body: JSON.stringify({ agentId: "watcher" }) })).json() as { sequence: number };
+  expect(pressed.sequence).toBe(1);
+  expect(await (await waiting).json()).toMatchObject({ turn: { sequence: 1, path: await realpath(moved), agentId: "watcher" } });
 });

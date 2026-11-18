@@ -9,6 +9,8 @@ export type DiscoveryRecord = {
   pid: number;
   origin: string;
   startedAt: string;
+  /** Present when the service has no account check (Linux) and its control routes need the control token. */
+  controlToken?: true;
 };
 
 export type HostCapabilities = {

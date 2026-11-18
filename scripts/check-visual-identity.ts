@@ -39,7 +39,7 @@ try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(daemon.mintTicket(grant).url);
+    await page.goto((await daemon.launchView(grant.documentId)).url);
     await page.locator('.ProseMirror').waitFor();
     const locations = markdownProjectionDetails(body).blocks;
     for (const index of [1, 2]) {
@@ -61,7 +61,7 @@ try {
       const response = await saved;
       assert.equal(response.status(), 200, `${message}: ${await response.text()}`);
       await dialog.getByText('Saved', { exact: true }).waitFor();
-      const threads = (await daemon.service.read(grant)).annotations.threads as DerivedThread[];
+      const threads = (await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[];
       const thread = threads.find(t => t.comment.body === message)!;
       assert(thread, 'Saved thread missing');
       assert.equal(thread.anchor.projectionStart, locations[index]!.start);
@@ -74,7 +74,7 @@ try {
     await page.close();
     const reopened = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     reopened.on('pageerror', e => errors.push(e.message));
-    await reopened.goto(daemon.mintTicket(grant).url);
+    await reopened.goto((await daemon.launchView(grant.documentId)).url);
     await reopened.locator('.ProseMirror').waitFor();
     for (let index = 0; index < visuals.length; index++) {
       const block = reopened.locator(selector).nth(index);

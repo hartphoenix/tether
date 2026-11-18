@@ -13,8 +13,8 @@ async function fixture() {
   const path = join(root, "source.md"); await writeFile(path, "# Title\nBody\n");
   const store = new PrivateStore(join(root, "private.sqlite"));
   const service = new DocumentService({ store }); const session = await service.open(path);
-  const doc = await service.read(session);
-  await service.appendComment({ session, actor: "hart", body: "Keep me", operationId: "seed", expectedBodyRevision: doc.bodyRevision, anchor: { exact: "Title", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: doc.bodyRevision } });
+  const doc = await service.read(session.documentId);
+  await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Keep me", operationId: "seed", expectedBodyRevision: doc.bodyRevision, anchor: { exact: "Title", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: doc.bodyRevision } });
   return { root, path, target: join(root, "moved.md"), store, service, session };
 }
 
@@ -24,12 +24,12 @@ test("move preserves conversation, receipts, acknowledgements, Folio state and l
   views.saveDraft("view", { body: "Unsaved", baseRevision: "rev", scroll: 2, updatedAt: 1 });
   f.store.db.query("UPDATE documents SET pinned=1 WHERE path=?").run(f.path);
   const id = f.store.documentForPath(f.path)!.id;
-  const pending = await f.service.pending(f.session);
-  await f.service.acknowledge({ session: f.session, actor: "assistant", cursor: pending.cursor, operationId: "seen" });
+  const pending = await f.service.pending(f.session.documentId);
+  await f.service.acknowledge({ documentId: f.session.documentId, actor: "assistant", cursor: pending.cursor, operationId: "seen" });
   expect(await f.service.move(f.path, f.target)).toMatchObject({ path: f.target, documentId: id, outcome: "applied" });
   expect(f.store.documentForPath(f.path)).toBeNull();
   expect(f.store.documentForPath(f.target)).toMatchObject({ id, active: 1, pinned: 1 });
-  expect((await f.service.read(f.session)).path).toBe(f.target);
+  expect((await f.service.read(f.session.documentId)).path).toBe(f.target);
   expect(f.store.events(f.target)).toHaveLength(1);
   expect(f.store.acknowledgement(f.target, "assistant")).not.toBeNull();
   expect(f.store.lookupMutation(f.target, "seed").outcome).toBe("applied");
@@ -66,15 +66,15 @@ test("move journal resumes before link, after link, and after SQLite path commit
 test("existing grants reject symlinks but accept ordinary editor atomic saves and a replaced folder", async () => {
   const f = await fixture(); const unrelated = join(f.root, "unrelated.md"); await writeFile(unrelated, "Private unrelated content");
   await unlink(f.path); await symlink(unrelated, f.path);
-  await expect(f.service.read(f.session)).rejects.toBeTruthy();
+  await expect(f.service.read(f.session.documentId)).rejects.toBeTruthy();
   await unlink(f.path); const replacement = join(f.root, "replacement.md"); await writeFile(replacement, "Editor replacement"); await rename(replacement, f.path);
-  expect((await f.service.read(f.session)).body).toBe("Editor replacement");
+  expect((await f.service.read(f.session.documentId)).body).toBe("Editor replacement");
   const subdir = join(f.root, "docs"); await mkdir(subdir); const nested = join(subdir, "nested.md"); await writeFile(nested, "Original"); const nestedSession = await f.service.open(nested);
   await rename(subdir, join(f.root, "old-docs")); await mkdir(subdir); await writeFile(nested, "Recreated");
   // The saved path is the document; a folder recreated there, as a checkout does, holds it.
-  expect((await f.service.read(nestedSession)).body).toBe("Recreated");
+  expect((await f.service.read(nestedSession.documentId)).body).toBe("Recreated");
   await rm(subdir, { recursive: true }); await symlink(join(f.root, "old-docs"), subdir);
-  await expect(f.service.read(nestedSession)).rejects.toMatchObject({ code: "path_changed" }); f.store.close();
+  await expect(f.service.read(nestedSession.documentId)).rejects.toMatchObject({ code: "path_changed" }); f.store.close();
 });
 
 test("cooperating writer conflicts are explicit and locks release after failures", async () => {

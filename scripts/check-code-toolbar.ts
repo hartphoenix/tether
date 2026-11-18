@@ -35,7 +35,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(10_000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+  await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
   await page.bringToFront();
   const blocks = page.locator('.milkdown-code-block');
   const diagram = blocks.first(), code = blocks.nth(1);

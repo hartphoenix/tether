@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -24,10 +25,7 @@ async function fixture() {
   const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
-  const launch = daemon.mintTicket(await daemon.service.open(await realpath(path)));
-  const response = await fetch(launch.url, { redirect: "manual" });
-  const location = response.headers.get("location")!;
-  const cookie = response.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const { location, cookie } = await openReader(daemon, (await daemon.service.open(await realpath(path))).documentId);
   const api = (pathname: string, init: RequestInit = {}) => fetch(new URL(pathname, `${daemon.origin}${location}`).href, {
     ...init, headers: { cookie, origin: daemon.origin, "content-type": "application/json", ...init.headers },
   });

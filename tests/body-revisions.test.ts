@@ -46,10 +46,10 @@ test("service attributes sole turns, neutral overlaps, explicit saves and final 
   const service = new DocumentService();
   try {
     await writeFile(path, "base");
-    const grant = await service.open(path), base = await service.read(grant);
+    const grant = await service.open(path), base = await service.read(grant.documentId);
     await service.setBodyTurns(grant.documentId, [{ agentId: "alice", signalId: "a" }]);
     await writeFile(path, "alice first");
-    await service.revisions(grant);
+    await service.revisions(grant.documentId);
     await writeFile(path, "alice final");
     await service.setBodyTurns(grant.documentId, [{ agentId: "alice", signalId: "a" }, { agentId: "bob", signalId: "b" }]);
     await writeFile(path, "overlap");
@@ -57,13 +57,13 @@ test("service attributes sole turns, neutral overlaps, explicit saves and final 
     await writeFile(path, "bob final");
     await service.setBodyTurns(grant.documentId, []);
     await writeFile(path, "external");
-    await service.saveBody({ session: grant, body: "signed save", expectedBodyRevision: bodyRevision("external"), authorId: "alice" });
-    const chain = await service.revisionChain(grant, base.bodyRevision);
+    await service.saveBody({ documentId: grant.documentId, expectedLocationVersion: grant.locationVersion, body: "signed save", expectedBodyRevision: bodyRevision("external"), authorId: "alice" });
+    const chain = await service.revisionChain(grant.documentId, base.bodyRevision);
     expect(chain.revisions.map(r => [r.body, r.authorId, r.open])).toEqual([
       ["alice final", "alice", false], ["overlap", null, false], ["bob final", "bob", false],
       ["external", null, false], ["signed save", "alice", false],
     ]);
-    await expect(service.saveBody({ session: grant, body: "lost", expectedBodyRevision: base.bodyRevision, authorId: "bob" })).rejects.toThrow();
-    expect((await service.revisionChain(grant, base.bodyRevision)).revisions).toHaveLength(5);
+    await expect(service.saveBody({ documentId: grant.documentId, expectedLocationVersion: grant.locationVersion, body: "lost", expectedBodyRevision: base.bodyRevision, authorId: "bob" })).rejects.toThrow();
+    expect((await service.revisionChain(grant.documentId, base.bodyRevision)).revisions).toHaveLength(5);
   } finally { service.store.close(); await rm(directory, { recursive: true, force: true }); }
 });

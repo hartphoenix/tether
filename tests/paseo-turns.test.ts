@@ -46,10 +46,11 @@ else if (op === 'api') {
   await chmod(cli, 0o700);
   const delivery = new PaseoTurnDelivery({ env: { ...process.env, PASEO_CLI: cli, PASEO_HOME: root, FAKE_STATE: state, FAKE_SENT: sent }, apiCommand: [cli, "api"], waitTimeoutMs: 3_000 });
   const owner = new PrivateStore(join(root, "tether.sqlite"));
-  owner.ensureDocument(path);
+  // The document ID is the path here, so a turn keyed by ID reads as the path it names.
+  owner.ensureLocation(owner.localMachineId, path, Date.now(), path);
   cleanup.push(async () => owner.close());
   const chat = new ChatStore(owner.db), store = new TurnStore(owner.db);
-  const turns = new TurnSignals("test", Date.now, { delivery, store, capture: (agent, signal, event) => captureTurnAnnotations(chat, delivery.chatScope(agent), signal, event) });
+  const turns = new TurnSignals("test", Date.now, { pathOf: id => id, delivery, store, capture: (agent, signal, event) => captureTurnAnnotations(chat, delivery.chatScope(agent), signal, event) });
   cleanup.push(async () => { turns.close(); await Bun.sleep(50); });
   const set = (value: Record<string, unknown>) => writeFile(state, JSON.stringify(value));
   const messages = async () => (await readFile(sent, "utf8")).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -115,7 +116,7 @@ test("watcher response loss retains annotations; a receipt after restart clears 
   await waiting;
   expect(f.chat.read('["test-host","test-agent"]').drafts).toHaveLength(1);
   f.turns.close();
-  const restarted = new TurnSignals("new", Date.now, { store: f.store, acknowledgeAnnotations: (agentId, signalId) => {
+  const restarted = new TurnSignals("new", Date.now, { pathOf: id => id, store: f.store, acknowledgeAnnotations: (agentId, signalId) => {
     f.chat.operate({ ...f.delivery.chatScope(agentId), operation: { kind: "accepted", id: signalId, messageId: signalId } });
   } });
   expect(restarted.received("/wrong.md", id, press.signalId)).toBe(false);
@@ -143,7 +144,7 @@ test("restart exposes a dropped press and never replays it", async () => {
   await f.set({ status: "running" });
   await f.turns.register(path, id);
   f.turns.request(path, id);
-  const restarted = new TurnSignals("new", Date.now, { delivery: f.delivery, store: f.store });
+  const restarted = new TurnSignals("new", Date.now, { pathOf: id => id, delivery: f.delivery, store: f.store });
   expect(restarted.agents(path)[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("restarted"), signalId: expect.any(String) });
   f.turns.close(); restarted.close();
   await f.set({ status: "idle" });
@@ -153,7 +154,7 @@ test("restart exposes a dropped press and never replays it", async () => {
 test("registrations outlast watcher grace; unregister cancels queued work", async () => {
   const f = await fixture();
   let now = 1;
-  const turns = new TurnSignals("clock", () => now, { delivery: f.delivery });
+  const turns = new TurnSignals("clock", () => now, { pathOf: id => id, delivery: f.delivery });
   await turns.register(path, id);
   now += 60_001;
   expect(turns.agents(path)[0]?.state).toBe("ready");

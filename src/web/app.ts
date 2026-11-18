@@ -191,6 +191,8 @@ let overflowMenu: ReturnType<typeof createMenu> | null = null;
 let headingMenuCleanup: (() => void) | null = null;
 let currentPath = "";
 let currentBodyRevision = "";
+/** The locator generation of the file this reader's text came from. A save names it, so after a relink an edit never lands in the newly chosen file. */
+let currentLocationVersion = 0;
 let currentLedgerRevision = "";
 let currentFrontmatter = "";
 let savedEditorMarkdown = "";
@@ -611,7 +613,7 @@ async function confirmSave(): Promise<void> {
   if (unconfirmedSave !== attempted) return;
   unconfirmedSave = null;
   if (disk.body === attempted.body) {
-    currentBodyRevision = disk.bodyRevision; diskBody = disk.body;
+    currentBodyRevision = disk.bodyRevision; diskBody = disk.body; currentLocationVersion = disk.locationVersion ?? currentLocationVersion;
     currentLedgerRevision = disk.ledgerRevision; savedEditorMarkdown = attempted.markdown;
     chrome.setNotice("The current file matches your edit.");
     if (currentMarkdown() === attempted.markdown) await draftPersistence.clear();
@@ -639,9 +641,10 @@ async function save(): Promise<boolean> {
   try {
     const result = await api<DocumentResponse>("api/file", {
       method: "PUT",
-      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision }),
+      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision, expectedLocationVersion: currentLocationVersion }),
     });
     currentBodyRevision = result.bodyRevision;
+    currentLocationVersion = result.locationVersion ?? currentLocationVersion;
     diskBody = result.body;
     currentLedgerRevision = result.ledgerRevision;
     savedEditorMarkdown = markdown;
@@ -706,6 +709,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     currentPath = documentResponse.path;
     diskBody = documentResponse.body;
     currentBodyRevision = documentResponse.bodyRevision;
+    currentLocationVersion = documentResponse.locationVersion ?? 0;
     currentLedgerRevision = documentResponse.ledgerRevision;
     annotationState = documentResponse.annotations;
     attentionSequence = documentResponse.seenThreadSequence ?? 0;
@@ -744,7 +748,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
               if (file.size > INPUT_LIMITS.imageUpload) throw new Error("Image exceeds 10 MiB.");
               const { source } = await api<{ source: string }>(`api/image?name=${encodeURIComponent(file.name)}`, {
                 method: "POST", body: file,
-                headers: { "content-type": file.type, "x-tether-location-version": String(documentResponse.locationVersion) },
+                headers: { "content-type": file.type, "x-tether-location-version": String(currentLocationVersion) },
               });
               await rememberUploadedImage(source, file);
               return source;
@@ -980,6 +984,7 @@ async function beginIncomingReview(generation = documentGeneration, path = curre
   if (!adopted) { showConflict(); return; }
   currentFrontmatter = prepared.frontmatter;
   currentBodyRevision = disk.bodyRevision;
+  currentLocationVersion = disk.locationVersion ?? currentLocationVersion;
   diskBody = disk.body;
   currentLedgerRevision = disk.ledgerRevision;
   savedEditorMarkdown = currentMarkdown();
@@ -1031,6 +1036,7 @@ async function lease(generation = documentGeneration, path = currentPath, signal
       try {
         const changes = updateReaderBody(crepe.editor, prepared.editorMarkdown);
         currentBodyRevision = disk.bodyRevision; currentFrontmatter = prepared.frontmatter;
+        currentLocationVersion = disk.locationVersion ?? currentLocationVersion;
         diskBody = disk.body; savedEditorMarkdown = crepe.getMarkdown();
         currentLedgerRevision = disk.ledgerRevision;
         sourceEditor?.replaceBody(disk.body);

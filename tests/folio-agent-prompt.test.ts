@@ -45,7 +45,7 @@ test('Folio prompts target either listed document without granting reader access
       expect(takeover.data.context.document.body).toBe(`# ${basename(daemon.service.store.documentById(id)!.path)}\n`);
     }
     const grant = await daemon.service.open(paths[0]!);
-    const reader = await fetch(daemon.mintTicket(grant).url, { redirect: 'manual' });
+    const reader = await fetch((await daemon.launchView(grant.documentId)).url, { redirect: 'manual' });
     const readerCookie = reader.headers.get('set-cookie')!.split(';', 1)[0]!;
     const readerBase = `${daemon.origin}${reader.headers.get('location')!}`;
     const otherId = ids.find(id => id !== grant.documentId)!;

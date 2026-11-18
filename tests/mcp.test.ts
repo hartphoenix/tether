@@ -193,7 +193,6 @@ test("a Codex Go role signs MCP review with its recipient ID", async () => {
   expect((await call("acknowledge", { ...signature, cursor: start.data.cursor })).isError).toBeUndefined();
   expect((await call("thread", { doc, id })).data.messages.at(-1).actor).toBe(role);
   expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
-  daemon.service.close(grant);
 });
 
 test("an issued actor name cannot be reclaimed by a new MCP conversation", async () => {
@@ -220,7 +219,7 @@ test("diagram targets survive MCP and CLI reads with whole-message paging", asyn
     evidence: hash, width: 30, height: 20, region, targets,
   } };
   const grant = await daemon.service.open(doc);
-  const created = await daemon.service.appendEvent({ session: grant, type: "comment", actor: "human", body: "Check node ".repeat(2000), anchor, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString("base64") });
+  const created = await daemon.service.appendEvent({ documentId: grant.documentId, type: "comment", actor: "human", body: "Check node ".repeat(2000), anchor, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString("base64") });
   const id = (created.annotations.threads[0] as import("../src/core/annotation-ledger").DerivedThread).id;
   const thread = (await call("thread", { doc, id })).data;
   expect(thread.thread).toMatchObject({ anchorKind: "mermaid", retrieval: "visual", selection: { status: "located" } });
