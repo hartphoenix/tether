@@ -12,9 +12,14 @@ for (const key of Object.keys(process.env)) {
   }
 }
 
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 2 || args[0] !== "--config-dir" || !args[1] || args[1].startsWith("--"))) {
+  throw new Error("Usage: check-loop [--config-dir <dir>]");
+}
+
 const directory = await mkdtemp("/tmp/tether-loop-");
 const home = join(directory, "home");
-const configDir = join(directory, "config");
+const configDir = args[1] ? resolve(args[1]) : join(directory, "config");
 const runtimeDir = join(directory, "runtime");
 const path = join(directory, "document.md");
 const profile = "loop-check";
