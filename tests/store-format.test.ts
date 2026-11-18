@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { PrivateStore } from "../src/storage/private-store";
 import { STORE_FORMAT } from "../src/storage/schema";
 import { backupState, restoreState } from "../src/cli/backup";
-import { resolveConfig } from "../src/server/config";
+import { profileCommandPrefix, resolveConfig } from "../src/server/config";
 import { HostTurns } from "../src/server/host-turns";
 import { TurnStore } from "../src/server/turn-store";
 import { ViewStore } from "../src/server/view-store";
@@ -36,14 +36,15 @@ test("a new store is created in the current format with its library and machine 
 });
 
 test("a store from before the rebuild is refused with the one command that converts it", async () => {
-  const config = join(await root(), "it's config");
-  await mkdir(config);
-  oldStore(join(config, "tether.sqlite"));
-  expect(() => new PrivateStore(join(config, "tether.sqlite"))).toThrow(
-    `This Tether data comes from an earlier version and needs a one-time conversion. Run:\nbun '${checkout}/scripts/convert-store.ts' --config '${config.replace("'", "'\\''")}'`);
+  const config = resolveConfig({ configDir: join(await root(), "it's config") });
+  await mkdir(config.configDir);
+  oldStore(join(config.configDir, "tether.sqlite"));
+  const prefix = profileCommandPrefix(config);
+  expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(
+    `This Tether data comes from an earlier version and needs a one-time conversion. Run:\n${prefix}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir.replace("'", "'\\''")}'`);
   process.env.TETHER_INSTALL_ROOT = "/Applications/Tether/0.2.0";
-  expect(() => new PrivateStore(join(config, "tether.sqlite"))).toThrow(
-    `Run:\n'/Applications/Tether/0.2.0/runtime/bun' '/Applications/Tether/0.2.0/lib/convert-store.js' --config '${config.replace("'", "'\\''")}'`);
+  expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(
+    `Run:\n${prefix}'/Applications/Tether/0.2.0/runtime/bun' '/Applications/Tether/0.2.0/lib/convert-store.js' --config '${config.configDir.replace("'", "'\\''")}'`);
 });
 
 test("a store in another format is refused", async () => {
@@ -60,12 +61,22 @@ test("the service does not start on a store from before the rebuild", async () =
   await expect(startDaemon({ config, web: () => new Response("reader") })).rejects.toMatchObject({ code: "store_needs_conversion" });
 });
 
+test("the service includes its non-default profile and actual runtime in the command", async () => {
+  const directory = await root();
+  const config = resolveConfig({ profile: "custom-runtime", configDir: join(directory, "data"), runtimeDir: join(directory, "runtime") });
+  await mkdir(config.configDir);
+  oldStore(join(config.configDir, "tether.sqlite"));
+  const prefix = `env TETHER_PROFILE='custom-runtime' TETHER_CONFIG_DIR='${config.configDir}' TETHER_RUNTIME_DIR='${config.runtimeDir}' `;
+  await expect(startDaemon({ config, web: () => new Response("reader") })).rejects.toThrow(
+    `Run:\n${prefix}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
+});
+
 test("backup refuses an old store; restore refuses an old backup and round-trips a new one", async () => {
   const directory = await root();
   const config = resolveConfig({ profile: "store-format", configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
   await mkdir(config.configDir, { recursive: true });
   oldStore(join(config.configDir, "tether.sqlite"));
-  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Run:\nbun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
+  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Run:\n${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
 
   const old = join(directory, "old-backup");
   await mkdir(old);

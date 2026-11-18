@@ -297,7 +297,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
-  const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"));
+  const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"), config);
   const service = options.service ?? new DocumentService({ now, store: privateStore });
   const agentReads = new AgentReads(privateStore);
   const views = new ViewStore(privateStore.db);

@@ -1,8 +1,8 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
 import { createSchema, STORE_FORMAT } from "../src/storage/schema";
@@ -82,7 +82,9 @@ const knownSettings = ["local_machine_id", "library_id", "identity_revision", "a
 
 type Counts = Record<string, number | string>;
 type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
-type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store";
+type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed";
+type Step = "backup" | "check" | "convert" | "counts" | "copy" | "replace" | "cleanup";
+type Progress = { step: Step };
 type Failure =
   | { ok: false; error: "unknown_schema"; unknown: string[] }
   | { ok: false; error: "counts_differ"; message: string; counts: Pairs }
@@ -150,7 +152,7 @@ function copyTable(source: Database, target: Database, schema: Schema, table: st
 
 function recentEntries(bytes: Uint8Array | undefined): { path: string; createdAt: number }[] {
   if (!bytes) return [];
-  const value: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
+  const value = parseBackupJson(Buffer.from(bytes).toString("utf8"), "Invalid recent-files.json.");
   if (!Array.isArray(value)) refuse("invalid_backup", "Invalid recent-files.json.");
   return value.map(entry => {
     if (!entry || typeof entry.path !== "string" || !entry.path) refuse("invalid_backup", "Invalid recent-files.json entry.");
@@ -270,7 +272,7 @@ function carryViews(source: Database, target: Database, schema: Schema, byPath: 
   return missing;
 }
 
-function carryState(source: Database, target: Database, schema: Schema, recentFile: Uint8Array | undefined) {
+function carryState(source: Database, target: Database, schema: Schema, recentFile: Uint8Array | undefined, progress: Progress) {
   const before: Counts = {}, after: Counts = {};
   for (const table of carriedTables) before[`rows.${table}`] = schema.has(table) ? rowCount(source, table) : 0;
 
@@ -360,6 +362,7 @@ function carryState(source: Database, target: Database, schema: Schema, recentFi
   const registrations = carryRegistrations(source, target, schema, byId, byPath);
   before.registrations = registrations.expected;
 
+  progress.step = "counts";
   for (const table of carriedTables) after[`rows.${table}`] = rowCount(target, table);
   eventCounts(after, target, stable);
   folioCounts(after, target.query<DocumentRow, []>("SELECT * FROM documents").all(), stable, mintedMachine);
@@ -387,8 +390,16 @@ function fileInfo(path: string) {
   return lstatSync(path, { throwIfNoEntry: false });
 }
 
+function parseBackupJson(text: string, message: string): unknown {
+  try { return JSON.parse(text); }
+  catch { return refuse("invalid_backup", message); }
+}
+
 function readBackup(directory: string): Map<string, Buffer> {
-  const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8"));
+  const path = join(directory, "manifest.json");
+  if (!fileInfo(path)?.isFile()) refuse("invalid_backup", "Invalid backup manifest.");
+  const manifest = parseBackupJson(readFileSync(path, "utf8"), "Invalid backup manifest.") as
+    { format?: unknown; files?: Record<string, unknown> } | null;
   if (manifest?.format !== "tether-backup-v1" || !manifest.files || typeof manifest.files !== "object"
     || Array.isArray(manifest.files) || !Object.hasOwn(manifest.files, databaseName)) {
     refuse("invalid_backup", "Invalid backup manifest.");
@@ -422,12 +433,60 @@ function withDatabase<T>(db: Database, action: (db: Database) => T): T {
   finally { db.close(); }
 }
 
-function liveBackup(configDir: string, backup: string): void {
-  mkdirSync(backup, { mode: 0o700 });
+const sqliteParts = [databaseName, databaseName + "-wal"];
+const sqliteSidecars = ["-wal", "-shm"];
+const quit = "Quit Tether before converting: tether daemon stop";
+const originalCommand = "Run the command exactly as Tether printed it.";
+
+function sourceChanged(): never {
+  return refuse("source_changed", "Tether's data changed during the conversion. Quit every Tether service that uses it, then run the command again.");
+}
+
+function readStorePart(directory: string, name: string) {
+  const path = join(directory, name);
+  const before = fileInfo(path);
+  if (!before) return null;
+  if (!before.isFile()) refuse("invalid_backup", `Unsupported state file: ${name}.`);
+  let bytes: Buffer;
+  try { bytes = readFileSync(path); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") sourceChanged();
+    throw error;
+  }
+  const after = fileInfo(path);
+  if (!after || after.mtimeMs !== before.mtimeMs || after.size !== before.size || bytes.length !== before.size) {
+    sourceChanged();
+  }
+  return { bytes, fingerprint: `${before.size}:${before.mtimeMs}:${digest(bytes)}` };
+}
+
+function liveBackup(configDir: string, backup: string, progress: Progress): (string | null)[] {
+  progress.step = "backup";
+  const partial = `${backup}.partial-${process.pid}`;
+  mkdirSync(partial, { mode: 0o700 });
   try {
-    const snapshot = join(backup, databaseName);
-    withDatabase(new Database(join(configDir, databaseName), { readonly: true }),
-      source => source.query("VACUUM INTO ?").run(snapshot));
+    // Opening a WAL database can create its WAL index even in read-only mode.
+    const source = join(partial, "source");
+    mkdirSync(source, { mode: 0o700 });
+    const fingerprints = sqliteParts.map(name => {
+      const part = readStorePart(configDir, name);
+      if (!part) return null;
+      writeBackupFile(source, name, part.bytes);
+      return part.fingerprint;
+    });
+    if (fingerprints[0] === null) sourceChanged();
+
+    const snapshot = join(partial, databaseName);
+    withDatabase(new Database(join(source, databaseName), { readonly: true }), db => {
+      progress.step = "check";
+      if (db.query("PRAGMA user_version").values()[0]?.[0] !== 0) {
+        refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
+      }
+      inspectSchema(db);
+      progress.step = "backup";
+      db.query("VACUUM INTO ?").run(snapshot);
+    });
+    rmSync(source, { recursive: true });
     chmodSync(snapshot, 0o600);
     const files: Record<string, string> = { [databaseName]: digest(readFileSync(snapshot)) };
     const documents = join(configDir, "documents");
@@ -438,17 +497,28 @@ function liveBackup(configDir: string, backup: string): void {
       if (!info) continue;
       if (!info.isFile()) refuse("invalid_backup", `Unsupported state file: ${name}.`);
       const bytes = readFileSync(path);
-      writeBackupFile(backup, name, bytes);
+      writeBackupFile(partial, name, bytes);
       files[name] = digest(bytes);
     }
-    writeManifest(backup, "tether-backup-v1", files);
+    writeManifest(partial, "tether-backup-v1", files);
+    renameSync(partial, backup);
+    return fingerprints;
   } catch (error) {
-    rmSync(backup, { recursive: true, force: true });
+    removePartial(partial, progress);
     throw error;
   }
 }
 
-function convertBackup(directory: string, partial: string, publish: () => void) {
+function removePartial(partial: string, progress: Progress) {
+  try { rmSync(partial, { recursive: true, force: true }); }
+  catch (error) {
+    progress.step = "cleanup";
+    throw error;
+  }
+}
+
+function convertBackup(directory: string, partial: string, progress: Progress, publish: () => string[]) {
+  progress.step = "check";
   const files = readBackup(directory);
   // Read the exact verified snapshot, isolated from SQLite sidecars beside it.
   const source = Database.deserialize(files.get(databaseName)!, { readonly: true, safeIntegers: true });
@@ -458,6 +528,7 @@ function convertBackup(directory: string, partial: string, publish: () => void) 
       refuse("invalid_backup", "Backup database integrity check failed.");
     }
 
+    progress.step = "convert";
     mkdirSync(partial, { mode: 0o700 });
     try {
       const output = join(partial, databaseName);
@@ -466,9 +537,10 @@ function convertBackup(directory: string, partial: string, publish: () => void) 
         return target.transaction(() => {
           createSchema(target);
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
-          return carryState(source, target, schema, files.get("recent-files.json"));
+          return carryState(source, target, schema, files.get("recent-files.json"), progress);
         })();
       });
+      progress.step = "copy";
       chmodSync(output, 0o600);
       const manifest: Record<string, string> = { [databaseName]: digest(readFileSync(output)) };
       for (const [name, bytes] of files) {
@@ -477,64 +549,104 @@ function convertBackup(directory: string, partial: string, publish: () => void) 
         manifest[name] = digest(bytes);
       }
       writeManifest(partial, "tether-backup-v2", manifest);
-      publish();
+      progress.step = "replace";
+      result.notes.push(...publish());
       return result;
-    } finally {
-      rmSync(partial, { recursive: true, force: true });
+    } catch (error) {
+      removePartial(partial, progress);
+      throw error;
     }
   });
 }
 
-function replaceLiveDatabase(directory: string, partial: string): void {
+function replaceLiveDatabase(directory: string, partial: string, fingerprints: (string | null)[], progress: Progress): string[] {
   const database = join(directory, databaseName);
   const before = database + ".before-conversion";
-  const rollback: [from: string, to: string][] = [];
-  const move = (from: string, to: string) => {
-    renameSync(from, to);
-    rollback.push([to, from]);
-  };
-  for (const suffix of ["", "-wal", "-shm"]) {
-    if (fileInfo(before + suffix)) refuse("invalid_backup", "An earlier conversion left files beside the database.");
+  const converted = join(partial, databaseName);
+  if (sqliteParts.some((name, i) => (readStorePart(directory, name)?.fingerprint ?? null) !== fingerprints[i])) {
+    sourceChanged();
   }
+  const ready = withDatabase(new Database(database, { readwrite: true }), db => {
+    const checkpoint = db.query<{ busy: number }, []>("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (checkpoint?.busy !== 0) return false;
+    return db.query<{ journal_mode: string }, []>("PRAGMA journal_mode=DELETE").get()?.journal_mode === "delete";
+  });
+  if (!ready || fileInfo(database + "-wal")) refuse("service_running", quit);
+  // SQLite can retain the old index after leaving WAL mode. Only remove it
+  // once the checkpoint and journal transition have succeeded and the WAL is gone.
+  rmSync(database + "-shm", { force: true });
+  if (sqliteSidecars.some(suffix => fileInfo(database + suffix))) refuse("service_running", quit);
+
+  linkSync(database, before);
   try {
-    for (const suffix of ["", "-wal", "-shm"]) {
-      if (fileInfo(database + suffix)) move(database + suffix, before + suffix);
-    }
-    move(join(partial, databaseName), database);
-    for (const name of discardedFiles) {
-      const file = join(directory, name);
-      if (fileInfo(file)) move(file, join(partial, name));
-    }
-    for (const suffix of ["", "-wal", "-shm"]) {
-      if (fileInfo(before + suffix)) move(before + suffix, join(partial, basename(before + suffix)));
-    }
+    if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
+    renameSync(converted, database);
   } catch (error) {
-    for (const [from, to] of rollback.reverse()) renameSync(from, to);
+    rmSync(before);
     throw error;
   }
+
+  // The rename above committed the conversion. A cleanup failure leaves the
+  // rollback backup and reports the surviving path with the successful result.
+  progress.step = "cleanup";
+  const leftovers: string[] = [];
+  for (const path of [before, ...discardedFiles.map(name => join(directory, name)), partial]) {
+    try { rmSync(path, { recursive: path === partial, force: true }); }
+    catch { leftovers.push(basename(path)); }
+  }
+  return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
 }
 
-async function convertLive(directory: string) {
+async function convertLive(directory: string, progress: Progress) {
   const config = resolveConfig({ configDir: directory });
+  if (process.env.TETHER_RUNTIME_DIR === undefined && config.configDir !== resolveConfig().configDir) {
+    refuse("runtime_unknown", originalCommand);
+  }
   const database = join(config.configDir, databaseName);
-  const missingStore = () => refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
-  if (!fileInfo(database)?.isFile()) missingStore();
-  const lock = await acquireStartupLock(config).catch(error => {
-    if (error.code === "writer_busy") refuse("service_running", "Quit Tether before converting: tether daemon stop");
+  if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
+  if (pathWithin(realpathSync(config.configDir), outputRealPath(config.runtimeDir))) {
+    refuse("runtime_unknown", originalCommand);
+  }
+
+  const lock = await acquireStartupLock(config, { runtimeOnly: true }).catch(error => {
+    if (error.code === "writer_busy") refuse("service_running", quit);
     throw error;
   });
   try {
-    if ((await statusDaemon(config)).running) refuse("service_running", "Quit Tether before converting: tether daemon stop");
-    const version = () => withDatabase(new Database(database, { readonly: true }), db => db.query("PRAGMA user_version").values()[0]?.[0]);
-    if (!fileInfo(database)?.isFile() || version() !== 0) missingStore();
+    if ((await statusDaemon(config)).running) refuse("service_running", quit);
     const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
-    liveBackup(config.configDir, backup);
+    const fingerprints = liveBackup(config.configDir, backup, progress);
     const partial = join(config.configDir, `convert-${process.pid}`);
-    const result = convertBackup(backup, partial, () => replaceLiveDatabase(config.configDir, partial));
+    const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress));
     return { ok: true, source: config.configDir, output: config.configDir, backup, ...result };
   } finally {
     await lock.release();
   }
+}
+
+/** Resolve the existing ancestor because the requested output may not exist yet. */
+function outputRealPath(output: string): string {
+  const suffix: string[] = [];
+  let ancestor = output;
+  while (!fileInfo(ancestor)) {
+    suffix.unshift(basename(ancestor));
+    ancestor = dirname(ancestor);
+  }
+  return join(realpathSync(ancestor), ...suffix);
+}
+
+function pathWithin(directory: string, path: string): boolean {
+  const offset = relative(directory, path);
+  return !offset || (offset !== ".." && !offset.startsWith(".." + sep) && !isAbsolute(offset));
+}
+
+function checkOutput(source: string, output: string): void {
+  const info = fileInfo(source);
+  if (!info?.isDirectory() && !info?.isSymbolicLink()) refuse("invalid_backup", "Invalid backup directory.");
+  if (pathWithin(realpathSync(source), outputRealPath(output))) {
+    refuse("invalid_backup", "The output folder is inside the backup.");
+  }
+  if (fileInfo(output)) refuse("usage_output_exists", "The output directory already exists.");
 }
 
 const usage = "Usage: convert-store --backup <dir> --output <dir> | --config <dir>";
@@ -549,26 +661,27 @@ async function main(args: string[]): Promise<void> {
     return;
   }
 
+  const progress: Progress = { step: "check" };
   try {
     const source = resolve(path!);
     if (live) {
-      console.log(JSON.stringify(await convertLive(source)));
+      console.log(JSON.stringify(await convertLive(source, progress)));
     } else {
       const output = resolve(outputPath!);
-      const checkOutput = () => {
-        if (fileInfo(output)) refuse("usage_output_exists", "The output directory already exists.");
-      };
-      checkOutput();
+      checkOutput(source, output);
       const partial = `${output}.partial-${process.pid}`;
-      const result = convertBackup(source, partial, () => {
-        checkOutput();
+      const result = convertBackup(source, partial, progress, () => {
+        checkOutput(source, output);
         renameSync(partial, output);
+        return [];
       });
       console.log(JSON.stringify({ ok: true, source, output, backup: null, ...result }));
     }
   } catch (error) {
-    const report = error instanceof Refusal ? error.report
-      : { ok: false, error: "invalid_backup", message: "The backup could not be read or converted." };
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const report = error instanceof Refusal ? error.report :
+      { ok: false, error: "unexpected", step: progress.step,
+        code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
     console.log(JSON.stringify(report));
     process.exitCode = 1;
   }

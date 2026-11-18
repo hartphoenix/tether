@@ -27,7 +27,7 @@ export async function backupState(config: TetherConfig, output: string, alreadyL
     if (!(await lstat(databasePath)).isFile()) throw new Error("No private database to back up.");
     const db = new Database(databasePath, { readonly: true });
     try {
-      if (storeFormat(db) !== STORE_FORMAT) throw new StoreNeedsConversionError({ config: config.configDir });
+      if (storeFormat(db) !== STORE_FORMAT) throw new StoreNeedsConversionError({ config });
       await mkdir(directory, { mode: 0o700 });
       db.query("VACUUM INTO ?").run(join(directory, "tether.sqlite"));
     } finally { db.close(); }
