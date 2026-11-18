@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { editorViewCtx } from "@milkdown/kit/core";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { $prose } from "@milkdown/kit/utils";
-import { JSDOM } from "jsdom";
+import { installEditorDom } from "./editor-dom";
 import { createAnnotationUi } from "../src/web/annotations-ui";
 import { createReviewNote } from "../src/web/editor-commands";
 import { incomingDiffPlugins } from "../src/web/incoming-diff";
@@ -31,31 +31,13 @@ test("wikilinks use an interceptable same-origin route and restore exactly", () 
 });
 
 test("reports Milkdown's representative Markdown normalization", async () => {
-  const dom = new JSDOM('<!doctype html><div id="editor"></div>', { url: "http://localhost", pretendToBeVisual: true });
-  const window = dom.window as unknown as Window & typeof globalThis;
-  Object.defineProperty(window.navigator, "hardwareConcurrency", { value: 2 });
-  Object.assign(globalThis, {
-    window,
-    document: window.document,
-    navigator: window.navigator,
-    Node: window.Node,
-    Element: window.Element,
-    HTMLElement: window.HTMLElement,
-    SVGElement: window.SVGElement,
-    ShadowRoot: window.ShadowRoot,
-    customElements: window.customElements,
-    DocumentFragment: window.DocumentFragment,
-    MutationObserver: window.MutationObserver,
-    getComputedStyle: window.getComputedStyle,
-    requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0),
-    cancelAnimationFrame: clearTimeout,
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-  });
+  installEditorDom();
 
   const { Crepe } = await import("@milkdown/crepe");
   const prepared = prepareMarkdown(fixture);
-  const crepe = new Crepe({ root: document.querySelector("#editor"), defaultValue: prepared.editorMarkdown });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const crepe = new Crepe({ root, defaultValue: prepared.editorMarkdown });
   await crepe.create();
   const serialized = restoreMarkdown(crepe.getMarkdown(), prepared.frontmatter);
   await crepe.destroy();

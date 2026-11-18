@@ -7,7 +7,7 @@ export function folioDocumentMenuMarkup(): string {
 
 export function configureFolioDocumentMenu(menu: HTMLElement, file: {
   pinned?: boolean; missing?: boolean; view?: string; hasConversation?: boolean;
-}, caps: { shared?: boolean; locateFiles?: boolean; exportPackages?: boolean }, allowed?: readonly string[]): void {
+}, caps: { locateFiles?: boolean; exportPackages?: boolean }, allowed?: readonly string[]): void {
   const pin = menu.querySelector<HTMLElement>('[data-pin]')!;
   pin.innerHTML = iconSvg(file.pinned ? 'pin-off' : 'pin') + '<span class="menu-label">' + (file.pinned ? 'Unpin' : 'Pin') + '</span>';
   pin.dataset.action = file.pinned ? 'unpin' : 'pin';
@@ -16,11 +16,10 @@ export function configureFolioDocumentMenu(menu: HTMLElement, file: {
     button.hidden = !!allowed && !allowed.includes(action) ||
       action === 'archive' && file.view !== 'active' ||
       action === 'restore' && file.view !== 'archive' ||
-      action === 'locate' && ((!caps.shared && !file.missing) || !caps.locateFiles) ||
+      action === 'locate' && (!file.missing || !caps.locateFiles) ||
       action === 'export' && !caps.exportPackages ||
       action === 'remove-entry' && !!file.hasConversation ||
-      action === 'delete-conversation' && !file.hasConversation ||
-      !!caps.shared && ['reveal', 'default', 'trash'].includes(action);
+      action === 'delete-conversation' && !file.hasConversation;
   }
 }
 

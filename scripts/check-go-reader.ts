@@ -11,10 +11,9 @@ const path = join(directory, "document.md");
 await writeFile(path, "# Go reader\n\nA disposable document.\n");
 const daemon = await startDaemon({ config: resolveConfig({ profile: "go-reader", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true, persistentViews: false });
 const browser = await chromium.launch();
-const desktop = !process.argv.includes("--mobile");
 try {
   const grant = await daemon.service.open(path), documentId = grant.documentId!;
-  const page = await browser.newPage({ viewport: desktop ? { width: 1280, height: 900 } : { width: 390, height: 780 } });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const requests: string[] = [], errors: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));

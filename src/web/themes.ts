@@ -4,7 +4,6 @@ import { paseoHost, paseoThemeRequest, sendPaseoTheme, type PaseoHost, type Pase
 import { createThemeMaker } from './theme-maker';
 import { iconSvg } from './icons';
 import { createFontLoader } from './theme-fonts';
-import type { mountReaderLayout, ReaderMode } from './reader-layout';
 export type CrepeTheme = ThemeId;
 
 export function applyDesign(editorRoot: HTMLElement, base: BuiltInTheme, design?: ThemeDesign, border?: string): void {
@@ -37,9 +36,7 @@ export function createThemePicker(
     initialTheme?: ThemeId; customThemes?: CustomTheme[]; makerButton?: HTMLButtonElement;
     /** Present only for Paseo clients. */
     paseoTheme?: PaseoThemeMode;
-    hideInheritance?: boolean;
     paseo?: { host(): PaseoHost | undefined; send(host: PaseoHost, request: PaseoThemeRequest): void };
-    readerLayout?: ReturnType<typeof mountReaderLayout>;
     onChange?: (theme: ThemeId) => void;
     persist?: (mutation: ThemeMutation) => Promise<ThemePreferences>;
     onError?: (message: string) => void;
@@ -132,12 +129,12 @@ export function createThemePicker(
   }) : undefined;
   function renderMenu() {
     // Appearance and selection updates do not change the menu's buttons.
-    const host = mode !== undefined && !options.hideInheritance ? paseo.host() : undefined;
+    const host = mode !== undefined ? paseo.host() : undefined;
     const signature = JSON.stringify([state.customThemes, mode !== undefined, mode === 'set' || Boolean(host), host?.writer]);
     if (signature === menuSignature) return;
     menuSignature = signature;
     const focused = !menu.hidden && menu.contains(document.activeElement) ? document.activeElement as HTMLButtonElement : null;
-    const focusKey = focused && ['theme', 'editTheme', 'readerMode', 'paseoTheme'].find(key => key in focused.dataset);
+    const focusKey = focused && ['theme', 'editTheme', 'paseoTheme'].find(key => key in focused.dataset);
     const labelButton = (item: HTMLButtonElement, label: string, icon?: Parameters<typeof iconSvg>[0]) => {
       item.classList.add('wm-theme-choice', 'tether-menu-choice');
       const slot = document.createElement('span'); slot.className = 'wm-theme-icon tether-menu-icon'; slot.setAttribute('aria-hidden', 'true');
@@ -162,23 +159,7 @@ export function createThemePicker(
       edit.addEventListener('click', () => { if (busy || maker.isOpen()) return; close(); maker.open(custom); });
       row.append(item, edit); return row;
     }));
-    if (options.readerLayout) {
-      const group = document.createElement('div'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Reader layout');
-      for (const mode of ['desktop', 'mobile'] as ReaderMode[]) {
-        const item = document.createElement('button'); item.type = 'button'; item.dataset.readerMode = mode;
-        item.textContent = mode === 'desktop' ? 'Desktop' : 'Mobile'; item.setAttribute('role', 'menuitemradio');
-        item.addEventListener('click', () => {
-          close();
-          try { options.readerLayout!.select(mode); }
-          catch { options.onError?.('Reader layout changed, but this browser could not remember it.'); }
-          updateReaderMode(); button.focus();
-        });
-        group.append(item);
-      }
-      const separator = document.createElement('hr'); separator.setAttribute('role', 'separator');
-      menu.prepend(group, separator); updateReaderMode();
-    }
-    if (mode !== undefined && !options.hideInheritance) {
+    if (mode !== undefined) {
       // Set needs the reader panel's bridge; a Paseo browser tab can still show it as the current mode.
       type Choice = [PaseoThemeMode, string, Parameters<typeof iconSvg>[0]];
       const set: Choice = ['set', host?.writer === 'fallback' ? 'Set Paseo theme via “Tether (follows reader)”' : 'Set Paseo theme', 'layers-arrow-up'];
@@ -211,17 +192,10 @@ export function createThemePicker(
       (replacement ?? items[0])?.focus({ preventScroll: true });
     }
   }
-  function updateReaderMode() {
-    menu.querySelectorAll<HTMLButtonElement>('[data-reader-mode]').forEach(item => {
-      const active = item.dataset.readerMode === options.readerLayout?.mode();
-      item.setAttribute('aria-checked', String(active)); item.classList.toggle('is-active', active);
-    });
-  }
   menu.setAttribute('role', 'menu');
   const toggle = (event: Event) => {
     event.stopPropagation();
     if (maker?.isOpen()) return;
-    updateReaderMode();
     dropdown.toggle();
   };
   button.addEventListener('click', toggle);

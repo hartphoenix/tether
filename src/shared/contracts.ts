@@ -62,8 +62,6 @@ export type SessionBootstrap = {
   document: DocumentSnapshot;
   capabilities: HostCapabilities;
   directoryPicker?: boolean;
-  remoteReader?: boolean;
-  sharedReader?: boolean;
   updateControls?: boolean;
   preferences: AppPreferences;
   actor: string;

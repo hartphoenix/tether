@@ -57,7 +57,7 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
     const response = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: operation.name, arguments: args } }) });
     const rpc = await response.json() as any;
     if (rpc.result.isError) throw new Error(JSON.stringify(rpc.result));
-    return rpc.result.structuredContent;
+    return JSON.parse(rpc.result.content[0].text);
   };
   const covered = new Set<string>();
   // Reads compare directly. Mutations go through HTTP first; the CLI's identical request must then replay that receipt.
@@ -70,8 +70,7 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
     for (const key of ["cursor", "continuation"]) if (typeof expected[key] === "string") expected[key] = expect.any(String);
     expect(await cli(args)).toEqual(expected);
     if (command !== "quote-candidates") {
-      let actual = await mcp(command, body);
-      if (command === "pending") { const { document, threads, next, ...pending } = actual; actual = pending; }
+      const actual = await mcp(command, body);
       const { review, ...bodyResult } = direct;
       expect(present ? present(actual, {}) : actual).toEqual(present ? expected : { ...(command === "document.read" ? bodyResult : direct), ...(direct.cursor ? { cursor: expect.any(String) } : {}) });
     }
@@ -105,7 +104,7 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
   await mutate("reopen", ["reopen", path, thread, ...agent, "--operation-id", "s2"], "/control/review/reopen", { path, threadId: thread, ...signature, operationId: "s2" });
 
   const pending = await read("pending", ["pending", path, ...agent, "--limit", "10", "--max-bytes", "8192"], "/control/review/pending", { path, ...signature, limit: 10, maxBytes: 8192 });
-  expect(pending.events).toEqual([expect.objectContaining({ threadId: thread, type: "comment" })]);
+  expect(pending.threads).toEqual([expect.objectContaining({ id: thread, status: "open" })]);
   await read("thread", ["thread", path, thread], "/control/review/thread", { path, threadId: thread });
   await read("event", ["event", path, thread], "/control/review/event", { path, eventId: thread });
   await read("quote-candidates", ["quote-candidates", path, "--quote", "passage"], "/control/review/quote-candidates", { path, quote: "passage" });

@@ -26,7 +26,7 @@ The package contains Bun, the CLI, the daemon, host bridges, web assets, the wel
 
 ## Background services
 
-Package Tether services, helpers and connectors with the Tether name and logo so users can identify them in System Settings and Activity Monitor. Use `tether` for the executable name. Add a Tether-prefixed role when users need to distinguish processes.
+Package Tether services and helpers with the Tether name and logo so users can identify them in System Settings and Activity Monitor. Use `tether` for the executable name. Add a Tether-prefixed role when users need to distinguish processes.
 
 Tether registers agents embedded in the service app through `SMAppService`. The native launcher executes the runtime at the installation's `current` path, which lets later logins start the selected release. New registrations belong inside the app bundle rather than `~/Library/LaunchAgents`.
 
@@ -60,7 +60,7 @@ bun scripts/check-macos-service.ts /absolute/path/to/candidate/app --register-te
 
 The script requires the username `tether-test` and refuses other usernames before creating files or registrations. Create a disposable account for this purpose. The username check does not establish that an account is safe to discard.
 
-The script creates a legacy profile job, migrates it through SMAppService and checks repeated setup. It then switches `current` between two copies of the same candidate, restarts the agent, exercises packaged uninstall and registers a source service. These checks leave source connectors, multiple profiles, cross-version updates and denied background permissions for separate testing.
+The script creates a legacy profile job, migrates it through SMAppService and checks repeated setup. It then switches `current` between two copies of the same candidate, restarts the agent, exercises packaged uninstall and registers a source service. These checks leave multiple profiles, cross-version updates and denied background permissions for separate testing.
 
 Inspect System Settings for a single entry with the Tether logo, then verify the service's identity in Activity Monitor. API registration status does not establish the displayed name or icon. After cleanup and restart, check that the test entries are gone.
 

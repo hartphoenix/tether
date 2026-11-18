@@ -1,9 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
 import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
-import { readRemoteBinding } from "../remote/binding";
-import { remoteSetup, remoteAddress, remoteControl } from "./remote";
-import { readSharedCredential, sharedRequest } from "../remote/shared-client";
-import type { ReaderAnnouncement } from "../remote/reader-delivery";
 import { pendingAgentSkillReviews, listAgentSkillReviews, readAgentSkillReview, mergeAgentSkill, installSelectedAgentSkills } from "./agent-skills";
 import { diagnosticText, errorDetails, operationError } from "../shared/diagnostics";
 import { commandResult } from "./results";
@@ -73,10 +69,8 @@ async function paseoHostId(env: Record<string, string | undefined> = process.env
   return (await readFile(join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id"), "utf8")).trim();
 }
 
-function createPaseoHost(config: TetherConfig, connectionPath?: string): PaseoHostAdapter {
-  return new PaseoHostAdapter({ enqueue: intent => intent.sharedReader
-    ? controlRequest(config, `/control/hosts/${PASEO_HOST}/reader`, { connectionPath, reader: intent.sharedReader, target: intent.target })
-    : controlRequest(config, `/control/hosts/${PASEO_HOST}/enqueue`, intent) });
+function createPaseoHost(config: TetherConfig): PaseoHostAdapter {
+  return new PaseoHostAdapter({ enqueue: intent => controlRequest(config, `/control/hosts/${PASEO_HOST}/enqueue`, intent) });
 }
 
 async function paseoConnected(config: TetherConfig): Promise<boolean> {
@@ -84,12 +78,12 @@ async function paseoConnected(config: TetherConfig): Promise<boolean> {
   catch { return false; }
 }
 
-async function launchHost(dependencies: CliDependencies, preference: HostPreference = "auto", config?: TetherConfig, connectionPath?: string): Promise<HostAdapter> {
+async function launchHost(dependencies: CliDependencies, preference: HostPreference = "auto", config?: TetherConfig): Promise<HostAdapter> {
   if (dependencies.host) return dependencies.host;
   if (preference === "browser") return createBrowserHost({ open: dependencies.open });
   if (preference === "paseo") {
     if (!config) throw new Error("Paseo launches require daemon configuration.");
-    return createPaseoHost(config, connectionPath);
+    return createPaseoHost(config);
   }
   if (preference === "cmux") {
     const host = dependencies.cmuxHost ?? createCmuxHost();
@@ -99,7 +93,7 @@ async function launchHost(dependencies: CliDependencies, preference: HostPrefere
   if (!dependencies.open) {
     // Paseo is checked first: a Paseo daemon started from another host's
     // terminal inherits that host's environment, and the innermost host wins.
-    if (config && paseoLaunchTarget() && await paseoConnected(config)) return createPaseoHost(config, connectionPath);
+    if (config && paseoLaunchTarget() && await paseoConnected(config)) return createPaseoHost(config);
     const cmux = dependencies.cmuxHost ?? createCmuxHost();
     if (await cmux.detect()) return cmux;
   }
@@ -240,83 +234,23 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (argv.length === 2 && argv[1] === "--help") {
       const commands = Object.values(commandSpecs).filter(spec => spec.name.startsWith(`${argv[0]}.`)).map(({ name, usage }) => ({ name, usage }));
-      if (commands.length) return { response: success("help", { command: argv[0], usage: commandSpecs[argv[0]!]?.usage ?? `mdreview ${argv[0]} <command> [arguments] [flags]`, commands }), exitCode: 0 };
+      if (commands.length) return { response: success("help", { command: argv[0], usage: commandSpecs[argv[0]!]?.usage ?? `tether ${argv[0]} <command> [arguments] [flags]`, commands }), exitCode: 0 };
     }
     const parsed = parseCommand(argv);
     command = parsed.spec.name;
     if (parsed.help) return { response: success("help", { command, usage: parsed.spec.usage, ...(command === "setup" ? { agentSetup: agentSetupGuidance } : {}) }), exitCode: 0 };
     const config = dependencies.config ?? resolveConfig();
     const signature = agentSignature(optionalFlag(parsed, "--agent-id"), dependencies.env);
-    const binding = await readRemoteBinding(config);
-    if (binding && (command.startsWith("shared.") || command.startsWith("relocate.") || ["startup.enable", "cmux.attach", "cmux.setup", "paseo.wait"].includes(command))) throw new Error("This profile is bound to a shared hub. Manage the authority in the hub’s local profile.");
-    const setup = await remoteSetup(parsed, config);
-    if (setup !== undefined) return { response: success(command, setup), exitCode: 0 };
-    const connectionPath = optionalFlag(parsed, "--connection") ?? process.env.TETHER_CONNECTION ?? binding?.connection;
-    const connection = connectionPath ? await readSharedCredential(resolve(connectionPath)) : undefined;
     // The adding agent's own session, so the daemon can give it a Go button; humans send nothing.
-    // A shared hub delivers that Go button through the agent's enrolled Paseo receiver.
     // Codex is recognized here only, so an outside-Paseo Codex session hears why it got no button.
-    const caller = async (): Promise<{ agentId?: string; hostId?: string; receiver?: string }> => {
+    const caller = async (): Promise<{ agentId?: string; hostId?: string }> => {
       const env = dependencies.env ?? process.env;
       if (!("agentId" in signature)) return env.CODEX_THREAD_ID?.trim() ? { agentId: `codex:${env.CODEX_THREAD_ID.trim()}`, hostId: sessionHost(env) } : {};
       const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : sessionHost(env);
-      const receiver = connection ? optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver : undefined;
-      return { agentId: signature.agentId, ...(hostId ? { hostId } : {}), ...(receiver ? { receiver } : {}) };
+      return { agentId: signature.agentId, ...(hostId ? { hostId } : {}) };
     };
-    const requestControl: typeof controlRequest = async (localConfig, route, input = {}, options) => connection
-      ? remoteControl(connection, parsed, route, input as Record<string, unknown>)
-      : controlRequest(localConfig, route, input, { ...options, automatic: options?.automatic ?? (dependencies.env ?? process.env).TETHER_AUTOMATIC === "1" });
-    if (connection && ["open", "recents.add", "folio", "recents", "remote.machines"].includes(command)) {
-      if (command === "remote.machines") return { response: success(command, await sharedRequest(connection, "machines.list", {})), exitCode: 0 };
-      if (command === "folio" || command === "recents") return { response: success(command, { url: `${connection.origin}/folio/`, opened: false }), exitCode: 0 };
-      const address = remoteAddress(parsed.positionals[0]!, optionalFlag(parsed, "--machine") ?? connection.machineId ?? undefined);
-      const result = address.documentId ? { documentId: address.documentId, url: `/reader/d/${address.documentId}/` }
-        : await sharedRequest<{documentId:string;url:string;go?:unknown}>(connection, "document.register", { ...address, restoreArchived: parsed.flags.has("--restore"), ...await caller() });
-      const receiver = optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver;
-      const workspaceId = optionalFlag(parsed, "--workspace") ?? process.env.TETHER_PASEO_WORKSPACE_ID;
-      const host = optionalFlag(parsed, "--host") ?? (workspaceId || binding?.receiver ? "paseo" : undefined);
-      const announcement = receiver ? await sharedRequest(connection, "reader.announce", { documentId: result.documentId, clientId: receiver, host, workspaceId }) : undefined;
-      return { response: success(command, { ...result, url: new URL(result.url, connection.origin).href, opened: false, delivery: announcement ?? { delivered: false, reason: "receiver_required" } }), exitCode: 0 };
-    }
-    if (["document.history", "document.relink", "document.verify-save"].includes(command)) {
-      if (!connection) usage("This command requires --connection.");
-      const address = remoteAddress(parsed.positionals[0]!, optionalFlag(parsed, "--machine") ?? connection.machineId ?? undefined);
-      if (!address.documentId) usage("This command requires id:<uuid>.");
-      const body = command === "document.relink" ? { ...address, machineId: requiredFlag(parsed, "--machine"), path: parsed.positionals[1] }
-        : command === "document.verify-save" ? { ...address, body: await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024), expectedBodyRevision: requiredFlag(parsed, "--expected-body-revision"), expectedLocationVersion: positiveInteger(requiredFlag(parsed, "--expected-location-version"), "--expected-location-version") } : { ...address, ...readOptions(parsed), ...(optionalFlag(parsed, "--thread") ? { threadId: optionalFlag(parsed, "--thread") } : {}) };
-      return { response: success(command, await sharedRequest(connection, command, body)), exitCode: 0 };
-    }
-    if (command === "remote.receive") {
-      if (!connection) usage("This command requires --connection.");
-      const hostName = optionalFlag(parsed, "--host");
-      if (hostName && !["browser", "cmux", "paseo"].includes(hostName)) usage("Unknown receiving host.");
-      const { createReaderReceiver } = await import("../remote/reader-receiver");
-      const receivers = new Map<string, ReturnType<typeof createReaderReceiver>>();
-      const stop = new AbortController(), cancel = () => stop.abort();
-      for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, cancel);
-      let delivered = 0;
-      try {
-        do {
-          const batch = await sharedRequest<{announcements: ReaderAnnouncement[]}>(connection, "reader.receive", {}, { signal: stop.signal });
-          for (const item of batch.announcements) {
-            const requestedHost = hostName ?? item.host ?? "auto";
-            if (!["auto", "browser", "cmux", "paseo"].includes(requestedHost)) throw new Error("Invalid receiving host.");
-            let receiver = receivers.get(requestedHost);
-            if (!receiver) {
-              const host = await launchHost(dependencies, requestedHost as HostPreference, config, resolve(connectionPath!)).catch(() => undefined);
-              receiver = createReaderReceiver({ origin: connection.origin, host }); receivers.set(requestedHost, receiver);
-            }
-            const placement = await receiver.deliver(item);
-            const output = JSON.stringify({ protocol: 1, ok: true, command: "reader.announcement", data: { ...item, ...placement, requestedHost } }) + "\n";
-            await new Promise<void>((resolve, reject) => process.stdout.write(output, error => error ? reject(error) : resolve()));
-            await sharedRequest(connection, "reader.acknowledge", { ids: [item.id] }); delivered++;
-          }
-          if (parsed.flags.has("--once")) break;
-          await new Promise<void>(resolve => { const timer = setTimeout(finish, 2000); function finish() { clearTimeout(timer); stop.signal.removeEventListener("abort", finish); resolve(); } stop.signal.addEventListener("abort", finish, { once: true }); });
-        } while (!stop.signal.aborted);
-      } finally { for (const signal of ["SIGINT", "SIGTERM"] as const) process.off(signal, cancel); }
-      return { response: success(command, { delivered }), exitCode: 0 };
-    }
+    const requestControl: typeof controlRequest = async (localConfig, route, input = {}, options) =>
+      controlRequest(localConfig, route, input, { ...options, automatic: options?.automatic ?? (dependencies.env ?? process.env).TETHER_AUTOMATIC === "1" });
     if (command === "cmux.setup") return { response: success(command, await setupCmux(config, { noShell: parsed.flags.has("--no-shell") })), exitCode: 0 };
     if (command === "startup.status") return { response: success(command, await startupStatus(config)), exitCode: 0 };
     if (command === "startup.enable") return { response: success(command, await enableStartup(config)), exitCode: 0 };
@@ -551,9 +485,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/wait`, { after, folio, timeoutMs: seconds * 1000, ...(optionalFlag(parsed, "--agent-chat-host") ? { agentChatHost: optionalFlag(parsed, "--agent-chat-host") } : {}) }, { timeoutMs: seconds * 1000 + 10_000, automatic: true })), exitCode: 0 };
     }
     if (command === "paseo.turn-connection") {
-      const discovery = connection ? undefined : await ensureDaemon({ config, automatic: true, background: true });
-      return { response: success(command, connection ? { origin: connection.origin, credentialPath: resolve(connectionPath!), owner: connection.clientId, shared: true }
-        : { origin: discovery!.origin, credentialPath: config.controlPath, owner: "local", shared: false }), exitCode: 0 };
+      const discovery = await ensureDaemon({ config, automatic: true, background: true });
+      return { response: success(command, { origin: discovery.origin, credentialPath: config.controlPath }), exitCode: 0 };
     }
     if (command === "turn.send" && ((dependencies.env ?? process.env).PASEO_AGENT_ID || (dependencies.env ?? process.env).CLAUDE_CODE_SESSION_ID || (dependencies.env ?? process.env).CODEX_THREAD_ID)) usage("Agent sessions may register or inspect turns; sends require the human's CLI.");
     if (["turn.register", "turn.unregister", "turn.status", "turn.send", "turn.cancel", "turn.takeover", "turn.assign", "turn.resume"].includes(command)) {
@@ -569,7 +502,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       let hostId = session && !session.agentId.startsWith("paseo:") ? sessionHost(env) : optionalFlag(parsed, "--host-id") ?? env.TETHER_PASEO_HOST_ID;
       if (["turn.register", "turn.takeover", "turn.assign", "turn.resume"].includes(command) && !hostId) hostId = await paseoHostId(dependencies.env);
       const input = {
-        ...(hostId ? { hostId } : {}), ...((optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver) ? { receiver: optionalFlag(parsed, "--receiver") ?? process.env.TETHER_RECEIVER ?? binding?.receiver } : {}), ...(optionalFlag(parsed, "--operation-id") ? { operationId: optionalFlag(parsed, "--operation-id") } : {}),
+        ...(hostId ? { hostId } : {}), ...(optionalFlag(parsed, "--operation-id") ? { operationId: optionalFlag(parsed, "--operation-id") } : {}),
         ...(optionalFlag(parsed, "--signal-id") ? { signalId: optionalFlag(parsed, "--signal-id") } : {}),
         ...(handoff ? { handoff: reference } : localDocumentId(reference) ? { documentId: localDocumentId(reference) } : { path: resolve(reference) }),
         ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor") } : {}), ...(session ?? signature),
@@ -653,7 +586,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, await requestControl(config, "/control/review/operation", { ...documentReference(parsed.positionals[0]!), operationId: requiredFlag(parsed, "--operation-id") })), exitCode: 0 };
     }
     if (command === "document.create") {
-      if (connection) usage("Document creation currently requires a local Tether profile on the file machine; no file was created.");
       const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
       let hostId = optionalFlag(parsed, "--host-id") ?? (dependencies.env ?? process.env).TETHER_PASEO_HOST_ID;
       if ("agentId" in signature && signature.agentId.startsWith("paseo:") && !hostId) hostId = await paseoHostId(dependencies.env);

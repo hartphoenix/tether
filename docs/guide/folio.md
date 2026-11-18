@@ -4,14 +4,6 @@
 
 Folio is Tether's document organizer. It keeps active projects together and shows which documents have open conversations. Run `tether folio` to open it, or use your host's shortcut: the Tether button in Paseo, the Dock in cmux (`⌘-⌥-B`). [Host setup](hosts.md) describes each one.
 
-## Mobile Folio
-
-In the phone reader, the folder button at the top right opens Folio beside the document. It follows the reader’s theme and shows Active and Archive, text filtering, sorting, pins and conversation counts. Selecting an available document closes the drawer and opens it in the same tab. Mobile comments belong to the same conversation as desktop comments.
-
-The mobile drawer has no custom context menu, document-link hover effects, file picker, annotation import, Quit, or service restart. Restart remains a host operation: it disconnects every phone session. The toolbar uses solid backgrounds without blur.
-
-Desktop library access must be explicitly enabled when configuring the phone reader; the single-document pilot remains scoped to its test document otherwise. See [phone reader setup](../contributing/phone-reader.md).
-
 ## Toolbar
 
 * **Active** lists ongoing work, and **Archive** holds documents you've finished with. Clicking an archived document restores it to Active.

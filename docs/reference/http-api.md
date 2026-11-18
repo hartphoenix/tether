@@ -29,9 +29,9 @@ A local profile checks every request:
 1. **`Host` header.** It must equal the daemon's listener address.
 2. **`Origin`.** A state-changing request (any method other than `GET` or `HEAD`) whose `Origin` is not the daemon's own origin is refused with `403 origin_mismatch`. Requests without `Origin`, such as the CLI's and the harnesses', pass.
 3. **Account.** On macOS, the daemon refuses any connection whose socket belongs to another account, or whose owner it cannot determine.
-4. **Control token, `/control/*` and `/mcp`.** The local listener accepts these routes without a token and ignores `Authorization` when its account check reports `checked` (macOS), even if the profile also runs a shared gateway. When the check reports `not_applicable`, it requires `Authorization: Bearer TOKEN`, where `TOKEN` is the content of the private `control.token` file in the profile's runtime directory. The CLI sends a readable token and otherwise omits the header.
+4. **Control token, `/control/*` and `/mcp`.** The local listener accepts these routes without a token and ignores `Authorization` when its account check reports `checked` (macOS). When the check reports `not_applicable`, it requires `Authorization: Bearer TOKEN`, where `TOKEN` is the content of the private `control.token` file in the profile's runtime directory. The CLI sends a readable token and otherwise omits the header.
 
-No response carries CORS headers, so a web page from another origin can't read any result. Shared profiles authenticate their remote callers as described in [shared profiles](../guide/shared-profile.md).
+No response carries CORS headers, so a web page from another origin can't read any result.
 
 ## `/mcp`
 
@@ -56,13 +56,13 @@ An `initialize` request:
 
 | Tool | Read-only | Does | `/control/*` route |
 | --- | --- | --- | --- |
-| `review_start` | yes | Returns the document, pending events with their `cursor` and `reviewState`, and the first threads | `/control/review/pending`, then `/control/review/thread` per thread |
-| `thread` | yes | Returns one thread's status, sequence, selection and messages | `/control/review/thread` |
+| `review_start` | yes | Returns each thread with new activity, `reviewState` and a `cursor`, as the CLI's `pending` | `/control/review/pending` |
+| `thread` | yes | Returns one thread's whole history: status, sequence, selection and messages | `/control/review/thread` |
 | `reply` | no | Replies in a thread, resolving it when `resolve` is true | `/control/review/reply` |
 | `set_status` | no | Resolves or reopens a thread | `/control/review/resolve`, `/control/review/reopen` |
 | `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats | `/control/review/comment` |
 | `read` | yes | Reads the body, outline, a thread's context, a diff or one event | `/control/document/read`, `/control/document/outline`, `/control/document/context`, `/control/document/diff`, `/control/review/event` |
-| `acknowledge` | no | Records that pending events up to a cursor were handled | `/control/review/acknowledge` |
+| `acknowledge` | no | Records that the review up to a cursor was handled | `/control/review/acknowledge` |
 | `folio_add` | no | Adds Markdown files to Folio | `/control/folio/add` |
 
 No tool sends a turn: only the human can press Go.
@@ -71,9 +71,9 @@ No tool sends a turn: only the human can press Go.
 
 **Identity.** When the request URL carries a nonempty `callerAgentId` query parameter, the daemon signs the caller's work as `paseo:CALLER_AGENT_ID`. The Claude Code plugin sets it from `PASEO_AGENT_ID`. Otherwise the first signed call issues an ID, returned as `agent: {id, name, issued: true}`, which the agent passes as `agent_id` from then on.
 
-**Results.** Each result is `structuredContent` plus a `text` item holding the same JSON. A failure sets `isError: true` and returns `{error: {code, message, details}}`, with the same `details.outcome` and `details.retrySafe` as a `/control/*` error, described below.
+**Results.** Each result is one `text` item holding JSON, the same data the CLI returns. There is no `structuredContent`: clients that show both would show every result twice. A failure sets `isError: true` and returns `{error: {code, message, details}}`, with the same `details.outcome` and `details.retrySafe` as a `/control/*` error, described below.
 
-**Paging.** Results hold whole items up to a byte budget. An item too large for the budget alone arrives cut, with `truncated: true` and an `offset`. A result's `next` lists further reads, each a complete call `{tool, arguments}`. Continuation tokens use the same `p-` format and bindings as the CLI's.
+**Paging.** Results hold whole items up to a byte budget. An item too large for the budget alone arrives cut, with `truncated: true` and an `offset` from which `read` continues it. A `continuation` appears only when items did not fit; pass it back to the same tool. Continuation tokens use the same `p-` format and bindings as the CLI's.
 
 ## `/control/*`
 
@@ -84,23 +84,23 @@ Request bodies name the document with `path` or `documentId`, and the caller wit
 | Routes | Serve |
 | --- | --- |
 | `/control/review/threads`, `operation`, `quote-candidates`, `edit`, `delete`, `reanchor`, `visual` | The matching CLI review commands |
-| `/control/document/save`, `create`, `move`, `history` | Body saves, creation, moves and shared history |
+| `/control/document/save`, `create`, `move` | Body saves, creation and moves |
 | `/control/turn/*` | Go registration, assignment, takeover, waits and sends |
 | `/control/folio/*`, `/control/recents/*` | Folio entries and launch URLs |
 | `/control/hosts/*`, `/control/launch` | Terminal-host integration and reader views |
 | `/control/recovery/views` | Reader view lookup after a restart |
-| `/control/shared/*`, `/control/chat`, `/control/updates/check`, `/control/session/revoke` | Shared-profile settings, Paseo chat storage, updates and reader sessions |
+| `/control/chat`, `/control/updates/check`, `/control/session/revoke` | Paseo chat storage, updates and reader sessions |
 | `/control/stop`, `/control/cancel`, `/control/activate`, `/control/delivery/redeem` | Daemon lifecycle and terminal-host delivery internals |
 
 `POST /control/recovery/views` accepts `{keys: [{id, kind}]}` with at most 100 entries, where `kind` is `document` or `folio`. It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` returns the compatibility inventory, capped at 10,000 views.
 
 ## Reader routes
 
-Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. On a local listener whose account check is `checked`, `/control/launch` returns this URL directly; no ticket or reader cookie is required, including when the profile also runs a shared gateway. View IDs retain their document, host target and presentation state across daemon restarts and idle eviction.
+Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. On a local listener whose account check is `checked`, `/control/launch` returns this URL directly; no ticket or reader cookie is required. View IDs retain their document, host target and presentation state across daemon restarts and idle eviction.
 
 Protocol 1 keeps numeric `expiresAt`: `9007199254740991` (`Number.MAX_SAFE_INTEGER`) means the view never expires. Folio launches use the same convention under `/r/VIEW_ID/`. `revocable: true` reports support for explicit session revocation. Clients must preserve a view launched with `resumeId` when placement fails or goes unused.
 
-Unchecked listeners still require a one-use ticket and a scoped cookie. The shared gateway keeps its separate authentication. On checked listeners, legacy `/launch?ticket=` URLs work for one release and log a deprecation notice. Every request is limited to the view's document. The routes below are stable; other reader routes serve only the reader and may change in any release.
+Unchecked listeners still require a one-use ticket and a scoped cookie. On checked listeners, legacy `/launch?ticket=` URLs work for one release and log a deprecation notice. Every request is limited to the view's document. The routes below are stable; other reader routes serve only the reader and may change in any release.
 
 ### Body history
 
@@ -110,7 +110,7 @@ The private database keeps body history across restarts and document moves. Sign
 
 Disk changes seen within one turn coalesce into one open revision, which turn completion closes with the final body. A body already returned to a reader stays available as a base, so a turn can hold more than one retained checkpoint. Explicit saves are separate revisions. The daemon reads disk bodies on reads and turn transitions; it doesn't keep every intermediate write.
 
-`POST api/reviewed` with `{bodyRevision}` marks a completed reader review. The daemon then keeps that version, its 50 predecessors and every later revision. `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in change responses tells the reader to refresh cached identities after a rename. These routes also work through authenticated shared readers.
+`POST api/reviewed` with `{bodyRevision}` marks a completed reader review. The daemon then keeps that version, its 50 predecessors and every later revision. `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in change responses tells the reader to refresh cached identities after a rename.
 
 ### Attention
 

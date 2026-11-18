@@ -47,15 +47,15 @@ test("one copied assignment command creates identity, retrieves review context, 
     expect(applied.data.identity.icon).toBeTruthy();
     expect(applied.data.identity.colorSlot).toBeGreaterThan(0);
     expect(applied.data.context.document.body).toContain("# Garden editor");
-    expect(applied.data.context.threads).toHaveLength(1);
-    expect(applied.data.context.pending.reviewState).toBe("never_reviewed");
+    expect(applied.data.context.review.threads).toHaveLength(1);
+    expect(applied.data.context.review.reviewState).toBe("never_reviewed");
     expect((await f.cli(["turn", "assign", handoff])).data.identity).toEqual(applied.data.identity);
     expect((await f.cli(["turn", "assign", handoff], "other")).error.code).toBe("handoff_used");
     await f.restart();
     // A read-only resume works even before the host reconnects.
     const resumed = await f.cli(["turn", "resume", handoff]);
     expect(resumed.ok).toBe(true);
-    expect(resumed.data.context.pending.reviewState).toBe("never_reviewed");
+    expect(resumed.data.context.review.reviewState).toBe("never_reviewed");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
   } finally { await f.close(); }
 });
@@ -149,7 +149,7 @@ test("a lost mutation response is retried once using its durable receipt", async
     expect(applied.ok).toBe(true);
     expect(requests).toBe(2);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
-    expect(applied.data.context.pending.reviewState).toBe("never_reviewed");
+    expect(applied.data.context.review.reviewState).toBe("never_reviewed");
   } finally { globalThis.fetch = originalFetch; await f.close(); }
 });
 
@@ -200,36 +200,6 @@ test("assignment preserves a caller's existing identity on another document", as
     const { handoff } = await f.prompt();
     const applied = await f.cli(["turn", "assign", handoff, "--name", "Ignored", "--icon", "balloon"]);
     expect(applied.data.identity).toEqual(original.data.identity);
-  } finally { await f.close(); }
-});
-
-test("shared handoffs preserve the configured transport and receiver without treating the reference as a path", async () => {
-  const { remoteControl } = await import("../src/cli/remote");
-  const { parseCommand } = await import("../src/cli/commands");
-  const originalFetch = globalThis.fetch;
-  const handoff = `handoff:${crypto.randomUUID()}`;
-  try {
-    globalThis.fetch = Object.assign(async (input: any, init?: any) => {
-      expect(String(input)).toBe("https://library.example.test/api/shared/turn.assign");
-      expect(JSON.parse(init.body)).toEqual({ handoff, agentId: "paseo:agent", hostId: "host", receiver: "plugin" });
-      return Response.json({ identity: { name: "Shared role" } });
-    }, { preconnect: originalFetch.preconnect }) as typeof fetch;
-    const result: any = await remoteControl({ origin: "https://library.example.test", clientId: "agent", machineId: null, token: "a".repeat(43), expiresAt: Date.now() + 60000 },
-      parseCommand(["turn", "assign", handoff]), "/control/turn/assign", { handoff, agentId: "paseo:agent", hostId: "host", receiver: "plugin" });
-    expect(result.identity.name).toBe("Shared role");
-  } finally { globalThis.fetch = originalFetch; }
-});
-
-test("shared receipt recovery requires the same owner and reports an ID-based review reference", async () => {
-  const f = await fixture();
-  try {
-    f.daemon.hostTurns.lease("receiver", "host", "plugin");
-    const { handoff } = await f.prompt();
-    const input = { handoff, agentId: "paseo:shared", hostId: "host" };
-    const result: any = await f.daemon.turnOperation("assign", input, "receiver");
-    expect(result.document).toMatch(/^id:/);
-    await expect(f.daemon.turnOperation("resume", input, "different-receiver")).rejects.toMatchObject({ code: "handoff_used" });
-    expect((await f.daemon.turnOperation("resume", input, "receiver") as any).identity).toEqual(result.identity);
   } finally { await f.close(); }
 });
 
@@ -324,11 +294,10 @@ test('Go-docs document bridge allowlists actions and ignores client paths and ta
     expect((await runCli(['folio', 'add', f.path], { config: f.config })).response.ok).toBe(true);
     const listed = await f.cli(['folio', 'list', '--view', 'all']);
     const documentId = listed.data.files[0].id;
-    const menu = (input: object, owner = 'local') => f.daemon.turnOperation('adapter', { action: 'document-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }, owner) as Promise<any>;
+    const menu = (input: object) => f.daemon.turnOperation('adapter', { action: 'document-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }) as Promise<any>;
     for (const action of ['pin', 'unpin', 'export', 'delete-conversation', 'trash', 'delete', 'settings', 'service', 'add', '__proto__', 'constructor']) {
       await expect(menu({ action, confirmed: true })).rejects.toThrow('Unknown document menu action');
     }
-    await expect(menu({ action: 'copy-path' }, 'remote-owner')).rejects.toThrow('this machine');
     await expect(menu({ action: 'copy-path', documentId: crypto.randomUUID() })).rejects.toThrow('no longer exists');
     await expect(menu({ action: 'copy-path', documentId: undefined, path: f.path })).rejects.toThrow('document ID');
     expect(await menu({ action: 'copy-path', path: '/unregistered.md', documentIds: [crypto.randomUUID()], target: '/elsewhere' })).toEqual({ copiedPath: listed.data.files[0].path });
@@ -377,7 +346,8 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
     const role = assigned.data.identity.id;
     const call = async (name: string, args: Record<string, unknown>) => {
       const response = await fetch(`${f.daemon.origin}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc: f.path, ...args } } }) });
-      return (await response.json() as any).result;
+      const { result } = await response.json() as any;
+      return { isError: result.isError, structuredContent: JSON.parse(result.content[0].text) };
     };
     const note = await call("comment", { actor: "Human", agent_id: "human-note", quote: "Review this", text: "Please review" });
     expect(note.isError).toBeUndefined();

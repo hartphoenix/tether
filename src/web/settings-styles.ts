@@ -26,39 +26,7 @@ html{height:auto;overflow:auto}body{height:auto;overflow:visible}
 .settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6em;margin:1em 0 0}
 :is(#settings-dialog,[data-folio-id="settings-dialog"]) .dialog-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6em;margin:1em 0 0}
 :is(#settings-feedback,[data-folio-id="settings-feedback"]){margin-right:auto;color:var(--muted);font-size:.9em}
-:is(#fly-settings,[data-folio-id="fly-settings"]){margin-top:2.5em;padding-top:2em;border-top:1px solid var(--line)}
-.fly-setup-page :is(#general-settings,[data-folio-id="general-settings"]),.fly-setup-page :is(#settings-title,[data-folio-id="settings-title"]){display:none}
-.fly-setup-page>.setup-back{display:none}
-.fly-setup-page :is(#fly-settings,[data-folio-id="fly-settings"]){margin:0;padding:0;border:0}
-:is(#settings-dialog,[data-folio-id="settings-dialog"]) .setup-back{display:inline-block;margin-bottom:1.5em;font-size:.9em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .setup-help{border:0;padding-top:0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .hub-picker{position:relative;padding:0;margin:.5em 0 1em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .hub-picker>summary{padding:.65em .8em;margin:0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .hub-options{position:absolute;top:100%;left:0;right:0;z-index:10}
 
-:is(#fly-settings,[data-folio-id="fly-settings"]) .settings-actions{margin-bottom:1em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) a{color:var(--accent);overflow-wrap:anywhere}
-:is(#fly-settings,[data-folio-id="fly-settings"]) details{border-top:1px solid var(--line);padding:1em 0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) summary{cursor:pointer;font-weight:500;padding:.3em 0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) details[open]>summary{margin-bottom:1em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .settings-section details:last-child{padding-bottom:0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .settings-section{margin-top:1em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) select,:is(#fly-settings,[data-folio-id="fly-settings"]) textarea{display:block;width:100%;margin:.5em 0 1em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) form{margin-top:1em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) textarea{resize:vertical;line-height:1.5}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-preview{font: .85em/1.5 ui-monospace,monospace;overflow-wrap:anywhere;color:var(--muted);margin:1em 0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table{width:100%;border-collapse:collapse;font-size:.9em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table :is(th,td){text-align:left;padding:.65em .5em;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table th{font-weight:500}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table thead{color:var(--muted);font-size:.9em}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table :is(th,td):first-child{padding-left:0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table :is(th,td):last-child{padding-right:0;width:1%;white-space:nowrap}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .machine-table button{min-height:34px;padding:.35em .65em;white-space:nowrap;overflow-wrap:normal}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .client-row{display:flex;flex-wrap:wrap;align-items:center;gap:.7em;margin:1em 0}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .client-row>span{flex:1;min-width:12em;overflow-wrap:anywhere}
-:is(#fly-settings,[data-folio-id="fly-settings"]) .client-row>select{flex-basis:100%}
-:is(#fly-feedback,[data-folio-id="fly-feedback"]){position:sticky;bottom:1em;margin-top:1em}
-:is(#fly-feedback,[data-folio-id="fly-feedback"]):empty{display:none}
 .settings-confirm{max-width:min(32em,calc(100% - 2em))}
 
 @media(max-width:480px){:is(#settings-dialog,[data-folio-id="settings-dialog"]){padding:20px 12px}.settings-section{padding:1em}:is(#settings-dialog,[data-folio-id="settings-dialog"]) .dialog-actions>button{flex:1}:is(#settings-feedback,[data-folio-id="settings-feedback"]){flex-basis:100%}}

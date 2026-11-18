@@ -1,6 +1,6 @@
 # Tether documentation
 
-Try your first comment exchange with the [getting-started guide](getting-started.md). A local profile uses files on your Mac; a shared profile connects browsers and agents to one library across file machines.
+Try your first comment exchange with the [getting-started guide](getting-started.md).
 
 ## Using Tether
 
@@ -12,8 +12,6 @@ Try your first comment exchange with the [getting-started guide](getting-started
 - [Agent setup](guide/agent-setup.md): connect Claude Code and Codex to Tether, and install and update the agent skills.
 - [Installation and updates](guide/installation.md): package locations, updates and uninstalling.
 - [Recovery and backups](guide/recovery.md): agent runbook for reconnecting views, login startup and backing up private data.
-- [Shared profiles](guide/shared-profile.md): one library across file machines, authenticated readers, and headless source deployment.
-- [Tether Fly setup](guide/fly-setup.md): agent-assisted setup, shared Paseo connections, revocation, and relocation.
 
 ## Using the CLI and API
 
@@ -21,6 +19,7 @@ The [CLI reference](reference/cli.md) covers reviewing comments and working with
 
 ## Release notes
 
+- [Tether 0.1.5](releases/0.1.5.md)
 - [Tether 0.1.4](releases/0.1.4.md)
 
 ## Contributing
@@ -28,9 +27,3 @@ The [CLI reference](reference/cli.md) covers reviewing comments and working with
 To run Tether from source and check your changes, start with [CONTRIBUTING.md](../CONTRIBUTING.md). The [architecture and code map](contributing/architecture.md) explains how the code is organized, [trust boundaries](contributing/trust-boundaries.md) says whom Tether defends against and which checks do that work, and [package verification](contributing/packages.md) covers builds and installation checks. Agents working in a checkout should read [AGENTS.md](../AGENTS.md).
 
 [Visual annotation implementation](contributing/visual-annotations.md) covers capture, identity, private evidence and resource limits.
-
-The experimental [phone reader](contributing/phone-reader.md) has a separate [CLI operations guide](contributing/phone-reader-operations.md) for supervision and source deployments.
-
-Use [local phone staging](contributing/phone-staging.md) to preview the phone reader in a Paseo browser tab with disposable state.
-
-Use [local Settings staging](contributing/settings-staging.md) for resettable Fly setup simulations and page-specific Agentation feedback.

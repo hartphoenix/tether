@@ -8,7 +8,7 @@ A *security check* here means code that refuses a request or an operation becaus
 
 * The contents of the user's Markdown documents.
 * Private review data: comments, replies and review state, which Tether keeps in its own store and not in the documents.
-* Credentials that Tether holds, such as reader cookies and a remote gateway's sign-in sessions.
+* Credentials that Tether holds, such as reader cookies.
 * Deliberate change: a document or a review changes only because the user, or a program acting for them, asked for that change.
 
 Ordinary use counts as much as any of these. The user must be able to reopen their own documents after the computer sleeps, after a reboot, and after Git replaces files during a checkout, pull or rebase, without authorizing anything again. A check that breaks this is a defect, even when it was added for security.
@@ -23,7 +23,7 @@ Each OS account and Tether profile runs its own daemon. The daemon listens on `1
 | A program running as another OS account | Refused | The account check |
 | A web page open in the user's browser | Not trusted | The Host check, the Origin check, the content security policy |
 | The content of a document | Data, never code | Rendering, the content security policy |
-| A caller on another machine | Cannot connect locally | The loopback listener; a gateway's sign-in |
+| A caller on another machine | Cannot connect | The loopback listener |
 
 ### Programs running as the same OS account
 
@@ -49,7 +49,7 @@ A document may contain HTML, links and images written by someone else. The reade
 
 ### Other machines and other platforms
 
-* **Remote gateways.** A deployment that serves Tether to other machines, such as the phone reader, has its own boundary: every caller signs in. The rule that a same-account program is trusted describes the local daemon. It says nothing about a gateway's callers.
+* **Remote access.** Tether serves no other machine. If it does again, that deployment has its own boundary, in which every caller signs in. The rule that a same-account program is trusted describes the local daemon only.
 * **Platforms other than macOS.** There the daemon cannot verify which account owns a connection, so each reader view is tied to a cookie. That stays until the maintainer approves a replacement.
 * **Updates.** An installed Tether accepts an update only when its signed metadata verifies against the trust material already installed. Nothing on this page loosens that.
 

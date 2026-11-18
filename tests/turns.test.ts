@@ -161,7 +161,7 @@ test("tether turn wait parses, returns its own press, and exits on a deliberate 
   expect((await stopping).response).toMatchObject({ ok: true, data: { turn: null, stopped: true } });
 });
 
-test("a takeover or relocation stop releases waits without telling agents to stay stopped", async () => {
+test("a takeover stop releases waits without telling agents to stay stopped", async () => {
   const { path, daemon } = await fixture();
   const waiting = controlWait(daemon, { path, actor: "a", timeoutMs: 10_000 });
   await Bun.sleep(100);

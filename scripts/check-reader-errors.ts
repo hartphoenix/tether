@@ -60,8 +60,11 @@ try {
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent, undefined, { timeout: 10_000 });
 
   // A save that landed but whose answer was lost is verified, not reported as failed or as a lost connection.
+  // The reader's check of the file waits until the unconfirmed state has been seen.
+  let releaseCheck!: () => void;
+  const checkHeld = new Promise<void>(resolve => { releaseCheck = resolve; });
   await page.route("**/api/file", async route => {
-    if (route.request().method() !== "PUT") return route.fallback();
+    if (route.request().method() !== "PUT") { await checkHeld; return route.fallback(); }
     await route.fetch();
     await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "outcome_unknown", message: "Save not yet confirmed; read the current file before retrying.", details: { outcome: "outcome_unknown", retrySafe: false } } }) });
   });
@@ -72,9 +75,20 @@ try {
   await page.keyboard.type(" Edited.");
   await notice(page).filter({ hasText: "Save not yet confirmed. Your edit is retained here." }).waitFor();
   await shoot(page, "save-unconfirmed");
+  releaseCheck();
   await page.unroute("**/api/file");
   await notice(page).filter({ hasText: "The current file matches your edit." }).waitFor({ timeout: 10_000 });
   assert.equal(await Bun.file(path).text(), "# Plan\n\nThe checked-out draft. Edited.\n");
+  // A lost answer for a save that did not land leaves the file as it was and says the save failed.
+  await page.route("**/api/file", route => route.request().method() !== "PUT" ? route.fallback()
+    : route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "internal_error", message: "The operation failed unexpectedly.", details: { outcome: "outcome_unknown", retrySafe: false } } }) }));
+  await page.keyboard.type(" Again.");
+  await notice(page).filter({ hasText: "Save failed: The operation failed unexpectedly." }).waitFor();
+  assert.equal(await Bun.file(path).text(), "# Plan\n\nThe checked-out draft. Edited.\n");
+  await page.unroute("**/api/file");
+  await page.keyboard.type("!");
+  for (let i = 0; i < 100 && !(await Bun.file(path).text()).includes("Again.!"); i++) await Bun.sleep(50);
+  assert.equal(await Bun.file(path).text(), "# Plan\n\nThe checked-out draft. Edited. Again.!\n");
 
   // A failed Go says why, on its button.
   daemon.hostTurns.lease("local", "fixture-host", "reader-errors");

@@ -122,7 +122,5 @@ test("a creator without an agent session gets a document with explicit unassigne
     expect(result.ok).toBe(true); expect(result.data.go.registered).toBe(false);
     expect(result.data.go).toMatchObject({ reason: "agent_session_required", message: expect.stringContaining("agent session") });
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
-    await expect(f.daemon.library.dispatch("document.create", { path: join(f.directory, "remote.md"), body: "no" })).rejects.toThrow("local profile");
-    expect(await Bun.file(join(f.directory, "remote.md")).exists()).toBe(false);
   } finally { await f.close(); }
 });

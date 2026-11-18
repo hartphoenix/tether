@@ -84,7 +84,7 @@ try {
       await signature.filter({ hasText: `Renamed ${engineName}` }).waitFor();
       // A completed host turn attributes incoming wording to the same role.
       const lease = daemon.hostTurns.lease('local', 'host', 'fixture');
-      const sent = await daemon.turnOperation('send', { path, agentId: `paseo:${engineName}`, operationId: `change-${engineName}` }, 'local', true) as any;
+      const sent = await daemon.turnOperation('send', { path, agentId: `paseo:${engineName}`, operationId: `change-${engineName}` }, true) as any;
       await daemon.turnOperation('adapter', { action: 'claim', hostId: 'host', token: lease.token, signalId: sent.signalId });
       await daemon.turnOperation('adapter', { action: 'accepted', hostId: 'host', token: lease.token, signalId: sent.signalId });
       await writeFile(path, '# Agent menus\n\nA revised paragraph for review.\n' + imageMarkdown);

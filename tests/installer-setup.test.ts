@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile, symlink, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { installAgentSkill, installSelectedAgentSkills, updateAgentSkills, selectedAgentSkills, listAgentSkillReviews, readAgentSkillReview, decideAgentSkillReview } from "../src/cli/agent-skills";
 import { discoverHosts, type HostInventory } from "../src/cli/host-discovery";
@@ -187,6 +187,7 @@ test("older Codex fallback persists approval policy without replacing other TOML
   await setupHarnesses(config, options); await setupHarnesses(config, options);
   expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({ model: "test", mcp_servers: { other: { url: "https://example.com/mcp" }, tether: { url: "http://127.0.0.1:45125/mcp", default_tools_approval_mode: "approve" } }, projects: { "/a": { trust_level: "trusted" } } });
   expect((await harnessDoctor(config, options)).slice(0, 2)).toEqual(["Claude Code: Tether server not set up. Run tether setup to add it.", "Codex: Tether server set up at http://127.0.0.1:45125/mcp."]);
+  expect(await readdir(home)).not.toContain(".claude");
 });
 
 test("bare CLI reads the saved default profile, with explicit and environment overrides", async () => {
@@ -367,7 +368,7 @@ test("doctor reports plugin versions only when an installed plugin is behind", a
   await mkdir(config.runtimeDir, { recursive: true }); await writeFile(join(config.runtimeDir, "listener.json"), '{"port":45210}');
   const options = { home, which: () => null }; const installed = await setupHarnesses(config, options);
   for (const host of ["claude", "codex"]) await writeFile(join(installed.directory, host, `tether/.${host}-plugin/plugin.json`), '{"version":"1.1.0"}');
-  const file = join(home, ".codex/config.toml"); await writeFile(file, '[mcp_servers.tether]\nurl="http://127.0.0.1:45210/mcp"\n');
+  const file = join(home, ".codex/config.toml"); await mkdir(join(home, ".codex")); await writeFile(file, '[mcp_servers.tether]\nurl="http://127.0.0.1:45210/mcp"\n');
   for (const version of [undefined, "1.1.0", "1.2.0", "1.0.0"]) {
     const lines = await harnessDoctor(config, { home, which: name => name, run: async (exe) => JSON.stringify(exe === "claude" ? version ? [{ id: "tether@tether", enabled: true, version, mcpServers: { tether: { url: "http://127.0.0.1:45210/mcp" } } }] : [] : { installed: [] }) });
     expect(lines.filter(line => line.includes("Tether plugin"))).toEqual(version === "1.0.0" ? ["Claude Code: Tether plugin 1.0.0 installed, 1.1.0 available. Run tether setup to update it."] : []);

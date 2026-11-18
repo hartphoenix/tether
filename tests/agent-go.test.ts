@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
-import { startSharedProfile } from "../src/server/shared-profile";
 import { runCli } from "../src/cli/main";
 import type { HostAdapter } from "../src/hosts/host-adapter";
 
@@ -154,28 +152,6 @@ test("document create gives a terminal agent pull Go, and reports a missing sess
     const anonymous = (await runCli(["document", "create", join(f.directory, "anonymous.md"), "--body-file", source], { config: f.config, env: {} })).response as any;
     expect(anonymous.data.go).toMatchObject({ registered: false, reason: "agent_session_required" });
   } finally { await f.close(); }
-});
-
-test("a remote agent's document registration on a shared hub registers through its receiver", async () => {
-  const f = await fixture();
-  let shared: Awaited<ReturnType<typeof startSharedProfile>> | undefined;
-  try {
-    shared = await startSharedProfile(f.daemon, { origin: "https://hub.example.test", port: 0, owner: "Owner", active: true });
-    const status = await shared.localControl("status", {}) as { localPort: number };
-    const machineId = f.daemon.service.store.localMachineId, token = "b".repeat(43), receiverToken = "c".repeat(43);
-    const enroll = (id: string, secret: string) => f.daemon.service.store.db.query("INSERT INTO shared_clients(id,name,kind,machine_id,token_hash,created_at,expires_at) VALUES(?,?,'agent',?,?,?,?)")
-      .run(id, id, machineId, createHash("sha256").update(secret).digest("hex"), Date.now(), Date.now() + 60_000);
-    const agentClient = crypto.randomUUID(), receiver = crypto.randomUUID();
-    enroll(agentClient, token); enroll(receiver, receiverToken);
-    f.daemon.hostTurns.lease(receiver, "host", "plugin");
-    const call = async (operation: string, body: object) => (await fetch(`http://127.0.0.1:${status.localPort}/api/shared/${operation}`, { method: "POST", headers: { host: "hub.example.test", authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<any>;
-    const path = await f.doc("remote");
-    const result = await call("document.register", { path, machineId, agentId: "paseo:remote", hostId: "host", receiver });
-    expect(result.go).toMatchObject({ registered: true, identity: { id: "paseo:remote" } });
-    expect(f.subscriptions()).toMatchObject([{ agentId: "paseo:remote", owner: receiver }]);
-    const human = await call("document.register", { path: await f.doc("remote-human"), machineId });
-    expect(human.go).toBeUndefined();
-  } finally { await shared?.stop(); await f.close(); }
 });
 
 test("Codex inside Paseo registers the Paseo recipient and loses readiness on adapter disconnect", async () => {

@@ -327,10 +327,24 @@ test("provides command-specific help without daemon work", async () => {
       command: "help",
       data: {
         command: "acknowledge",
-        usage: "mdreview acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
+        usage: "tether acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
       },
     },
   });
+});
+
+test("the CLI exposes local profile operations", async () => {
+  const global = await runCli(["--help"]);
+  expect(global.response).toMatchObject({ ok: true, data: { commands: expect.arrayContaining(["open", "folio", "reply"]) } });
+  for (const group of ["shared", "remote", "connector", "relocate"]) {
+    expect(global.response).not.toMatchObject({ data: { commands: expect.arrayContaining([group]) } });
+  }
+  for (const command of ["history", "relink", "verify-save"]) {
+    expect((await runCli(["document", command, "--help"])).exitCode).toBe(2);
+  }
+  for (const flag of ["--connection", "--receiver", "--machine", "--expected-location-version"]) {
+    expect((await runCli(["open", "/unused.md", flag, "unused"])).exitCode).toBe(2);
+  }
 });
 
 test("creates a private comment from a server-resolved quote", async () => {
@@ -405,9 +419,9 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   const selection = { text: "Review", truncated: false, status: "located", projectionStart: 0, projectionEnd: 6 };
   expect(read.response).toMatchObject({data:{review:{threads:[{id:threadId,selection}],continuation:null}}});
   expect((await runCli(["threads",path],{config})).response).toMatchObject({data:{threads:[{selection}]}});
-  expect((await runCli(["thread",path,threadId],{config})).response).toMatchObject({data:{thread:{selection},messages:[{selectedText:"Review"}]}});
+  expect((await runCli(["thread",path,threadId],{config})).response).toMatchObject({data:{thread:{selection},messages:[{body:"Please revise and explain."}]}});
   const pending = await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config });
-  expect(pending.response).toMatchObject({ ok: true, command: "pending", data: { events: [{ id: threadId, type: "comment", selection }], throughSequence: 1 } });
+  expect(pending.response).toMatchObject({ ok: true, command: "pending", data: { threads: [{ id: threadId, status: "open", selection }] } });
   expect(JSON.stringify(pending.response)).not.toContain('"thread"');
   expect(JSON.stringify(pending.response)).not.toContain("Review target");
   const cursor = (pending.response as { data: { cursor: string } }).data.cursor;
@@ -431,7 +445,7 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   expect((await runCli(["document","read",path],{config})).response).toMatchObject({data:{review:{threads:[{selection:{text:"Review",status:"orphaned",projectionStart:null,lastKnown:{projectionStart:0,projectionEnd:6}}}]}}});
 
   expect((await runCli(["acknowledge", path, "--actor", "assistant", "--agent-id", "assistant", "--cursor", cursor, "--operation-id", "ack-1"], { config })).response).toMatchObject({ ok: true, command: "acknowledge", data: { mutation: { operationId: "ack-1", appliedSequence: 1, replayed: false } } });
-  expect((await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config })).response).toMatchObject({ ok: true, data: { events: [] } });
+  expect((await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config })).response).toMatchObject({ ok: true, data: { threads: [] } });
 
   const conflict = await runCli(["document", "save", path, "--expected-body-revision", initial.bodyRevision, "--body-file", "-"], { config, readBody: async () => "Stale overwrite\n" });
   expect(conflict).toMatchObject({ exitCode: 1, response: { ok: false, command: "document.save", error: { code: "conflict", details: { outcome: "not_applied" } } } });
@@ -471,10 +485,10 @@ test("exports publish complete private files and require explicit overwrite", as
 test("validates daemon success shapes instead of trusting JSON casts", async () => {
   const { validateControlResponse } = await import("../src/server/lifecycle");
   expect(validateControlResponse("/control/document/read", { body: "incomplete" })).toBe(false);
-  const pending = { events: [], cursor: "r-observed", throughSequence: 0, bodyRevision: "revision", acknowledgedBodyRevision: null, reviewState: "never_reviewed", continuation: null };
+  const pending = { threads: [], cursor: "r-observed", bodyRevision: "revision", reviewState: "never_reviewed" };
   expect(validateControlResponse("/control/review/pending", pending)).toBe(true);
   expect(validateControlResponse("/control/review/pending", { ...pending, cursor: 3 })).toBe(false);
-  expect(validateControlResponse("/control/review/pending", { ...pending, acknowledgedBodyRevision: undefined })).toBe(false);
+  expect(validateControlResponse("/control/review/pending", { ...pending, reviewState: "changed" })).toBe(false);
   const mutation = { operationId: "ack", appliedEventId: null, appliedSequence: 0, replayed: false };
   expect(validateControlResponse("/control/review/acknowledge", { mutation })).toBe(true);
   expect(validateControlResponse("/control/review/acknowledge", { mutation: { ...mutation, appliedSequence: undefined, sequence: 0 } })).toBe(false);

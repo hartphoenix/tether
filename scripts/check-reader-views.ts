@@ -7,10 +7,9 @@ import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlLaunch } from "../src/server/lifecycle";
 
-assert(process.argv.includes("--desktop"), "Run with --desktop.");
 if (!process.env.TETHER_CHECK_ENGINE) {
   for (const engine of ["chromium", "webkit"]) {
-    const child = Bun.spawn([process.execPath, import.meta.path, "--desktop"], {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
       env: { ...process.env, TETHER_CHECK_ENGINE: engine }, stdout: "inherit", stderr: "inherit", timeout: 120_000,
     });
     assert.equal(await child.exited, 0, `${engine}: reader view check failed`);

@@ -4,7 +4,7 @@ import { diagnosticValue } from "./diagnostics";
 /**
  * The agent-facing contract. Each operation is defined once here; the CLI, the
  * `/control/*` HTTP routes and the MCP tools are encodings of it. Commands outside
- * this table (setup, terminal hosts, Folio management, shared profiles, relocation)
+ * this table (setup, terminal hosts, Folio management)
  * keep their own code.
  */
 
@@ -85,7 +85,7 @@ export const operationArguments: Record<string, OperationArgument> = {
   consumer: { field: "consumer", cli: "--consumer" },
   limit: { field: "limit", cli: "--limit", kind: "integer" },
   max_bytes: { field: "maxBytes", cli: "--max-bytes", kind: "integer" },
-  continuation: { schema: string("Continue the previous page."), field: "continuation", cli: "--continuation" },
+  continuation: { schema: string("The continuation a previous page returned."), field: "continuation", cli: "--continuation" },
   candidate_id: { field: "candidateId", cli: "--candidate-id" },
 };
 
@@ -104,26 +104,26 @@ const mutation = (name: string, usage: string, args: readonly string[], required
 export const operations: readonly Operation[] = [
   {
     name: "review_start",
-    description: "Start reviewing a document: its pending comments and the first threads.",
+    description: "Review a document: threads with new activity, and whether the body changed.",
     readOnly: true,
     arguments: ["doc", "actor", "agent_id", "continuation"],
     required: ["doc", "actor"],
     commands: [{
       name: "pending", httpRoute: "/control/review/pending",
-      usage: "mdreview pending <file> --actor <name> [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
+      usage: "tether pending <file> --actor <name> [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
       arguments: ["doc", "actor", "agent_id", "consumer", "limit", "max_bytes", "continuation"], required: ["doc", "actor"],
-      result: value => Array.isArray(value.events) && isString(value.cursor) && typeof value.throughSequence === "number" && isString(value.bodyRevision) && (value.acknowledgedBodyRevision === null || isString(value.acknowledgedBodyRevision)) && ["never_reviewed", "current", "changed"].includes(value.reviewState as string),
+      result: value => Array.isArray(value.threads) && isString(value.cursor) && isString(value.bodyRevision) && ["never_reviewed", "current", "changed"].includes(value.reviewState as string) && (value.reviewState !== "changed" || isString(value.acknowledgedBodyRevision)),
     }],
   },
   {
     name: "thread",
-    description: "Read one thread: status, selection and messages.",
+    description: "Read a thread's whole history: status, passage and messages.",
     readOnly: true,
     arguments: ["doc", "id", "before", "continuation"],
     required: ["doc", "id"],
     commands: [{
       name: "thread", httpRoute: "/control/review/thread",
-      usage: "mdreview thread <file> <thread-id> [--before-sequence <seq>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
+      usage: "tether thread <file> <thread-id> [--before-sequence <seq>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
       arguments: ["doc", "id", "before", "limit", "max_bytes", "continuation"], required: ["doc", "id"],
       result: value => isString(value.bodyRevision) && isObject(value.thread) && isString(value.thread.id) && typeof value.thread.sequence === "number" && Array.isArray(value.messages),
     }],
@@ -134,7 +134,7 @@ export const operations: readonly Operation[] = [
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "expected_sequence", "operation_id"],
     required: ["doc", "actor", "id", "text"],
-    commands: [mutation("reply", "mdreview reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]",
+    commands: [mutation("reply", "tether reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]",
       [...review, "text", "operation_id", "expected_sequence"], ["doc", "id", "actor", "text", "operation_id"])],
   },
   {
@@ -145,7 +145,7 @@ export const operations: readonly Operation[] = [
     required: ["doc", "actor", "id", "status"],
     commands: (["resolved", "open"] as const).map(status => {
       const name = status === "resolved" ? "resolve" : "reopen";
-      return mutation(name, `mdreview ${name} <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]`,
+      return mutation(name, `tether ${name} <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]`,
         [...review, "operation_id", "expected_sequence"], ["doc", "id", "actor", "operation_id"], { status });
     }),
   },
@@ -158,13 +158,13 @@ export const operations: readonly Operation[] = [
     commands: [
       {
         name: "comment", httpRoute: "/control/review/comment",
-        usage: "mdreview comment <file> --actor <name> [--agent-id <id>] --quote <exact text> [--prefix <text>] [--suffix <text>] --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
+        usage: "tether comment <file> --actor <name> [--agent-id <id>] --quote <exact text> [--prefix <text>] [--suffix <text>] --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
         arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "operation_id", "candidate_id", "expected_revision"], required: ["doc", "actor", "quote", "text", "operation_id"],
         result: isMutationReceipt,
       },
       {
         name: "quote-candidates", mcp: false, httpRoute: "/control/review/quote-candidates", readOnly: true,
-        usage: "mdreview quote-candidates <file> --quote <text> [--limit <count>] [--max-bytes <bytes>]",
+        usage: "tether quote-candidates <file> --quote <text> [--limit <count>] [--max-bytes <bytes>]",
         arguments: ["doc", "quote", "limit", "max_bytes"], required: ["doc", "quote"],
         result: value => isString(value.bodyRevision) && typeof value.omitted === "boolean" && Array.isArray(value.candidates) && value.candidates.every(item => isObject(item) && isString(item.candidateId) && isString(item.before) && isString(item.after)),
       },
@@ -172,45 +172,45 @@ export const operations: readonly Operation[] = [
   },
   {
     name: "read",
-    description: "Read the document: whole body, outline, a thread's context, a diff, or one event.",
+    description: "Read the document: a body page, outline, a thread's context, a diff from a revision, or one event.",
     readOnly: true,
     arguments: ["doc", "mode", "thread", "from", "event", "offset"],
     required: ["doc", "mode"],
     commands: [
       {
         name: "document.read", httpRoute: "/control/document/read", select: { mode: "body" },
-        usage: "mdreview document read <file>", arguments: ["doc", "offset"], required: ["doc"],
+        usage: "tether document read <file>", arguments: ["doc", "offset"], required: ["doc"],
         result: value => isString(value.path) && isString(value.body) && isString(value.bodyRevision),
       },
       {
         name: "document.outline", httpRoute: "/control/document/outline", select: { mode: "outline" },
-        usage: "mdreview document outline <file> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "offset", "max_bytes"], required: ["doc"],
+        usage: "tether document outline <file> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "offset", "max_bytes"], required: ["doc"],
         result: value => isString(value.bodyRevision) && Array.isArray(value.headings),
       },
       {
         name: "document.context", httpRoute: "/control/document/context", select: { mode: "context" },
-        usage: "mdreview document context <file> <thread-id> [--max-bytes <bytes>]", arguments: ["doc", "thread", "max_bytes"], required: ["doc", "thread"],
+        usage: "tether document context <file> <thread-id> [--max-bytes <bytes>]", arguments: ["doc", "thread", "max_bytes"], required: ["doc", "thread"],
         result: value => isString(value.bodyRevision) && isString(value.anchorStatus) && isString(value.text),
       },
       {
         name: "document.diff", httpRoute: "/control/document/diff", select: { mode: "diff" },
-        usage: "mdreview document diff <file> --from-revision <revision> [--max-bytes <bytes>]", arguments: ["doc", "from", "max_bytes"], required: ["doc", "from"],
+        usage: "tether document diff <file> --from-revision <revision> [--max-bytes <bytes>]", arguments: ["doc", "from", "max_bytes"], required: ["doc", "from"],
         result: value => isString(value.bodyRevision) && isString(value.status),
       },
       {
         name: "event", httpRoute: "/control/review/event", select: { mode: "event" },
-        usage: "mdreview event <file> <event-id> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "event", "offset", "max_bytes"], required: ["doc", "event"],
-        result: value => isObject(value.event) || typeof value.seq === "number" && isObject(value.fragment),
+        usage: "tether event <file> <event-id> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "event", "offset", "max_bytes"], required: ["doc", "event"],
+        result: value => isObject(value.event),
       },
     ],
   },
   {
     name: "acknowledge",
-    description: "Record that you have handled the pending comments up to a cursor.",
+    description: "Record that you have handled the review up to a cursor.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "cursor"],
     required: ["doc", "actor", "cursor"],
-    commands: [mutation("acknowledge", "mdreview acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
+    commands: [mutation("acknowledge", "tether acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
       ["doc", "actor", "agent_id", "cursor", "operation_id", "consumer"], ["doc", "actor", "cursor", "operation_id"])],
   },
   {
@@ -221,7 +221,7 @@ export const operations: readonly Operation[] = [
     required: ["paths"],
     commands: [{
       name: "recents.add", httpRoute: "/control/folio/add",
-      usage: "mdreview recents add <file>", arguments: ["paths", "caller"], required: ["paths"],
+      usage: "tether recents add <file>", arguments: ["paths", "caller"], required: ["paths"],
       result: value => Array.isArray(value.added),
       // One path added, so the CLI reports its Go result directly rather than as a list.
       present: ({ go: list, ...result }, extra) => {

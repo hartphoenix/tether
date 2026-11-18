@@ -8,6 +8,7 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 | --- | --- | --- |
 | Commands | [`src/cli/`](../../src/cli/) | Public entry point, argument contracts, setup, results, backup |
 | Service | [`src/server/`](../../src/server/) | Daemon lifecycle, authenticated routes, persisted views |
+| Agent tools | [`src/server/mcp.ts`](../../src/server/mcp.ts), [`src/shared/operations.ts`](../../src/shared/operations.ts) | Agent operations defined once and served as MCP tools, CLI commands and control routes |
 | Documents | [`src/documents/`](../../src/documents/) | Scoped access, body saves, moves, bounded reads, packages |
 | Review model | [`src/core/`](../../src/core/) | Annotation events, anchors, Markdown projection |
 | Private state | [`src/storage/`](../../src/storage/) | SQLite conversations, receipts, acknowledgements, settings |
@@ -17,6 +18,7 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 | Reader | [`src/web/`](../../src/web/) | Milkdown editor, threads, Folio, themes, reconnection |
 | Shared contracts | [`src/shared/`](../../src/shared/) | Types, validation, diagnostics, theme definitions |
 | Updates | [`src/releases/`](../../src/releases/) | Signed update verification |
+| Agent plugins | [`integrations/plugins/`](../../integrations/plugins/) | Claude Code and Codex plugin templates that `tether setup` renders |
 | Paseo plugin | [`integrations/paseo/`](../../integrations/paseo/) | Folio and reader panels, chat annotations, themes; see its [README](../../integrations/paseo/README.md) |
 | Packaging | [`scripts/`](../../scripts/) | Builds and checks; publisher implementation in `scripts/releases/` |
 | Verification | [`tests/`](../../tests/) | Unit, integration, browser and failure-boundary tests |
@@ -27,7 +29,7 @@ Markdown stays at the path the user chose. Tether's private SQLite store holds c
 
 An explicit path-scoped operation, such as `tether open`, grants access to that file; a Folio entry alone grants none. Tether identifies each conversation by its file's canonical path, and the document service carries that identity through an intentional move. Mutations to a path run one at a time, even when several views have the document open.
 
-Browser polling reports revisions without granting authority; suspension never revokes a document session. Durable views load on demand, and inactive runtime state is evicted without deleting saved state. Checked local listeners restore views by ID without reader cookies; unchecked listeners additionally require persisted cookie verifiers. Shared gateways retain their own authentication. Host capabilities stay in process memory. When a host can't place a view, the adapter returns an explicit result.
+Browser polling reports revisions without granting authority; suspension never revokes a document session. Durable views load on demand, and inactive runtime state is evicted without deleting saved state. Checked local listeners restore views by ID without reader cookies; unchecked listeners additionally require persisted cookie verifiers. Host capabilities stay in process memory. When a host can't place a view, the adapter returns an explicit result.
 
 ## Agent and host boundaries
 

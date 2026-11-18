@@ -2,7 +2,6 @@ import { recipientInstruction } from "../shared/agent-identity";
 import { operations, operationArguments, checkOperationArguments, mcpCommand } from "../shared/operations";
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
-import { reviewContext } from "./review-context";
 import { withErrorFacts } from "../shared/errors";
 
 type ObjectValue = Record<string, any>;
@@ -11,12 +10,12 @@ const object = (value: unknown): value is ObjectValue => !!value && typeof value
 const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 /** Review mechanics for agents; the tether-review skill keeps only judgment. */
 export const mcpInstructions = [
-  "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` (review_start, reply, set_status, comment, acknowledge) need the same role name every time. Pass the agent_id that turn assign or takeover returned (recipientId). When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on every later call to those tools; when `agent.name` differs from your actor, the human renamed you: use that name.",
-  "Start with review_start. Pages hold whole items. Each `next` entry is a complete call: make each one before acknowledging. A long message arrives cut, with `truncated: true`; its `next` entry reads the rest.",
-  "Thread messages carry current text. For more, read `context` for a thread's passage, `outline` for headings, or `diff` with `from`; read `body` only when you need the whole document. When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when it is `never_reviewed`, read the relevant content.",
-  "reply, set_status and comment take `operation_id`: choose a unique one before calling, and if the result is lost or uncertain, retry with the same ID and identical arguments, never a new one. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
-  "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the two or three words just before it as `prefix` or just after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
-  "acknowledge takes the `cursor` of the last review_start page you fully handled, including every thread and any body review. Continuation tokens are not cursors. Reading never acknowledges; never start a fresh review_start only to get a newer cursor.",
+  "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` need the same role name every time. Pass the agent_id that turn assign or takeover returned (recipientId). When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on later calls; when `agent.name` differs from your actor, the human renamed you: use that name.",
+  "Start with review_start. It returns each thread with new activity: an open thread with its passage and new messages, after the one message they follow; a resolved or deleted thread as one line. `earlier` counts older messages; read them with thread only if you need them. A `continuation` means more threads did not fit: call review_start with it.",
+  "When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when `never_reviewed`, read the content you need (`outline`, `context`, or `body`). A message or body cut short carries `truncated`; read the rest with `read`.",
+  "reply, set_status and comment take `operation_id`: choose a unique one, and if the result is lost or uncertain, retry with the same ID and arguments. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
+  "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the few words just before it as `prefix` or after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
+  "When you have handled the threads and any body change, acknowledge with the `cursor` of the last review_start page you handled. Reading never acknowledges.",
   "Errors set `isError` and `error.code`; `error.details.outcome` says whether anything applied, and `error.details.retrySafe` whether repeating the identical call is harmless.",
 ].join("\n");
 export const mcpTools = operations.map(operation => ({
@@ -51,32 +50,13 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
       : `The human named you "${result.agent.name}"; use that actor on later Tether tool calls.`;
     return result;
   };
-  if (name === "review_start") {
-    const { pending, ...context } = await reviewContext(run, body, "whole", read => {
-      if (read.kind === "thread") return { tool: "thread", arguments: { doc: args.doc, id: read.id, ...(read.continuation ? { continuation: read.continuation } : {}) } };
-      if (read.kind === "event") return { tool: "read", arguments: { doc: args.doc, mode: "event", event: read.id, offset: read.offset } };
-      return { tool: name, arguments: { ...args, ...(read.agentId ? { agent_id: read.agentId } : {}), continuation: read.continuation } };
-    });
-    if (!command.result(pending)) throw new Error("Operation returned an invalid result.");
-    return { ...pending, ...context };
-  }
-  const result = await run(command.httpRoute, { ...body, ...(operation.readOnly ? { pageMode: "whole" } : {}) });
+  // The CLI's `document read` returns the whole file; an agent tool reads it a page at a time.
+  const result = await run(command.httpRoute, { ...body, ...(command.name === "document.read" ? { pageMode: "whole" } : {}) });
   if (!command.result(result)) throw new Error("Operation returned an invalid result.");
   if (name === "reply" && args.resolve) {
     const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, expectedThreadSequence: undefined, operationId: `resolve:${createHash("sha256").update(body.operationId).digest("hex")}` });
     return { ...result, status };
   }
-  const next: ObjectValue[] = [];
-  if (name === "read" && args.mode === "body") {
-    if (result.truncated && result.offset !== null) next.push({ tool: name, arguments: { ...args, offset: result.offset } });
-    return next.length ? { ...result, next } : result;
-  }
-  if (name === "read" && args.mode === "event" && result.event?.truncated && result.event.offset !== null) next.push({ tool: name, arguments: { ...args, offset: result.event.offset } });
-  if (name === "thread") {
-    if (result.continuation) next.push({ tool: name, arguments: { ...args, continuation: result.continuation } });
-    for (const message of result.messages) if (message.truncated && message.offset !== null) next.push({ tool: "read", arguments: { doc: args.doc, mode: "event", event: message.id, offset: message.offset } });
-  }
-  if (next.length) return { ...result, next };
   return result;
 }
 
@@ -110,5 +90,6 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
     const tool = operations.find(item => item.name === message.params?.name), args = object(message.params?.arguments) ? message.params.arguments : {};
     result = { error: { code: error?.code ?? "internal_error", message: text, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
   }
-  return reply({ structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });
+  // One representation: clients that print both structuredContent and text would show every result twice.
+  return reply({ content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });
 }

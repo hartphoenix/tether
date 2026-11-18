@@ -7,9 +7,10 @@ A **host** is the app on your Mac that displays Tether's reader and Folio. Tethe
 * [Paseo](#paseo)
 * [cmux](#cmux)
 * [Separate browser](#separate-browser)
+* [Go delivery](#go-delivery)
 * [Compatibility limits](#compatibility-limits)
 
-Setup chooses the host. `tether setup --host auto` uses the supported terminal you run it from, and `tether setup --host browser` uses a separate browser. To name a terminal, use `--host cmux`. Inside Paseo, the Tether plugin selects the `paseo` host itself. Hosts running under the same macOS account and Tether profile share your documents and conversations.
+Setup chooses the host. `tether setup --host auto` uses the supported terminal you run it from: Paseo when its Tether plugin is connected, then cmux, and otherwise a separate browser. `tether setup --host browser` always uses a separate browser. To name a terminal, use `--host cmux`. Inside Paseo, the Tether plugin selects the `paseo` host itself. Hosts running under the same macOS account and Tether profile share your documents and conversations.
 
 ## Paseo
 
@@ -41,7 +42,19 @@ tether open /absolute/path/to/document.md --host browser
 tether folio --host browser
 ```
 
-Tether starts its local service if it isn't running and opens your default browser. You can bookmark the pages once they load. If a bookmark stops working, the service has probably restarted; run the commands again. A browser can't place panes or manage focus the way the terminal hosts do.
+Tether starts its local service if it isn't running and opens your default browser. You can bookmark the pages once they load; they survive service restarts. If a bookmark stops working, Tether has probably moved to a new port. Run the commands again, adding `--resume` to keep a reader's saved state; see [saved views](recovery.md#saved-views). A browser can't place panes or manage focus the way the terminal hosts do.
+
+## Go delivery
+
+Each agent working on a document gets a **Go** button. How a press reaches the agent depends on where the agent runs:
+
+| Agent runs in | Delivery |
+| --- | --- |
+| Paseo | The Tether Paseo plugin sends the press into the agent's session. The plugin must be connected. |
+| cmux 0.65.2 or later | cmux delivers the press to Claude Code or Codex without typing into the terminal. |
+| Other terminals and older cmux | The agent receives presses by keeping `tether turn wait` running. |
+
+Any press cmux can't deliver waits for `tether turn wait`. The [CLI reference](../reference/cli.md#handoffs-and-delivery) gives the exact conditions.
 
 ## Compatibility limits
 

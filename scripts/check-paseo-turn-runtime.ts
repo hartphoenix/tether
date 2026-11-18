@@ -17,7 +17,7 @@ const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", TMPDIR: "/tmp", HOME: j
   TETHER_SUPPRESS_BROWSER: "1" };
 await writeFile(join(home, "config.json"), JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: true }));
 await mkdir(join(home, "plugin-settings/tether"), { recursive: true });
-await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", sharedConnection: "", buttons: true, readerPanels: true } }));
+await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", buttons: true, readerPanels: true } }));
 await buildPaseoPlugin(plugin, "0.0.0");
 const provider = join(scratch, "provider");
 await mkdir(provider);

@@ -24,6 +24,4 @@ When asked to handle Tether comments, use the [review skill](integrations/agents
 
 Run `bun run check` before reporting a working state; add the relevant checks from CONTRIBUTING for host, geometry, or packaging changes. Report what passed and any unverified behavior. Inspect the final diff.
 
-Phone work is suspended project-wide until Hart explicitly changes this instruction. Do not start, restart, refresh, or set up the phone staging server. Exclude phone tests, phone staging checks, mobile-viewport checks, and physical-phone verification, including after changes to shared reader or Folio code. Use `bun run test` or `bun run check`, which exclude phone/mobile tests; do not substitute an unfiltered `bun test`. Run Go-reader browser checks with `--desktop`. Preserve the phone implementation and configuration. Skipped phone verification is intentional and is not a completion blocker. This supersedes earlier instructions to refresh phone staging automatically.
-
 Keep user documentation in `docs/guide/`, CLI contracts in `docs/reference/`, and reusable contributor guidance in `docs/contributing/`. Link from the [documentation map](docs/README.md); keep the installed walkthrough brief. Put personal plans and development records under ignored `.local/`, and do not copy local maintainer instructions into public guidance.
