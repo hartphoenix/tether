@@ -18,6 +18,7 @@ await buildMacServiceApp(join(destination, "tether.app"), process.execPath, "org
 // Preserve the runtime contract while every Tether-owned child uses the branded executable.
 await writeFile(join(destination, "runtime/bun"), '#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)\nexec "$root/tether.app/Contents/MacOS/tether" "$@"\n', { mode: 0o755 });
 const entries = {
+  "convert-store": "scripts/convert-store.ts",
   "migrate-startup": "scripts/migrate-startup.ts",
   "update-agent-skills": "scripts/update-agent-skills.ts",
   login: "src/server/login.ts",
@@ -38,6 +39,7 @@ await copyFile(`docs/releases/${version}.md`, join(destination, `docs/releases/$
 // The release notes link to the Paseo guide; setup copies it beside them.
 await mkdir(join(destination, "docs/guide"));
 await copyFile("docs/guide/paseo.md", join(destination, "docs/guide/paseo.md"));
+await copyFile("docs/guide/convert-store.md", join(destination, "docs/guide/convert-store.md"));
 // Brand source files (docs/assets/brand) are for design work, not the runtime.
 await cp("docs/assets", join(destination, "docs/assets"), { recursive: true, filter: source => basename(source) !== "brand" });
 await cp("integrations/plugins", join(destination, "integrations/plugins"), { recursive: true });

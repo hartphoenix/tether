@@ -81,3 +81,5 @@ TETHER_CONFIG_DIR=/absolute/path/to/restored-config TETHER_RUNTIME_DIR=/absolute
 Restore never overwrites existing state. Conversations still point to their original Markdown paths; use Folio's **Locate file** for moved files. Have the user check the restored data before making it their default.
 
 Data and backups from Tether 0.1.5 and earlier are in an older form. Tether refuses them, and its message gives the one command that converts them. For a backup, run that command, then restore the converted copy.
+
+A backup made before the data conversion can be restored only by the version that made it; see [Converting data after an upgrade](convert-store.md).

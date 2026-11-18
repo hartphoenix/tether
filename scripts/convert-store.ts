@@ -1,0 +1,690 @@
+import { Database, type SQLQueryBindings } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { resolveConfig, acquireStartupLock } from "../src/server/config";
+import { statusDaemon } from "../src/server/lifecycle";
+import { createSchema, STORE_FORMAT } from "../src/storage/schema";
+
+const databaseName = "tether.sqlite";
+const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
+const discardedFiles = ["recent-files.json", "shared-profile.json", "owner-passkey.json", "authority-transfer.json"];
+const stateFiles = [...carriedFiles, ...discardedFiles];
+const managedDocument = (name: string) => /^documents\/[^/]+\.md$/.test(name);
+const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+// Columns from v0.1.5 and 39b73a2, plus the two retained tables from the
+// reverted chat feature (a3ac6b9). This describes the source, never the target.
+const oldColumns: Readonly<Record<string, string>> = {
+  acknowledgements: "actor body_revision consumer cursor document_id observation_order through_seq updated_at",
+  agent_continuations: "created_at cursor document_id payload_json",
+  annotation_events: "actor anchor_json body body_revision created_at document_id id payload_json seq target_id thread_id through_seq type",
+  body_reviews: "document_id reviewed_seq",
+  body_revisions: "author body document_id parent published revision saved_at seq turn",
+  ceremonies: "id namespace value",
+  chat_accepted_drafts: "id scope",
+  chat_accepted_versions: "message_id scope version",
+  chat_deleted: "scope",
+  chat_drafts: "id ordinal payload scope",
+  chat_local_batches: "id payload scope",
+  chat_probe_drafts: "feedback id ordinal quote scope",
+  chat_probe_submissions: "id payload scope",
+  chat_removed_drafts: "id scope",
+  chat_submissions: "id payload scope",
+  chat_view_sends: "id payload scope",
+  document_body_activity: "document_id other_seq",
+  document_moves: "dev document_id id ino source target",
+  document_seen: "body_revision body_seq document_id thread_seq",
+  documents: "active added_at archived_at body_mtime_ms conversation_at created_at_ms expires_at id location_version machine_id opened_at path pinned title",
+  file_machines: "id name name_key qualify_paths",
+  host_turn_behaviors: "behavior id",
+  host_turn_meta: "id revision",
+  host_turn_signals: "id operation_id payload",
+  host_turn_subscriptions: "id payload",
+  identities: "color_slot created_at icon id kind last_seen_at name name_source",
+  mutations: "created_at document_id operation_id payload_hash result_json",
+  observation_clock: "id value",
+  owner_password: "failures id retry_at verifier",
+  package_import_receipts: "created_at document_id fingerprint path",
+  reader_drafts: "base_revision body scroll updated_at view_id",
+  reader_positions: "scroll view_id",
+  reader_state: "consumer document_id updated_at value_json",
+  reader_table_layouts: "layouts view_id",
+  reader_views: "created_at id kind parent_dev parent_ino path target verifier",
+  reader_zoom: "view_id zoom",
+  retired_role_sessions: "session_id",
+  review_observations: "body_revision consumer created_at cursor document_id observation_order through_seq",
+  role_receivers: "role_id session_id",
+  settings: "key value",
+  setup_attempts: "answers contact created_at expires_at id phase report verification",
+  shared_clients: "created_at expires_at id kind machine_id name revoked_at token_hash",
+  shared_state: "key value",
+  turn_handoffs: "expires_at id payload",
+  turn_registrations: "agent_id path payload",
+  turn_signals: "id payload",
+  visual_evidence: "document_id hash png",
+};
+
+const carriedTables = [
+  "documents", "annotation_events", "body_revisions", "body_reviews", "document_body_activity", "document_seen",
+  "review_observations", "acknowledgements", "observation_clock", "mutations", "visual_evidence", "identities",
+  "retired_role_sessions", "file_machines", "document_moves", "chat_drafts", "chat_submissions", "chat_local_batches",
+  "chat_removed_drafts", "chat_deleted", "chat_accepted_drafts",
+] as const;
+const discardedTables = [
+  "agent_continuations", "ceremonies", "chat_accepted_versions", "chat_probe_drafts", "chat_probe_submissions",
+  "chat_view_sends", "host_turn_behaviors", "host_turn_meta", "host_turn_signals", "owner_password", "reader_state",
+  "setup_attempts", "shared_clients", "shared_state", "turn_handoffs", "turn_signals",
+];
+const viewChildren = ["reader_drafts", "reader_positions", "reader_table_layouts", "reader_zoom"];
+const knownSettings = ["local_machine_id", "library_id", "identity_revision", "archive_retention", "folio_filters", "folio_recents_imported"];
+
+type Counts = Record<string, number | string>;
+type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
+type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed";
+type Step = "backup" | "check" | "convert" | "counts" | "copy" | "replace" | "cleanup";
+type Progress = { step: Step };
+type Failure =
+  | { ok: false; error: "unknown_schema"; unknown: string[] }
+  | { ok: false; error: "counts_differ"; message: string; counts: Pairs }
+  | { ok: false; error: RefusalCode; message: string };
+class Refusal extends Error {
+  constructor(readonly report: Failure) { super(report.error); }
+}
+function refuse(error: RefusalCode, message: string): never {
+  throw new Refusal({ ok: false, error, message });
+}
+export function compareCounts(before: Counts, after: Counts): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key]).sort();
+}
+
+type Row = Record<string, SQLQueryBindings>;
+type Schema = Map<string, Set<string>>;
+type DocumentRow = {
+  id: string; machine_id: string; path: string; opened_at: bigint | number; location_version?: bigint | number;
+  active: bigint; pinned: bigint; archived_at: bigint | null; expires_at: bigint | null;
+};
+
+function inspectSchema(db: Database): Schema {
+  const schema: Schema = new Map();
+  const unknown: string[] = [];
+  const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all();
+  for (const { name } of tables) {
+    if (!Object.hasOwn(oldColumns, name)) {
+      unknown.push(`table ${name}`);
+      continue;
+    }
+    const actual = db.query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)").all(name);
+    const known = new Set(oldColumns[name]!.split(" "));
+    schema.set(name, new Set(actual.map(column => column.name)));
+    for (const column of actual) {
+      if (!known.has(column.name)) unknown.push(`column ${name}.${column.name}`);
+    }
+  }
+  if (schema.get("settings")?.has("key")) {
+    for (const { key } of db.query<{ key: string }, []>("SELECT key FROM settings").all()) {
+      if (!knownSettings.includes(key)) unknown.push(`settings key ${key}`);
+    }
+  }
+  if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown: unknown.sort() });
+  return schema;
+}
+
+function rows<T extends Row>(db: Database, schema: Schema, table: string): T[] {
+  return schema.has(table) ? db.query<T, []>(`SELECT * FROM ${table}`).all() : [];
+}
+
+function rowCount(db: Database, table: string): number {
+  return Number(db.query<{ n: bigint }, []>(`SELECT count(*) AS n FROM ${table}`).get()!.n);
+}
+
+function insert(db: Database, table: string, row: Row): void {
+  const fields = Object.keys(row);
+  db.query(`INSERT INTO ${table} (${fields.map(field => `"${field}"`).join(",")}) VALUES (${fields.map(() => "?").join(",")})`)
+    .run(...Object.values(row));
+}
+
+function copyTable(source: Database, target: Database, schema: Schema, table: string): void {
+  if (!schema.has(table)) return;
+  for (const row of source.query<Row, []>(`SELECT * FROM ${table}`).iterate()) insert(target, table, row);
+}
+
+function recentEntries(bytes: Uint8Array | undefined): { path: string; createdAt: number }[] {
+  if (!bytes) return [];
+  const value = parseBackupJson(Buffer.from(bytes).toString("utf8"), "Invalid recent-files.json.");
+  if (!Array.isArray(value)) refuse("invalid_backup", "Invalid recent-files.json.");
+  return value.map(entry => {
+    if (!entry || typeof entry.path !== "string" || !entry.path) refuse("invalid_backup", "Invalid recent-files.json entry.");
+    return { path: entry.path, createdAt: Number.isFinite(entry.createdAt) ? entry.createdAt : 0 };
+  });
+}
+
+function folioCounts(counts: Counts, documents: DocumentRow[], stable: Set<string>, mintedMachine: string | null) {
+  counts["folio.active"] = documents.filter(doc => doc.active === 1n).length;
+  counts["folio.archived"] = documents.filter(doc => doc.active === 0n).length;
+  counts["folio.pinned"] = documents.filter(doc => doc.pinned === 1n).length;
+  for (const doc of documents) {
+    if (!stable.has(doc.id)) continue;
+    const machine = doc.machine_id === mintedMachine ? "<minted>" : doc.machine_id;
+    counts[`folio.${doc.id}`] = digest([doc.id, machine, doc.path, doc.active, doc.pinned, doc.archived_at, doc.expires_at].join("|"));
+  }
+}
+
+function eventCounts(counts: Counts, db: Database, ids: Set<string>) {
+  const events = db.query<{ payload_json: string; thread_root: string | null }, [string]>(`SELECT payload_json,
+    CASE WHEN type='comment' THEN COALESCE(thread_id,id) END AS thread_root
+    FROM annotation_events WHERE document_id=? ORDER BY seq`);
+  for (const id of ids) {
+    const list = events.all(id);
+    counts[`events.${id}`] = digest(list.map(event => event.payload_json).join("\n"));
+    counts[`threads.${id}`] = new Set(list.map(event => event.thread_root).filter(id => id !== null)).size;
+  }
+}
+
+type HostSubscription = { documentId: string; agentId: string; label?: string; hostId: string; owner: string; recipientId?: string };
+type SavedTurn = { label?: string; state: string };
+type Endpoint = { participant_id: string; receiver_id: string | null; host_id: string | null; owner: string | null };
+
+function carryRegistrations(source: Database, target: Database, schema: Schema, byId: Map<string, DocumentRow>, byPath: Map<string, string>) {
+  const endpoints = new Map<string, Endpoint>();
+  const held = new Set<string>();
+  for (const { role_id, session_id } of rows<{ role_id: string; session_id: string }>(source, schema, "role_receivers")) {
+    endpoints.set(role_id, { participant_id: role_id, receiver_id: session_id, host_id: null, owner: null });
+    held.add(session_id);
+  }
+
+  const host = rows<{ payload: string }>(source, schema, "host_turn_subscriptions").map(row => JSON.parse(row.payload) as HostSubscription);
+  const present = host.filter(sub => byId.has(sub.documentId)).sort((a, b) => {
+    const left = byId.get(a.documentId)!.opened_at;
+    const right = byId.get(b.documentId)!.opened_at;
+    return left === right ? (a.documentId < b.documentId ? -1 : a.documentId > b.documentId ? 1 : 0) : left > right ? -1 : 1;
+  });
+
+  let collisions = 0;
+  const hosted = new Set<string>();
+  const register = target.query("INSERT INTO registrations(document_id,participant_id,label) VALUES (?,?,?)");
+  const key = (document: string, agent: string) => JSON.stringify([document, agent]);
+  for (const sub of present) {
+    const { documentId, agentId, hostId, owner, label, recipientId = agentId } = sub;
+    register.run(documentId, agentId, label ?? null);
+    hosted.add(key(documentId, agentId));
+    const prior = endpoints.get(agentId);
+    if (prior?.host_id != null) continue;
+    let receiver = prior?.receiver_id ?? null;
+    if (!prior && recipientId !== agentId) {
+      if (held.has(recipientId)) collisions++;
+      else {
+        receiver = recipientId;
+        held.add(recipientId);
+      }
+    }
+    endpoints.set(agentId, { participant_id: agentId, receiver_id: receiver, host_id: hostId, owner });
+  }
+  const mismatches = present.filter(sub => {
+    const endpoint = endpoints.get(sub.agentId)!;
+    return sub.hostId !== endpoint.host_id || sub.owner !== endpoint.owner
+      || (sub.recipientId ?? sub.agentId) !== (endpoint.receiver_id ?? sub.agentId);
+  }).length;
+  for (const endpoint of endpoints.values()) insert(target, "endpoints", endpoint);
+
+  let missing = host.length - present.length, duplicates = 0, hostDelivered = 0, pull = 0;
+  let unfinished = rows<{ payload: string }>(source, schema, "host_turn_signals").filter(({ payload }) =>
+    !["completed", "failed"].includes(JSON.parse(payload).state)).length;
+  for (const { path, agent_id, payload } of rows<{ path: string; agent_id: string; payload: string }>(source, schema, "turn_registrations")) {
+    const turn = JSON.parse(payload) as SavedTurn;
+    if (turn.state === "queued" || turn.state === "working") unfinished++;
+    const documentId = byPath.get(path);
+    if (documentId === undefined) {
+      missing++;
+      continue;
+    }
+    pull++;
+    if (hosted.has(key(documentId, agent_id))) {
+      duplicates++;
+      continue;
+    }
+    register.run(documentId, agent_id, turn.label ?? null);
+    if (endpoints.get(agent_id)?.host_id != null) hostDelivered++;
+  }
+  return { expected: present.length + pull - duplicates, missing, duplicates, mismatches, collisions, hostDelivered, unfinished };
+}
+
+function carryViews(source: Database, target: Database, schema: Schema, byPath: Map<string, string>, before: Counts) {
+  let missing = 0;
+  const carried = new Set<string>();
+  for (const row of rows<{ id: string; kind: string; path: string | null; verifier: string; created_at: bigint; target?: string }>(
+    source, schema, "reader_views")) {
+    const documentId = row.path === null ? null : byPath.get(row.path) ?? null;
+    if (row.kind === "document" && documentId === null) {
+      missing++;
+      continue;
+    }
+    insert(target, "reader_views", { id: row.id, kind: row.kind, document_id: row.kind === "folio" ? null : documentId,
+      verifier: row.verifier, created_at: row.created_at, target: row.target ?? null });
+    carried.add(row.id);
+  }
+  for (const table of viewChildren) {
+    const children = rows<Row & { view_id: string }>(source, schema, table).filter(row => carried.has(row.view_id));
+    before[`viewChildren.${table}`] = children.length;
+    for (const row of children) insert(target, table, row);
+  }
+  return missing;
+}
+
+function carryState(source: Database, target: Database, schema: Schema, recentFile: Uint8Array | undefined, progress: Progress) {
+  const before: Counts = {}, after: Counts = {};
+  for (const table of carriedTables) before[`rows.${table}`] = schema.has(table) ? rowCount(source, table) : 0;
+
+  const settings = new Map(rows<{ key: string; value: string }>(source, schema, "settings").map(row => [row.key, row.value]));
+  const mintedMachine = settings.has("local_machine_id") ? null : crypto.randomUUID();
+  const localMachine = settings.get("local_machine_id") ?? mintedMachine!;
+  const hadImported = settings.delete("folio_recents_imported");
+  settings.set("local_machine_id", localMachine);
+  if (!settings.has("library_id")) settings.set("library_id", crypto.randomUUID());
+  if (!settings.has("identity_revision")) settings.set("identity_revision", "0");
+  for (const [key, value] of settings) insert(target, "settings", { key, value });
+
+  const documents: DocumentRow[] = rows<DocumentRow>(source, schema, "documents").map(doc => ({
+    ...doc, machine_id: doc.machine_id ?? localMachine, location_version: doc.location_version ?? 1,
+  }));
+  const stable = new Set(documents.map(doc => doc.id));
+  const byId = new Map(documents.map(doc => [doc.id, doc]));
+  const byPath = new Map(documents.filter(doc => doc.machine_id === localMachine).map(doc => [doc.path, doc.id]));
+  let imported = 0, skipped = 0;
+  for (const { path, createdAt } of hadImported ? [] : recentEntries(recentFile)) {
+    if (byPath.has(path)) {
+      skipped++;
+      continue;
+    }
+    const row = { id: crypto.randomUUID(), machine_id: localMachine, path, title: basename(path),
+      added_at: createdAt, opened_at: createdAt, active: 1n, pinned: 0n, archived_at: null, expires_at: null };
+    documents.push(row);
+    byId.set(row.id, row);
+    byPath.set(path, row.id);
+    imported++;
+  }
+  before["rows.documents"] = documents.length;
+  folioCounts(before, documents, stable, mintedMachine);
+  if (schema.has("annotation_events")) eventCounts(before, source, stable);
+  else for (const id of stable) {
+    before[`events.${id}`] = digest("");
+    before[`threads.${id}`] = 0;
+  }
+  for (const doc of documents) insert(target, "documents", doc);
+
+  const machines = rows<{ id: string; name: string; name_key: string; qualify_paths: bigint }>(source, schema, "file_machines");
+  if (!machines.some(machine => machine.id === localMachine)) {
+    const names = new Set(machines.map(machine => machine.name.toLowerCase()));
+    const host = hostname();
+    let name = host, suffix = 2;
+    while (names.has(name.toLowerCase())) name = `${host} (${suffix++})`;
+    machines.push({ id: localMachine, name, name_key: name.toLowerCase(), qualify_paths: 0n });
+  }
+  before["rows.file_machines"] = machines.length;
+  for (const machine of machines) insert(target, "file_machines", machine);
+
+  const orders = new Map<string, bigint>();
+  let lastOrder = 0n;
+  if (schema.has("review_observations")) {
+    for (const { legacy_rowid, ...row } of source.query<Row & { legacy_rowid: bigint; cursor: string; observation_order?: bigint }, []>(
+      "SELECT rowid AS legacy_rowid, * FROM review_observations").iterate()) {
+      const order = row.observation_order || legacy_rowid;
+      orders.set(row.cursor, order);
+      if (order > lastOrder) lastOrder = order;
+      insert(target, "review_observations", { ...row, observation_order: order });
+    }
+  }
+  for (const row of rows<Row & { cursor: string; observation_order?: bigint }>(source, schema, "acknowledgements")) {
+    insert(target, "acknowledgements", { ...row, observation_order: row.observation_order || orders.get(row.cursor) || 0 });
+  }
+  target.run("DELETE FROM observation_clock");
+  if (schema.has("observation_clock")) copyTable(source, target, schema, "observation_clock");
+  else {
+    before["rows.observation_clock"] = 1;
+    target.run("INSERT INTO observation_clock VALUES (1,?)", [lastOrder]);
+  }
+
+  const mappedTables = new Set(["documents", "file_machines", "review_observations", "acknowledgements", "observation_clock", "document_body_activity"]);
+  for (const table of carriedTables) if (!mappedTables.has(table)) copyTable(source, target, schema, table);
+  if (schema.has("document_body_activity")) copyTable(source, target, schema, "document_body_activity");
+  else if (schema.has("body_revisions")) {
+    const activity = source.query<Row, []>(`SELECT document_id, MAX(seq) AS other_seq FROM body_revisions
+      WHERE parent IS NOT NULL AND (author IS NULL OR lower(trim(author))!='human') GROUP BY document_id`).all();
+    before["rows.document_body_activity"] = activity.length;
+    for (const row of activity) insert(target, "document_body_activity", row);
+  }
+
+  for (const { path: _path, ...receipt } of rows(source, schema, "package_import_receipts")) {
+    insert(target, "package_import_receipts", receipt);
+  }
+  const missingViews = carryViews(source, target, schema, byPath, before);
+  const registrations = carryRegistrations(source, target, schema, byId, byPath);
+  before.registrations = registrations.expected;
+
+  progress.step = "counts";
+  for (const table of carriedTables) after[`rows.${table}`] = rowCount(target, table);
+  eventCounts(after, target, stable);
+  folioCounts(after, target.query<DocumentRow, []>("SELECT * FROM documents").all(), stable, mintedMachine);
+  after.registrations = rowCount(target, "registrations");
+  for (const table of viewChildren) after[`viewChildren.${table}`] = rowCount(target, table);
+  const counts = Object.fromEntries(Object.keys(before).sort().map(key => [key, { before: before[key]!, after: after[key]! }]));
+  const differences = compareCounts(before, after);
+  if (differences.length) throw new Refusal({ ok: false, error: "counts_differ",
+    message: `Conversion checks differ: ${differences.join(", ")}.`, counts });
+  const notCarried = Object.fromEntries(discardedTables.map(table => [table, schema.has(table) ? rowCount(source, table) : 0]));
+  const notes: string[] = [];
+  if (hadImported) notes.push("Dropped settings key folio_recents_imported.");
+  if (missingViews) notes.push(`Reader views not carried (no matching document): ${missingViews}.`);
+  if (registrations.missing) notes.push(`Registrations not carried (no document): ${registrations.missing}.`);
+  if (registrations.duplicates) notes.push(`Duplicate registrations merged (host subscription won): ${registrations.duplicates}.`);
+  if (registrations.mismatches) notes.push(`Subscriptions whose host, owner or recipient differed from the endpoint chosen: ${registrations.mismatches}.`);
+  if (registrations.collisions) notes.push(`Receivers left NULL because another participant held them: ${registrations.collisions}.`);
+  if (registrations.hostDelivered) notes.push(`Turn registrations made host-delivered: ${registrations.hostDelivered}.`);
+  if (imported || skipped) notes.push(`Recent-files entries imported: ${imported}, skipped: ${skipped}.`);
+  if (registrations.unfinished) notes.push(`Go presses unfinished at conversion: ${registrations.unfinished}.`);
+  return { counts, notCarried, notes };
+}
+
+function fileInfo(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false });
+}
+
+function parseBackupJson(text: string, message: string): unknown {
+  try { return JSON.parse(text); }
+  catch { return refuse("invalid_backup", message); }
+}
+
+function readBackup(directory: string): Map<string, Buffer> {
+  const path = join(directory, "manifest.json");
+  if (!fileInfo(path)?.isFile()) refuse("invalid_backup", "Invalid backup manifest.");
+  const manifest = parseBackupJson(readFileSync(path, "utf8"), "Invalid backup manifest.") as
+    { format?: unknown; files?: Record<string, unknown> } | null;
+  if (manifest?.format !== "tether-backup-v1" || !manifest.files || typeof manifest.files !== "object"
+    || Array.isArray(manifest.files) || !Object.hasOwn(manifest.files, databaseName)) {
+    refuse("invalid_backup", "Invalid backup manifest.");
+  }
+  const files = new Map<string, Buffer>();
+  for (const name of Object.keys(manifest.files).sort()) {
+    if (name.includes("..") || !(name === databaseName || stateFiles.includes(name) || managedDocument(name))) {
+      refuse("invalid_backup", "Invalid backup file path.");
+    }
+    const path = join(directory, name);
+    if (!fileInfo(path)?.isFile()) refuse("invalid_backup", "Backup files must be regular files.");
+    const data = readFileSync(path);
+    if (digest(data) !== manifest.files[name]) refuse("invalid_backup", `Backup checksum mismatch: ${name}.`);
+    files.set(name, data);
+  }
+  return files;
+}
+
+function writeBackupFile(directory: string, name: string, bytes: Uint8Array | string): void {
+  const path = join(directory, name);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+}
+
+function writeManifest(directory: string, format: "tether-backup-v1" | "tether-backup-v2", files: Record<string, string>): void {
+  writeBackupFile(directory, "manifest.json", JSON.stringify({ format, files }, null, 2) + "\n");
+}
+
+function withDatabase<T>(db: Database, action: (db: Database) => T): T {
+  try { return action(db); }
+  finally { db.close(); }
+}
+
+const sqliteParts = [databaseName, databaseName + "-wal"];
+const sqliteSidecars = ["-wal", "-shm"];
+const quit = "Quit Tether before converting: tether daemon stop";
+const originalCommand = "Run the command exactly as Tether printed it.";
+
+function sourceChanged(): never {
+  return refuse("source_changed", "Tether's data changed during the conversion. Quit every Tether service that uses it, then run the command again.");
+}
+
+function readStorePart(directory: string, name: string) {
+  const path = join(directory, name);
+  const before = fileInfo(path);
+  if (!before) return null;
+  if (!before.isFile()) refuse("invalid_backup", `Unsupported state file: ${name}.`);
+  let bytes: Buffer;
+  try { bytes = readFileSync(path); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") sourceChanged();
+    throw error;
+  }
+  const after = fileInfo(path);
+  if (!after || after.mtimeMs !== before.mtimeMs || after.size !== before.size || bytes.length !== before.size) {
+    sourceChanged();
+  }
+  return { bytes, fingerprint: `${before.size}:${before.mtimeMs}:${digest(bytes)}` };
+}
+
+function liveBackup(configDir: string, backup: string, progress: Progress): (string | null)[] {
+  progress.step = "backup";
+  const partial = `${backup}.partial-${process.pid}`;
+  mkdirSync(partial, { mode: 0o700 });
+  try {
+    // Opening a WAL database can create its WAL index even in read-only mode.
+    const source = join(partial, "source");
+    mkdirSync(source, { mode: 0o700 });
+    const fingerprints = sqliteParts.map(name => {
+      const part = readStorePart(configDir, name);
+      if (!part) return null;
+      writeBackupFile(source, name, part.bytes);
+      return part.fingerprint;
+    });
+    if (fingerprints[0] === null) sourceChanged();
+
+    const snapshot = join(partial, databaseName);
+    withDatabase(new Database(join(source, databaseName), { readonly: true }), db => {
+      progress.step = "check";
+      if (db.query("PRAGMA user_version").values()[0]?.[0] !== 0) {
+        refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
+      }
+      inspectSchema(db);
+      progress.step = "backup";
+      db.query("VACUUM INTO ?").run(snapshot);
+    });
+    rmSync(source, { recursive: true });
+    chmodSync(snapshot, 0o600);
+    const files: Record<string, string> = { [databaseName]: digest(readFileSync(snapshot)) };
+    const documents = join(configDir, "documents");
+    const managed = fileInfo(documents) ? readdirSync(documents).map(name => "documents/" + name).filter(managedDocument).sort() : [];
+    for (const name of [...stateFiles, ...managed]) {
+      const path = join(configDir, name);
+      const info = fileInfo(path);
+      if (!info) continue;
+      if (!info.isFile()) refuse("invalid_backup", `Unsupported state file: ${name}.`);
+      const bytes = readFileSync(path);
+      writeBackupFile(partial, name, bytes);
+      files[name] = digest(bytes);
+    }
+    writeManifest(partial, "tether-backup-v1", files);
+    renameSync(partial, backup);
+    return fingerprints;
+  } catch (error) {
+    removePartial(partial, progress);
+    throw error;
+  }
+}
+
+function removePartial(partial: string, progress: Progress) {
+  try { rmSync(partial, { recursive: true, force: true }); }
+  catch (error) {
+    progress.step = "cleanup";
+    throw error;
+  }
+}
+
+function convertBackup(directory: string, partial: string, progress: Progress, publish: () => string[]) {
+  progress.step = "check";
+  const files = readBackup(directory);
+  // Read the exact verified snapshot, isolated from SQLite sidecars beside it.
+  const source = Database.deserialize(files.get(databaseName)!, { readonly: true, safeIntegers: true });
+  return withDatabase(source, () => {
+    const schema = inspectSchema(source);
+    if (source.query("PRAGMA integrity_check").values()[0]?.[0] !== "ok") {
+      refuse("invalid_backup", "Backup database integrity check failed.");
+    }
+
+    progress.step = "convert";
+    mkdirSync(partial, { mode: 0o700 });
+    try {
+      const output = join(partial, databaseName);
+      const result = withDatabase(new Database(output, { safeIntegers: true }), target => {
+        target.exec("PRAGMA foreign_keys = ON");
+        return target.transaction(() => {
+          createSchema(target);
+          if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
+          return carryState(source, target, schema, files.get("recent-files.json"), progress);
+        })();
+      });
+      progress.step = "copy";
+      chmodSync(output, 0o600);
+      const manifest: Record<string, string> = { [databaseName]: digest(readFileSync(output)) };
+      for (const [name, bytes] of files) {
+        if (!carriedFiles.includes(name) && !managedDocument(name)) continue;
+        writeBackupFile(partial, name, bytes);
+        manifest[name] = digest(bytes);
+      }
+      writeManifest(partial, "tether-backup-v2", manifest);
+      progress.step = "replace";
+      result.notes.push(...publish());
+      return result;
+    } catch (error) {
+      removePartial(partial, progress);
+      throw error;
+    }
+  });
+}
+
+function replaceLiveDatabase(directory: string, partial: string, fingerprints: (string | null)[], progress: Progress): string[] {
+  const database = join(directory, databaseName);
+  const before = database + ".before-conversion";
+  const converted = join(partial, databaseName);
+  if (sqliteParts.some((name, i) => (readStorePart(directory, name)?.fingerprint ?? null) !== fingerprints[i])) {
+    sourceChanged();
+  }
+  const ready = withDatabase(new Database(database, { readwrite: true }), db => {
+    const checkpoint = db.query<{ busy: number }, []>("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (checkpoint?.busy !== 0) return false;
+    return db.query<{ journal_mode: string }, []>("PRAGMA journal_mode=DELETE").get()?.journal_mode === "delete";
+  });
+  if (!ready || fileInfo(database + "-wal")) refuse("service_running", quit);
+  // SQLite can retain the old index after leaving WAL mode. Only remove it
+  // once the checkpoint and journal transition have succeeded and the WAL is gone.
+  rmSync(database + "-shm", { force: true });
+  if (sqliteSidecars.some(suffix => fileInfo(database + suffix))) refuse("service_running", quit);
+
+  linkSync(database, before);
+  try {
+    if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
+    renameSync(converted, database);
+  } catch (error) {
+    rmSync(before);
+    throw error;
+  }
+
+  // The rename above committed the conversion. A cleanup failure leaves the
+  // rollback backup and reports the surviving path with the successful result.
+  progress.step = "cleanup";
+  const leftovers: string[] = [];
+  for (const path of [before, ...discardedFiles.map(name => join(directory, name)), partial]) {
+    try { rmSync(path, { recursive: path === partial, force: true }); }
+    catch { leftovers.push(basename(path)); }
+  }
+  return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
+}
+
+async function convertLive(directory: string, progress: Progress) {
+  const config = resolveConfig({ configDir: directory });
+  if (process.env.TETHER_RUNTIME_DIR === undefined && config.configDir !== resolveConfig().configDir) {
+    refuse("runtime_unknown", originalCommand);
+  }
+  const database = join(config.configDir, databaseName);
+  if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
+  if (pathWithin(realpathSync(config.configDir), outputRealPath(config.runtimeDir))) {
+    refuse("runtime_unknown", originalCommand);
+  }
+
+  const lock = await acquireStartupLock(config, { runtimeOnly: true }).catch(error => {
+    if (error.code === "writer_busy") refuse("service_running", quit);
+    throw error;
+  });
+  try {
+    if ((await statusDaemon(config)).running) refuse("service_running", quit);
+    const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
+    const fingerprints = liveBackup(config.configDir, backup, progress);
+    const partial = join(config.configDir, `convert-${process.pid}`);
+    const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress));
+    return { ok: true, source: config.configDir, output: config.configDir, backup, ...result };
+  } finally {
+    await lock.release();
+  }
+}
+
+/** Resolve the existing ancestor because the requested output may not exist yet. */
+function outputRealPath(output: string): string {
+  const suffix: string[] = [];
+  let ancestor = output;
+  while (!fileInfo(ancestor)) {
+    suffix.unshift(basename(ancestor));
+    ancestor = dirname(ancestor);
+  }
+  return join(realpathSync(ancestor), ...suffix);
+}
+
+function pathWithin(directory: string, path: string): boolean {
+  const offset = relative(directory, path);
+  return !offset || (offset !== ".." && !offset.startsWith(".." + sep) && !isAbsolute(offset));
+}
+
+function checkOutput(source: string, output: string): void {
+  const info = fileInfo(source);
+  if (!info?.isDirectory() && !info?.isSymbolicLink()) refuse("invalid_backup", "Invalid backup directory.");
+  if (pathWithin(realpathSync(source), outputRealPath(output))) {
+    refuse("invalid_backup", "The output folder is inside the backup.");
+  }
+  if (fileInfo(output)) refuse("usage_output_exists", "The output directory already exists.");
+}
+
+const usage = "Usage: convert-store --backup <dir> --output <dir> | --config <dir>";
+async function main(args: string[]): Promise<void> {
+  const [flag, path, outputFlag, outputPath] = args;
+  const isPath = (value: string | undefined): value is string => !!value && !value.startsWith("--");
+  const live = args.length === 2 && flag === "--config" && isPath(path);
+  const backupMode = args.length === 4 && flag === "--backup" && outputFlag === "--output" && isPath(path) && isPath(outputPath);
+  if (!live && !backupMode) {
+    console.error(usage);
+    process.exitCode = 2;
+    return;
+  }
+
+  const progress: Progress = { step: "check" };
+  try {
+    const source = resolve(path!);
+    if (live) {
+      console.log(JSON.stringify(await convertLive(source, progress)));
+    } else {
+      const output = resolve(outputPath!);
+      checkOutput(source, output);
+      const partial = `${output}.partial-${process.pid}`;
+      const result = convertBackup(source, partial, progress, () => {
+        checkOutput(source, output);
+        renameSync(partial, output);
+        return [];
+      });
+      console.log(JSON.stringify({ ok: true, source, output, backup: null, ...result }));
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const report = error instanceof Refusal ? error.report :
+      { ok: false, error: "unexpected", step: progress.step,
+        code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
+    console.log(JSON.stringify(report));
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

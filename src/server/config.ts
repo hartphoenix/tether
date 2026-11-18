@@ -88,11 +88,15 @@ function configFor(requestedProfile: string, runtimeOverride?: string, configOve
   };
 }
 
-export async function prepareConfig(config: TetherConfig): Promise<void> {
+async function prepareRuntime(config: TetherConfig): Promise<void> {
   await mkdir(config.runtimeDir, { recursive: true, mode: 0o700 });
+  await chmod(config.runtimeDir, 0o700).catch(() => {});
+}
+
+export async function prepareConfig(config: TetherConfig): Promise<void> {
+  await prepareRuntime(config);
   await mkdir(config.configDir, { recursive: true, mode: 0o700 });
   // chmod is needed when an existing directory was created too broadly.
-  await chmod(config.runtimeDir, 0o700).catch(() => {});
   await chmod(config.configDir, 0o700).catch(() => {});
 }
 
@@ -170,8 +174,9 @@ type LockHandle = { release: () => Promise<void> };
 
 /** Keep one stable inode. The kernel releases ownership on process exit, so
  * empty files and legacy PID records need no stale-owner recovery. */
-export async function acquireStartupLock(config: TetherConfig): Promise<LockHandle> {
-  await prepareConfig(config);
+export async function acquireStartupLock(config: TetherConfig, options: { runtimeOnly?: boolean } = {}): Promise<LockHandle> {
+  if (options.runtimeOnly) await prepareRuntime(config);
+  else await prepareConfig(config);
   return acquireFileLock(config.lockPath);
 }
 

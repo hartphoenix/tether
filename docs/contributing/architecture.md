@@ -41,4 +41,4 @@ To register a document for the user, call `recordRecent()` or run `tether recent
 
 ## Documentation and package contents
 
-`src/onboarding.ts` copies the [walkthrough](../getting-started.md) into the user's Tether documents folder as their own practice file, and setup copies the current release notes beside it. Image and document links in both must work from that folder. `scripts/build-release.ts` selects the docs that ship: the walkthrough, the current release notes and both agent skills. Contributor docs and private work records stay out of installed packages. License notices ship with the code and assets they cover.
+`src/onboarding.ts` copies the [walkthrough](../getting-started.md) into the user's Tether documents folder as their own practice file, and setup copies the current release notes beside it. Image and document links in both must work from that folder. `scripts/build-release.ts` selects the docs that ship: the walkthrough, the current release notes, the data conversion guide and both agent skills. Contributor docs and private work records stay out of installed packages. License notices ship with the code and assets they cover.
