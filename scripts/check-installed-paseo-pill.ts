@@ -119,8 +119,8 @@ try {
         const Rows = () => {
           const ref = React.useRef(null);
           React.useEffect(() => { module.renderGoDocuments(ref.current, [
-            {documentId:'00000000-0000-4000-8000-000000000001',name:'Makeover build spec',path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/build-spec.md',pinned:false,missing:false,attentionCount:2,agents:[],openedAt:1},
-            {documentId:'00000000-0000-4000-8000-000000000002',name:'Makeover review',path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/test/stop45-test.md',pinned:false,missing:false,attentionCount:1,agents:[],openedAt:1},
+            {documentId:'00000000-0000-4000-8000-000000000001',name:'Build spec',path:'/Users/me/notes/build-spec.md',pinned:false,missing:false,attentionCount:2,agents:[],openedAt:1},
+            {documentId:'00000000-0000-4000-8000-000000000002',name:'Review notes',path:'/Users/me/notes/review.md',pinned:false,missing:false,attentionCount:1,agents:[],openedAt:1},
           ], {open:async()=>{},send:async()=>({}),menu:()=>{},notice:()=>{}}); }, []);
           return React.createElement(r(ids.view).View, null, React.createElement('div', {ref}));
         };

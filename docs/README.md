@@ -19,6 +19,7 @@ The [CLI reference](reference/cli.md) covers reviewing comments and working with
 
 ## Release notes
 
+- [Tether 0.1.5](releases/0.1.5.md)
 - [Tether 0.1.4](releases/0.1.4.md)
 
 ## Contributing

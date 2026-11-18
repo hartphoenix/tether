@@ -60,8 +60,6 @@ export async function setupHarnesses(config: TetherConfig, options: HarnessSetup
   const receiptPath = join(config.configDir, "harness-plugins.json");
   const receipt = { ...await json(receiptPath), ...rendered };
   const record = async (host: string, mode: string) => { receipt[host] = mode; await atomicWrite(receiptPath, JSON.stringify(receipt) + "\n"); };
-  await mkdir(paths.claude, { recursive: true, mode: 0o700 });
-  await mkdir(paths.codex, { recursive: true, mode: 0o700 });
   async function registerPluginSkill(host: string) {
     const directory = join(config.configDir, "plugin-skills", host);
     const content = await readFile(join(rendered.directory, host, "tether/skills/tether-review/SKILL.md"), "utf8");
@@ -71,6 +69,7 @@ export async function setupHarnesses(config: TetherConfig, options: HarnessSetup
   for (const host of ["claude", "codex"]) {
     const executable = which(host);
     if (!executable) { warnings.push(`${host === "claude" ? "Claude Code" : "Codex"} isn't installed, so setup skipped it.`); continue; }
+    await mkdir(host === "claude" ? paths.claude : paths.codex, { recursive: true, mode: 0o700 });
     const marketplace = join(rendered.directory, host);
     if (host === "claude") {
       await command(executable, ["plugin", "marketplace", "add", marketplace], paths.env);

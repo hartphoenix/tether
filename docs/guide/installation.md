@@ -36,7 +36,7 @@ After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** whe
 
 ## Uninstall
 
-`tether uninstall --confirm` removes the `tether` command links, Tether's Wave widgets and the packaged Paseo plugin registration that Tether manages, and moves the current-release pointer aside. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, agent skills, Markdown files and private data stay in place, and reinstalling restores the command launchers.
+`tether uninstall --confirm` removes the `tether` command links, the Claude Code and Codex plugin entries that `tether setup` added, the packaged Paseo plugin registration that Tether manages and any legacy Wave widgets, and moves the current-release pointer aside. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, agent skills, Markdown files and private data stay in place, and reinstalling restores the command launchers.
 
 ## Verify an archive independently
 

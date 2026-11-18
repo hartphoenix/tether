@@ -234,7 +234,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (argv.length === 2 && argv[1] === "--help") {
       const commands = Object.values(commandSpecs).filter(spec => spec.name.startsWith(`${argv[0]}.`)).map(({ name, usage }) => ({ name, usage }));
-      if (commands.length) return { response: success("help", { command: argv[0], usage: commandSpecs[argv[0]!]?.usage ?? `mdreview ${argv[0]} <command> [arguments] [flags]`, commands }), exitCode: 0 };
+      if (commands.length) return { response: success("help", { command: argv[0], usage: commandSpecs[argv[0]!]?.usage ?? `tether ${argv[0]} <command> [arguments] [flags]`, commands }), exitCode: 0 };
     }
     const parsed = parseCommand(argv);
     command = parsed.spec.name;
