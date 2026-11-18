@@ -110,7 +110,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
     id: `${host}_plugin_files`,
     async check() {
       if (port instanceof Error) return { ok: false, state: "could_not_check", reason: port.message };
-      if (!(await files(directory(host))).length) return { ok: false, state: "missing", reason: "The plugin's files aren't in Tether's folder." };
+      if (!(await files(directory(host))).length) return { ok: false, state: "missing", reason: "Missing from Tether's folder." };
       const differs = await compare(directory(host), await expectedPlugin(host, root, port), true);
       return differs === null ? ok : { ok: false, state: "differs", reason: `${differs} is out of date.` };
     },
@@ -213,7 +213,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
     parts.push({
       id: "login_item", outside: "Login Items, in System Settings",
       async check() {
-        try { return (await startupStatus(config, { home: paths.home, root: installRoot })).enabled ? ok : { ok: false, state: "missing", reason: "Tether doesn't start when you log in." }; }
+        try { return (await startupStatus(config, { home: paths.home, root: installRoot })).enabled ? ok : { ok: false, state: "missing", reason: "Not set up, so Tether doesn't start when you log in." }; }
         catch (cause) { return { ok: false, state: "could_not_check", reason: reason(cause) }; }
       },
       repair: () => mode !== "setup" ? null : async () => {
@@ -229,9 +229,9 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
     async check() {
       const { path, content } = await welcomeGuide(config, root), current = await text(path);
       if (current === content) return ok;
-      if (current === null) return { ok: false, state: "missing", reason: "The guide isn't in your documents." };
+      if (current === null) return { ok: false, state: "missing", reason: "Missing from your documents folder." };
       // A copy with no record, or one the person edited, is theirs.
-      return (await json(guideRecord(config)))?.sha256 === hash(current) ? { ok: false, state: "differs", reason: "The guide is out of date." } : ok;
+      return (await json(guideRecord(config)))?.sha256 === hash(current) ? { ok: false, state: "differs", reason: "Out of date." } : ok;
     },
     repair: check => mode === "update" && !check.ok && check.state === "missing" ? null : async () => {
       const { path, content } = await welcomeGuide(config, root);
@@ -257,7 +257,8 @@ export async function reconcileBundle(config: TetherConfig, mode: BundleMode, op
   const paths = locations(options), which = options.which ?? Bun.which, receipt = await readReceipt(config);
   const port = options.port ?? await savedListenerPort(config).catch(cause => cause as Error);
   const found = { claude: which("claude"), codex: which("codex") };
-  const paseo = options.skip?.includes("paseo_plugin") ? undefined : (await (options.hosts ?? (() => discoverHosts({ home: paths.home })))().catch(() => [])).find(host => host.id === "paseo");
+  // An update never adds Paseo's plugin, so it needn't look for Paseo.
+  const paseo = mode === "update" || options.skip?.includes("paseo_plugin") ? undefined : (await (options.hosts ?? (() => discoverHosts({ home: paths.home })))().catch(() => [])).find(host => host.id === "paseo");
   const outcomes: BundleOutcome[] = [];
   for (const host of ["claude", "codex"] as const) {
     // An update never connects a host the person did not set up.
