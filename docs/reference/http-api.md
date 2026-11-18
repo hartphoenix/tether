@@ -56,13 +56,13 @@ An `initialize` request:
 
 | Tool | Read-only | Does | `/control/*` route |
 | --- | --- | --- | --- |
-| `review_start` | yes | Returns the document, pending events with their `cursor` and `reviewState`, and the first threads | `/control/review/pending`, then `/control/review/thread` per thread |
-| `thread` | yes | Returns one thread's status, sequence, selection and messages | `/control/review/thread` |
+| `review_start` | yes | Returns each thread with new activity, `reviewState` and a `cursor`, as the CLI's `pending` | `/control/review/pending` |
+| `thread` | yes | Returns one thread's whole history: status, sequence, selection and messages | `/control/review/thread` |
 | `reply` | no | Replies in a thread, resolving it when `resolve` is true | `/control/review/reply` |
 | `set_status` | no | Resolves or reopens a thread | `/control/review/resolve`, `/control/review/reopen` |
 | `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats | `/control/review/comment` |
 | `read` | yes | Reads the body, outline, a thread's context, a diff or one event | `/control/document/read`, `/control/document/outline`, `/control/document/context`, `/control/document/diff`, `/control/review/event` |
-| `acknowledge` | no | Records that pending events up to a cursor were handled | `/control/review/acknowledge` |
+| `acknowledge` | no | Records that the review up to a cursor was handled | `/control/review/acknowledge` |
 | `folio_add` | no | Adds Markdown files to Folio | `/control/folio/add` |
 
 No tool sends a turn: only the human can press Go.
@@ -71,9 +71,9 @@ No tool sends a turn: only the human can press Go.
 
 **Identity.** When the request URL carries a nonempty `callerAgentId` query parameter, the daemon signs the caller's work as `paseo:CALLER_AGENT_ID`. The Claude Code plugin sets it from `PASEO_AGENT_ID`. Otherwise the first signed call issues an ID, returned as `agent: {id, name, issued: true}`, which the agent passes as `agent_id` from then on.
 
-**Results.** Each result is `structuredContent` plus a `text` item holding the same JSON. A failure sets `isError: true` and returns `{error: {code, message, details?}}`; `details.outcome` says whether anything was applied, when known.
+**Results.** Each result is one `text` item holding JSON, the same data the CLI returns. There is no `structuredContent`: clients that show both would show every result twice. A failure sets `isError: true` and returns `{error: {code, message, details?}}`; `details.outcome` says whether anything was applied, when known.
 
-**Paging.** Results hold whole items up to a byte budget. An item too large for the budget alone arrives cut, with `truncated: true` and an `offset`. A result's `next` lists further reads, each a complete call `{tool, arguments}`. Continuation tokens use the same `p-` format and bindings as the CLI's.
+**Paging.** Results hold whole items up to a byte budget. An item too large for the budget alone arrives cut, with `truncated: true` and an `offset` from which `read` continues it. A `continuation` appears only when items did not fit; pass it back to the same tool. Continuation tokens use the same `p-` format and bindings as the CLI's.
 
 ## `/control/*`
 

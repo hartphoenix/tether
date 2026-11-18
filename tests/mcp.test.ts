@@ -23,8 +23,9 @@ async function fixture() {
   };
   const call = async (name: string, args: any, query = "") => {
     const { value } = await rpc("tools/call", { name, arguments: args }, query);
-    expect(value.result.content).toEqual([{ type: "text", text: JSON.stringify(value.result.structuredContent) }]);
-    return value.result;
+    // One representation: the text block alone.
+    expect(value.result.data).toBeUndefined(); expect(value.result.content).toHaveLength(1);
+    return { isError: value.result.isError, data: JSON.parse(value.result.content[0].text) };
   };
   return { daemon, doc, rpc, call, config };
 }
@@ -46,46 +47,45 @@ test("stateless MCP negotiates all client revisions and exposes only eight tools
 });
 test("review loop returns identities, resolves, acknowledges and rejects foreign Origins", async () => {
   const { doc, rpc, call } = await fixture();
-  const comment = (await call("comment", { doc, actor: "hart", quote: "unique passage", text: "Question" })).structuredContent;
+  const comment = (await call("comment", { doc, actor: "hart", quote: "unique passage", text: "Question" })).data;
   expect(comment.selection.status).toBe("located");
   expect(comment.selection.projectionStart).toBeNumber();
   const id = comment.mutation.appliedEventId;
-  const start = (await call("review_start", { doc, actor: "Reviewer" }, "?callerAgentId=")).structuredContent;
-  expect(start.agent.issued).toBe(true); expect(start.agent.next).toBe(`Pass agent_id "${start.agent.id}" on every later Tether tool call.`); expect(start.document.path).toBe(doc); expect(start.threads[0].messages[0].body).toBe("Question");
+  const start = (await call("review_start", { doc, actor: "Reviewer" }, "?callerAgentId=")).data;
+  expect(start.agent.issued).toBe(true); expect(start.agent.next).toBe(`Pass agent_id "${start.agent.id}" on every later Tether tool call.`); expect(start.threads[0].messages[0].body).toBe("Question");
   const reply = await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent");
-  expect(reply.isError).toBeUndefined(); expect(reply.structuredContent.mutation.operationId).toBeString();
-  const replay = (await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent")).structuredContent;
+  expect(reply.isError).toBeUndefined(); expect(reply.data.mutation.operationId).toBeString();
+  const replay = (await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent")).data;
   expect(replay.mutation.replayed).toBe(true); expect(replay.status.mutation.replayed).toBe(true);
-  const thread = (await call("thread", { doc, id })).structuredContent;
+  const thread = (await call("thread", { doc, id })).data;
   expect(thread.thread.status).toBe("resolved"); expect(thread.messages[1].actor).toBe("paseo:test-agent");
   const ack = await call("acknowledge", { doc, actor: "Reviewer", agent_id: start.agent.id, cursor: start.cursor });
   expect(ack.isError).toBeUndefined();
   const foreign = await rpc("tools/call", { name: "reply", arguments: { doc, actor: "Bad", id, text: "No" } }, "", { origin: "https://foreign.example" });
   expect(foreign.response.status).toBe(403); expect(foreign.value.error.code).toBe("origin_mismatch"); expect(foreign.response.headers.has("access-control-allow-origin")).toBe(false);
-  expect((await call("thread", { doc, id })).structuredContent.messages).toHaveLength(2);
+  expect((await call("thread", { doc, id })).data.messages).toHaveLength(2);
 });
 test("repeated quotes use context", async () => {
   const { doc, call } = await fixture();
   const ambiguous = await call("comment", { doc, actor: "hart", quote: "Repeat", text: "Which?" });
-  expect(ambiguous.structuredContent.error.code).toBe("quote_ambiguous"); expect(ambiguous.structuredContent.error.details.candidates[0].prefix).toBeString();
+  expect(ambiguous.data.error.code).toBe("quote_ambiguous"); expect(ambiguous.data.error.details.candidates[0].prefix).toBeString();
   expect((await call("comment", { doc, actor: "hart", quote: "Repeat", suffix: " there.", text: "Here" })).isError).toBeUndefined();
 });
 test("oversized messages are whole objects with event offsets, and pages can be followed", async () => {
   const { doc, call } = await fixture();
   const text = "🐚".repeat(12000);
-  const first = (await call("comment", { doc, actor: "hart", quote: "unique", text }, "?callerAgentId=large")).structuredContent;
+  const first = (await call("comment", { doc, actor: "hart", quote: "unique", text }, "?callerAgentId=large")).data;
   const id = first.mutation.appliedEventId;
   expect((await call("reply", { doc, actor: "hart", id, text: "Second" }, "?callerAgentId=large")).isError).toBeUndefined();
-  const thread = (await call("thread", { doc, id })).structuredContent;
+  const thread = (await call("thread", { doc, id })).data;
   expect(thread.messages[0].fragment).toBeUndefined(); expect(thread.messages[0].truncated).toBe(true);
   let body = thread.messages[0].body, offset = thread.messages[0].offset;
   while (offset !== null) {
-    const event = (await call("read", { doc, mode: "event", event: id, offset })).structuredContent.event;
+    const event = (await call("read", { doc, mode: "event", event: id, offset })).data.event;
     body += event.body; offset = event.offset;
   }
   expect(body).toBe(text);
-  const next = thread.next[0];
-  expect((await call(next.tool, next.arguments)).structuredContent.messages[0].body).toBe("Second");
+  expect(thread.messages[1].body).toBe("Second"); expect(thread.continuation).toBeUndefined();
 });
 
 test("MCP rejects invalid arguments and exposes no turn-sending operation", async () => {
@@ -93,8 +93,8 @@ test("MCP rejects invalid arguments and exposes no turn-sending operation", asyn
   for (const [name, args] of [["turn_send", {}], ["thread", { doc }], ["read", { doc, mode: "unknown" }], ["thread", { doc, id: "x", before: 0 }], ["read", { doc, mode: "body", arbitrary: true }]]) {
     expect((await call(name as string, args)).isError).toBe(true);
   }
-  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, structuredContent: { error: { code: "invalid_request", message: "Unknown tool." } } });
-  expect((await call("read", { doc, mode: "body" })).structuredContent.body).toContain("unique");
+  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, data: { error: { code: "invalid_request", message: "Unknown tool." } } });
+  expect((await call("read", { doc, mode: "body" })).data.body).toContain("unique");
   expect((await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { host: "foreign.example" }, body: "{}" })).status).toBe(403);
   const invalid = await fetch(`${daemon.origin}/mcp`, { method: "POST", body: "[" });
   expect(invalid.status).toBe(400);
@@ -106,7 +106,7 @@ test("MCP read names the required argument for each mode", async () => {
   for (const [mode, argument] of [["context", "thread"], ["diff", "from"], ["event", "event"]]) {
     const result = await call("read", { doc, mode });
     expect(result.isError).toBe(true);
-    expect(result.structuredContent.error).toEqual({ code: "invalid_request", message: `read with mode "${mode}" requires ${argument}.` });
+    expect(result.data.error).toEqual({ code: "invalid_request", message: `read with mode "${mode}" requires ${argument}.` });
   }
 });
 
@@ -122,9 +122,8 @@ test("MCP returns JSON-RPC errors for non-Error throws", async () => {
   for (const [cause, error] of cases) {
     const request = new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: "throw-test", method: "tools/call", params: { name: "read", arguments: { doc: "/tmp/review.md", mode: "body" } } }) });
     const response = await handleMcp(request, async () => { throw cause; }, "test");
-    const structuredContent = { error };
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: "throw-test", result: { isError: true, structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] } });
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: "throw-test", result: { isError: true, content: [{ type: "text", text: JSON.stringify({ error }) }] } });
   }
 });
 
@@ -136,23 +135,22 @@ test("body pages exclude the review index and retain useful body capacity", asyn
     const result = await call("comment", { doc, actor: "Reviewer", quote: "Review", text: "Question ".repeat(50) }, "?callerAgentId=body-test");
     expect(result.isError).toBeUndefined();
   }
-  let review = (await call("review_start", { doc, actor: "Body reader" })).structuredContent;
-  const events = new Set<string>();
+  let review = (await call("review_start", { doc, actor: "Body reader" })).data;
+  const threads = new Set<string>();
   for (;;) {
-    expect(review.threads.length).toBeLessThanOrEqual(3);
-    for (const event of review.events) events.add(event.id);
-    const next = review.next.find((entry: any) => entry.tool === "review_start");
-    if (!next) break;
-    review = (await call(next.tool, next.arguments)).structuredContent;
+    for (const thread of review.threads) threads.add(thread.id);
+    expect(review).not.toHaveProperty("next");
+    if (!review.continuation) break;
+    review = (await call("review_start", { doc, actor: "Body reader", agent_id: review.agent?.id ?? undefined, continuation: review.continuation })).data;
   }
-  expect(events.size).toBe(40);
-  let result = (await call("read", { doc, mode: "body" })).structuredContent;
+  expect(threads.size).toBe(40);
+  let result = (await call("read", { doc, mode: "body" })).data;
   expect(result.review).toBeUndefined();
   expect(result.body.length).toBeGreaterThan(10000);
   let recovered = result.body;
   while (result.offset !== null) {
-    const next = result.next[0];
-    result = (await call(next.tool, next.arguments)).structuredContent;
+    expect(result).not.toHaveProperty("next");
+    result = (await call("read", { doc, mode: "body", offset: result.offset })).data;
     expect(result.review).toBeUndefined();
     recovered += result.body;
   }
@@ -162,10 +160,10 @@ test("body pages exclude the review index and retain useful body capacity", asyn
 test("items without resumable bodies terminate and long reply IDs can resolve", async () => {
   expect(wholeItem({ selectedText: "x".repeat(10000) }, 2048)).toMatchObject({ truncated: true, offset: null });
   const { doc, call } = await fixture();
-  const comment = (await call("comment", { doc, actor: "Reviewer", quote: "unique", text: "Question" }, "?callerAgentId=long-id")).structuredContent;
+  const comment = (await call("comment", { doc, actor: "Reviewer", quote: "unique", text: "Question" }, "?callerAgentId=long-id")).data;
   const reply = await call("reply", { doc, actor: "Reviewer", id: comment.mutation.appliedEventId, text: "Answer", resolve: true, operation_id: "r".repeat(8192) }, "?callerAgentId=long-id");
   expect(reply.isError).toBeUndefined();
-  expect(reply.structuredContent.status.mutation.operationId.length).toBeLessThan(256);
+  expect(reply.data.status.mutation.operationId.length).toBeLessThan(256);
 });
 
 test("a Codex Go role signs MCP review with its recipient ID", async () => {
@@ -174,27 +172,27 @@ test("a Codex Go role signs MCP review with its recipient ID", async () => {
   daemon.service.store.identities.claim(role, "Codex reviewer");
   daemon.hostTurns.register({ documentId: grant.documentId, machineId: grant.machineId, path: grant.path, agentId: role, recipientId: role, hostId: "test-host", owner: "local", behavior: "steer" });
   const comment = await call("comment", { doc, actor: "Human", agent_id: "human-note", quote: "unique", text: "Review" });
-  const id = comment.structuredContent.mutation.appliedEventId;
+  const id = comment.data.mutation.appliedEventId;
   const missing = await call("review_start", { doc, actor: "Codex reviewer" });
-  expect(missing.structuredContent.error.message).toBe("This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor.");
-  expect(missing.structuredContent.error.message).not.toContain(role);
+  expect(missing.data.error.message).toBe("This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor.");
+  expect(missing.data.error.message).not.toContain(role);
   const signature = { doc, actor: "Codex reviewer", agent_id: role };
   const start = await call("review_start", signature);
   expect(start.isError).toBeUndefined();
   expect((await call("reply", { ...signature, id, text: "Reviewed" })).isError).toBeUndefined();
-  expect((await call("acknowledge", { ...signature, cursor: start.structuredContent.cursor })).isError).toBeUndefined();
-  expect((await call("thread", { doc, id })).structuredContent.messages.at(-1).actor).toBe(role);
+  expect((await call("acknowledge", { ...signature, cursor: start.data.cursor })).isError).toBeUndefined();
+  expect((await call("thread", { doc, id })).data.messages.at(-1).actor).toBe(role);
   expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
   daemon.service.close(grant);
 });
 
 test("an issued actor name cannot be reclaimed by a new MCP conversation", async () => {
   const { doc, call } = await fixture();
-  const first = (await call("review_start", { doc, actor: "Plain reviewer" })).structuredContent;
+  const first = (await call("review_start", { doc, actor: "Plain reviewer" })).data;
   expect(first.agent.issued).toBe(true);
   const taken = await call("review_start", { doc, actor: "Plain reviewer" });
-  expect(taken).toMatchObject({ isError: true, structuredContent: { error: { code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." } } });
-  expect(taken.structuredContent.error.message).not.toContain(first.agent.id);
+  expect(taken).toMatchObject({ isError: true, data: { error: { code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." } } });
+  expect(taken.data.error.message).not.toContain(first.agent.id);
   expect((await call("review_start", { doc, actor: "Plain reviewer", agent_id: first.agent.id })).isError).toBeUndefined();
 });
 
@@ -214,17 +212,17 @@ test("diagram targets survive MCP and CLI reads with whole-message paging", asyn
   const grant = await daemon.service.open(doc);
   const created = await daemon.service.appendEvent({ session: grant, type: "comment", actor: "human", body: "Check node ".repeat(2000), anchor, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString("base64") });
   const id = (created.annotations.threads[0] as import("../src/core/annotation-ledger").DerivedThread).id;
-  const thread = (await call("thread", { doc, id })).structuredContent;
+  const thread = (await call("thread", { doc, id })).data;
   expect(thread.thread).toMatchObject({ anchorKind: "mermaid", retrieval: "visual", selection: { status: "located" } });
   expect(thread.messages[0].fragment).toBeUndefined();
   expect(thread.messages[0].truncated).toBe(true);
   let text = thread.messages[0].body, offset = thread.messages[0].offset;
   while (offset !== null) {
-    const event = (await call("read", { doc, mode: "event", event: id, offset })).structuredContent.event;
+    const event = (await call("read", { doc, mode: "event", event: id, offset })).data.event;
     text += event.body; offset = event.offset;
   }
   expect(text).toBe("Check node ".repeat(2000));
-  expect((await call("read", { doc, mode: "context", thread: id })).structuredContent).toMatchObject({ retrieval: "visual", targets, region });
+  expect((await call("read", { doc, mode: "context", thread: id })).data).toMatchObject({ retrieval: "visual", targets, region });
   expect((await runCli(["document", "context", doc, id], { config })).response).toMatchObject({ ok: true, data: { retrieval: "visual", targets, region } });
   expect((await runCli(["thread", doc, id], { config })).response).toMatchObject({ ok: true, data: { thread: { anchorKind: "mermaid", retrieval: "visual" } } });
 });

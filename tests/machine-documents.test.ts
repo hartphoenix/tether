@@ -139,11 +139,14 @@ test("body-free history retains bounded pagination for large review messages", a
   const {path} = await fixture(), service = new DocumentService(), session = await service.open(path);
   const snapshot = await service.appendComment({session,actor:"human",body:"Review ".repeat(1200),anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
   const threadId = (snapshot.annotations.events[0] as {id:string}).id;
+  await service.appendEvent(session,{type:"reply",actor:"human",threadId,body:"Second"},bodyRevision("Body\n"));
   await unlink(path);
-  const first = service.history(session.documentId,{threadId,maxBytes:2048});
+  // Pages hold whole messages: the long first message is cut, and the reply waits for the next page.
+  const first = service.history(session.documentId,{threadId,maxBytes:2048,limit:1});
   expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(2048);
+  expect("messages" in first && first.messages).toEqual([expect.objectContaining({truncated:true})]);
   expect(first.continuation).toBeString();
-  const second = service.history(session.documentId,{threadId,maxBytes:2048,continuation:first.continuation!});
+  const second = service.history(session.documentId,{threadId,maxBytes:2048,limit:1,continuation:first.continuation!});
   expect(second.bodyRevision).toBeNull();
   expect("messages" in second && second.messages).not.toEqual("messages" in first && first.messages);
   service.store.close();
