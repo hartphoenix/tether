@@ -85,7 +85,7 @@ export const operationArguments: Record<string, OperationArgument> = {
   consumer: { field: "consumer", cli: "--consumer" },
   limit: { field: "limit", cli: "--limit", kind: "integer" },
   max_bytes: { field: "maxBytes", cli: "--max-bytes", kind: "integer" },
-  continuation: { schema: string("Continue the previous page."), field: "continuation", cli: "--continuation" },
+  continuation: { schema: string("The continuation a previous page returned."), field: "continuation", cli: "--continuation" },
   candidate_id: { field: "candidateId", cli: "--candidate-id" },
 };
 
@@ -104,7 +104,7 @@ const mutation = (name: string, usage: string, args: readonly string[], required
 export const operations: readonly Operation[] = [
   {
     name: "review_start",
-    description: "Start reviewing a document: its pending comments and the first threads.",
+    description: "Review a document: each thread with new activity, and whether the body changed since you last acknowledged.",
     readOnly: true,
     arguments: ["doc", "actor", "agent_id", "continuation"],
     required: ["doc", "actor"],
@@ -112,12 +112,12 @@ export const operations: readonly Operation[] = [
       name: "pending", httpRoute: "/control/review/pending",
       usage: "mdreview pending <file> --actor <name> [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
       arguments: ["doc", "actor", "agent_id", "consumer", "limit", "max_bytes", "continuation"], required: ["doc", "actor"],
-      result: value => Array.isArray(value.events) && isString(value.cursor) && typeof value.throughSequence === "number" && isString(value.bodyRevision) && (value.acknowledgedBodyRevision === null || isString(value.acknowledgedBodyRevision)) && ["never_reviewed", "current", "changed"].includes(value.reviewState as string),
+      result: value => Array.isArray(value.threads) && isString(value.cursor) && isString(value.bodyRevision) && ["never_reviewed", "current", "changed"].includes(value.reviewState as string) && (value.reviewState !== "changed" || isString(value.acknowledgedBodyRevision)),
     }],
   },
   {
     name: "thread",
-    description: "Read one thread: status, selection and messages.",
+    description: "Read a thread's whole history: status, passage and messages.",
     readOnly: true,
     arguments: ["doc", "id", "before", "continuation"],
     required: ["doc", "id"],
@@ -172,7 +172,7 @@ export const operations: readonly Operation[] = [
   },
   {
     name: "read",
-    description: "Read the document: whole body, outline, a thread's context, a diff, or one event.",
+    description: "Read the document: a body page, outline, a thread's context, the changed lines since a revision, or one stored event.",
     readOnly: true,
     arguments: ["doc", "mode", "thread", "from", "event", "offset"],
     required: ["doc", "mode"],
@@ -200,13 +200,13 @@ export const operations: readonly Operation[] = [
       {
         name: "event", httpRoute: "/control/review/event", select: { mode: "event" },
         usage: "mdreview event <file> <event-id> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "event", "offset", "max_bytes"], required: ["doc", "event"],
-        result: value => isObject(value.event) || typeof value.seq === "number" && isObject(value.fragment),
+        result: value => isObject(value.event),
       },
     ],
   },
   {
     name: "acknowledge",
-    description: "Record that you have handled the pending comments up to a cursor.",
+    description: "Record that you have handled the review up to a cursor.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "cursor"],
     required: ["doc", "actor", "cursor"],

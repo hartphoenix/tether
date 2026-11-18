@@ -8,35 +8,28 @@ import { prepareMarkdown } from '../core/markdown-codec';
 import { bodyRevision, type ReviewEvent } from "../core/index";
 import { markdownProjection, markdownProjectionDetails } from "../server/quote-anchor";
 import { locateVisualBlock } from "../core/visual-anchor";
+import { carry, lineage, unifiedBlocks, type Lineage } from "./line-diff";
 import { PrivateStore, PrivateStoreConflictError, PrivateStoreDocumentNotFoundError, REVIEW_CURSOR_LIFETIME_MS, type DocumentReference } from "../storage/private-store";
 export type AgentPageOptions = {
-    pageMode?: "whole";
     limit?: number;
     maxBytes?: number;
     continuation?: string;
     beforeSequence?: number;
 };
+/** A continued read: the snapshot it was taken at, and how far earlier pages reached. */
 type PageState = {
     kind: string;
     revision: string;
     snapshot: number;
     after: number;
-    fragmentOffset: number;
+    shown: number;
     identity: string;
 };
-type EventRef = {
-    id: string;
-    seq: number;
-};
-type Fragment = {
-    seq: number;
-    fragment: {
-        encoding: "json";
-        offset: number;
-        nextOffset: number | null;
-        text: string;
-    };
-};
+/** One cached body. A save records the revision it replaced and, from the reader, its baseline. */
+type Version = { body: string; parent?: string; baseline?: string | null };
+type Message = { id: string; seq: number; actor: string; body: string; edit?: { id: string; seq: number; actor: string } };
+const MESSAGE_BYTES = 4096;
+const CONTEXT_LINES = 1;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function fail(message: string): never { throw Object.assign(new Error(message), { code: message === "Annotation thread not found." ? "thread_not_found" : "invalid_request", status: message === "Annotation thread not found." ? 404 : 400 }); }
 function bound(value: number | undefined, fallback: number, min: number, max: number): number {
@@ -111,37 +104,46 @@ export function selection(anchor: AnnotationAnchor, body: string | null) {
 }
 /** Agent DTOs deliberately omit the browser snapshot and historic aliases. All reads require an already authorized path/body. */
 export class AgentReads {
-    private readonly revisions = new Map<string, string>();
-    private revisionBytes = 0;
+    private readonly versions = new Map<string, Version>();
+    private versionBytes = 0;
     constructor(readonly store: PrivateStore) { }
     forget(path: DocumentReference): void {
         const doc = this.store.document(path);
         if (!doc)
             return;
-        for (const [key, value] of this.revisions)
-            if (key.startsWith(`${doc.id}:`)) {
-                this.revisions.delete(key);
-                this.revisionBytes -= Buffer.byteLength(value);
-            }
+        for (const key of [...this.versions.keys()])
+            if (key.startsWith(`${doc.id}:`))
+                this.evict(key);
     }
     private document(path: DocumentReference) { const doc = this.store.document(path); if (!doc)
         throw new PrivateStoreDocumentNotFoundError(); return doc; }
+    private evict(key: string): void {
+        const version = this.versions.get(key);
+        if (!version) return;
+        this.versionBytes -= Buffer.byteLength(version.body) + Buffer.byteLength(version.baseline ?? "");
+        this.versions.delete(key);
+    }
     /** Small, process-local recovery cache; never a persistent Markdown history. */
-    private remember(path: DocumentReference, body: string): string {
-        const revision = bodyRevision(body), key = `${this.document(path).id}:${revision}`, size = Buffer.byteLength(body);
-        if (size > 2 * 1024 * 1024)
+    private remember(path: DocumentReference, body: string, save?: { parent: string; baseline: string | null }): string {
+        const revision = bodyRevision(body), key = `${this.document(path).id}:${revision}`;
+        if (Buffer.byteLength(body) > 2 * 1024 * 1024)
             return revision;
-        if (this.revisions.has(key))
-            this.revisions.delete(key);
-        else
-            this.revisionBytes += size;
-        this.revisions.set(key, body);
-        while (this.revisionBytes > 32 * 1024 * 1024 || this.revisions.size > 64) {
-            const first = this.revisions.keys().next().value!;
-            this.revisionBytes -= Buffer.byteLength(this.revisions.get(first)!);
-            this.revisions.delete(first);
-        }
+        const known = this.versions.get(key);
+        this.evict(key);
+        const version: Version = save && save.parent !== revision ? { body, ...save } : { ...known, body };
+        this.versions.set(key, version);
+        this.versionBytes += Buffer.byteLength(body) + Buffer.byteLength(version.baseline ?? "");
+        while (this.versionBytes > 32 * 1024 * 1024 || this.versions.size > 64)
+            this.evict(this.versions.keys().next().value!);
         return revision;
+    }
+    /**
+     * Records a save so a later diff can follow it. `baseline` is the text the reader would have
+     * saved with no edit; lines that differ only between the replaced body and it are respellings.
+     * A write that is not a reader save passes null and shows as it is.
+     */
+    saved(path: DocumentReference, parent: string, body: string, baseline: string | null): void {
+        this.remember(path, body, { parent, baseline });
     }
     private latest(documentId: string): number { return (this.store.db.query("SELECT COALESCE(MAX(seq),0) AS seq FROM annotation_events WHERE document_id=?").get(documentId) as {
         seq: number;
@@ -149,7 +151,7 @@ export class AgentReads {
     private state(path: DocumentReference, body: string | null, kind: string, identity: string, options: AgentPageOptions, after: number): PageState {
         const doc = this.document(path), revision = body === null ? "unavailable" : this.remember(path, body);
         if (!options.continuation)
-            return { kind, identity, revision, snapshot: this.latest(doc.id), after, fragmentOffset: 0 };
+            return { kind, identity, revision, snapshot: this.latest(doc.id), after, shown: 0 };
         const row = this.store.db.query("SELECT payload_json,created_at FROM agent_continuations WHERE cursor=? AND document_id=?").get(options.continuation, doc.id) as {
             payload_json: string;
             created_at: number;
@@ -175,13 +177,31 @@ export class AgentReads {
             fail("Annotation event not found.");
         return row.payload_json;
     }
-    private fragment(ref: EventRef, json: string, offset: number, available: number): Fragment {
-        const text = fitText(json.slice(offset), available - 180);
-        if (!text)
-            fail("The response budget is too small for this item.");
-        const next = offset + text.length;
-        return { seq: ref.seq, fragment: { encoding: "json", offset, nextOffset: next < json.length ? next : null, text } };
+    /** A thread's live messages at a snapshot, each with its current text and the edit that set it. */
+    private messages(documentId: string, threadId: string, snapshot: number): Message[] {
+        const rows = this.store.db.query(`SELECT m.id,m.seq,m.actor,m.body,
+      (SELECT e.id FROM annotation_events e WHERE e.document_id=m.document_id AND e.target_id=m.id AND e.type='edit' AND e.seq<=? ORDER BY e.seq DESC LIMIT 1) AS editId
+      FROM annotation_events m WHERE m.document_id=? AND (m.id=? OR m.thread_id=?) AND m.type IN ('comment','reply') AND m.seq<=?
+      AND NOT EXISTS(SELECT 1 FROM annotation_events d WHERE d.document_id=m.document_id AND d.target_id=m.id AND d.type='delete' AND d.seq<=?) ORDER BY m.seq`)
+            .all(snapshot, documentId, threadId, threadId, snapshot, snapshot) as Array<{ id: string; seq: number; actor: string; body: string; editId: string | null }>;
+        return rows.map(({ editId, ...row }) => {
+            if (!editId) return row;
+            const edit = this.store.db.query("SELECT id,seq,actor,body FROM annotation_events WHERE document_id=? AND id=?").get(documentId, editId) as { id: string; seq: number; actor: string; body: string };
+            return { ...row, body: edit.body, edit: { id: edit.id, seq: edit.seq, actor: edit.actor } };
+        });
     }
+    /** A message as an agent reads it; a long one is cut and names the event that holds its whole text. */
+    private message(message: Message, withSequence: boolean) {
+        const body = fitText(message.body, MESSAGE_BYTES), cut = body.length < message.body.length;
+        return { id: message.id, ...(withSequence ? { seq: message.seq } : {}), actor: message.actor, body,
+            ...(message.edit ? { edited: true } : {}),
+            ...(cut ? { truncated: true, ...(message.edit ? { event: message.edit.id } : {}) } : {}) };
+    }
+    /**
+     * The review: each thread with events the agent has not acknowledged, in the order those
+     * events began. A resolved or deleted thread is one line. An open thread carries its passage
+     * once and its new messages, after the one message they follow.
+     */
     pending(path: DocumentReference, body: string, options: AgentPageOptions & {
         actor?: string;
         consumer?: string;
@@ -191,54 +211,39 @@ export class AgentReads {
             throughSeq: number;
             bodyRevision: string;
         } | null;
-        const state = this.state(path, body, "pending-index", JSON.stringify([actor, consumer]), options, acknowledgement?.throughSeq ?? 0);
-        const refs = this.store.db.query("SELECT id,seq FROM annotation_events WHERE document_id=? AND seq>? AND seq<=? AND type!='ack' AND actor!=? ORDER BY seq LIMIT ?").all(doc.id, state.after, state.snapshot, actor, limit + 1) as EventRef[];
-        const events: unknown[] = [];
-        const base = { bodyRevision: state.revision, acknowledgedBodyRevision: acknowledgement?.bodyRevision ?? null,
-            reviewState: !acknowledgement ? "never_reviewed" : acknowledgement.bodyRevision === state.revision ? "current" : "changed" };
-        let available = maxBytes - bytes(base) - 400, after = state.after, fragmentOffset = state.fragmentOffset, more = false;
-        for (const ref of refs) {
-            if (events.length >= limit) {
-                more = true;
-                break;
+        const state = this.state(path, body, "review", JSON.stringify([actor, consumer]), options, acknowledgement?.throughSeq ?? 0);
+        const reviewState = !acknowledgement ? "never_reviewed" : acknowledgement.bodyRevision === state.revision ? "current" : "changed";
+        const base = { bodyRevision: state.revision, reviewState, ...(reviewState === "changed" ? { acknowledgedBodyRevision: acknowledgement!.bodyRevision } : {}) };
+        const starts = this.store.db.query(`SELECT CASE WHEN type='comment' THEN id ELSE thread_id END AS thread, MIN(seq) AS seq FROM annotation_events
+      WHERE document_id=? AND seq>? AND seq<=? AND type!='ack' AND actor!=? GROUP BY thread ORDER BY seq`).all(doc.id, state.after, state.snapshot, actor) as Array<{ thread: string; seq: number }>;
+        const threads: unknown[] = [];
+        let available = maxBytes - bytes(base) - 300, index = state.shown;
+        for (; index < starts.length && threads.length < limit; index++) {
+            let item: Record<string, unknown> = this.reviewThread(doc.id, starts[index]!.thread, state, actor, body);
+            if (bytes(item) + 1 > available) {
+                if (threads.length) break;
+                item = wholeItem(item, available - 1);
             }
-            const source = JSON.parse(this.payload(doc.id, ref.id)) as ReviewEvent;
-            const event = { id: source.id, seq: source.seq, type: source.type, actor: source.actor,
-                threadId: source.type === "comment" ? source.id : source.threadId,
-                ...(source.type === "comment" ? { selection: selection(source.anchor, body) } : {}),
-                ...("targetId" in source ? { targetId: source.targetId } : {}),
-                ...("anchor" in source && source.anchor.visual ? { anchorKind: source.anchor.visual.kind, verification: "unverified", retrieval: "visual" } : {}) };
-            const json = JSON.stringify(event);
-            if (!fragmentOffset && bytes(event) + 1 <= available) {
-                events.push(event);
-                available -= bytes(event) + 1;
-                after = ref.seq;
-                continue;
-            }
-            if (events.length) {
-                more = true;
-                break;
-            }
-            if (options.pageMode === "whole") {
-                events.push(wholeItem(event, available - 1));
-                after = ref.seq;
-                fragmentOffset = 0;
-                more = refs.length > 1;
-                break;
-            }
-            const fragment = this.fragment(ref, json, fragmentOffset, available);
-            events.push(fragment);
-            fragmentOffset = fragment.fragment.nextOffset ?? 0;
-            if (!fragmentOffset)
-                after = ref.seq;
-            more = fragmentOffset > 0 || refs.length > 1;
-            break;
+            threads.push(item);
+            available -= bytes(item) + 1;
         }
-        if (!more)
-            after = state.snapshot;
-        const cursor = this.store.observe(path, consumer, after, state.revision).cursor;
-        const continuation = more ? this.continuation(path, { ...state, after, fragmentOffset }) : null;
-        return { ...base, events, cursor, throughSequence: after, continuation };
+        // The cursor covers only events that began before the first thread left for a later page.
+        const through = index < starts.length ? starts[index]!.seq - 1 : state.snapshot;
+        const cursor = this.store.observe(path, consumer, through, state.revision).cursor;
+        const continuation = index < starts.length ? this.continuation(path, { ...state, shown: index }) : null;
+        return { ...base, threads, cursor, ...(continuation ? { continuation } : {}) };
+    }
+    private reviewThread(documentId: string, threadId: string, state: PageState, actor: string, body: string): Record<string, unknown> {
+        const summary = this.summary(documentId, threadId, state.snapshot, body);
+        if (!summary) return { id: threadId, status: "deleted" };
+        const deleted = this.store.db.query("SELECT 1 FROM annotation_events WHERE document_id=? AND target_id=? AND type='delete' AND seq<=?").get(documentId, threadId, state.snapshot);
+        if (deleted || summary.status === "resolved") return { id: threadId, status: deleted ? "deleted" : "resolved", sequence: summary.sequence };
+        const messages = this.messages(documentId, threadId, state.snapshot);
+        const isNew = (message: Message) => message.seq > state.after && message.actor !== actor || !!message.edit && message.edit.seq > state.after && message.edit.actor !== actor;
+        const first = messages.findIndex(isNew), from = first < 0 ? Math.max(0, messages.length - 1) : Math.max(0, first - 1);
+        return { id: threadId, status: "open", sequence: summary.sequence, selection: summary.selection,
+            ...(summary.anchorKind ? { anchorKind: summary.anchorKind, visualRevision: summary.visualRevision, verification: summary.verification, retrieval: "visual" } : {}),
+            ...(from ? { earlier: from } : {}), messages: messages.slice(from).map(message => this.message(message, false)) };
     }
     private summary(documentId: string, id: string, snapshot: number, body: string | null) {
         const result = this.store.db.query(`SELECT c.id,substr(c.actor,1,128) AS actor,c.created_at AS createdAt,
@@ -302,59 +307,27 @@ export class AgentReads {
         if (!summary)
             fail("Annotation thread not found.");
         const thread = { id: summary.id, status: summary.status, sequence: summary.sequence, selection: summary.selection, ...(summary.anchorKind ? { anchorKind: summary.anchorKind, visualRevision: summary.visualRevision, verification: summary.verification, retrieval: "visual" } : {}) };
-        const refs = this.store.db.query(`SELECT m.id,m.seq FROM annotation_events m WHERE m.document_id=? AND (m.id=? OR m.thread_id=?) AND m.type IN ('comment','reply') AND m.seq>? AND m.seq<? AND m.seq<=?
-      AND NOT EXISTS(SELECT 1 FROM annotation_events d WHERE d.document_id=m.document_id AND d.target_id=m.id AND d.type='delete' AND d.seq<=?) ORDER BY m.seq LIMIT ?`).all(doc.id, threadId, threadId, state.after, before, state.snapshot, state.snapshot, limit + 1) as EventRef[];
+        const all = this.messages(doc.id, threadId, state.snapshot).filter(message => message.seq > state.after && message.seq < before);
         const messages: unknown[] = [];
-        let available = maxBytes - bytes(thread) - 650, after = state.after, fragmentOffset = state.fragmentOffset, more = false;
-        for (const ref of refs) {
-            if (messages.length >= limit) {
-                more = true;
-                break;
-            }
-            const row = this.store.db.query(`SELECT m.id,m.seq,m.type,m.actor,m.created_at AS createdAt,COALESCE((SELECT e.body FROM annotation_events e WHERE e.document_id=m.document_id AND e.target_id=m.id AND e.type='edit' AND e.seq<=? ORDER BY e.seq DESC LIMIT 1),m.body) AS body FROM annotation_events m WHERE m.document_id=? AND m.id=?`).get(state.snapshot, doc.id, ref.id);
-            const anchorRow = ref.id === threadId ? this.store.db.query("SELECT anchor_json FROM annotation_events WHERE document_id=? AND (id=? OR thread_id=?) AND type IN ('comment','reanchor') AND seq<=? ORDER BY seq DESC LIMIT 1").get(doc.id,threadId,threadId,state.snapshot) as {anchor_json:string} | null : null;
-            const message = { ...row as object, ...(anchorRow ? { selectedText: (JSON.parse(anchorRow.anchor_json) as AnnotationAnchor).exact } : {}) };
-            const json = JSON.stringify(message);
-            if (!fragmentOffset && bytes(message) + 1 <= available) {
-                messages.push(message);
-                available -= bytes(message) + 1;
-                after = ref.seq;
-                continue;
-            }
-            if (messages.length) {
-                more = true;
-                break;
-            }
-            if (options.pageMode === "whole") {
-                messages.push(wholeItem(message, available - 1));
-                after = ref.seq;
-                fragmentOffset = 0;
-                more = refs.length > 1;
-                break;
-            }
-            const fragment = this.fragment(ref, json, fragmentOffset, available);
-            messages.push(fragment);
-            fragmentOffset = fragment.fragment.nextOffset ?? 0;
-            if (!fragmentOffset)
-                after = ref.seq;
-            more = fragmentOffset > 0 || refs.length > 1;
-            break;
+        let available = maxBytes - bytes(thread) - 400, after = state.after;
+        for (const source of all) {
+            let message: Record<string, unknown> = this.message(source, true);
+            if (messages.length >= limit || messages.length && bytes(message) + 1 > available) break;
+            if (bytes(message) + 1 > available) message = wholeItem(message, available - 1);
+            messages.push(message);
+            available -= bytes(message) + 1;
+            after = source.seq;
         }
-        return { bodyRevision: body === null ? null : state.revision, thread, messages, continuation: more ? this.continuation(path, { ...state, after, fragmentOffset }) : null };
+        const more = messages.length < all.length;
+        return { bodyRevision: body === null ? null : state.revision, thread, messages, ...(more ? { continuation: this.continuation(path, { ...state, after }) } : {}) };
     }
+    /** One stored event, whole; a long body is paged by `offset`. */
     event(path: DocumentReference, eventId: string, options: {
         offset?: number;
         maxBytes?: number;
-        pageMode?: "whole";
     } = {}) {
-        const maxBytes = budget(options), offset = bound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER), doc = this.document(path), json = this.payload(doc.id, eventId);
-        if (options.pageMode === "whole") return { event: wholeItem(JSON.parse(json), maxBytes - 200, offset), maxBytes };
-        if (offset > json.length)
-            fail("Offset is beyond this event.");
-        if (offset === 0 && Buffer.byteLength(json) < maxBytes - 200)
-            return { event: JSON.parse(json), maxBytes };
-        const event = JSON.parse(json) as EventRef;
-        return { ...this.fragment({ id: event.id, seq: event.seq }, json, offset, maxBytes - 200), maxBytes };
+        const offset = bound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER), doc = this.document(path);
+        return { event: wholeItem(JSON.parse(this.payload(doc.id, eventId)), budget(options) - 200, offset) };
     }
     body(document: Record<string, unknown> & { body: string }, options: { offset?: number; maxBytes?: number } = {}) {
         const offset = bound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -432,37 +405,66 @@ export class AgentReads {
         const contextStart = position === null ? 0 : Math.max(0, position - radius), text = position === null ? "" : fitText(projection.slice(contextStart, position + anchor.exact.length + radius), maxBytes - 600);
         return { bodyRevision: revision, threadId, anchorStatus: status, occurrences: count, projectionStart: position, contextStart: position === null ? null : contextStart, text, truncated: position !== null && contextStart + text.length < projection.length, ...(anchor.before ? { before: anchor.before } : {}), maxBytes };
     }
+    /**
+     * The lines that differ from `fromRevision`, with a line of context, as a unified diff.
+     * Following the recorded saves back to `fromRevision`, a line whose every change came from
+     * a reader save's respelling is left out. A write with no recorded save shows as it is.
+     */
     diff(path: DocumentReference, body: string, fromRevision: string, options: {
         maxBytes?: number;
     } = {}) {
-        const prior = this.revisions.get(`${this.document(path).id}:${fromRevision}`), revision = this.remember(path, body), maxBytes = budget(options);
+        const id = this.document(path).id, revision = this.remember(path, body), maxBytes = budget(options);
+        const prior = this.versions.get(`${id}:${fromRevision}`);
         if (fromRevision === revision)
-            return { bodyRevision: revision, fromRevision, status: "unchanged", changes: [], maxBytes };
-        if (prior !== undefined) {
-            let start = 0;
-            while (start < prior.length && start < body.length && prior[start] === body[start])
-                start++;
-            if (start > 0 && /[\uD800-\uDBFF]/.test(prior[start - 1]!))
-                start--;
-            let oldEnd = prior.length, newEnd = body.length;
-            while (oldEnd > start && newEnd > start && prior[oldEnd - 1] === body[newEnd - 1]) {
-                oldEnd--;
-                newEnd--;
+            return { bodyRevision: revision, fromRevision, status: "unchanged" };
+        if (!prior) {
+            // Restart, eviction, or a large body can make a previously seen revision unavailable.
+            const fallback = this.outline(path, body, { maxBytes: Math.max(2048, maxBytes - 400) });
+            const result = { bodyRevision: revision, fromRevision, status: "revision_unavailable", fallback };
+            while (bytes(result) > maxBytes && fallback.headings.length) {
+                fallback.headings.pop();
+                fallback.nextOffset = fallback.headings.length;
             }
-            if (oldEnd < prior.length && /[\uDC00-\uDFFF]/.test(prior[oldEnd]!)) {
-                oldEnd++;
-                newEnd++;
-            }
-            const oldText = prior.slice(start, oldEnd), newText = body.slice(start, newEnd), allowance = Math.floor((maxBytes - 700) / 2);
-            const before = fitText(oldText, allowance), after = fitText(newText, allowance);
-            return { bodyRevision: revision, fromRevision, status: "changed", changes: [{ start, oldEnd, newEnd, startLine: prior.slice(0, start).split("\n").length, before, after, beforeOmitted: oldText.length - before.length, afterOmitted: newText.length - after.length }], maxBytes };
+            return result;
         }
-        // Restart, eviction, or a large body can make a previously seen revision unavailable.
-        const fallback = this.outline(path, body, { maxBytes: Math.max(2048, maxBytes - 400) });
-        const result = { bodyRevision: revision, fromRevision, status: "revision_unavailable", fallback, maxBytes };
-        while (bytes(result) > maxBytes && fallback.headings.length) {
-            fallback.headings.pop();
-            fallback.nextOffset = fallback.headings.length;
+        const from = prior.body.split("\n"), to = body.split("\n");
+        const blocks = unifiedBlocks(from, to, this.lineage(id, fromRevision, from, revision), CONTEXT_LINES);
+        if (!blocks.length)
+            return { bodyRevision: revision, fromRevision, status: "unchanged" };
+        // Whole hunks while they fit; a first hunk too large for the budget is cut at a line.
+        let diff = "", shown = 0;
+        for (const block of blocks) {
+            if (bytes(diff + block) > maxBytes - 300) break;
+            diff += block;
+            shown++;
+        }
+        if (!shown) diff = fitText(blocks[0]!, maxBytes - 300).replace(/[^\n]*$/, "");
+        return { bodyRevision: revision, fromRevision, status: "changed", diff, ...(shown < blocks.length ? { truncated: true } : {}) };
+    }
+    /** The lineage of the current body's lines from `fromRevision`, following recorded saves. */
+    private lineage(id: string, fromRevision: string, from: string[], revision: string): Lineage {
+        const chain: Version[] = [], seen = new Set<string>();
+        let at = revision;
+        while (at !== fromRevision && !seen.has(at)) {
+            seen.add(at);
+            const version = this.versions.get(`${id}:${at}`)!;
+            if (!version.parent || !this.versions.has(`${id}:${version.parent}`)) break;
+            chain.push(version);
+            at = version.parent;
+        }
+        let lines = from, result = lineage(from.length);
+        if (at !== fromRevision) {
+            // A write with no recorded save: everything it changed shows.
+            lines = this.versions.get(`${id}:${at}`)!.body.split("\n");
+            result = carry(from, lines, result, false);
+        }
+        for (const version of chain.reverse()) {
+            const next = version.body.split("\n");
+            if (typeof version.baseline === "string") {
+                const baseline = version.baseline.split("\n");
+                result = carry(baseline, next, carry(lines, baseline, result, true), false);
+            } else result = carry(lines, next, result, false);
+            lines = next;
         }
         return result;
     }
