@@ -35,7 +35,7 @@ try {
       await cli(['turn', 'register', path, '--label', 'Legacy document label', '--actor', `Builder ${engineName}`]);
       const grant = await daemon.service.open(path);
       const body = await daemon.service.read(grant.documentId);
-      await daemon.service.appendComment({ documentId: grant.documentId, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 12, projectionEnd: 35, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: 'comment' });
       await page.goto((await daemon.launchView(grant.documentId, { host: 'paseo', hostId: 'host', workspaceId: 'workspace' })).url);
       await page.locator('.ProseMirror').waitFor();

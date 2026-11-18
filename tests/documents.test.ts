@@ -47,11 +47,11 @@ describe("private review storage", () => {
     const file = await fixture(); const database = join(file.directory, "tether.sqlite");
     const before = await stat(file.path); const service = new DocumentService({ storePath: database }); const session = await service.open(file.path);
     const initial = await service.read(session.documentId);
-    const comment = await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Clarify.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "comment-1" });
+    const comment = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Clarify.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "comment-1" });
     const threadId = (comment.annotations.events[0] as { id: string }).id;
-    await service.reply({ documentId: session.documentId, actor: "assistant", threadId, body: "Done.", operationId: "reply-1" });
+    await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "Done.", operationId: "reply-1" });
     const pending = await service.pending(session.documentId, "assistant", "review-bot");
-    await service.acknowledge({ documentId: session.documentId, actor: "assistant", consumer: "review-bot", cursor: pending.cursor, operationId: "ack-1" });
+    await service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", consumer: "review-bot", cursor: pending.cursor, operationId: "ack-1" });
     const after = await stat(file.path);
     expect(await readFile(file.path, "utf8")).toBe("Hello world\n"); expect(after.mtimeMs).toBe(before.mtimeMs); expect(after.size).toBe(before.size);
   });
@@ -59,7 +59,7 @@ describe("private review storage", () => {
   test("persists private conversations across a service restart", async () => {
     const file = await fixture(); const database = join(file.directory, "tether.sqlite");
     let store = new PrivateStore(database); let service = new DocumentService({ store }); let session = await service.open(file.path); const initial = await service.read(session.documentId);
-    const written = await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Persist me.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "persist-1" });
+    const written = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Persist me.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "persist-1" });
     const id = (written.annotations.events[0] as { id: string }).id; store.close();
     store = new PrivateStore(database); service = new DocumentService({ store }); session = await service.open(file.path);
     expect((await service.thread(session.documentId, id)).thread.comment.body).toBe("Persist me."); expect(await readFile(file.path, "utf8")).toBe("Hello world\n"); store.close();
@@ -105,15 +105,15 @@ describe("private review storage", () => {
   test("replays identical operation IDs and conflicts on changed payloads", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path); const initial = await service.read(session.documentId);
     const input = { documentId: session.documentId, actor: "hart", body: "Once.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "stable-id" };
-    const first = await service.appendComment(input); const replay = await service.appendComment(input);
+    const first = await service.appendEvent({ ...input, type: "comment" }); const replay = await service.appendEvent({ ...input, type: "comment" });
     expect(replay.mutation).toEqual({ ...first.mutation, replayed: true }); expect(replay.annotations.events).toHaveLength(1);
-    await expect(service.appendComment({ ...input, body: "Different." })).rejects.toBeInstanceOf(DocumentConflictError);
+    await expect(service.appendEvent({ type: "comment",  ...input, body: "Different." })).rejects.toBeInstanceOf(DocumentConflictError);
   });
 
   test("finds a comment receipt from its stable caller payload before deriving a new anchor", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path); const initial = await service.read(session.documentId);
     const request = { type: "comment", actor: "hart", body: "Once.", quote: "Hello" };
-    const first = await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Once.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "quoted-comment", requestFingerprint: request });
+    const first = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Once.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "quoted-comment", requestFingerprint: request });
     await writeFile(file.path, "The original quote is gone.\n");
     const replay = await service.mutationReceipt(session.documentId, "quoted-comment", request);
     expect(replay?.mutation).toEqual({ ...first.mutation, replayed: true });
@@ -123,18 +123,18 @@ describe("private review storage", () => {
   test("uses consumer-specific opaque cursors, including an empty observation", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path);
     const empty = await service.pending(session.documentId, "assistant", "worker-a"); expect(empty.events).toHaveLength(0); expect(empty.cursor).toMatch(/^r-/);
-    await service.acknowledge({ documentId: session.documentId, actor: "assistant", consumer: "worker-a", cursor: empty.cursor, operationId: "ack-empty" });
+    await service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", consumer: "worker-a", cursor: empty.cursor, operationId: "ack-empty" });
     const initial = await service.read(session.documentId);
-    await service.appendComment({ documentId: session.documentId, actor: "hart", body: "New.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "new-comment" });
+    await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "New.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "new-comment" });
     expect((await service.pending(session.documentId, "assistant", "worker-a")).events).toHaveLength(1);
     expect((await service.pending(session.documentId, "assistant", "worker-b")).events).toHaveLength(1);
-    await expect(service.acknowledge({ documentId: session.documentId, actor: "assistant", consumer: "worker-b", cursor: empty.cursor, operationId: "wrong-consumer" })).rejects.toBeInstanceOf(DocumentConflictError);
+    await expect(service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", consumer: "worker-b", cursor: empty.cursor, operationId: "wrong-consumer" })).rejects.toBeInstanceOf(DocumentConflictError);
   });
 
   test("reports when the Markdown body changed after a consumer acknowledged it", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path);
     const pending = await service.pending(session.documentId, "assistant");
-    await service.acknowledge({ documentId: session.documentId, actor: "assistant", cursor: pending.cursor, operationId: "body-ack" });
+    await service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", cursor: pending.cursor, operationId: "body-ack" });
     expect((await service.pending(session.documentId, "assistant")).bodyChangedSinceAck).toBe(false);
     await service.saveBody({ documentId: session.documentId, expectedLocationVersion: session.locationVersion, body: "Changed after review\n", expectedBodyRevision: pending.bodyRevision });
     expect((await service.pending(session.documentId, "assistant")).bodyChangedSinceAck).toBe(true);
@@ -142,21 +142,21 @@ describe("private review storage", () => {
 
   test("checks a thread's expected latest sequence", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path); const initial = await service.read(session.documentId);
-    const comment = await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Thread.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "c" });
+    const comment = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Thread.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "c" });
     const threadId = (comment.annotations.events[0] as { id: string }).id;
-    await service.reply({ documentId: session.documentId, actor: "assistant", threadId, body: "Reply.", expectedThreadSequence: 1, operationId: "r" });
-    await expect(service.resolve({ documentId: session.documentId, actor: "hart", threadId, expectedThreadSequence: 1, operationId: "stale" })).rejects.toBeInstanceOf(DocumentConflictError);
-    expect((await service.resolve({ documentId: session.documentId, actor: "hart", threadId, expectedThreadSequence: 2, operationId: "current" })).annotations.threads[0]).toMatchObject({ status: "resolved" });
+    await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "Reply.", expectedThreadSequence: 1, operationId: "r" });
+    await expect(service.appendEvent({ type: "resolve",  documentId: session.documentId, actor: "hart", threadId, expectedThreadSequence: 1, operationId: "stale" })).rejects.toBeInstanceOf(DocumentConflictError);
+    expect((await service.appendEvent({ type: "resolve",  documentId: session.documentId, actor: "hart", threadId, expectedThreadSequence: 2, operationId: "current" })).annotations.threads[0]).toMatchObject({ status: "resolved" });
   });
 
   test("exports only displayed unresolved content and imports it without absolute paths or history", async () => {
     const first = await fixture(); const service = new DocumentService(); const session = await service.open(first.path); const initial = await service.read(session.documentId);
-    const comment = await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Old secret text.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "ec" });
+    const comment = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Old secret text.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "ec" });
     const threadId = (comment.annotations.events[0] as { id: string }).id;
-    await service.edit({ documentId: session.documentId, actor: "hart", threadId, targetId: threadId, body: "Current text.", operationId: "ee" });
-    const reply = await service.reply({ documentId: session.documentId, actor: "assistant", threadId, body: "Remove this reply.", operationId: "er" });
+    await service.appendEvent({ type: "edit",  documentId: session.documentId, actor: "hart", threadId, targetId: threadId, body: "Current text.", operationId: "ee" });
+    const reply = await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "Remove this reply.", operationId: "er" });
     const replyId = (reply.annotations.events[2] as { id: string }).id;
-    await service.delete({ documentId: session.documentId, actor: "assistant", threadId, targetId: replyId, operationId: "ed" });
+    await service.appendEvent({ type: "delete",  documentId: session.documentId, actor: "assistant", threadId, targetId: replyId, operationId: "ed" });
     const exported = await service.exportReviews([session.documentId]); const encoded = JSON.stringify(exported);
     expect(encoded).toContain("Current text."); expect(encoded).not.toContain("Old secret text."); expect(encoded).not.toContain("Remove this reply."); expect(encoded).not.toContain(first.directory); expect(encoded).not.toContain("latestEvent");
     const destination = join(first.directory, "imported"); const paths = await service.importReviews(exported, destination);
@@ -216,12 +216,12 @@ test("document loads expose the stored seen cursor without advancing it", async 
     const session = await service.open(file.path);
     const initial = await service.read(session.documentId);
     expect(initial.seenThreadSequence).toBe(0);
-    const commented = await service.appendComment({ documentId: session.documentId, actor: "assistant", body: "Review this", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision });
+    const commented = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "assistant", body: "Review this", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision });
     await service.markSeen(session.documentId, { bodyRevision: initial.bodyRevision, threadSequence: commented.annotations.maxSequence });
     const loaded = await service.read(session.documentId);
     expect(loaded.seenThreadSequence).toBe(1);
     const threadId = (commented.annotations.threads[0] as { id: string }).id;
-    const replied = await service.reply({ documentId: session.documentId, actor: "assistant", threadId, body: "New activity" });
+    const replied = await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "New activity" });
     expect((await service.read(session.documentId)).seenThreadSequence).toBe(1);
     await service.markSeen(session.documentId, { bodyRevision: initial.bodyRevision, threadSequence: replied.annotations.maxSequence });
     expect(loaded.seenThreadSequence).toBe(1);

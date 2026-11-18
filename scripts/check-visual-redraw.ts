@@ -43,7 +43,7 @@ try {
   const { projection, blocks } = markdownProjectionDetails(body), block = blocks[0]!;
   const ids: string[] = [];
   for (const label of ['Target region', 'Other region']) {
-    const result = await daemon.service.appendComment({ documentId: grant.documentId, actor: 'assistant', body: label, expectedBodyRevision: snapshot.bodyRevision,
+    const result = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: label, expectedBodyRevision: snapshot.bodyRevision,
       currentVisualRevision: capture.layoutRevision, evidenceData: capture.png,
       anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision), visual: { version: 1, kind: 'mermaid', source: block.source, occurrences: 1, ...capture, region: { x: .1, y: .1, width: .3, height: .5 } } } });
     ids.push((result.annotations.threads as DerivedThread[]).at(-1)!.id);

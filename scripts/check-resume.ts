@@ -71,7 +71,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     // A real persisted conflicted draft, not a fabricated bootstrap response.
     const draft = original.replace("saved text", "my recovered edit");
     const savedDraft = await context.request.post(new URL("api/draft", readerUrl).href, {
-      headers: { origin: daemon.origin }, data: { body: draft, baseRevision: bootstrap.document.bodyRevision, scroll: 1200 },
+      headers: { origin: daemon.origin }, data: { body: draft, baseRevision: bootstrap.document.bodyRevision, locationVersion: bootstrap.document.locationVersion, scroll: 1200 },
     });
     check(savedDraft.ok(), "draft setup failed");
     const disk = original.replace("saved text", "external edit");

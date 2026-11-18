@@ -272,7 +272,7 @@ try {
 
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');
   const changed = await daemon.service.read(grants[1]!.documentId);
-  await daemon.service.appendComment({ documentId: grants[1]!.documentId, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
+  await daemon.service.appendEvent({ type: "comment",  documentId: grants[1]!.documentId, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
   await runCli(["recents", "add", paths[1]!], { config });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await row.locator('.attention').waitFor();

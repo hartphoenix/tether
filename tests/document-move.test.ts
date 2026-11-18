@@ -14,18 +14,18 @@ async function fixture() {
   const store = new PrivateStore(join(root, "private.sqlite"));
   const service = new DocumentService({ store }); const session = await service.open(path);
   const doc = await service.read(session.documentId);
-  await service.appendComment({ documentId: session.documentId, actor: "hart", body: "Keep me", operationId: "seed", expectedBodyRevision: doc.bodyRevision, anchor: { exact: "Title", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: doc.bodyRevision } });
+  await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Keep me", operationId: "seed", expectedBodyRevision: doc.bodyRevision, anchor: { exact: "Title", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: doc.bodyRevision } });
   return { root, path, target: join(root, "moved.md"), store, service, session };
 }
 
 test("move preserves conversation, receipts, acknowledgements, Folio state and live/persisted views", async () => {
   const f = await fixture(); const views = new ViewStore(f.store.db);
   views.put({ id: "view", kind: "document", documentId: f.session.documentId, verifier: "hash", createdAt: 1 });
-  views.saveDraft("view", { body: "Unsaved", baseRevision: "rev", scroll: 2, updatedAt: 1 });
+  views.saveDraft("view", { body: "Unsaved", baseRevision: "rev", locationVersion: 1, scroll: 2, updatedAt: 1 });
   f.store.db.query("UPDATE documents SET pinned=1 WHERE path=?").run(f.path);
   const id = f.store.documentForPath(f.path)!.id;
   const pending = await f.service.pending(f.session.documentId);
-  await f.service.acknowledge({ documentId: f.session.documentId, actor: "assistant", cursor: pending.cursor, operationId: "seen" });
+  await f.service.appendEvent({ type: "ack",  documentId: f.session.documentId, actor: "assistant", cursor: pending.cursor, operationId: "seen" });
   expect(await f.service.move(f.path, f.target)).toMatchObject({ path: f.target, documentId: id, outcome: "applied" });
   expect(f.store.documentForPath(f.path)).toBeNull();
   expect(f.store.documentForPath(f.target)).toMatchObject({ id, active: 1, pinned: 1 });

@@ -56,7 +56,7 @@ test("100000 retained views start without enumeration and resolve only requested
 test("a view keeps its saved state across restarts and a revoked view stays refused", async () => {
   const f = await fixture(); let daemon = await f.start();
   const first = await launch(daemon, f.path), second = await launch(daemon, f.path);
-  const draft = { body: "unsaved", baseRevision: "original-conflict-base", scroll: 12, updatedAt: 1000 };
+  const draft = { body: "unsaved", baseRevision: "original-conflict-base", locationVersion: 1, scroll: 12, updatedAt: 1000 };
   let store = new ViewStore(daemon.service.store.db);
   store.saveDraft(first.id, draft); store.savePosition(first.id, 123, 150);
   daemon.revokeView(second.id);

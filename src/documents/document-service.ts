@@ -367,15 +367,6 @@ export class DocumentService {
       }
     });
   }
-  private eventAction(input: AppendEventInput, type: AnnotationEvent["type"]): Promise<MutationDocumentSnapshot> { return this.appendEvent({ ...input, type, event: input.event ? { ...input.event, type } : undefined }); }
-  appendComment(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "comment"); }
-  reply(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "reply"); }
-  resolve(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "resolve"); }
-  reopen(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "reopen"); }
-  edit(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "edit"); }
-  delete(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "delete"); }
-  acknowledge(input: AppendEventInput): Promise<MutationDocumentSnapshot> { return this.eventAction(input, "ack"); }
-
   async mutationReceipt(documentId: string, operationId: string, requestFingerprint: unknown): Promise<MutationDocumentSnapshot | null> {
     const { source, reference } = await this.readSource(documentId);
     try {

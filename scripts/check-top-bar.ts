@@ -323,7 +323,7 @@ try {
       await assertThemeMenuUpdates(page);
       const unbadged = await markGeometry(page);
       const body = await daemon.service.read(grant.documentId);
-      await daemon.service.appendComment({ documentId: grant.documentId, actor: 'assistant', body: 'A pending review question.',
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: 'A pending review question.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 8, projectionEnd: 31, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision });
       await page.evaluate(() => dispatchEvent(new Event('online')));
       await page.locator('#pending-count').waitFor({ state: 'visible' });

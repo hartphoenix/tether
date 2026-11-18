@@ -597,6 +597,7 @@ async function persistDraft(strict = false): Promise<void> {
     savedEditorMarkdown,
     body: currentContent(markdown),
     baseRevision: currentBodyRevision,
+    locationVersion: currentLocationVersion,
     scroll: canvas?.scroller.scrollTop ?? 0,
   }, strict);
 }
@@ -1115,6 +1116,8 @@ async function start(signal: AbortSignal): Promise<void> {
       const prepared = prepareMarkdown(recovery.body);
       currentFrontmatter = prepared.frontmatter;
       currentBodyRevision = recovery.baseRevision;
+      // A save of the recovered text names the file it was written against.
+      currentLocationVersion = recovery.locationVersion ?? currentLocationVersion;
       if (recovery.conflicted) showConflict(RECOVERED_DRAFT_CONFLICT_MESSAGE);
       crepe.editor.action(replaceAll(prepared.editorMarkdown));
       if (!recovery.conflicted) chrome.setNotice(RECOVERED_DRAFT_NOTICE);

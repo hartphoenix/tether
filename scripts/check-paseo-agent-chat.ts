@@ -45,7 +45,7 @@ try {
       await writeFile(path, '# Agent chat\n\nA passage for review.\n');
       await cli(['turn', 'register', path, '--actor', `Builder ${name}`], name, host);
       const grant = await daemon.service.open(path), body = await daemon.service.read(grant.documentId);
-      await daemon.service.appendComment({ documentId: grant.documentId, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
       let page = await context.newPage();
       page.setDefaultTimeout(12000);
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));

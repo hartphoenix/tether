@@ -398,7 +398,7 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
 
   const seedGrant = await daemon.service.open(path);
   const initial = await daemon.service.read(seedGrant.documentId);
-  const seeded = await daemon.service.appendComment({
+  const seeded = await daemon.service.appendEvent({ type: "comment", 
     documentId: seedGrant.documentId,
     actor: "hart",
     operationId: "seed-comment",

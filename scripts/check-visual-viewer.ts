@@ -67,19 +67,19 @@ try {
         }, kind);
         ids[kind] = [];
         for (let index = 0; index < 3; index++) {
-          const result = await daemon.service.appendComment({ documentId: grant.documentId, actor: 'assistant', body: `${kind} ${index}: Please review this region.`, expectedBodyRevision: snapshot.bodyRevision,
+          const result = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: `${kind} ${index}: Please review this region.`, expectedBodyRevision: snapshot.bodyRevision,
             currentVisualRevision: capture.layoutRevision, evidenceData: capture.png,
             anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision),
               visual: { version: 1, kind, source: block.source, occurrences: 1, ...capture, ...(kind === 'image' ? { sourceRevision } : {}), region: { x: .05 + index * .3, y: .2, width: .2, height: .6 } } } });
           const thread = (result.annotations.threads as DerivedThread[]).at(-1)!;
           ids[kind]!.push(thread.id);
-          if (index === 2) await daemon.service.resolve({ documentId: grant.documentId, actor: 'human', threadId: thread.id });
+          if (index === 2) await daemon.service.appendEvent({ type: "resolve",  documentId: grant.documentId, actor: 'human', threadId: thread.id });
         }
       }
       const seen = await daemon.service.read(grant.documentId);
       await daemon.service.markSeen(grant.documentId, { bodyRevision: seen.bodyRevision, threadSequence: seen.annotations.maxSequence });
       for (const kind of ['image', 'mermaid']) for (const id of ids[kind]!.slice(0, 2)) {
-        await daemon.service.reply({ documentId: grant.documentId, actor: 'assistant', threadId: id, body: `${kind}: New agent activity` });
+        await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: id, body: `${kind}: New agent activity` });
       }
       // Reload only after startup traffic finishes; the suite keeps every page error.
       await page.waitForLoadState('networkidle');

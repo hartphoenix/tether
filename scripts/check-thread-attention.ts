@@ -32,13 +32,13 @@ try {
   const grant = await daemon.service.open(path), initial = await daemon.service.read(grant.documentId);
   for (const exact of ['Alpha passage.', 'Beta passage.', 'Gamma passage.']) {
     const start = markdownProjection(initial.body).indexOf(exact);
-    await daemon.service.appendComment({ documentId: grant.documentId, actor: 'assistant', body: `Review ${exact}`, expectedBodyRevision: initial.bodyRevision,
+    await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: `Review ${exact}`, expectedBodyRevision: initial.bodyRevision,
       anchor: { exact, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact.length, bodyRevision: initial.bodyRevision } });
   }
   const before = await daemon.service.read(grant.documentId);
   const [alpha, beta, gamma] = before.annotations.threads as DerivedThread[];
   await daemon.service.markSeen(grant.documentId, { bodyRevision: initial.bodyRevision, threadSequence: before.annotations.maxSequence });
-  await daemon.service.resolve({ documentId: grant.documentId, actor: 'assistant', threadId: gamma!.id });
+  await daemon.service.appendEvent({ type: "resolve",  documentId: grant.documentId, actor: 'assistant', threadId: gamma!.id });
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   page.setDefaultTimeout(15000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -53,9 +53,9 @@ try {
   await rail.getByRole('button', { name: 'Filter threads', exact: true }).click();
   await rail.locator('[data-filter="all"]').click();
   await attention(alpha!.id, false); await attention(beta!.id, false); await attention(gamma!.id, true);
-  await daemon.service.reply({ documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Live agent reply' });
+  await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Live agent reply' });
   await attention(alpha!.id, true);
-  await daemon.service.reply({ documentId: grant.documentId, actor: 'human', threadId: beta!.id, body: 'My own reply' });
+  await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'human', threadId: beta!.id, body: 'My own reply' });
   await card(beta!.id).getByText('My own reply', { exact: true }).first().waitFor({ state: 'attached' });
   await attention(beta!.id, false);
   const max = (await daemon.service.read(grant.documentId)).annotations.maxSequence;
@@ -90,7 +90,7 @@ try {
   assert(armed.ok);
   await rail.getByRole('button', { name: /^Take the next turn:/ }).click();
   await attention(alpha!.id, false); await attention(gamma!.id, false);
-  await daemon.service.reply({ documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after Go' });
+  await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after Go' });
   await attention(alpha!.id, true);
   const afterGo = (await daemon.service.read(grant.documentId)).annotations.maxSequence;
   await page.waitForFunction(async seq => (await (await fetch('api/file')).json()).seenThreadSequence >= seq, afterGo);
@@ -109,12 +109,12 @@ try {
   const olderRequest = nextRequest();
   await rail.getByRole('button', { name: 'Take the next turn: first', exact: true }).click();
   const older = await olderRequest;
-  await daemon.service.reply({ documentId: grant.documentId, actor: 'assistant', threadId: beta!.id, body: 'Activity between Go presses' });
+  await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: beta!.id, body: 'Activity between Go presses' });
   await attention(beta!.id, true);
   const newerRequest = nextRequest();
   await rail.getByRole('button', { name: 'Take the next turn: second', exact: true }).click();
   const newer = await newerRequest;
-  await daemon.service.reply({ documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after both Go presses' });
+  await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after both Go presses' });
   await attention(alpha!.id, true);
   await newer.fulfill({ json: { state: 'working' } });
   await attention(beta!.id, false); await attention(alpha!.id, true);

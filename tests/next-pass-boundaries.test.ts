@@ -32,7 +32,7 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     expect((await fetch(daemon.origin + route)).status).toBe(200);
     expect((await fetch(daemon.origin + route + "api/bootstrap")).status).toBe(401);
     const revision = (await daemon.service.read(grant.documentId)).bodyRevision;
-    expect((await fetch(daemon.origin + route + "api/draft", { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved", baseRevision: revision, scroll: 55 }) })).status).toBe(200);
+    expect((await fetch(daemon.origin + route + "api/draft", { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved", baseRevision: revision, locationVersion: 1, scroll: 55 }) })).status).toBe(200);
     const port = daemon.port;
     await daemon.stop(); daemon = undefined;
     let contacts = 0;

@@ -33,7 +33,7 @@ test("cookie-free reader and Folio URLs survive restart, preserving scoped state
   expect(presentation.status).toBe(302);
   expect(presentation.headers.get("set-cookie")).toContain("tether_paseo_theme=");
   expect(presentation.headers.get("set-cookie")).not.toContain("tether_session");
-  store.saveDraft(id, { body: "unsaved", baseRevision: "base", scroll: 42, updatedAt: Date.now() });
+  store.saveDraft(id, { body: "unsaved", baseRevision: "base", locationVersion: 1, scroll: 42, updatedAt: Date.now() });
   store.savePosition(id, 42, 150);
   const folio = await controlRecentsLaunch(f.config);
   expect(folio).not.toHaveProperty("expiresAt");
@@ -66,7 +66,7 @@ test("resumed views retain their draft when placement is unused or fails", async
   const launch = await controlLaunch(f.config, f.path);
   const id = new URL(launch.url).pathname.split("/")[2]!;
   const store = new ViewStore(daemon.service.store.db);
-  const draft = { body: "unsaved", baseRevision: "conflict-base", scroll: 14, updatedAt: Date.now() };
+  const draft = { body: "unsaved", baseRevision: "conflict-base", locationVersion: 1, scroll: 14, updatedAt: Date.now() };
   store.saveDraft(id, draft);
   const resumed = await controlRequest<{ url: string }>(f.config, "/control/launch", { path: f.path, resumeId: id });
   expect(resumed.url).toBe(launch.url);

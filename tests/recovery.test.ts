@@ -22,8 +22,8 @@ test('restart retains scoped reader and Folio access, draft, position, and priva
  const s=await launch(daemon,f.path);const doc=await daemon.service.read(s.grant.documentId);
  expect(s.setCookie).toContain('Max-Age=34560000');
  expect(s.setCookie).toContain('HttpOnly; SameSite=Strict');
- await daemon.service.appendComment({documentId: s.grant.documentId,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
- expect((await post(daemon,s.location,s.cookie,'api/draft',{body:'Recovered body',baseRevision:doc.bodyRevision,scroll:123})).status).toBe(200);
+ await daemon.service.appendEvent({ type: "comment", documentId: s.grant.documentId,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
+ expect((await post(daemon,s.location,s.cookie,'api/draft',{body:'Recovered body',baseRevision:doc.bodyRevision,locationVersion:1,scroll:123})).status).toBe(200);
  expect((await post(daemon,s.location,s.cookie,'api/position',{scroll:123,zoom:175})).status).toBe(200);
  expect((await post(daemon,s.location,s.cookie,'api/position',{scroll:456})).status).toBe(200);
  expect((await post(daemon,s.location,s.cookie,'api/position',{scroll:999,zoom:176})).status).toBe(400);
@@ -80,8 +80,8 @@ test('immediate archive invalidates a live view rather than resurrecting deleted
 
 test('start fresh clears conversation while retaining file, Folio entry, and active reader',async()=>{
  const f=await fixture();const daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);const s=await launch(daemon,f.path);const doc=await daemon.service.read(s.grant.documentId);
- await daemon.service.appendComment({documentId: s.grant.documentId,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
- await post(daemon,s.location,s.cookie,'api/draft',{body:'Unsaved document work',baseRevision:doc.bodyRevision,scroll:17});
+ await daemon.service.appendEvent({ type: "comment", documentId: s.grant.documentId,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
+ await post(daemon,s.location,s.cookie,'api/draft',{body:'Unsaved document work',baseRevision:doc.bodyRevision,locationVersion:1,scroll:17});
  await controlRequest(f.config,'/control/folio/start-fresh',{paths:[f.path],confirmed:true});
  const list=await controlRequest<any>(f.config,'/control/folio/list',{view:'active'});expect(list.files).toHaveLength(1);
  const response=await fetch(new URL('api/bootstrap',daemon.origin+s.location),{headers:{cookie:s.cookie}});expect(response.status).toBe(200);const recovered=await response.json() as any;expect(recovered.document.annotations.threads).toHaveLength(0);expect(recovered.draft.body).toBe('Unsaved document work');

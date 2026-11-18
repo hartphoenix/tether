@@ -34,13 +34,13 @@ try {
       const snapshot = await daemon.service.read(grant.documentId);
       for (const [exact, actor, body] of [['Alpha passage.', 'assistant', 'A question about zebras.'], ['Beta passage.', 'human', 'My own note.'], ['Gamma passage.', 'assistant', 'Completed work.']]) {
         const start = markdownProjection(snapshot.body).indexOf(exact!);
-        await daemon.service.appendComment({ documentId: grant.documentId, actor: actor!, body: body!, expectedBodyRevision: snapshot.bodyRevision,
+        await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: actor!, body: body!, expectedBodyRevision: snapshot.bodyRevision,
           anchor: { exact: exact!, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact!.length, bodyRevision: snapshot.bodyRevision } });
       }
       const threads = async () => (await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[];
       const initial = await threads();
       const resolvedId = initial.find(thread => thread.anchor.exact === 'Gamma passage.')!.id;
-      await daemon.service.resolve({ documentId: grant.documentId, actor: 'human', threadId: resolvedId });
+      await daemon.service.appendEvent({ type: "resolve",  documentId: grant.documentId, actor: 'human', threadId: resolvedId });
       const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
       page.setDefaultTimeout(15000);
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -249,13 +249,13 @@ try {
       const visualDocument = await daemon.service.read(visualGrant.documentId);
       const { projection, blocks } = markdownProjectionDetails(visualDocument.body);
       const block = blocks[0]!;
-      const created = await daemon.service.appendComment({ documentId: visualGrant.documentId, actor: 'assistant', body: 'Resolved region',
+      const created = await daemon.service.appendEvent({ type: "comment",  documentId: visualGrant.documentId, actor: 'assistant', body: 'Resolved region',
         expectedBodyRevision: visualDocument.bodyRevision, currentVisualRevision: hash, evidenceData: pixels.toString('base64'),
         anchor: { ...createAnchor(projection, block.start, block.end, visualDocument.bodyRevision),
           visual: { version: 1, kind: 'image', source: 'region.png', occurrences: 1, sourceRevision: hash, layoutRevision: hash,
             evidence: hash, width: 120, height: 80, region: { x: .1, y: .1, width: .5, height: .5 } } } });
       const visualThread = (created.annotations.threads as DerivedThread[])[0]!;
-      await daemon.service.resolve({ documentId: visualGrant.documentId, actor: 'human', threadId: visualThread.id });
+      await daemon.service.appendEvent({ type: "resolve",  documentId: visualGrant.documentId, actor: 'human', threadId: visualThread.id });
       await page.goto((await daemon.launchView(visualGrant.documentId)).url);
       await page.locator('.milkdown-image-block img').waitFor();
       await page.locator('#comment').click();

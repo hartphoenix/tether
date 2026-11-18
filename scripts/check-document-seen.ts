@@ -63,7 +63,7 @@ try {
     if (route.request().method() === "PUT" && !added) {
       added = true;
       const snapshot = await daemon.service.read(grant.documentId);
-      await daemon.service.appendComment({ documentId: grant.documentId, actor: "paseo:race-agent", body: message,
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: "paseo:race-agent", body: message,
         anchor: { exact: "Changed", prefix: "", suffix: " by another author.", projectionStart: 13, projectionEnd: 20, bodyRevision: snapshot.bodyRevision },
         expectedBodyRevision: snapshot.bodyRevision, operationId: "autosave-race-comment" });
     }

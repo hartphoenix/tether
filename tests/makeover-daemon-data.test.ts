@@ -106,7 +106,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     expect(changed.unread).toBe(true); // Folio notices external writes even without a reader poll.
     expect(changed.seen).toEqual(marker);
     const snapshot = await daemon.service.read(grant.documentId);
-    const created = await daemon.service.appendComment({ documentId: grant.documentId, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "comment" });
+    const created = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "comment" });
     expect((created.annotations.threads[0] as import("../src/core/index").DerivedThread).unreceived).toBe(true);
     const beforeAck = (await api("changes", { clientId: "reader" })).data;
     const observed = daemon.service.store.observe({ documentId: grant.documentId }, "consumer", 1, snapshot.bodyRevision);
@@ -153,7 +153,7 @@ test("seen markers persist across restart and follow a document move", async () 
     store.close();
     store = new PrivateStore(file);
     expect(store.seen.marker(doc.id)).toEqual(marker);
-    store.locate({ documentId: doc.id }, "/tmp/moved-seen.md");
+    store.relinkLocation(doc.id, doc.location_version, doc.machine_id, "/tmp/moved-seen.md");
     expect(store.seen.marker(doc.id)).toEqual(marker);
     store.bodyRevisions.record(doc.id, "changed", "agent", 2);
     expect(store.seen.unread(doc.id)).toBe(true);

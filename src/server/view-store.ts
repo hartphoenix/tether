@@ -14,7 +14,8 @@ export type StoredView = {
   createdAt: number;
   target?: HostTarget;
 };
-export type ViewDraft = { body: string; baseRevision: string; scroll: number; updatedAt: number };
+/** `locationVersion` is the locator generation the draft's base came from; null for a draft from before the rebuild. */
+export type ViewDraft = { body: string; baseRevision: string; locationVersion: number | null; scroll: number; updatedAt: number };
 
 export function cookieVerifier(cookie: string): string {
   return createHash("sha256").update(cookie).digest("hex");
@@ -55,12 +56,12 @@ export class ViewStore {
     return (rows as Record<string, unknown>[]).map(row => this.decode(row));
   }
   saveDraft(id: string, draft: ViewDraft): void {
-    this.db.query("INSERT OR REPLACE INTO reader_drafts VALUES (?,?,?,?,?)")
-      .run(id, draft.body, draft.baseRevision, draft.scroll, draft.updatedAt);
+    this.db.query("INSERT OR REPLACE INTO reader_drafts (view_id,body,base_revision,scroll,updated_at,location_version) VALUES (?,?,?,?,?,?)")
+      .run(id, draft.body, draft.baseRevision, draft.scroll, draft.updatedAt, draft.locationVersion);
   }
   draft(id: string): ViewDraft | null {
     const row = this.db.query("SELECT * FROM reader_drafts WHERE view_id=?").get(id) as Record<string, unknown> | null;
-    return row ? { body: row.body as string, baseRevision: row.base_revision as string, scroll: row.scroll as number, updatedAt: row.updated_at as number } : null;
+    return row ? { body: row.body as string, baseRevision: row.base_revision as string, locationVersion: row.location_version as number | null, scroll: row.scroll as number, updatedAt: row.updated_at as number } : null;
   }
   clearDraft(id: string): void { this.db.query("DELETE FROM reader_drafts WHERE view_id=?").run(id); }
   position(id: string): number { return (this.db.query("SELECT scroll FROM reader_positions WHERE view_id=?").get(id) as { scroll: number } | null)?.scroll ?? 0; }

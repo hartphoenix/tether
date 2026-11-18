@@ -339,13 +339,6 @@ export class PrivateStore {
     return transact.immediate();
   }
 
-  locate(path: DocumentReference, target: string): PrivateDocumentRow {
-    const source = this.document(path);
-    if (!source) throw new Error("Conversation not found.");
-    if (this.documentForPath(target, source.machine_id)) throw new PrivateStoreConflictError("The destination already has a Tether record.");
-    return this.relinkLocation(source.id, source.location_version, source.machine_id, target);
-  }
-
   relinkLocation(documentId: string, expectedVersion: number, machineId: string, path: string): PrivateDocumentRow {
     return this.db.transaction(() => {
       const source = this.documentById(documentId);

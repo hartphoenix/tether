@@ -104,7 +104,7 @@ Every request is limited to the view's document. The routes below are stable; ot
 
 ### Saves
 
-`PUT api/file` with `{content, expectedBodyRevision, expectedLocationVersion, baseline?}` saves the body. `expectedLocationVersion` is the `locationVersion` the reader's text came from. A move keeps it; pointing the document at a different file changes it, and a save naming an older one is refused with `409 stale_location`, `outcome: not_applied`. An image upload (`POST api/image`) names the same value in its `x-tether-location-version` header. `api/changes` reports the current `locationVersion`.
+`PUT api/file` with `{content, expectedBodyRevision, expectedLocationVersion, baseline?}` saves the body. `expectedLocationVersion` is the `locationVersion` the reader's text came from. A move keeps it; pointing the document at a different file changes it, and a save naming an older one is refused with `409 stale_location`, `outcome: not_applied`. An image upload (`POST api/image`) names the same value in its `x-tether-location-version` header, and so does a recovery draft (`POST api/draft`), so a draft made before a relink reopens held for review instead of saving into the new file. `api/changes` reports the current `locationVersion`.
 
 ### Body history
 

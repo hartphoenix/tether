@@ -1541,8 +1541,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (apiPath === "/draft" && request.method === "POST") {
         const body = await requestJson(request);
-        if (typeof body.body !== "string" || body.body.length > 8_000_000 || typeof body.baseRevision !== "string") return error("invalid_request", "Invalid draft.", 400);
-        views.saveDraft(view.id, { body: body.body, baseRevision: body.baseRevision, scroll: typeof body.scroll === "number" && Number.isFinite(body.scroll) ? Math.max(0, body.scroll) : 0, updatedAt: now() });
+        if (typeof body.body !== "string" || body.body.length > 8_000_000 || typeof body.baseRevision !== "string" || !Number.isSafeInteger(body.locationVersion)) return error("invalid_request", "Invalid draft.", 400);
+        views.saveDraft(view.id, { body: body.body, baseRevision: body.baseRevision, locationVersion: body.locationVersion as number, scroll: typeof body.scroll === "number" && Number.isFinite(body.scroll) ? Math.max(0, body.scroll) : 0, updatedAt: now() });
         return json({ saved: true });
       }
       if (apiPath === "/draft" && request.method === "DELETE") { views.clearDraft(view.id); return json({ cleared: true }); }
@@ -1863,7 +1863,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json({ ...await recents.changeFilter(body.action as "save" | "set-active" | "delete", body.text, body.active as boolean | undefined), instanceId });
         } catch (cause) { return controlError(cause); }
       }
-      if (request.method === "POST" && suffix === "/api/lease") { return json({ ok: true }); }
       if (request.method === "POST" && suffix === "/api/pick") {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         if (!pickFiles) return error("picker_unavailable", "The native Markdown picker is unavailable on this platform.", 501);

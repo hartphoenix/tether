@@ -1,3 +1,4 @@
+import { DocumentService } from "../src/documents/document-service";
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -342,10 +343,12 @@ test("lists missing Folio records and locates them without merging conversations
   const canonicalOld = await realpath(old);
   await unlink(old);
   expect((await registry.listFolio({ missing: true }))[0]).toMatchObject({ path: canonicalOld, missing: true });
-  const located = await registry.locate(canonicalOld, target);
-  expect(located).toMatchObject({ path: await realpath(target), missing: false });
+  // Folio's Locate is the document service's relink.
+  const service = new DocumentService({ store }), id = store.documentForPath(canonicalOld)!.id;
+  await service.relink(id, store.localMachineId, target);
+  expect((await registry.listFolio()).find(entry => entry.id === id)).toMatchObject({ path: await realpath(target), missing: false });
   await registry.add(occupied);
-  await expect(registry.locate(target, occupied)).rejects.toThrow("already has a Folio conversation");
+  await expect(service.relink(id, store.localMachineId, occupied)).rejects.toThrow("already has a Tether record");
   store.close();
 });
 
@@ -502,7 +505,8 @@ test("record actions survive redirected paths, missing files, and repeated archi
     await registry.delete([target]);
     expect((await registry.listFolio({ view: "archive" }))[0]).toMatchObject({ id: original.id, pinned: true });
     await registry.restore([path]);
-    const located = await registry.locate(path, target);
+    await new DocumentService({ store }).relink(original.id, store.localMachineId, target);
+    const located = (await registry.listFolio()).find(entry => entry.id === original.id)!;
     expect(located).toMatchObject({ id: original.id, fileIssue: null, path: await realpath(target) });
     await unlink(target);
     expect((await registry.listFolio())[0]?.fileIssue?.code).toBe("folio_file_missing");
