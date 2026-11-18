@@ -170,7 +170,7 @@ When an agent session runs `recents add`, `folio add`, `folio restore` or `open`
 
 `folio import`, `folio locate` and `document move` never register Go.
 
-For local embedding, `tether folio --url` (also `tether recents --url`) returns `{url, expiresAt}` in the usual result envelope without opening a view or starting a host bridge. `--host` selects the target for subsequent document opens; focus flags have no placement effect with `--url`. On a local listener whose account check is `checked`, as on macOS, the URL is a durable `/r/VIEW_ID/` view that needs no ticket or cookie, and `expiresAt` is `9007199254740991` (never expires). On an unchecked listener, the URL contains a one-use launch ticket, valid for 30 seconds: consume it immediately and do not log or persist it. Its redirect sets a scoped browser cookie, which the final Folio URL requires. See [reader routes](http-api.md#reader-routes).
+For local embedding, `tether folio --url` (also `tether recents --url`) returns `{url, expiresAt}` in the usual result envelope without opening a view or starting a host bridge. `--host` selects the target for subsequent document opens; focus flags have no placement effect with `--url`. The URL contains a one-use launch ticket, valid for 30 seconds: consume it immediately and do not log or persist it. Its redirect establishes a scoped browser cookie; the final Folio URL requires that cookie to work.
 
 ## Folio and file operations
 
