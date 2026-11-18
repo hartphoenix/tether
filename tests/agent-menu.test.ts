@@ -99,7 +99,7 @@ test('chat capability is fresh per menu, hidden from keyboard navigation, and ne
     finish(false); await Promise.resolve(); expect(visible()).toHaveLength(3);
     menu.open('role', 5, 5, 'document');
     finish(true); await Promise.resolve(); expect(visible()).toHaveLength(4);
-    expect(visible().at(0)?.querySelector('.phosphor-chat-circle-text')).not.toBeNull();
+    expect(visible().at(0)?.querySelector('.lucide-message-circle-text')).not.toBeNull();
     visible().at(0)!.click(); await Bun.sleep(0);
     expect(notices).toEqual(['The panel closed']);
     menu.open('role', 5, 5, 'document');
