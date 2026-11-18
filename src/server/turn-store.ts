@@ -39,6 +39,9 @@ export class TurnStore {
       });
   }
   save(turn: SavedTurn): void {
+    // An endpoint left with a host but no registrations no longer routes anything; this registration waits.
+    this.db.query(`UPDATE endpoints SET host_id=NULL, owner=NULL WHERE participant_id=? AND host_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM registrations WHERE participant_id=?)`).run(turn.agentId, turn.agentId);
     this.db.query(`INSERT INTO registrations(document_id,participant_id,label,invitation_id)
       SELECT id,?,?,? FROM documents WHERE machine_id=? AND path=?
         AND NOT EXISTS (SELECT 1 FROM endpoints WHERE participant_id=? AND host_id IS NOT NULL)

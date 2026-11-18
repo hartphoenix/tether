@@ -117,5 +117,9 @@ test("a turn-wait unregister never removes a host-delivered registration", () =>
   expect(turns.restore()).toEqual([{ path: document.path, agentId: "waiter", state: "ready" }]);
   turns.remove(document.path, "waiter");
   expect(turns.restore()).toEqual([]);
+  // A participant whose last host registration went now waits; its registration persists.
+  turns.save({ path: document.path, agentId: "agent", state: "ready" });
+  expect(turns.restore()).toEqual([{ path: document.path, agentId: "agent", state: "ready" }]);
+  expect(hosts.subscriptions()).toEqual([]);
   store.close();
 });
