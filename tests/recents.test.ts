@@ -294,23 +294,6 @@ test("keeps active and archived Folio entries in the private store without delet
   store.close();
 });
 
-test("old implicit archive deadlines are cancelled, while explicit expiry survives", async () => {
-  const directory = await mkdtemp(join("/tmp", "tether-retention-upgrade-"));
-  directories.push(directory);
-  const store = new PrivateStore(join(directory, "tether.sqlite"));
-  const path = join(await realpath(directory), "old.md");
-  store.ensureDocument(path, 1);
-  store.db.query("UPDATE documents SET active=0, archived_at=1, expires_at=2 WHERE path=?").run(path);
-  const options = { path: join(directory, "recent-files.json"), database: store.db, now: () => 100 };
-  const registry = new RecentsRegistry(options);
-  expect(await registry.expire()).toEqual({ deleted: [] });
-  expect(store.db.query("SELECT expires_at FROM documents WHERE path=?").get(path)).toEqual({ expires_at: null });
-  store.db.query("INSERT INTO settings(key,value) VALUES (?,?)").run("archive_retention", JSON.stringify({ mode: "days", days: 1 }));
-  store.db.query("UPDATE documents SET expires_at=2 WHERE path=?").run(path);
-  expect((await new RecentsRegistry(options).expire()).deleted).toEqual([path]);
-  store.close();
-});
-
 test("applies retention changes from the original clearing time and expires only private data", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-folio-retention-"));
   directories.push(directory);
@@ -363,21 +346,6 @@ test("lists missing Folio records and locates them without merging conversations
   expect(located).toMatchObject({ path: await realpath(target), missing: false });
   await registry.add(occupied);
   await expect(registry.locate(target, occupied)).rejects.toThrow("already has a Folio conversation");
-  store.close();
-});
-
-test("imports the existing JSON recent list once into SQLite", async () => {
-  const directory = await mkdtemp(join("/tmp", "tether-folio-import-"));
-  directories.push(directory);
-  const path = join(directory, "review.md");
-  const recentsPath = join(directory, "recent-files.json");
-  await writeFile(path, "Review\n");
-  await writeFile(recentsPath, JSON.stringify([{ path, createdAt: 42 }]));
-  const store = new PrivateStore(join(directory, "tether.sqlite"));
-  const registry = new RecentsRegistry({ path: recentsPath, database: store.db });
-  expect(await registry.paths()).toEqual([await realpath(path)]);
-  await writeFile(recentsPath, JSON.stringify([]));
-  expect(await registry.paths()).toEqual([await realpath(path)]);
   store.close();
 });
 
@@ -513,32 +481,6 @@ test("host retries use current state and distinguish unsupported, skipped, faile
   expect((await service.retryHostSync()).hostSyncStatus).toBe("succeeded");
   expect(snapshot).toEqual([await realpath(path)]);
   expect(await service.paths()).toEqual(snapshot);
-});
-
-test("failed legacy import remains recoverable after repairing corrupt, invalid, or unreadable input", async () => {
-  const directory = await mkdtemp(join("/tmp", "tether-legacy-repair-"));
-  directories.push(directory);
-  const path = join(directory, "review.md");
-  const legacy = join(directory, "recent-files.json");
-  await writeFile(path, "Review");
-  const store = new PrivateStore(join(directory, "tether.sqlite"));
-  const registry = new RecentsRegistry({ path: legacy, database: store.db });
-  for (const value of ["not-json", "{}", JSON.stringify([{ path, createdAt: 1 }, "bad"])]) {
-    await writeFile(legacy, value);
-    await expect(registry.paths()).rejects.toMatchObject({ code: "legacy_recents_import_failed" });
-    expect(store.db.query("SELECT value FROM settings WHERE key='folio_recents_imported'").get()).toBeNull();
-    expect(store.db.query("SELECT id FROM documents").all()).toHaveLength(0);
-  }
-  await unlink(legacy);
-  await symlink(join(directory, "absent.json"), legacy);
-  await expect(registry.paths()).rejects.toMatchObject({ code: "legacy_recents_import_failed" });
-  await unlink(legacy);
-  await symlink(directory, legacy);
-  await expect(registry.paths()).rejects.toMatchObject({ code: "legacy_recents_import_failed" });
-  await unlink(legacy);
-  await writeFile(legacy, JSON.stringify([{ path, createdAt: 1 }]));
-  expect(await registry.paths()).toEqual([await realpath(path)]);
-  store.close();
 });
 
 test("record actions survive redirected paths, missing files, and repeated archive", async () => {

@@ -4,7 +4,8 @@ export type Draft = { id: string; quote: string; feedback: string };
 export type Submission = { id: string; prose: string; text: string; attachments: unknown[]; draftIds: string[]; messageId: string | null; wire: string | null; state: "prepared" | "dispatching" };
 export type ChatState = { drafts: Draft[]; submission: Submission | null };
 
-/** Isolated prototype tables, owned by a Tether service process. No document ledger writes. */
+/** Isolated prototype tables, owned by a Tether service process. No document ledger writes.
+ * Only the delivery prototype creates them; the shipped service never does, so they sit outside `src/storage/schema.ts`. */
 export class PrototypeStore {
   constructor(private db: Database) {
     db.exec(`PRAGMA busy_timeout=5000;

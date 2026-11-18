@@ -1,5 +1,5 @@
+import { goDatabase } from "./go-store";
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import type { TurnRoute } from "../src/hosts/turn-route";
 const ids = ["paseo", "cmux-claude", "codex-queue", "cmux-type", "pull"];
 async function fixture(id: string) {
   const dir = await mkdtemp(join(tmpdir(), "tether-route-"));
-  const db = new Database(":memory:"), turns = new HostTurns(db);
+  const db = goDatabase([["doc", "/doc.md", "machine"]]), turns = new HostTurns(db);
   const recipientId = id === "paseo" ? "paseo:agent" : id === "cmux-claude" || id === "pull" ? "claude:agent" : "codex:agent";
   const hostId = id === "paseo" ? "paseo-host" : id === "pull" ? "tether:terminal" : "tether:cmux";
   let idle = true, blocker: "draft" | "dialog" | undefined, failures = false;

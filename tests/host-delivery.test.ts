@@ -297,8 +297,8 @@ test("retained tether:wave registrations persist and complete Go through the loc
     const subscription = f.subscriptions()[0]!;
     f.daemon.hostTurns.unregister(subscription.documentId, subscription.agentId);
     f.daemon.hostTurns.register({ ...subscription, hostId: "tether:wave" });
-    const stored = f.daemon.service.store.db.query("SELECT payload FROM host_turn_subscriptions").get() as { payload: string };
-    expect(JSON.parse(stored.payload).hostId).toBe("tether:wave");
+    const stored = f.daemon.service.store.db.query("SELECT host_id FROM endpoints WHERE participant_id=?").get(subscription.agentId) as { host_id: string };
+    expect(stored.host_id).toBe("tether:wave");
     await r.press("claude:legacy");
     // This reason is written by the lease/snapshot loop, before turn wait claims the press.
     await until(async () => (await r.turns())[0]?.reason === "Waiting for the agent's turn wait");

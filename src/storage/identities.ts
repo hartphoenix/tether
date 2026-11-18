@@ -33,15 +33,7 @@ function validName(name: unknown): string {
  * icon and color it was given, so old messages look as they did.
  */
 export class Identities {
-  constructor(private readonly db: Database) {
-    db.exec(`CREATE TABLE IF NOT EXISTS identities (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, name_source TEXT NOT NULL CHECK(name_source IN ('agent','human')),
-      icon TEXT NOT NULL, color_slot INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'agent' CHECK(kind IN ('agent','human')),
-      created_at INTEGER NOT NULL, last_seen_at INTEGER);
-      CREATE TABLE IF NOT EXISTS role_receivers (role_id TEXT PRIMARY KEY, session_id TEXT UNIQUE NOT NULL);
-      CREATE TABLE IF NOT EXISTS retired_role_sessions (session_id TEXT PRIMARY KEY);
-      INSERT OR IGNORE INTO settings(key,value) VALUES ('identity_revision','0');`);
-  }
+  constructor(private readonly db: Database) {}
 
   /** Changes whenever a name, icon or color the reader shows could change. */
   revision(): number {
@@ -60,7 +52,7 @@ export class Identities {
 
   /** Host sessions may change; attribution and mention IDs never do. */
   signingId(sessionId: string): string {
-    const binding = this.db.query("SELECT role_id FROM role_receivers WHERE session_id=?").get(sessionId) as { role_id: string } | null;
+    const binding = this.db.query("SELECT participant_id AS role_id FROM endpoints WHERE receiver_id=?").get(sessionId) as { role_id: string } | null;
     if (binding) return binding.role_id;
     if (this.db.query("SELECT 1 FROM retired_role_sessions WHERE session_id=?").get(sessionId)) {
       fail("agent_role_reassigned", "This session's role was taken over. Stop using its identity; the new session owns it.", 409);
@@ -69,7 +61,7 @@ export class Identities {
   }
 
   receiver(roleId: string): string {
-    return (this.db.query("SELECT session_id FROM role_receivers WHERE role_id=?").get(roleId) as { session_id: string } | null)?.session_id ?? roleId;
+    return (this.db.query("SELECT receiver_id AS session_id FROM endpoints WHERE participant_id=? AND receiver_id IS NOT NULL").get(roleId) as { session_id: string } | null)?.session_id ?? roleId;
   }
 
   takeOver(roleId: string, sessionId: string, expectedReceiver: string, now = Date.now()): Identity {
@@ -77,10 +69,10 @@ export class Identities {
     if (!this.row(roleId)) fail("agent_role_missing", "The role no longer exists.", 409);
     const current = this.receiver(roleId);
     if (current !== expectedReceiver && current !== sessionId) fail("agent_role_changed", "The role has changed receivers. Copy a fresh role takeover prompt.", 409);
-    const other = this.db.query("SELECT role_id FROM role_receivers WHERE session_id=?").get(sessionId) as { role_id: string } | null;
+    const other = this.db.query("SELECT participant_id AS role_id FROM endpoints WHERE receiver_id=?").get(sessionId) as { role_id: string } | null;
     if (other && other.role_id !== roleId) fail("agent_role_conflict", "This session already holds a different role.", 409);
     this.db.query("INSERT OR IGNORE INTO retired_role_sessions VALUES(?)").run(current);
-    this.db.query("INSERT INTO role_receivers VALUES(?,?) ON CONFLICT(role_id) DO UPDATE SET session_id=excluded.session_id").run(roleId, sessionId);
+    this.db.query("INSERT INTO endpoints(participant_id,receiver_id) VALUES(?,?) ON CONFLICT(participant_id) DO UPDATE SET receiver_id=excluded.receiver_id").run(roleId, sessionId);
     this.db.query("UPDATE identities SET last_seen_at=? WHERE id=?").run(now, roleId);
     return toIdentity(this.row(roleId)!);
   }
@@ -142,7 +134,7 @@ export class Identities {
     return this.db.transaction((): AgentClaim => {
       const existing = this.row(id);
       if (existing && requestedIcon !== undefined && existing.icon !== requestedIcon) fail("agent_icon_fixed", "An existing identity keeps its icon. Omit --icon.", 409);
-      const keep = existing?.name_source === "human" || !!this.db.query("SELECT 1 FROM role_receivers WHERE role_id=?").get(id);
+      const keep = existing?.name_source === "human" || !!this.db.query("SELECT 1 FROM endpoints WHERE participant_id=? AND receiver_id IS NOT NULL").get(id);
       if (!keep && existing?.name !== name) {
         const holder = this.conflict(name, id, now);
         if (holder) fail("agent_name_taken", `Another active agent is already named "${holder.name}". Choose a name for your role that's easy to tell apart from it, and pass it with --actor. If Tether issued you an agent ID earlier, pass that with --agent-id.`, 409);

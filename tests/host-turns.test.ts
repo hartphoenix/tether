@@ -1,10 +1,10 @@
+import { goDatabase } from "./go-store";
 import { test, expect } from "bun:test";
-import { Database } from "bun:sqlite";
 import { HostTurns, turnEventStream } from "../src/server/host-turns";
 
 const registration = { documentId: "doc-a", machineId: "machine-a", path: "/a.md", agentId: "paseo:agent-a", hostId: "host-a", owner: "local", behavior: "steer" as const };
 test("role takeover moves every registration, cancels unsent invitations, and fences stale receivers", () => {
-  const db = new Database(":memory:"), service = new HostTurns(db);
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db);
   service.register({ ...registration, label: "Build" });
   service.register({ ...registration, documentId: "doc-b" });
   const old = service.enqueue(service.prepare("doc-a", registration.agentId, "old"));
@@ -29,7 +29,7 @@ test("role takeover moves every registration, cancels unsent invitations, and fe
   db.close();
 });
 test("host invitations survive service reconstruction, replay safely and require acceptance before completion", () => {
-  const db = new Database(":memory:");
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]);
   let service = new HostTurns(db);
   service.register(registration);
   const press = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "operation-a"));
@@ -53,7 +53,7 @@ test("host invitations survive service reconstruction, replay safely and require
   db.close();
 });
 test("host leases fence duplicate adapters, expired owners and different connections", () => {
-  const db = new Database(":memory:"); let now = 1;
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]); let now = 1;
   const service = new HostTurns(db, () => now);
   service.register(registration);
   const press = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "op"));
@@ -69,7 +69,7 @@ test("host leases fence duplicate adapters, expired owners and different connect
   db.close();
 });
 test("document and host identity fence registration, operation replay and concurrent agent sends", () => {
-  const db = new Database(":memory:"), service = new HostTurns(db);
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db);
   service.register(registration);
   expect(() => service.register({ ...registration, hostId: "other" })).toThrow("different");
   service.register({ ...registration, documentId: "doc-b", path: "/b.md" });
@@ -84,7 +84,7 @@ test("document and host identity fence registration, operation replay and concur
 });
 
 test("revoking a stream closes it and removing a claimed subscription blocks its final send check", async () => {
-  const db = new Database(":memory:"), service = new HostTurns(db), lifetime = new AbortController();
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db), lifetime = new AbortController();
   service.register(registration);
   let live = true;
   const stream = turnEventStream(lifetime.signal, fn => service.subscribe(fn), () => service.snapshot("local", "host-a"), () => live);
@@ -104,7 +104,7 @@ test("revoking a stream closes it and removing a claimed subscription blocks its
 });
 
 test("an expired host lease withdraws readiness without removing its registration", () => {
-  const db = new Database(":memory:"); let now = 1;
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]); let now = 1;
   const service = new HostTurns(db, () => now);
   service.register(registration);
   service.lease("local", registration.hostId, "adapter");
@@ -118,7 +118,7 @@ test("an expired host lease withdraws readiness without removing its registratio
 });
 
 test("transport loss preserves a queued invitation across restart without making idle roles ready", () => {
-  const db = new Database(":memory:");
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"], ["idle-document", "/idle.md", "machine-a"]]);
   let service = new HostTurns(db);
   try {
     service.register(registration);

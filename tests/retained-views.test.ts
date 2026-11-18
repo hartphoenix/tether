@@ -25,8 +25,9 @@ async function launch(daemon: TetherDaemon, path: string) {
 test("100000 retained views start without restoration and resolve only requested IDs", async () => {
   const f = await fixture(); let daemon = await f.start();
   const reader = await launch(daemon, f.path), db = daemon.service.store.db;
-  const insert = db.query("INSERT INTO reader_views(id,kind,path,verifier,created_at) VALUES(?,?,?,?,?)");
-  db.transaction(() => { for (let n = 1; n < 100000; n++) insert.run(`history-${n}`, n % 2 ? "document" : "folio", n % 2 ? `/missing/${n}.md` : null, "a".repeat(64), 1); })();
+  const insert = db.query("INSERT INTO reader_views(id,kind,document_id,verifier,created_at) VALUES(?,?,?,?,?)");
+  const documentId = daemon.service.store.documentForPath(await realpath(f.path))!.id;
+  db.transaction(() => { for (let n = 1; n < 100000; n++) insert.run(`history-${n}`, n % 2 ? "document" : "folio", n % 2 ? documentId : null, "a".repeat(64), 1); })();
   await daemon.stop();
   const list = ViewStore.prototype.list, get = ViewStore.prototype.get, inspect = LocalFileAccess.prototype.inspect;
   let lookups = 0, inspections = 0;

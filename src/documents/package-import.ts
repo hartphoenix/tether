@@ -1,4 +1,4 @@
-import { saveEvidence, evidenceTable } from "./visual-evidence";
+import { saveEvidence } from "./visual-evidence";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -31,10 +31,6 @@ export async function importPackageItems(
 ): Promise<PackageImportResult> {
   await mkdir(resolve(directory), { recursive: true });
   const root = await realpath(resolve(directory));
-  store.db.exec(`CREATE TABLE IF NOT EXISTS package_import_receipts (
-    fingerprint TEXT PRIMARY KEY, path TEXT NOT NULL, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, created_at INTEGER NOT NULL
-  )`);
-  evidenceTable(store);
   const completed: PackageImportResult["completed"] = [];
   const failed: PackageImportResult["failed"] = [];
   for (const [index, item] of items.entries()) {
@@ -60,8 +56,8 @@ export async function importPackageItems(
         const document = store.ensureDocument(path, now());
         for (const event of item.events) if ("anchor" in event && event.anchor.visual) saveEvidence(store, path, event.anchor, item.evidence?.[event.anchor.visual.evidence]);
         store.replaceEvents(path, item.events, now());
-        store.db.query("INSERT INTO package_import_receipts(fingerprint,path,document_id,created_at) VALUES (?,?,?,?)")
-          .run(key, path, document.id, now());
+        store.db.query("INSERT INTO package_import_receipts(fingerprint,document_id,created_at) VALUES (?,?,?)")
+          .run(key, document.id, now());
       }).immediate();
       committed = true;
       completed.push({ index, path, replayed: false });

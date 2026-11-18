@@ -15,11 +15,6 @@ export class HostTurns {
   private revision: number;
   private inventories = new Map<string, ReachInventory>();
   constructor(private db: Database, private now = Date.now) {
-    db.exec(`CREATE TABLE IF NOT EXISTS host_turn_subscriptions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS host_turn_signals (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS host_turn_behaviors (id TEXT PRIMARY KEY, behavior TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS host_turn_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
-      INSERT OR IGNORE INTO host_turn_meta VALUES(1,0);`);
     this.revision = (db.query("SELECT revision FROM host_turn_meta").get() as { revision: number }).revision;
   }
   connected(owner: string, hostId: string): boolean {
@@ -32,8 +27,35 @@ export class HostTurns {
     this.revision++;
     for (const listener of this.listeners) listener();
   }
+  /** Registrations whose participant a host delivers to. The endpoint and the path each have one home. */
   subscriptions(): HostSubscription[] {
-    return (this.db.query("SELECT payload FROM host_turn_subscriptions").all() as { payload: string }[]).map(row => JSON.parse(row.payload));
+    return (this.db.query(`SELECT r.document_id, r.participant_id, r.label, r.invitation_id, r.availability,
+        e.receiver_id, e.host_id, e.owner, d.path, d.machine_id
+      FROM registrations r JOIN endpoints e ON e.participant_id=r.participant_id AND e.host_id IS NOT NULL
+      JOIN documents d ON d.id=r.document_id ORDER BY r.rowid`).all() as Array<Record<string, string | null>>).map(row => {
+      const subscription: HostSubscription = { documentId: row.document_id!, path: row.path!, machineId: row.machine_id!, agentId: row.participant_id!,
+        recipientId: row.receiver_id ?? row.participant_id!, hostId: row.host_id!, owner: row.owner!, behavior: "steer" };
+      if (row.label) subscription.label = row.label;
+      if (row.invitation_id) subscription.signalId = row.invitation_id;
+      if (row.availability) subscription.availability = row.availability;
+      subscription.behavior = this.preference(subscription) ?? "steer";
+      return subscription;
+    });
+  }
+  private preference(s: Pick<HostSubscription, "owner" | "hostId" | "agentId" | "recipientId">): TurnBehavior | undefined {
+    return (this.db.query("SELECT behavior FROM host_turn_behaviors WHERE id=?").get(JSON.stringify([s.owner, s.hostId, recipient(s)])) as { behavior: TurnBehavior } | null)?.behavior;
+  }
+  /** Store a registration and its participant's endpoint. */
+  private put(s: HostSubscription): void {
+    this.db.transaction(() => {
+      this.db.query(`INSERT INTO endpoints(participant_id,receiver_id,host_id,owner) VALUES(?,?,?,?)
+        ON CONFLICT(participant_id) DO UPDATE SET host_id=excluded.host_id, owner=excluded.owner,
+        receiver_id=COALESCE(excluded.receiver_id, endpoints.receiver_id)`)
+        .run(s.agentId, recipient(s) === s.agentId ? null : recipient(s), s.hostId, s.owner);
+      this.db.query(`INSERT INTO registrations(document_id,participant_id,label,invitation_id,availability) VALUES(?,?,?,?,?)
+        ON CONFLICT(document_id,participant_id) DO UPDATE SET label=excluded.label, invitation_id=excluded.invitation_id, availability=excluded.availability`)
+        .run(s.documentId, s.agentId, s.label ?? null, s.signalId ?? null, s.availability ?? null);
+    })();
   }
   signal(id: string): HostSignal | undefined {
     const row = this.db.query("SELECT payload FROM host_turn_signals WHERE id=?").get(id) as { payload: string } | null;
@@ -61,8 +83,7 @@ export class HostTurns {
       if (!existing.handoff || existing.documentId !== input.documentId || existing.agentId !== input.agentId || existing.hostId !== input.hostId) throw fail("Operation ID was already used for another invitation.");
       return existing;
     }
-    const preference = this.db.query("SELECT behavior FROM host_turn_behaviors WHERE id=?").get(JSON.stringify([input.owner, input.hostId, recipient(input)])) as { behavior: TurnBehavior } | null;
-    const signal: HostSignal = { ...input, handoff: true, signalId: crypto.randomUUID(), requestedAt: new Date(this.now()).toISOString(), state: "pending", behavior: preference?.behavior ?? "steer" };
+    const signal: HostSignal = { ...input, handoff: true, signalId: crypto.randomUUID(), requestedAt: new Date(this.now()).toISOString(), state: "pending", behavior: this.preference(input) ?? "steer" };
     this.saveSignal(signal); this.changed(); return signal;
   }
   created(owner: string, hostId: string, token: string, signalId: string, agentId: string): HostSignal {
@@ -75,12 +96,12 @@ export class HostTurns {
   }
   register(input: HostSubscription): HostSubscription {
     const existing = this.subscriptions().find(s => s.documentId === input.documentId && s.agentId === input.agentId);
-    if (existing && (existing.hostId !== input.hostId || existing.owner !== input.owner)) throw fail("The agent is registered to a different host connection.");
-    if (existing && recipient(existing) !== recipient(input)) throw fail("Use role takeover to change the receiving session.");
-    const preference = this.db.query("SELECT behavior FROM host_turn_behaviors WHERE id=?").get(JSON.stringify([input.owner, input.hostId, recipient(input)])) as { behavior: TurnBehavior } | null;
-    const subscription = { ...input, availability: existing?.availability ?? (isLocalHost(input.hostId) ? "Checking agent delivery" : undefined), behavior: preference?.behavior ?? existing?.behavior ?? input.behavior, signalId: existing?.signalId };
-    this.db.query("INSERT INTO host_turn_subscriptions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload")
-      .run(key(input.documentId, input.agentId), JSON.stringify(subscription));
+    // One endpoint per participant: while it has registrations, a new one must use the same host and receiver.
+    const current = existing ?? this.subscriptions().find(s => s.agentId === input.agentId);
+    if (current && (current.hostId !== input.hostId || current.owner !== input.owner)) throw fail("The agent is registered to a different host connection.");
+    if (current && recipient(current) !== recipient(input)) throw fail("Use role takeover to change the receiving session.");
+    const subscription = { ...input, availability: existing?.availability ?? (isLocalHost(input.hostId) ? "Checking agent delivery" : undefined), behavior: this.preference(input) ?? input.behavior, signalId: existing?.signalId };
+    this.put(subscription);
     this.changed();
     return subscription;
   }
@@ -90,7 +111,8 @@ export class HostTurns {
     if (!subscriptions.length) throw fail("This role has no Go registration.");
     for (const s of subscriptions) {
       if (s.owner !== owner) throw fail("This role belongs to a different connection.", 403);
-      if (recipient(s) !== expectedRecipient && !(recipient(s) === recipientId && s.hostId === hostId)) throw fail("The role changed. Copy a fresh role takeover prompt.");
+      // The receiver has one home; Identities.takeOver may already have moved it to the new session.
+      if (recipient(s) !== expectedRecipient && recipient(s) !== recipientId) throw fail("The role changed. Copy a fresh role takeover prompt.");
     }
     this.db.transaction(() => {
       for (const s of subscriptions) {
@@ -101,22 +123,9 @@ export class HostTurns {
           signal.reason = "Role taken over; invitation retired without replay. The previous session may already have received it.";
           this.saveSignal(signal);
         }
-        const next = { ...s, recipientId, hostId, signalId: undefined, availability: undefined };
-        this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify(next), key(s.documentId, agentId));
+        this.put({ ...s, recipientId, hostId, signalId: undefined, availability: undefined });
       }
     })();
-    this.changed();
-  }
-  /** Upgrade an old host registration without replaying any historical send. */
-  adopt(input: HostSubscription, previous?: { signalId: string; acceptedAt?: string; reason?: string; requestedAt?: string }): void {
-    if (this.subscriptions().some(s => s.documentId === input.documentId && s.agentId === input.agentId)) return;
-    this.register(input);
-    if (!previous) return;
-    const signal: HostSignal = { ...input, ...previous, operationId: `legacy:${previous.signalId}`, state: "uncertain",
-      requestedAt: previous.requestedAt ?? new Date(this.now()).toISOString(), text: "",
-      reason: previous.reason ?? "Previous host delivery needs acceptance review; no resend attempted." };
-    this.saveSignal(signal);
-    this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify({ ...input, signalId: signal.signalId }), key(input.documentId, input.agentId));
     this.changed();
   }
   unregister(documentId: string, agentId: string, owner?: string): boolean {
@@ -128,7 +137,7 @@ export class HostTurns {
       signal.state = "failed"; signal.reason = "Registration removed; delivery may already have been accepted.";
       this.saveSignal(signal);
     }
-    this.db.query("DELETE FROM host_turn_subscriptions WHERE id=?").run(key(documentId, agentId));
+    this.db.query("DELETE FROM registrations WHERE document_id=? AND participant_id=?").run(documentId, agentId);
     this.changed();
     return true;
   }
@@ -164,8 +173,7 @@ export class HostTurns {
     this.db.transaction(() => {
       if (capture) signal.text = capture(signal);
       this.saveSignal(signal);
-      subscription.signalId = signal.signalId;
-      this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify(subscription), key(signal.documentId, signal.agentId));
+      this.db.query("UPDATE registrations SET invitation_id=? WHERE document_id=? AND participant_id=?").run(signal.signalId, signal.documentId, signal.agentId);
     })();
     this.changed();
     return signal;
@@ -268,13 +276,13 @@ export class HostTurns {
     for (const s of this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId && recipient(s) === agentId && (!documentId || s.documentId === documentId))) {
       if (s.availability === reason) continue;
       s.availability = reason;
-      this.db.query("UPDATE host_turn_subscriptions SET payload=? WHERE id=?").run(JSON.stringify(s), key(s.documentId, s.agentId));
+      this.db.query("UPDATE registrations SET availability=? WHERE document_id=? AND participant_id=?").run(reason ?? null, s.documentId, s.agentId);
       this.changed();
     }
   }
   behavior(owner: string, hostId: string, agentId: string, behavior: TurnBehavior): void {
     this.db.query("INSERT INTO host_turn_behaviors VALUES(?,?) ON CONFLICT(id) DO UPDATE SET behavior=excluded.behavior").run(JSON.stringify([owner, hostId, agentId]), behavior);
-    for (const subscription of this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId && recipient(s) === agentId)) this.register({ ...subscription, behavior });
+    this.changed();
   }
   revoke(owner: string): void { for (const id of this.leases.keys()) if (JSON.parse(id)[0] === owner) this.leases.delete(id); this.changed(); }
 }

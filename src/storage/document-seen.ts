@@ -4,12 +4,7 @@ export type SeenMarker = { bodyRevision: string; threadSequence: number };
 
 /** Reader attention is independent of agent acknowledgements and change review. */
 export class DocumentSeen {
-  constructor(private readonly db: Database) {
-    db.exec(`CREATE TABLE IF NOT EXISTS document_seen (
-      document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
-      body_revision TEXT NOT NULL, body_seq INTEGER NOT NULL, thread_seq INTEGER NOT NULL
-    )`);
-  }
+  constructor(private readonly db: Database) {}
 
   marker(documentId: string): SeenMarker | null {
     return this.db.query("SELECT body_revision AS bodyRevision, thread_seq AS threadSequence FROM document_seen WHERE document_id=?").get(documentId) as SeenMarker | null;
