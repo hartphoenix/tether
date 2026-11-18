@@ -8,6 +8,7 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 | --- | --- | --- |
 | Commands | [`src/cli/`](../../src/cli/) | Public entry point, argument contracts, setup, results, backup |
 | Service | [`src/server/`](../../src/server/) | Daemon lifecycle, authenticated routes, persisted views |
+| Agent tools | [`src/server/mcp.ts`](../../src/server/mcp.ts), [`src/shared/operations.ts`](../../src/shared/operations.ts) | Agent operations defined once and served as MCP tools, CLI commands and control routes |
 | Documents | [`src/documents/`](../../src/documents/) | Scoped access, body saves, moves, bounded reads, packages |
 | Review model | [`src/core/`](../../src/core/) | Annotation events, anchors, Markdown projection |
 | Private state | [`src/storage/`](../../src/storage/) | SQLite conversations, receipts, acknowledgements, settings |
@@ -17,6 +18,7 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 | Reader | [`src/web/`](../../src/web/) | Milkdown editor, threads, Folio, themes, reconnection |
 | Shared contracts | [`src/shared/`](../../src/shared/) | Types, validation, diagnostics, theme definitions |
 | Updates | [`src/releases/`](../../src/releases/) | Signed update verification |
+| Agent plugins | [`integrations/plugins/`](../../integrations/plugins/) | Claude Code and Codex plugin templates that `tether setup` renders |
 | Paseo plugin | [`integrations/paseo/`](../../integrations/paseo/) | Folio and reader panels, chat annotations, themes; see its [README](../../integrations/paseo/README.md) |
 | Packaging | [`scripts/`](../../scripts/) | Builds and checks; publisher implementation in `scripts/releases/` |
 | Verification | [`tests/`](../../tests/) | Unit, integration, browser and failure-boundary tests |

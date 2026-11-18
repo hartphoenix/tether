@@ -19,7 +19,7 @@ import { registerComposerPill } from ${JSON.stringify(resolve('integrations/pase
 import { styleComposerPillIcon } from ${JSON.stringify(resolve('integrations/paseo/chat/pill-style.ts'))};
 window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
-const row = (id, name, state) => ({ documentId:id, path:'/Users/hart/Documents/GitHub/tether/.local/design/makeover/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, unread:true, view:'active', hasConversation:true, agents:[{...role,agentId:'other-role',receiverId:'paseo:other',name:'Other agent',colorSlot:3,state:'ready'},{...role,state}] });
+const row = (id, name, state) => ({ documentId:id, path:'/Users/me/notes/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, unread:true, view:'active', hasConversation:true, agents:[{...role,agentId:'other-role',receiverId:'paseo:other',name:'Other agent',colorSlot:3,state:'ready'},{...role,state}] });
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','working')];
 const registrations = [], calls = [], registrationErrors = [];
 const validate = button => {
