@@ -43,7 +43,7 @@ try {
             const enginePath = join(root, 'docs', `probe-${name}.md`);
             await writeFile(enginePath, '# Capture\n\n![Local](local.png)\n\n```mermaid\nflowchart LR\n A[Start] --> B[Finish]\n```\n');
             const grant = await daemon.service.open(enginePath);
-            await page.goto(daemon.mintTicket(grant).url);
+            await page.goto((await daemon.launchView(grant.documentId)).url);
             await page.waitForSelector('.wm-mermaid svg');
             // Load the test helper as a same-origin resource under the real reader CSP.
             await page.route('**/capture-test-helper.js', route => route.fulfill({ contentType: 'text/javascript', body: script + '\nwindow.captureVisual=captureVisual;window.captureSvg=captureSvg;' }));
@@ -147,7 +147,7 @@ try {
                     await mark.evaluate(el => el.setAttribute('width', String(Number(el.getAttribute('width')) + 10)));
                     await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
                     await dialog.getByText('The visual changed. Cancel and select a new region.', { exact: true }).waitFor();
-                    if ((await daemon.service.read(grant)).annotations.threads?.length) throw Error('Stale visual comment was persisted');
+                    if ((await daemon.service.read(grant.documentId)).annotations.threads?.length) throw Error('Stale visual comment was persisted');
                     await mark.evaluate((el, value) => { if (value === null) el.removeAttribute('width'); else el.setAttribute('width', value); }, width);
                     checkedStaleSave = true;
                 }
@@ -156,13 +156,13 @@ try {
                 await page.keyboard.press('Escape');
                 await dialog.waitFor({ state: 'detached' });
             }
-            const snapshot = await daemon.service.read(grant);
+            const snapshot = await daemon.service.read(grant.documentId);
             const threads = snapshot.annotations.threads! as import("../src/core/annotation-ledger").DerivedThread[];
             if (threads.length < 2)
                 throw Error('Visual comments not persisted');
             for(const thread of threads.slice(-2)){const r=thread.anchor.visual!.region;if(Math.abs(r.x-.1)>.02||Math.abs(r.y-.1)>.02||Math.abs(r.width-.5)>.02||Math.abs(r.height-.6)>.02)throw Error('Selection geometry did not account for the content transform');}
             for (const thread of threads) {
-                const overview = await daemon.service.visual(grant, thread.id);
+                const overview = await daemon.service.visual(grant.documentId, thread.id);
                 const pixels = decodePng(Buffer.from(await Bun.file(overview.artifact).arrayBuffer()));
                 if (!pixels.width)
                     throw Error('Overview cannot be loaded');
@@ -229,12 +229,12 @@ try {
                     if (response.status() !== 200) throw Error(`Editor redraw failed: ${await response.text()}`);
                     await viewer.locator('.wm-region-composer').waitFor({state:'detached'});
                     if (await field.inputValue() !== draft) throw Error('Redraw discarded the comment edit');
-                    const updated = await daemon.service.thread(grant, thread.id);
+                    const updated = await daemon.service.thread(grant.documentId, thread.id);
                     if (updated.thread.anchorHistory.length !== attempt || updated.thread.comment.body !== thread.comment.body) throw Error('Editor redraw must only replace this thread\'s region');
                 }
                 await card.getByRole('button', { name: 'Save', exact: true }).click();
                 await field.waitFor({state:'detached'});
-                const edited = await daemon.service.thread(grant, thread.id);
+                const edited = await daemon.service.thread(grant.documentId, thread.id);
                 if (edited.thread.comment.body !== draft) throw Error('Comment edit was not saved after redraw');
                 await viewer.getByRole('button', {name:'Close',exact:true}).click(); await viewer.waitFor({state:'detached'});
             }
@@ -279,8 +279,8 @@ try {
             await reopened.waitFor({state:'detached'});
             if (await page.locator('.wm-thread-popover').count()) throw Error('Closing viewer left a visual comment card behind');
             // A source edit should offer reattachment, while an unchanged visual must not.
-            const beforeChange=await daemon.service.read(grant);
-            await daemon.service.saveBody(grant, beforeChange.body.replace('A[Start]', 'A[Changed start]'), beforeChange.bodyRevision);
+            const beforeChange=await daemon.service.read(grant.documentId);
+            await daemon.service.saveBody({ documentId: grant.documentId, body: beforeChange.body.replace('A[Start]', 'A[Changed start]'), expectedBodyRevision: beforeChange.bodyRevision, expectedLocationVersion: grant.locationVersion });
             await page.reload();
             await page.addScriptTag({ url: new URL('/capture-test-helper.js', page.url()).href });
             await page.waitForSelector('.wm-mermaid svg');
@@ -309,7 +309,7 @@ try {
 
             await page.keyboard.press('Escape');
             await reopened.waitFor({ state: 'detached' });
-            const after = (await daemon.service.read(grant)).annotations.threads as import("../src/core/annotation-ledger").DerivedThread[];
+            const after = (await daemon.service.read(grant.documentId)).annotations.threads as import("../src/core/annotation-ledger").DerivedThread[];
             if (!after.some(t => t.anchorHistory.length))
                 throw Error('Redraw lost history');
             const resolved = after.find(t=>t.anchorHistory.length)!;
@@ -324,7 +324,7 @@ try {
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             await reopened.locator('.wm-thread-card.is-active').getByRole('button',{name:'Reopen',exact:true}).click();
             await reopened.locator('.wm-diagram-stage .wm-visual-badge').waitFor();
-            const reopenedThread = await daemon.service.thread(grant, resolved.id);
+            const reopenedThread = await daemon.service.thread(grant.documentId, resolved.id);
             if (reopenedThread.thread.status !== 'open' || !reopenedThread.thread.anchorHistory.length)
                 throw Error('Reopen did not persist or lost redraw history');
             await page.keyboard.press('Escape');
@@ -377,10 +377,10 @@ try {
             await corsPage.close();
             const textPath=join(root,'docs',`text-${name}.md`),textBody='Old quote.\n\nReplacement text.\n';
             await writeFile(textPath,textBody);const textGrant=await daemon.service.open(textPath);
-            const textCreated=await daemon.service.appendEvent({session:textGrant,type:'comment',actor:'human',body:'Reattach this',anchor:createAnchor('Old quote.\nReplacement text.',0,10,bodyRevision(textBody)),expectedBodyRevision:bodyRevision(textBody)});
+            const textCreated=await daemon.service.appendEvent({documentId: textGrant.documentId,type:'comment',actor:'human',body:'Reattach this',anchor:createAnchor('Old quote.\nReplacement text.',0,10,bodyRevision(textBody)),expectedBodyRevision:bodyRevision(textBody)});
             const textId=(textCreated.annotations.threads[0] as {id:string}).id;
-            await daemon.service.saveBody(textGrant,textBody.replace('Old quote.','Changed passage.'),bodyRevision(textBody));
-            await page.goto(daemon.mintTicket(textGrant).url);await page.waitForSelector('.ProseMirror p');
+            await daemon.service.saveBody({documentId:textGrant.documentId,body:textBody.replace('Old quote.','Changed passage.'),expectedBodyRevision:bodyRevision(textBody),expectedLocationVersion:textGrant.locationVersion});
+            await page.goto((await daemon.launchView(textGrant.documentId)).url);await page.waitForSelector('.ProseMirror p');
             await page.locator('#comment').click();await page.locator('.wm-orphan-group .wm-thread-summary').click();
             await page.getByRole('button',{name:'Reselect text',exact:true}).click();
             await page.keyboard.press('Escape');
@@ -389,11 +389,11 @@ try {
             const textBox=await page.locator('.ProseMirror p').nth(1).evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);const b=range.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height};});
             await page.mouse.move(textBox.x+1,textBox.y+textBox.height/2);await page.mouse.down();await page.mouse.move(textBox.x+textBox.width-1,textBox.y+textBox.height/2,{steps:6});await page.mouse.up();
             await page.waitForFunction(()=>!document.querySelector('.wm-reselecting'));
-            const reattached=await daemon.service.thread(textGrant,textId);if(!reattached.thread.anchor.exact.includes('Replacement')||reattached.thread.anchorHistory.length!==1)throw Error('Text reselection lost its thread or anchor history');
+            const reattached=await daemon.service.thread(textGrant.documentId,textId);if(!reattached.thread.anchor.exact.includes('Replacement')||reattached.thread.anchorHistory.length!==1)throw Error('Text reselection lost its thread or anchor history');
             const checkboxPath=join(root,'docs',`checkbox-${name}.md`);
             await writeFile(checkboxPath, 'Comment this passage.\n\n- [ ] Toggle after commenting\n');
             const checkboxGrant=await daemon.service.open(checkboxPath);
-            await page.goto(daemon.mintTicket(checkboxGrant).url);
+            await page.goto((await daemon.launchView(checkboxGrant.documentId)).url);
             const passage=page.locator('.ProseMirror p').first();
             await passage.waitFor();
             const bounds=await passage.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);const b=r.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height};});

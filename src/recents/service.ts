@@ -250,16 +250,6 @@ export class RecentsService {
     return this.mutateAndSync(() => this.registry.clearUnpinned(), target);
   }
 
-  locate(path: string, target: string): Promise<FolioEntry> {
-    return this.queued(async () => {
-      const entry = await this.registry.locate(path, target);
-      const snapshot = await this.snapshotNow();
-      this.publish(snapshot);
-      await this.publishFolio(snapshot.sequence);
-      return entry;
-    });
-  }
-
   delete(paths: DocumentReference[], target?: HostTarget, onlyWithoutConversation = false): Promise<FolioMutationResult & SyncRecentsResult> {
     return this.mutateAndSync(() => this.registry.delete(paths, onlyWithoutConversation), target);
   }

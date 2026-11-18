@@ -88,7 +88,7 @@ try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
     page.setDefaultTimeout(15000);
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-    await page.goto(daemon.mintTicket(grant).url); await page.bringToFront();
+    await page.goto((await daemon.launchView(grant.documentId)).url); await page.bringToFront();
     await page.locator('.wm-pele svg').waitFor();
     await page.evaluate(async ({ theme, custom }) => {
       const response = await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme, saveTheme: custom }) });
@@ -106,9 +106,9 @@ try {
     });
     await horizontal().catch(cause => { throw new Error('Wide fixture did not render horizontally', { cause }); });
     const captured: Awaited<ReturnType<typeof captureVisual>> = await canvasSvg.evaluate(node => (window as any).captureVisual(node));
-    const snapshot = await daemon.service.read(grant);
+    const snapshot = await daemon.service.read(grant.documentId);
     const { projection, blocks } = markdownProjectionDetails(body), block = blocks[0]!;
-    const result = await daemon.service.appendComment({ session: grant, actor: 'assistant', body: 'Keep this region current while opening threads.', expectedBodyRevision: snapshot.bodyRevision,
+    const result = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: 'Keep this region current while opening threads.', expectedBodyRevision: snapshot.bodyRevision,
       currentVisualRevision: captured.layoutRevision, evidenceData: captured.png,
       anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision), visual: {
         version: 1, kind: 'mermaid', source: block.source, occurrences: 1, ...captured,

@@ -55,7 +55,7 @@ describe("headless source installation", () => {
   test("supervised service reuses an existing daemon without replacing its discovery", async () => {
     const scratch = await realpath(await mkdtemp(join(tmpdir(), "tether-headless-existing-")));
     const config = resolveConfig({ profile: "headless-test", configDir: join(scratch, "config"), runtimeDir: join(scratch, "runtime") });
-    const daemon = await startDaemon({ config, keepAlive: true, persistentViews: false, web: () => new Response("reader") });
+    const daemon = await startDaemon({ config, keepAlive: true, web: () => new Response("reader") });
     let child: Bun.Subprocess | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {

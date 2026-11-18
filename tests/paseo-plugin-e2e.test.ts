@@ -118,7 +118,9 @@ test("embedded Folios mint directly and route row opens to their own workspace",
       await until(false, batch => batch.notices[workspaceId]?.path === join(project, "notes.md"));
     } finally { delete process.env.TETHER_PASEO_WORKSPACE_ID; }
     const launch = await hub.folioView(workspaceId);
-    expect(launch.expiresAt).toBeGreaterThan(Date.now());
+    // A view URL carries no expiry; only a Linux ticket does.
+    if (process.platform === "darwin") expect(launch).not.toHaveProperty("expiresAt");
+    else expect(launch.expiresAt).toBeGreaterThan(Date.now());
     expect((await hub.pump(-1, true)).intents).toEqual([]);
     const exchange = await fetch(launch.url, { redirect: "manual" });
     expect(exchange.status).toBe(200);

@@ -204,8 +204,9 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   }
 }
 
-/** Send legacy credentials when readable; checked local profiles also accept none. */
+/** Only a service without the account check (Linux) takes the control token; it says so in its discovery record. */
 async function controlHeaders(config: TetherConfig): Promise<Record<string, string>> {
+  if (!(await readDiscovery(config))?.controlToken) return {};
   const token = await readControlToken(config);
   return token ? { authorization: `Bearer ${token}` } : {};
 }
@@ -250,7 +251,7 @@ export function validateControlResponse(pathname: string, payload: unknown): boo
   const table = operationRoute(pathname);
   if (table) return table.command.result(value);
   if (pathname === "/control/updates/check") return typeof value.managed === "boolean" && typeof value.checkFailed === "boolean" && typeof value.installing === "boolean";
-  if (pathname.endsWith("/launch")) return typeof value.url === "string" && typeof value.expiresAt === "number" && (pathname !== "/control/launch" || typeof value.path === "string");
+  if (pathname.endsWith("/launch")) return typeof value.url === "string" && (value.expiresAt === undefined || typeof value.expiresAt === "number") && (pathname !== "/control/launch" || typeof value.path === "string");
   if (pathname === "/control/review/threads") return Array.isArray(value.threads);
   if (pathname === "/control/folio/list") return Array.isArray(value.files);
   if (pathname === "/control/folio/export") return value.format === "tether-review" && value.version === 1 && Array.isArray(value.documents);
@@ -334,11 +335,12 @@ export async function controlRequest<T>(config: TetherConfig, pathname: string, 
   return payload as T;
 }
 
-export async function controlLaunch(config: TetherConfig, path: string, target?: HostTarget, resumeId?: string): Promise<{ url: string; expiresAt: number; path: string }> {
+/** `expiresAt` comes only with a ticket, where views need a cookie (Linux). */
+export async function controlLaunch(config: TetherConfig, path: string, target?: HostTarget, resumeId?: string): Promise<{ url: string; expiresAt?: number; path: string }> {
   return controlRequest(config, "/control/launch", { path, ...(target ? { target } : {}), ...(resumeId ? { resumeId } : {}) });
 }
 
-export async function controlRecentsLaunch(config: TetherConfig, target?: HostTarget): Promise<{ url: string; expiresAt: number }> {
+export async function controlRecentsLaunch(config: TetherConfig, target?: HostTarget): Promise<{ url: string; expiresAt?: number }> {
   return controlRequest(config, "/control/recents/launch", { ...(target ? { target } : {}) });
 }
 

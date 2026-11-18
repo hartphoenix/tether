@@ -14,16 +14,16 @@ const startDaemon = (options: Parameters<typeof startLegacyDaemon>[0]) => startL
 const directories:string[]=[]; const daemons:TetherDaemon[]=[];
 afterEach(async()=>{for(const d of daemons.splice(0))await d.stop();for(const p of directories.splice(0))await rm(p,{recursive:true,force:true});});
 async function fixture(){const directory=await mkdtemp('/tmp/tether-recovery-');directories.push(directory);const path=join(directory,'document.md');await writeFile(path,'# Target\n\nOriginal body.\n');const config=resolveConfig({profile:'test',runtimeDir:join(directory,'runtime'),configDir:join(directory,'config')});return {directory,path:await realpath(path),config};}
-async function launch(daemon:TetherDaemon,path:string){const grant=await daemon.service.open(path);const response=await fetch(daemon.mintTicket(grant).url,{redirect:'manual'});return {grant,location:response.headers.get('location')!,setCookie:response.headers.get('set-cookie')!,cookie:response.headers.get('set-cookie')!.split(';')[0]};}
+async function launch(daemon:TetherDaemon,path:string){const grant=await daemon.service.open(path);const response=await fetch((await daemon.launchView(grant.documentId)).url,{redirect:'manual'});return {grant,location:response.headers.get('location')!,setCookie:response.headers.get('set-cookie')!,cookie:response.headers.get('set-cookie')!.split(';')[0]};}
 function post(d:TetherDaemon,location:string,cookie:string,route:string,body:unknown){return fetch(new URL(route,d.origin+location),{method:'POST',headers:{cookie,origin:d.origin,'content-type':'application/json'},body:JSON.stringify(body)});}
 
 test('restart retains scoped reader and Folio access, draft, position, and private review',async()=>{
  const f=await fixture();let daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);
- const s=await launch(daemon,f.path);const doc=await daemon.service.read(s.grant);
+ const s=await launch(daemon,f.path);const doc=await daemon.service.read(s.grant.documentId);
  expect(s.setCookie).toContain('Max-Age=34560000');
  expect(s.setCookie).toContain('HttpOnly; SameSite=Strict');
- await daemon.service.appendComment({session:s.grant,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
- expect((await post(daemon,s.location,s.cookie,'api/draft',{body:'Recovered body',baseRevision:doc.bodyRevision,scroll:123})).status).toBe(200);
+ await daemon.service.appendEvent({ type: "comment", documentId: s.grant.documentId,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
+ expect((await post(daemon,s.location,s.cookie,'api/draft',{body:'Recovered body',baseRevision:doc.bodyRevision,locationVersion:1,scroll:123})).status).toBe(200);
  expect((await post(daemon,s.location,s.cookie,'api/position',{scroll:123,zoom:175})).status).toBe(200);
  expect((await post(daemon,s.location,s.cookie,'api/position',{scroll:456})).status).toBe(200);
  expect((await post(daemon,s.location,s.cookie,'api/position',{scroll:999,zoom:176})).status).toBe(400);
@@ -54,7 +54,7 @@ test('restored routes wait for startup instead of rejecting valid saved cookies'
  const folioUrl=new URL(exchange.headers.get('location')!,before.origin);
  const cookie=exchange.headers.get('set-cookie')!.split(';')[0]!;
  await before.stop();
- const after=createDaemon({config:f.config,port:before.port,persistentViews:true,web:()=>new Response('reader')});daemons.push(after);
+ const after=createDaemon({config:f.config,port:before.port,web:()=>new Response('reader')});daemons.push(after);
  let release!:()=>void;
  const pause=new Promise<void>(resolve=>{release=resolve});
  after.service.recoverMoves=()=>pause;
@@ -69,19 +69,19 @@ test('restored routes wait for startup instead of rejecting valid saved cookies'
 
 test('immediate archive invalidates a live view rather than resurrecting deleted data',async()=>{
  const f=await fixture();const daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);const s=await launch(daemon,f.path);
- const pending=daemon.mintTicket(await daemon.service.open(f.path));
+ const pending=(await daemon.launchView((await daemon.service.open(f.path)).documentId));
  await controlRequest(f.config,'/control/folio/settings',{retention:{mode:'immediate'},confirmed:true});
  await controlRequest(f.config,'/control/folio/archive',{paths:[f.path],confirmed:true});
- expect((await post(daemon,s.location,s.cookie,'api/lease',{clientId:'test'})).status).toBe(401);
+ expect((await post(daemon,s.location,s.cookie,'api/changes',{clientId:'test'})).status).toBe(401);
  expect((await fetch(pending.url,{redirect:'manual'})).status).toBe(401);
  const list=await controlRequest<any>(f.config,'/control/folio/list',{view:'all'});expect(list.files).toHaveLength(0);
  expect(await readFile(f.path,'utf8')).toContain('Original body');
 });
 
 test('start fresh clears conversation while retaining file, Folio entry, and active reader',async()=>{
- const f=await fixture();const daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);const s=await launch(daemon,f.path);const doc=await daemon.service.read(s.grant);
- await daemon.service.appendComment({session:s.grant,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
- await post(daemon,s.location,s.cookie,'api/draft',{body:'Unsaved document work',baseRevision:doc.bodyRevision,scroll:17});
+ const f=await fixture();const daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);const s=await launch(daemon,f.path);const doc=await daemon.service.read(s.grant.documentId);
+ await daemon.service.appendEvent({ type: "comment", documentId: s.grant.documentId,actor:'hart',body:'Private note',anchor:anchorForQuote(doc.body,'Target',doc.bodyRevision),expectedBodyRevision:doc.bodyRevision});
+ await post(daemon,s.location,s.cookie,'api/draft',{body:'Unsaved document work',baseRevision:doc.bodyRevision,locationVersion:1,scroll:17});
  await controlRequest(f.config,'/control/folio/start-fresh',{paths:[f.path],confirmed:true});
  const list=await controlRequest<any>(f.config,'/control/folio/list',{view:'active'});expect(list.files).toHaveLength(1);
  const response=await fetch(new URL('api/bootstrap',daemon.origin+s.location),{headers:{cookie:s.cookie}});expect(response.status).toBe(200);const recovered=await response.json() as any;expect(recovered.document.annotations.threads).toHaveLength(0);expect(recovered.draft.body).toBe('Unsaved document work');
@@ -103,7 +103,7 @@ test('quote anchoring ignores Markdown decorations and rejects ambiguous quotati
 });
 
 
-test('restored viewers follow authorized paths across parent changes but reject symlinks', async () => {
+test('views follow their document path across parent changes, and a symlink is refused as a file error', async () => {
   for (const replacement of ['parent', 'symlink', 'parent-symlink']) {
     const f = await fixture();
     const docs = join(f.directory, 'docs'); await mkdir(docs);
@@ -116,7 +116,9 @@ test('restored viewers follow authorized paths across parent changes but reject 
     else if (replacement === 'parent') { await rename(docs, join(f.directory, 'old-docs')); await mkdir(docs); await writeFile(path, 'Replacement at authorized path'); }
     daemon = await startDaemon({config: f.config, web: () => new Response('reader')}); daemons.push(daemon);
     const response = await fetch(new URL('api/bootstrap', daemon.origin + view.location), {headers: {cookie: view.cookie}});
-    expect(response.status).toBe(replacement.includes('symlink') ? 401 : 200);
+    // The view stays; the file it reads is checked within the call, and a symlink is refused as such.
+    expect(response.status).toBe(replacement.includes('symlink') ? 409 : 200);
+    if (replacement.includes('symlink')) expect((await response.json() as any).error.code).toBe('path_changed');
     if (!replacement.includes('symlink')) {
       const data = await response.json() as any;
       expect(data.document.body).toBe(replacement === 'parent' ? 'Replacement at authorized path' : 'Original');

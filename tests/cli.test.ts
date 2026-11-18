@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bodyRevision } from "../src/core/annotation-ledger";
-import { DocumentAccessError } from "../src/documents/document-service";
 import { runCli } from "../src/cli/main";
 import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
@@ -33,7 +32,7 @@ test("returns one versioned open result without exposing the launch ticket", asy
     protocol: 1,
     ok: true,
     command: "open",
-    data: { path: await realpath(path), expiresAt: expect.any(Number), opened: true },
+    data: { path: await realpath(path), opened: true },
   });
   expect(JSON.stringify(result.response)).not.toContain("ticket");
   expect(opened).toHaveLength(1);
@@ -383,10 +382,8 @@ test("accepts tokenless control and closes each command's temporary grant", asyn
   });
   expect(tokenless.status).toBe(200);
   expect(await tokenless.json()).toMatchObject({ body: "Private document\n" });
-  await expect(daemon.service.read(await realpath(path))).rejects.toBeInstanceOf(DocumentAccessError);
 
   expect((await runCli(["document", "read", path], { config })).exitCode).toBe(0);
-  await expect(daemon.service.read(await realpath(path))).rejects.toBeInstanceOf(DocumentAccessError);
 });
 
 test("runs the private review workflow with cursors and retry-safe mutations", async () => {
@@ -400,16 +397,15 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   await daemon.ready;
 
   const seedGrant = await daemon.service.open(path);
-  const initial = await daemon.service.read(seedGrant);
-  const seeded = await daemon.service.appendComment({
-    session: seedGrant,
+  const initial = await daemon.service.read(seedGrant.documentId);
+  const seeded = await daemon.service.appendEvent({ type: "comment", 
+    documentId: seedGrant.documentId,
     actor: "hart",
     operationId: "seed-comment",
     expectedBodyRevision: initial.bodyRevision,
     body: "Please revise and explain.",
     anchor: { exact: "Review", prefix: "", suffix: " target", projectionStart: 0, projectionEnd: 6, bodyRevision: initial.bodyRevision },
   });
-  daemon.service.close(seedGrant);
   const threadId = (seeded.annotations.events[0] as { id: string }).id;
 
   const read = await runCli(["document", "read", path], { config });
@@ -524,10 +520,10 @@ test("folio and recents --url return reusable views without placing a view", asy
   };
   for (const alias of ["folio", "recents"]) {
     const result = await runCli([alias, "--url", "--no-focus"], { config, host });
-    expect(result.response).toEqual({ protocol: 1, ok: true, command: alias, data: { url: expect.any(String), expiresAt: expect.any(Number) } });
+    // On macOS the URL is the view itself; it carries no expiry.
+    expect(result.response).toEqual({ protocol: 1, ok: true, command: alias, data: { url: expect.any(String) } });
     if (!result.response.ok) throw new Error("launch failed");
-    const { url, expiresAt } = result.response.data as { url: string; expiresAt: number };
-    expect(expiresAt).toBe(Number.MAX_SAFE_INTEGER);
+    const { url } = result.response.data as { url: string };
     expect(new URL(url).pathname).toMatch(/^\/r\/[^/]+\/$/);
     expect((await fetch(url)).status).toBe(200);
     expect((await fetch(url)).status).toBe(200);

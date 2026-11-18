@@ -44,8 +44,8 @@ try {
       const path = join(directory, `${name}.md`), roleId = `paseo:${name}`;
       await writeFile(path, '# Agent chat\n\nA passage for review.\n');
       await cli(['turn', 'register', path, '--actor', `Builder ${name}`], name, host);
-      const grant = await daemon.service.open(path), body = await daemon.service.read(grant);
-      await daemon.service.appendComment({ session: grant, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
+      const grant = await daemon.service.open(path), body = await daemon.service.read(grant.documentId);
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
       let page = await context.newPage();
       page.setDefaultTimeout(12000);
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -55,7 +55,7 @@ try {
         page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message));
         go = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
         chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
-        await page.goto(url ?? daemon.mintTicket(grant, { host: hostName, hostId, workspaceId: 'workspace' }).url);
+        await page.goto(url ?? (await daemon.launchView(grant.documentId, { host: hostName, hostId, workspaceId: 'workspace' })).url);
         await page.locator('.ProseMirror').waitFor();
         await page.locator('#comment').click();
       };

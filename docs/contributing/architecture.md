@@ -9,7 +9,8 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 | Commands | [`src/cli/`](../../src/cli/) | Public entry point, argument contracts, setup, results, backup |
 | Service | [`src/server/`](../../src/server/) | Daemon lifecycle, authenticated routes, persisted views |
 | Agent tools | [`src/server/mcp.ts`](../../src/server/mcp.ts), [`src/shared/operations.ts`](../../src/shared/operations.ts) | Agent operations defined once and served as MCP tools, CLI commands and control routes |
-| Documents | [`src/documents/`](../../src/documents/) | Scoped access, body saves, moves, bounded reads, packages |
+| Operations | [`src/server/server.ts`](../../src/server/server.ts) | One implementation of each document operation (review events, saves, moves, Go presses, Folio actions), beneath the reader's routes and the control routes |
+| Documents | [`src/documents/`](../../src/documents/) | Operations by document ID, body saves, moves, bounded reads, packages |
 | Review model | [`src/core/`](../../src/core/) | Annotation events, anchors, Markdown projection |
 | Private state | [`src/storage/`](../../src/storage/) | SQLite conversations, receipts, acknowledgements, settings |
 | Chat annotations | [`src/chat/`](../../src/chat/) | Daemon-owned storage for Paseo chat annotations |
@@ -27,9 +28,11 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 
 Markdown stays at the path the user chose. Tether's private SQLite store holds comments, acknowledgement cursors, Folio state and reader recovery data. Its schema has one home, [`src/storage/schema.ts`](../../src/storage/schema.ts). The service creates a store or opens one in the current format; it refuses an older store with the command that converts it, and carries no migration code. The document body and its conversation carry separate revisions. Opening or commenting on a document never changes its Markdown bytes; a save checks the expected body revision, then replaces the file atomically.
 
-An explicit path-scoped operation, such as `tether open`, grants access to that file; a Folio entry alone grants none. Tether identifies each conversation by its file's canonical path, and the document service carries that identity through an intentional move. Mutations to a path run one at a time, even when several views have the document open.
+Each document has one identity, its ID, and one record that holds its location: the `documents` row, with the machine, the path and a locator generation. Reader views, Go registrations and review progress refer to the ID, and every operation reads the path from that record when it runs. Nothing about a file is remembered between operations: each read or save checks the file it opens within that call. So a move with `tether document move` keeps a document's views, Go buttons and conversation, and a folder replaced by a Git checkout opens as before.
 
-Browser polling reports revisions without granting authority; suspension never revokes a document session. Durable views load on demand, and inactive runtime state is evicted without deleting saved state. Checked local listeners restore views by ID without reader cookies; unchecked listeners additionally require persisted cookie verifiers. Host capabilities stay in process memory. When a host can't place a view, the adapter returns an explicit result.
+Every operation on a document runs in that document's queue, moves and relinks included, and changes to one path run one at a time. A save names the body revision it was made from and the locator generation it was aimed at. A move keeps the generation; pointing the record at a different file (a relink, or Folio's Locate) changes it, so an edit made before then is refused rather than landing in the newly chosen file.
+
+The reader's routes, the control routes (the CLI) and the MCP tools are encodings of one set of document operations in the service; an operation has no second implementation. A reader view is a stored row: its ID, its document's ID and its presentation state. On macOS the view's URL is all a reader needs; the account check identifies the caller. Without an account check (Linux) a view also needs its cookie, set when a one-use launch ticket is redeemed, and control routes need the control token. Host capabilities stay in process memory. When a host can't place a view, the adapter returns an explicit result.
 
 ## Agent and host boundaries
 

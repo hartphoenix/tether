@@ -69,9 +69,9 @@ try {
   page.on("pageerror", e => errors.push(e.message));
   const grants = { mermaid: await daemon.service.open(docs.mermaid), pele: await daemon.service.open(docs.pele) };
   // Each ticket is single-use; visit both once to set their cookies.
-  for (const r of renderers) { await page.goto(daemon.mintTicket(grants[r]).url); await page.locator(".ProseMirror").waitFor(); }
+  for (const r of renderers) { await page.goto((await daemon.launchView(grants[r].documentId)).url); await page.locator(".ProseMirror").waitFor(); }
   const urls = { mermaid: "", pele: "" };
-  for (const r of renderers) { await page.goto(daemon.mintTicket(grants[r]).url); await page.locator(".ProseMirror").waitFor(); urls[r] = page.url(); }
+  for (const r of renderers) { await page.goto((await daemon.launchView(grants[r].documentId)).url); await page.locator(".ProseMirror").waitFor(); urls[r] = page.url(); }
 
   const setTheme = (theme: string) => page.evaluate(async theme => { await fetch("api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme }) }); }, theme);
 
@@ -175,7 +175,7 @@ try {
     await block.locator(".wm-mermaid svg").waitFor();
     await page.waitForTimeout(500);
     if (r === "pele") {
-      const drawn = await daemon.service.read(grants.pele);
+      const drawn = await daemon.service.read(grants.pele.documentId);
       const threads = drawn.annotations.threads as { anchor: { visual?: { targets?: string[] } } }[];
       (annotation.pele as Record<string, unknown>).targets = threads.map(t => t.anchor.visual?.targets);
       (annotation.pele as Record<string, unknown>).drawnAt390 = await block.evaluate(b => {

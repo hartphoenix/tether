@@ -34,10 +34,10 @@ try {
       };
       await cli(['turn', 'register', path, '--label', 'Legacy document label', '--actor', `Builder ${engineName}`]);
       const grant = await daemon.service.open(path);
-      const body = await daemon.service.read(grant);
-      await daemon.service.appendComment({ session: grant, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
+      const body = await daemon.service.read(grant.documentId);
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 12, projectionEnd: 35, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: 'comment' });
-      await page.goto(daemon.mintTicket(grant, { host: 'paseo', hostId: 'host', workspaceId: 'workspace' }).url);
+      await page.goto((await daemon.launchView(grant.documentId, { host: 'paseo', hostId: 'host', workspaceId: 'workspace' })).url);
       await page.locator('.ProseMirror').waitFor();
       const inventoryLease = daemon.hostTurns.lease('local', 'host', 'fixture');
       daemon.hostTurns.reportInventory('local', 'host', inventoryLease.token, { workspaces: [{ id: 'workspace', projectId: 'project' }], agents: [
@@ -154,7 +154,7 @@ try {
       await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'Saved');
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
-      const snapshot = await daemon.service.read(grant);
+      const snapshot = await daemon.service.read(grant.documentId);
       const visual = (snapshot.annotations.threads as import('../src/core/index').DerivedThread[]).find(t => t.anchor.visual)!;
       const replyPath = join(directory, 'reply.txt'); await writeFile(replyPath, 'An agent reply in the image drawer.');
       await cli(['reply', path, visual.id, '--actor', 'Builder', '--body-file', replyPath, '--operation-id', `visual-reply-${engineName}`]);

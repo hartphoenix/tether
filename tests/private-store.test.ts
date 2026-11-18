@@ -13,13 +13,14 @@ describe("PrivateStore Folio operations", () => {
     const oldPath = await realpath(oldFile); const newPath = await realpath(newFile); const store = new PrivateStore(join(directory, "tether.sqlite"));
     store.ensureDocument(oldPath, 1); store.db.query("INSERT INTO settings(key,value) VALUES (?,?)").run("archive_retention", "30");
     expect(store.db.query("SELECT value FROM settings WHERE key = ?").get("archive_retention")).toEqual({ value: "30" });
-    expect(store.locate(oldPath, newPath).path).toBe(newPath); expect(store.documentForPath(oldPath)).toBeNull();
+    const old = store.documentForPath(oldPath)!;
+    expect(store.relinkLocation(old.id, old.location_version, old.machine_id, newPath).path).toBe(newPath); expect(store.documentForPath(oldPath)).toBeNull();
     expect(store.deleteConversation(newPath)).toBe(true); expect(store.documentForPath(newPath)).not.toBeNull(); store.close();
   });
 
-  test("rejects locate when the destination already has a record", async () => {
-    const store = new PrivateStore(); store.ensureDocument("/tmp/a.md", 1); store.ensureDocument("/tmp/b.md", 1);
-    expect(() => store.locate("/tmp/a.md", "/tmp/b.md")).toThrow(PrivateStoreConflictError); store.close();
+  test("rejects a relink when the destination already has a record", async () => {
+    const store = new PrivateStore(); const a = store.ensureDocument("/tmp/a.md", 1); store.ensureDocument("/tmp/b.md", 1);
+    expect(() => store.relinkLocation(a.id, a.location_version, a.machine_id, "/tmp/b.md")).toThrow(PrivateStoreConflictError); store.close();
   });
 
   test("read helpers and stale mutations never recreate a deleted document row", () => {

@@ -88,7 +88,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "folio.sync": { name: "folio.sync", usage: "tether folio sync", min: 0, max: 0 },
   "document.read": tableSpec("document.read"),
   "document.create": { name: "document.create", usage: "tether document create <file> --body-file <file|-> [--name <role>] [--icon <icon>] [--agent-id <id>] [--host-id <id>]", min: 1, max: 1, flags: { "--body-file": { value: true }, "--name": { value: true }, "--icon": { value: true }, "--agent-id": { value: true }, "--host-id": { value: true } }, required: ["--body-file"] },
-  "document.save": { name: "document.save", usage: "tether document save <file> --expected-body-revision <revision> --body-file <file|-> [--actor <name>] [--agent-id <id>]", min: 1, max: 1, flags: { "--expected-body-revision": { value: true }, "--body-file": { value: true }, "--actor": { value: true }, "--agent-id": { value: true } }, required: ["--expected-body-revision", "--body-file"] },
+  "document.save": { name: "document.save", usage: "tether document save <file> --expected-body-revision <revision> [--expected-location-version <n>] --body-file <file|-> [--actor <name>] [--agent-id <id>]", min: 1, max: 1, flags: { "--expected-body-revision": { value: true }, "--expected-location-version": { value: true }, "--body-file": { value: true }, "--actor": { value: true }, "--agent-id": { value: true } }, required: ["--expected-body-revision", "--body-file"] },
   pending: tableSpec("pending"),
   visual: { name: "visual", usage: "tether visual <file> <thread-id> [--mode overview|crop|clean] [--offset <count>] [--history <index>]", min: 2, max: 2, flags: { "--history": { value: true }, "--mode": { value: true }, "--offset": { value: true } } },
   thread: tableSpec("thread"),

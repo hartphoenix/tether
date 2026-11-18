@@ -166,9 +166,12 @@ export function createSchema(db: Database): void {
       verifier TEXT NOT NULL, created_at INTEGER NOT NULL, target TEXT,
       CHECK ((kind = 'document') = (document_id IS NOT NULL))
     );
+    -- location_version: the locator generation the draft's base came from, so a draft never lands in a
+    -- newly chosen file after a relink. NULL for a draft carried from before the rebuild.
     CREATE TABLE reader_drafts (
       view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE,
-      body TEXT NOT NULL, base_revision TEXT NOT NULL, scroll REAL NOT NULL, updated_at INTEGER NOT NULL
+      body TEXT NOT NULL, base_revision TEXT NOT NULL, scroll REAL NOT NULL, updated_at INTEGER NOT NULL,
+      location_version INTEGER
     );
     CREATE TABLE reader_positions (view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, scroll REAL NOT NULL);
     CREATE TABLE reader_table_layouts (view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, layouts TEXT NOT NULL);

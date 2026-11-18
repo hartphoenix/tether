@@ -25,7 +25,7 @@ try {
 
    page.on('requestfailed',request=>console.log('FAILED',request.url(),request.failure()));
 
-   await page.goto(daemon.mintTicket(grant).url);
+   await page.goto((await daemon.launchView(grant.documentId)).url);
    await page.waitForSelector('.wm-mermaid svg');
    await page.waitForSelector('.wm-mermaid-error');
    const originalDiagram=await page.locator('.wm-mermaid svg').getAttribute('id');

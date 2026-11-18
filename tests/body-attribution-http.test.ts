@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,10 +27,7 @@ test("reader revision API connects host turns, signed saves, role takeover and r
     return value.data ?? value;
   };
   const reader = async () => {
-    const ticket = daemon.mintTicket(await daemon.service.open(path));
-    const launch = await fetch(ticket.url, { redirect: "manual" });
-    const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const base = `${daemon.origin}${launch.headers.get("location")!}`;
+    const { cookie, base: base } = await openReader(daemon, (await daemon.service.open(path)).documentId);
     return async (route: string, body?: unknown, method = body ? "POST" : "GET") => {
       const response = await fetch(new URL(route, base), { method, headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
       expect(response.ok).toBe(true);
@@ -69,7 +67,7 @@ test("reader revision API connects host turns, signed saves, role takeover and r
     expect(renamed.identity.colorSlot).toBe(identity.colorSlot);
     expect(renamed.identity.icon).toBe(identity.icon);
     expect(renamed.identityRevision).toBeGreaterThan(resolved.identityRevision);
-    await api("api/file", { content: "# Human edit\n", expectedBodyRevision: bodyRevision("# Replacement\n") }, "PUT");
+    await api("api/file", { content: "# Human edit\n", expectedBodyRevision: bodyRevision("# Replacement\n"), expectedLocationVersion: 1 }, "PUT");
     expect((await api(`api/revisions?from=${initial}`)).revisions.at(-1).authorId).toBe(HUMAN_ID);
     await daemon.stop();
     await writeFile(path, "# While offline\n");

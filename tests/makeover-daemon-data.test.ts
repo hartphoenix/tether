@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -90,9 +91,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     daemon.service.store.identities.rename("paseo:old", "Renamed");
     expect((await control("folio/list", {})).data.files[0].agents[0].name).toBe("Renamed");
     const grant = await daemon.service.open(path);
-    const launch = await fetch(daemon.mintTicket(grant, { host: "paseo", hostId: "host", workspaceId: "workspace" }).url, { redirect: "manual" });
-    const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const base = `${daemon.origin}${launch.headers.get("location")!}`;
+    const { cookie, base: base } = await openReader(daemon, grant.documentId, { host: "paseo", hostId: "host", workspaceId: "workspace" });
     const api = async (route: string, body?: object) => {
       const response = await fetch(new URL(`api/${route}`, base), { method: body ? "POST" : "GET", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
       return { status: response.status, data: await response.json() as any };
@@ -106,8 +105,8 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     const changed = (await control("folio/list", {})).data.files.find((file: any) => file.id === grant.documentId);
     expect(changed.unread).toBe(true); // Folio notices external writes even without a reader poll.
     expect(changed.seen).toEqual(marker);
-    const snapshot = await daemon.service.read(grant);
-    const created = await daemon.service.appendComment({ session: grant, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "comment" });
+    const snapshot = await daemon.service.read(grant.documentId);
+    const created = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "comment" });
     expect((created.annotations.threads[0] as import("../src/core/index").DerivedThread).unreceived).toBe(true);
     const beforeAck = (await api("changes", { clientId: "reader" })).data;
     const observed = daemon.service.store.observe({ documentId: grant.documentId }, "consumer", 1, snapshot.bodyRevision);
@@ -154,7 +153,7 @@ test("seen markers persist across restart and follow a document move", async () 
     store.close();
     store = new PrivateStore(file);
     expect(store.seen.marker(doc.id)).toEqual(marker);
-    store.locate({ documentId: doc.id }, "/tmp/moved-seen.md");
+    store.relinkLocation(doc.id, doc.location_version, doc.machine_id, "/tmp/moved-seen.md");
     expect(store.seen.marker(doc.id)).toEqual(marker);
     store.bodyRevisions.record(doc.id, "changed", "agent", 2);
     expect(store.seen.unread(doc.id)).toBe(true);

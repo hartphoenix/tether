@@ -39,7 +39,7 @@ try {
       const protocol = join(directory, `${name}-protocol.md`), archived = join(directory, `${name}-archived.md`);
       await writeFile(protocol, '# Protocol\n'); await writeFile(archived, '# Archived\n');
       const seed = await context.newPage();
-      await seed.goto(daemon.mintTicket(await daemon.service.open(archived)).url);
+      await seed.goto((await daemon.launchView((await daemon.service.open(archived)).documentId)).url);
       await seed.locator('.ProseMirror').waitFor(); await seed.close();
       const folios = [];
       for (let i = 0; i < 3; i++) {
@@ -54,7 +54,7 @@ try {
         const path = join(directory, `${name}-reader-${i}.md`);
         await writeFile(path, `# Reader ${i}\n\n[Protocol](${name}-protocol.md)\n\n[[${name}-archived.md|Archived]]\n`);
         const page = await context.newPage();
-        await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+        await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
         await page.locator('.ProseMirror').waitFor(); readers.push(page);
       }
       const reader = readers.at(-1)!;

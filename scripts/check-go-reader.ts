@@ -9,7 +9,7 @@ import { resolveConfig } from "../src/server/config";
 const directory = await mkdtemp("/tmp/tether-go-reader-");
 const path = join(directory, "document.md");
 await writeFile(path, "# Go reader\n\nA disposable document.\n");
-const daemon = await startDaemon({ config: resolveConfig({ profile: "go-reader", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true, persistentViews: false });
+const daemon = await startDaemon({ config: resolveConfig({ profile: "go-reader", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true });
 const browser = await chromium.launch();
 try {
   const grant = await daemon.service.open(path), documentId = grant.documentId!;
@@ -18,7 +18,7 @@ try {
   const requests: string[] = [], errors: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(daemon.mintTicket(grant).url);
+  await page.goto((await daemon.launchView(grant.documentId)).url);
   const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
   await empty.waitFor({ state: "attached" });
   if (!await empty.isVisible()) await page.locator("#comment").click();

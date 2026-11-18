@@ -6,8 +6,6 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { prepareMarkdown } from "../core/markdown-codec";
-import type { DocumentSnapshot } from "../shared/contracts";
-import type { DocumentSession } from "./document-service";
 import { pathChanged } from "./safe-files";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
@@ -73,24 +71,12 @@ export function imageResponse(asset: {bytes: Uint8Array;contentType: string;etag
   };
   return request.headers.get("if-none-match") === asset.etag ? new Response(null, {status:304,headers}) : new Response(Buffer.from(asset.bytes), {headers});
 }
+/** The image revision each document's reader last loaded, so a visual comment can show it was made on what the reader saw. */
 export class ImageAssets {
-  private readonly loaded = new WeakMap<DocumentSession, Map<string, string>>();
-  loadedRevision(grant: DocumentSession, source: string): string | undefined { return this.loaded.get(grant)?.get(source); }
-  record(grant: DocumentSession, source: string, etag: string): void {
-    const values = this.loaded.get(grant) ?? new Map<string, string>();
-    values.set(source, `sha256:${etag.slice(1, -1)}`); this.loaded.set(grant, values);
-  }
-  async response(request: Request, grant: DocumentSession, document: DocumentSnapshot): Promise<Response> {
-    try {
-      const source = new URL(request.url).searchParams.get("src") ?? "";
-      const asset = await readReferencedImage(grant.realPath, document.body, source);
-      this.record(grant, source, asset.etag);
-      return imageResponse(asset, request);
-    }
-    catch (error) {
-      const status = (error as {status?:number}).status;
-      if (status && status !== 409) return new Response((error as Error).message, {status});
-      throw error;
-    }
+  private readonly loaded = new Map<string, Map<string, string>>();
+  loadedRevision(documentId: string, source: string): string | undefined { return this.loaded.get(documentId)?.get(source); }
+  record(documentId: string, source: string, etag: string): void {
+    const values = this.loaded.get(documentId) ?? new Map<string, string>();
+    values.set(source, `sha256:${etag.slice(1, -1)}`); this.loaded.set(documentId, values);
   }
 }

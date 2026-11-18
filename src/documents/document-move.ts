@@ -65,7 +65,8 @@ export class DocumentMoves {
     this.store.db.transaction(() => {
       const record = this.store.db.query("SELECT path FROM documents WHERE id=?").get(move.document_id) as { path: string } | null;
       if (!record || ![move.source, move.target].includes(record.path)) throw conflict("The conversation changed during move recovery.");
-      this.store.db.query("UPDATE documents SET path=?,location_version=location_version+CASE WHEN path=? THEN 0 ELSE 1 END WHERE id=?").run(move.target, move.target, move.document_id);
+      // A move carries the same file, so the locator generation stays: an edit aimed at it before the move belongs at its new path.
+      this.store.db.query("UPDATE documents SET path=? WHERE id=?").run(move.target, move.document_id);
     }).immediate();
     source = await info(move.source);
     if (source) {

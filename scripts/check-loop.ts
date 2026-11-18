@@ -54,7 +54,6 @@ try {
   const runningDaemon = await startDaemon({
     config: resolveConfig({ profile, runtimeDir, configDir }),
     keepAlive: true,
-    persistentViews: false,
   });
 
   daemon = runningDaemon;
@@ -74,13 +73,25 @@ try {
     return JSON.parse(content) as ToolResults[Name];
   }
 
+  /** The public CLI against this service, as an agent or the human runs it; returns its `data`. */
+  async function cli(...args: string[]): Promise<any> {
+    const child = Bun.spawn([process.execPath, "src/cli/public.ts", ...args], {
+      cwd: resolve(import.meta.dir, ".."),
+      env: { PATH: process.env.PATH, HOME: home, TETHER_PROFILE: profile, TETHER_CONFIG_DIR: configDir, TETHER_RUNTIME_DIR: runtimeDir },
+      stdout: "pipe", stderr: "pipe",
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    assert.equal(exitCode, 0, `tether ${args[0]}: ${stderr || stdout}`);
+    return JSON.parse(stdout).data;
+  }
+
   // Step 1. Open the document in Chromium.
   const grant = await runningDaemon.service.open(path);
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(runningDaemon.mintTicket(grant).url);
+  await page.goto((await runningDaemon.launchView(grant.documentId)).url);
   let navigations = 0;
   page.on("framenavigated", frame => {
     if (frame === page.mainFrame()) navigations++;
@@ -156,25 +167,7 @@ try {
   });
   const replyFile = join(directory, "reply.md");
   await writeFile(replyFile, "Reply through the CLI");
-  const reply = Bun.spawn([
-    process.execPath, "src/cli/public.ts", "reply", path, threadId, "--actor", actor, "--agent-id", agentId,
-    "--body-file", replyFile, "--operation-id", crypto.randomUUID(),
-  ], {
-    cwd: resolve(import.meta.dir, ".."),
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      TETHER_PROFILE: profile,
-      TETHER_CONFIG_DIR: configDir,
-      TETHER_RUNTIME_DIR: runtimeDir,
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    reply.exited, new Response(reply.stdout).text(), new Response(reply.stderr).text(),
-  ]);
-  assert.equal(exitCode, 0, stderr || stdout);
+  await cli("reply", path, threadId, "--actor", actor, "--agent-id", agentId, "--body-file", replyFile, "--operation-id", crypto.randomUUID());
 
   // Step 5. See both replies in the same page.
   const card = page.locator(`.wm-thread-card[data-thread-id="${threadId}"]`);
@@ -218,9 +211,57 @@ try {
   const addedLines = diff.diff.split("\n").filter(line => line.startsWith("+"));
   assert.deepEqual(addedLines, [`+${editedLine}`], "The diff did not show the single edited line");
 
-  // Finish the Go turn and check that Chromium reported no page errors.
+  // Finish the Go turn.
   runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "completed");
   await ready.waitFor({ state: "attached" });
+
+  /** Wait until a file holds a line, as a save reaches disk. */
+  async function onDisk(file: string, text: string): Promise<string> {
+    const until = performance.now() + 10_000;
+    let body = await readFile(file, "utf8").catch(() => "");
+    while (!body.includes(text) && performance.now() < until) { await Bun.sleep(50); body = await readFile(file, "utf8").catch(() => ""); }
+    assert(body.includes(text), `${text} did not reach ${file}`);
+    return body;
+  }
+
+  // Step 8. Save once from the CLI, naming the body revision and the location it read; the reader shows it.
+  const read = await cli("document", "read", path);
+  const cliBody = join(directory, "cli-body.md");
+  await writeFile(cliBody, `${read.body.trimEnd()}\n\nA line saved from the CLI.\n`);
+  await cli("document", "save", path, "--expected-body-revision", read.bodyRevision, "--expected-location-version", String(read.locationVersion), "--body-file", cliBody);
+  await editor.getByText("A line saved from the CLI.", { exact: true }).waitFor({ timeout: 10_000 });
+  // The reader holds edits until its user has seen an incoming change.
+  await page.getByRole("button", { name: "Mark all as seen", exact: true }).click();
+
+  // Step 9. Move the file with the CLI. The open view, its Go button and the conversation follow the
+  // document's ID; the reader's next save lands at the new path with no repair step.
+  const moved = join(directory, "moved", "document.md");
+  await mkdir(join(directory, "moved"));
+  assert.equal((await cli("document", "move", path, moved)).documentId, grant.documentId);
+  await page.locator('.wm-turn-agent[data-state="ready"]').waitFor({ state: "attached" });
+  assert(runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "The Go registration did not survive the move");
+  const afterMove = editor.getByText("A line saved from the CLI.", { exact: true });
+  await afterMove.click();
+  await page.keyboard.press(mac ? "Meta+ArrowRight" : "End");
+  await page.keyboard.type(" Saved after the move.");
+  await page.keyboard.press(mac ? "Meta+s" : "Control+s");
+  await onDisk(moved, "A line saved from the CLI. Saved after the move.");
+  assert.equal((await tool("thread", { doc: moved, id: threadId })).thread.status, "resolved", "The conversation did not follow the move");
+  assert.equal(navigations, 0, "The reader navigated after the move");
+
+  // Step 10. Archive once from the reader's Folio and once from the CLI.
+  const archived = async () => (await cli("folio", "list", "--view", "archive")).files.some((file: { id: string }) => file.id === grant.documentId);
+  const fromReader = await page.evaluate(async documentId => (await fetch("folio/api/action", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archive", documentId }),
+  })).status, grant.documentId);
+  assert.equal(fromReader, 200, "The reader could not archive the document");
+  assert(await archived(), "The reader's archive did not reach Folio");
+  await cli("folio", "restore", moved);
+  assert(!await archived(), "The restore did not reach Folio");
+  await cli("folio", "archive", moved);
+  assert(await archived(), "The CLI's archive did not reach Folio");
+
+  // Chromium reported no page errors throughout.
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -234,4 +275,4 @@ try {
   }
 }
 
-console.log("Loop check passed: open, comment, Go, replies through tools and CLI, reader update, resolve, edit and diff.");
+console.log("Loop check passed: open, comment, Go, replies through tools and CLI, reader update, resolve, edit and diff, a CLI save, a move the view follows, and archives from the reader and the CLI.");

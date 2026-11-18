@@ -316,14 +316,14 @@ try {
       const path = join(scratch, `${engineName}.md`);
       await writeFile(path, '# Top bar\n\nA paragraph for review.\n\nFormatting sample.\n\n- First item\n- Second item\n\n| Cell | Other |\n| --- | --- |\n| Value | Value |\n\n```js\nconst example = 1;\n```\n' + '\nScroll test paragraph.\n'.repeat(40) + '\nFind destination.\n');
       const grant = await daemon.service.open(path);
-      await page.goto(daemon.mintTicket(grant, { host: 'paseo', surface: 'panel' }).url);
+      await page.goto((await daemon.launchView(grant.documentId, { host: 'paseo', surface: 'panel' })).url);
       await page.locator('.ProseMirror').waitFor();
       await assertLayout(page);
       await assertExclusiveMenus(page, 'initial');
       await assertThemeMenuUpdates(page);
       const unbadged = await markGeometry(page);
-      const body = await daemon.service.read(grant);
-      await daemon.service.appendComment({ session: grant, actor: 'assistant', body: 'A pending review question.',
+      const body = await daemon.service.read(grant.documentId);
+      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: 'A pending review question.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 8, projectionEnd: 31, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision });
       await page.evaluate(() => dispatchEvent(new Event('online')));
       await page.locator('#pending-count').waitFor({ state: 'visible' });

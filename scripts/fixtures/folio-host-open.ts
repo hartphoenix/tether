@@ -28,8 +28,8 @@ export async function checkFolioHostOpen(browser: Browser, web: WebResponder): P
     await writeFile(path, '# Host open regression\n\nOpen this document from Folio.\n');
     await controlRecentsAdd(config, path);
     const grant = await daemon.service.open(path);
-    const snapshot = await daemon.service.read(grant);
-    await daemon.service.appendComment({ session: grant, actor: 'reviewer', body: 'A thread to open.', anchor: { exact: 'Open this document from Folio.', prefix: '', suffix: '', projectionStart: 22, projectionEnd: 51, bodyRevision: snapshot.bodyRevision }, expectedBodyRevision: snapshot.bodyRevision, operationId: 'host-badge-thread' });
+    const snapshot = await daemon.service.read(grant.documentId);
+    await daemon.service.appendEvent({ type: "comment", documentId: grant.documentId, actor: 'reviewer', body: 'A thread to open.', anchor: { exact: 'Open this document from Folio.', prefix: '', suffix: '', projectionStart: 22, projectionEnd: 51, bodyRevision: snapshot.bodyRevision }, expectedBodyRevision: snapshot.bodyRevision, operationId: 'host-badge-thread' });
     await controlRecentsAdd(config, path);
     const identity = { window_id: windowId, workspace_id: focusedWorkspace, surface_id: surfaceId, surface_type: 'terminal' };
     const tree = { windows: [{ id: windowId, workspaces: [workspaceId, focusedWorkspace].map(id => ({ id, panes: [{ id: paneId, surfaces: [{ id: surfaceId, type: 'terminal' }] }] })) }] };
@@ -51,7 +51,7 @@ console.log(JSON.stringify(result));
       if (target.host === 'paseo') await controlRequest(config, '/control/hosts/paseo/wait', { timeoutMs: 0 });
       const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
       try {
-        await page.goto(surface === "standalone" ? (await controlRecentsLaunch(config, target)).url : daemon.mintTicket(await daemon.service.open(path), target).url);
+        await page.goto(surface === "standalone" ? (await controlRecentsLaunch(config, target)).url : (await daemon.launchView((await daemon.service.open(path)).documentId, target)).url);
         if (surface === "drawer") { await page.locator(".ProseMirror").waitFor(); await page.locator("#toggle-folio").click(); }
         const row = page.locator('.file').filter({ hasText: 'Host open regression' });
         await row.waitFor();
@@ -77,7 +77,7 @@ console.log(JSON.stringify(result));
     assert.equal(batch.intents.length, 6);
     for (const intent of batch.intents) {
       assert.equal(intent.kind, 'document'); assert.equal(intent.origin, 'user');
-      assert.equal(intent.documentId, grant.documentId); assert.equal(intent.path, grant.realPath); assert.deepEqual(intent.target, paseoTarget);
+      assert.equal(intent.documentId, grant.documentId); assert.equal(intent.path, grant.path); assert.deepEqual(intent.target, paseoTarget);
       const pathname = new URL(intent.url).pathname;
       if (status.accountCheck.status === 'checked') assert.match(pathname, /^\/s\/[^/]+\/$/);
       else assert.equal(pathname, '/launch');

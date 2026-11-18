@@ -23,7 +23,7 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     const path = join(dir, "doc.md"); await writeFile(path, "# Unchanged\n");
     daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config, web: () => new Response("reader") });
     const grant = await daemon.service.open(path);
-    const launch = await fetch(daemon.mintTicket(grant).url, { redirect: "manual" });
+    const launch = await fetch((await daemon.launchView(grant.documentId)).url, { redirect: "manual" });
     const route = launch.headers.get("location")!;
     const cookie = launch.headers.get("set-cookie")!.split(";")[0]!;
     const page = await fetch(daemon.origin + route, { headers: { cookie } });
@@ -31,8 +31,8 @@ test("HTTP authority and referrer policy hold; occupied saved ports preserve sco
     expect((await fetch(daemon.origin + route, { headers: { cookie, host: "unexpected.invalid" } })).status).toBe(403);
     expect((await fetch(daemon.origin + route)).status).toBe(200);
     expect((await fetch(daemon.origin + route + "api/bootstrap")).status).toBe(401);
-    const revision = (await daemon.service.read(grant)).bodyRevision;
-    expect((await fetch(daemon.origin + route + "api/draft", { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved", baseRevision: revision, scroll: 55 }) })).status).toBe(200);
+    const revision = (await daemon.service.read(grant.documentId)).bodyRevision;
+    expect((await fetch(daemon.origin + route + "api/draft", { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved", baseRevision: revision, locationVersion: 1, scroll: 55 }) })).status).toBe(200);
     const port = daemon.port;
     await daemon.stop(); daemon = undefined;
     let contacts = 0;

@@ -14,7 +14,7 @@ test("six reader turn streams leave browser connections available for Folio and 
   try {
     await daemon.ready;
     const page = await browser.newPage();
-    await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+    await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
     const result = await page.evaluate(async () => {
       const streams: EventSource[] = [];
       try {

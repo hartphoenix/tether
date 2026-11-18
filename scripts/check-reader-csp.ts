@@ -47,7 +47,7 @@ try {
           fonts++;
           await route.fulfill({ contentType: "font/woff2", headers: { "access-control-allow-origin": "*" }, body: await readFile("src/web/fonts/cabin-0.woff2") });
         });
-        const response = await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+        const response = await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
         assert(response?.headers()["content-security-policy"], "Reader shell lacks CSP");
         await page.locator(".wm-mermaid svg").waitFor();
         assert.deepEqual(await page.evaluate(() => (window as any).cspViolations), [], `${name}: initial CSP violations`);

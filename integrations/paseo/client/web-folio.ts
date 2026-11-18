@@ -329,7 +329,8 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       // Separate requests for concurrent mounts: sharing a one-use ticket races its exchange.
       void Promise.resolve().then(() => live() ? options.launch() : undefined).then(launch => {
         if (!live() || !launch) return;
-        if (!Number.isFinite(launch.expiresAt) || launch.expiresAt <= Date.now()) { fail(); return; }
+        // Only a ticket expires (Linux); a view URL on macOS carries no expiry.
+        if (launch.expiresAt !== undefined && launch.expiresAt <= Date.now()) { fail(); return; }
         attach(launch.url);
       }).catch(fail);
     }

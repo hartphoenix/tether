@@ -124,12 +124,11 @@ test("authenticates bridge calls and preserves the complete open operation", asy
   const gateway = new HostGateway(config, createBrowserHost({ open: async (url) => { browserOpens.push(url); } }));
   expect(await gateway.openView(withDocument)).toEqual({ launchConsumed: false });
   expect(browserOpens).toEqual([]);
-  expect(received).toEqual([
-    { authorization: `Bearer ${token}`, body: request },
-    { authorization: `Bearer ${token}`, body: request },
-  ]);
+  // On macOS the bridge identifies its caller by the account check; only Linux sends the control token.
+  const authorization = process.platform === "darwin" ? null : `Bearer ${token}`;
+  expect(received).toEqual([{ authorization, body: request }, { authorization, body: request }]);
   expect(await cmuxInputBlocker(config, { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId })).toBe("draft");
-  expect(received.at(-1)).toEqual({ authorization: `Bearer ${token}`, body: { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId } });
+  expect(received.at(-1)).toEqual({ authorization, body: { workspaceId: request.target.workspaceId, surfaceId: request.target.surfaceId } });
   expect(await cmuxBridgeHealthy(config, "daemon-one")).toBe(true);
   expect(await cmuxBridgeStatus(config)).toMatchObject({ running: true, callbackPlacementReady: true, cmuxVersion: "0.64.22", recovery: { passes: 2, error: { code: "lookup_failed" } } });
   await writeDiscovery(config, { protocol: 1, instanceId: "daemon-two", pid: process.pid, origin: "http://127.0.0.1:8421", startedAt: new Date().toISOString() });
@@ -300,7 +299,11 @@ esac
   const recordText = await readFile(config.cmuxBridgePath, "utf8");
   expect(recordText).not.toContain("in-memory-only");
   expect(recordText).not.toContain(replacementSocket);
-  expect((await fetch(`${replacementRecord!.origin}/health`)).status).toBe(401);
+  if (process.platform === "darwin") {
+    // Same-account callers pass the account check; a web page (any Origin) and a foreign Host do not.
+    expect((await fetch(`${replacementRecord!.origin}/health`, { headers: { origin: "https://example.com" } })).status).toBe(401);
+    expect((await fetch(`${replacementRecord!.origin}/health`, { headers: { host: "attacker.example" } })).status).toBe(401);
+  } else expect((await fetch(`${replacementRecord!.origin}/health`)).status).toBe(401);
   await openThroughCmuxBridge(config, {
     url: `${daemon.origin}/launch?ticket=opaque`,
     kind: "document",
@@ -362,7 +365,8 @@ esac
   })).rejects.toMatchObject({ code: "invalid_request", status: 400 });
   // Folio's restart route must preserve the bridge before stopping the daemon.
   // Exercise the same preparation, then a gap longer than its watchdog period.
-  expect((await fetch(`${replacementRecord!.origin}/prepare-restart`, { method: "POST", body: "{}" })).status).toBe(401);
+  // A caller without the token (Linux) or from a web page (macOS) is refused.
+  expect((await fetch(`${replacementRecord!.origin}/prepare-restart`, { method: "POST", body: "{}", ...(process.platform === "darwin" ? { headers: { origin: "https://example.com" } } : {}) })).status).toBe(401);
   const controlToken = await ensureControlToken(config);
   expect((await fetch(`${replacementRecord!.origin}/prepare-restart`, {
     method: "POST", headers: { authorization: `Bearer ${controlToken}` },

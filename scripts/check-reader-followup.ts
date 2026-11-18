@@ -39,7 +39,7 @@ try {
         errors.push(error.message);
       });
       const path = join(scratch, `${name}.md`); await writeFile(path, original);
-      await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
       await page.locator('.ProseMirror').waitFor();
       await checkFullscreenShortcut(page);
       check(await page.locator('.wm-find').isHidden(), 'Fullscreen shortcut opened Find');

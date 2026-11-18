@@ -11,7 +11,7 @@ const screenshots = process.argv.includes("--screenshots") ? process.argv[proces
 const directory = await mkdtemp("/tmp/tether-reader-errors-");
 const folder = join(directory, "docs"), path = join(folder, "plan.md");
 await mkdir(folder); await writeFile(path, "# Plan\n\nThe first draft.\n");
-const daemon = await startDaemon({ config: resolveConfig({ profile: "reader-errors", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true, persistentViews: false });
+const daemon = await startDaemon({ config: resolveConfig({ profile: "reader-errors", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true });
 const browser = await chromium.launch();
 const notice = (page: Page) => page.locator("#notice");
 const shoot = async (page: Page, name: string) => { if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`) }); };
@@ -23,7 +23,7 @@ const shows = async (page: Page, text: string, buttons: string[]) => {
 try {
   const grant = await daemon.service.open(path);
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await page.goto(daemon.mintTicket(grant).url);
+  await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator(".ProseMirror").filter({ hasText: "The first draft." }).waitFor();
 
   // A checkout deletes the folder: the reader says the file is gone and offers what helps.
@@ -117,7 +117,7 @@ try {
   const goneGrant = await daemon.service.open(goneLater);
   await rm(goneLater);
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await fresh.goto(daemon.mintTicket(goneGrant).url);
+  await fresh.goto((await daemon.launchView(goneGrant.documentId)).url);
   await shows(fresh, "isn't at its saved location", ["Retry", "Show in Folder"]);
   await shoot(fresh, "file-missing-on-open");
   console.log("Reader errors: file missing, permission, unexpected, connection, unconfirmed save, failed Go and missing on open each show what happened.");

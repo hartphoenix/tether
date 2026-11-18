@@ -1,3 +1,4 @@
+import { openReader } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -65,9 +66,7 @@ async function fixture() {
   }));
   const grant = await daemon.service.open(path);
   async function reader(target?: Record<string, string>) {
-    const launch = await fetch(daemon.mintTicket(grant, target).url, { redirect: "manual" });
-    const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const base = `${daemon.origin}${launch.headers.get("location")!}`;
+    const { cookie, base: base } = await openReader(daemon, grant.documentId, target);
     const get = (route: string) => fetch(new URL(route, base), { headers: { cookie } });
     const post = (route: string, body: object) => fetch(new URL(route, base), { method: "POST", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify(body) });
     return {
@@ -463,9 +462,8 @@ test("hostile filenames never reach the agent: the sent line is built from IDs a
       const assigned = await f.agents.cmux("hostile")(["recents", "add", path]);
       expect(assigned.data.go).toMatchObject({ registered: true, delivery: { mode: "cmux" } });
       const before = f.sent.length;
-      const launch = await fetch(f.daemon.mintTicket(grant, CMUX).url, { redirect: "manual" });
-      const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-      const response = await fetch(new URL("api/turn", `${f.daemon.origin}${launch.headers.get("location")!}`), { method: "POST", headers: { cookie, origin: f.daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ agentId: "claude:hostile", operationId: crypto.randomUUID() }) });
+      const { cookie, base } = await openReader(f.daemon, grant.documentId, CMUX);
+      const response = await fetch(new URL("api/turn", base), { method: "POST", headers: { cookie, origin: f.daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ agentId: "claude:hostile", operationId: crypto.randomUUID() }) });
       expect(response.ok).toBe(true);
       await until(() => f.sent.length === before + 1);
       const line = f.sent.at(-1)!.text;
@@ -473,7 +471,7 @@ test("hostile filenames never reach the agent: the sent line is built from IDs a
       expect(line).not.toMatch(/[\p{Cc}$`'"<>|;&(){}\[\]*?~#\\]/u);
       expect(line).toContain(`id:${grant.documentId}`);
       await Bun.sleep(30); await f.hook("hostile", "idle");
-      await until(async () => (await (await fetch(new URL("api/turns", `${f.daemon.origin}${launch.headers.get("location")!}`), { headers: { cookie } })).json() as any).agents[0]?.state === "ready");
+      await until(async () => (await (await fetch(new URL("api/turns", base), { headers: { cookie } })).json() as any).agents[0]?.state === "ready");
     }
   } finally { await f.close(); }
 });

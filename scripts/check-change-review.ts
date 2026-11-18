@@ -52,7 +52,7 @@ try {
       // The first fixture reload must not cancel initialization's seen report.
       // WebKit surfaces that navigation cancellation as an access-control page error.
       const initialSeen = reader.waitForResponse(response => response.url().endsWith('/api/seen') && response.ok());
-      await reader.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
       await reader.locator('.ProseMirror').waitFor();
       await (await initialSeen).finished();
       const hunkLine = (index: number) => reader.locator('.tether-review-line').nth(index);
@@ -368,7 +368,7 @@ try {
           await reader.locator('.wm-thread-before', { hasText: 'original' }).first().waitFor();
           await reader.locator('.wm-hide-threads').click();
           const grant = await daemon.service.open(path);
-          const snapshot = await daemon.service.read(grant);
+          const snapshot = await daemon.service.read(grant.documentId);
           const seq = Math.max(...(snapshot.annotations.threads as DerivedThread[]).map(thread => thread.latestEvent.seq));
           const observed = daemon.service.store.observe({ documentId: grant.documentId! }, 'review-check', seq, snapshot.bodyRevision);
           daemon.service.store.acknowledge({ documentId: grant.documentId! }, 'review-check', 'agent:review', observed.cursor);

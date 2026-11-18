@@ -1,6 +1,8 @@
 export type DraftPayload = {
   body: string;
   baseRevision: string;
+  /** The locator generation the base came from; null for a draft saved before the rebuild. */
+  locationVersion: number | null;
   scroll: number;
 };
 
@@ -24,7 +26,7 @@ export class DraftPersistence {
   update(update: DraftUpdate, strict = false): Promise<void> {
     const mutation: DraftMutation = update.editorMarkdown === update.savedEditorMarkdown
       ? { method: "DELETE" }
-      : { method: "POST", draft: { body: update.body, baseRevision: update.baseRevision, scroll: update.scroll } };
+      : { method: "POST", draft: { body: update.body, baseRevision: update.baseRevision, locationVersion: update.locationVersion, scroll: update.scroll } };
     return this.enqueue(mutation, JSON.stringify([update.scope, mutation]), strict);
   }
 
@@ -68,15 +70,21 @@ export class DraftPersistence {
 
 export type RecoveredDraft = DraftPayload & { conflicted: boolean };
 
+/**
+ * A draft is held for review when the file changed since its base, or when the document now points at a
+ * different file (a relink changed the locator generation). A move keeps the generation, so its draft recovers.
+ */
 export function recoverDraft(
-  document: { body: string; bodyRevision: string },
+  document: { body: string; bodyRevision: string; locationVersion?: number },
   draft?: DraftPayload | null,
 ): RecoveredDraft | null {
   if (!draft || draft.body === document.body) return null;
+  const relinked = draft.locationVersion != null && draft.locationVersion !== document.locationVersion;
   return {
     body: draft.body,
     baseRevision: draft.baseRevision,
+    locationVersion: draft.locationVersion,
     scroll: draft.scroll,
-    conflicted: draft.baseRevision !== document.bodyRevision,
+    conflicted: relinked || draft.baseRevision !== document.bodyRevision,
   };
 }

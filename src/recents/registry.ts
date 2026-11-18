@@ -500,27 +500,6 @@ export class RecentsRegistry {
     return this.archive(paths);
   }
 
-  async locate(oldPath: string, targetPath: string): Promise<FolioEntry> {
-    return this.mutate(async () => {
-      if (!this.database) throw new Error("Locate file requires the private Folio store.");
-      const requested = resolve(targetPath);
-      if (!isMarkdown(requested)) throw new Error("Only .md and .markdown files can be located.");
-      let canonical: string;
-      try { canonical = await realpath(requested); if (!(await stat(canonical)).isFile()) throw Object.assign(new Error("The requested Markdown path is not a file."), { code: "not_a_file", path: requested }); }
-      catch { throw new Error("The replacement Markdown file does not exist."); }
-      const existing = this.database.query("SELECT id FROM documents WHERE machine_id=? AND path=?").get(this.localMachineId,canonical) as { id: string } | null;
-      const [source] = await this.records([oldPath]);
-      if (!source) throw new Error("The Folio entry does not exist.");
-      if (existing && existing.id !== source.id) throw new Error("The replacement path already has a Folio conversation.");
-      await requireFolioFile(canonical);
-      const info = await stat(canonical);
-      this.database.query("UPDATE documents SET path=?,title=?,body_mtime_ms=?,created_at_ms=?,location_version=location_version+1 WHERE id=?").run(canonical, basename(canonical), info.mtimeMs, info.birthtimeMs > 0 ? info.birthtimeMs : null, source.id);
-      const entry = (await this.listFolio({ view: "all" })).find((item) => item.id === source.id);
-      if (!entry) throw new Error("The relocated Folio entry could not be read.");
-      return entry;
-    });
-  }
-
   async delete(paths: DocumentReference[], onlyWithoutConversation = false): Promise<FolioMutationResult> {
     return this.mutate(() => this.deleteRecords(paths, onlyWithoutConversation));
   }
@@ -548,7 +527,8 @@ export class RecentsRegistry {
       checkHistory();
       await this.deletePrivateData(found.path, onlyWithoutConversation, found.id);
       checkHistory();
-      if (this.database.query("DELETE FROM documents WHERE id=?").run(found.id).changes !== 1) throw Object.assign(new Error("The Folio entry no longer exists."), { code: "folio_entry_missing", status: 404 });
+      // Bun counts the rows the delete cascades to (views, registrations), so only zero means the entry was gone.
+      if (this.database.query("DELETE FROM documents WHERE id=?").run(found.id).changes === 0) throw Object.assign(new Error("The Folio entry no longer exists."), { code: "folio_entry_missing", status: 404 });
       deleted.push(found.path);
     }
     return { deleted };

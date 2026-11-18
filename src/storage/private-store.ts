@@ -340,13 +340,6 @@ export class PrivateStore {
     return transact.immediate();
   }
 
-  locate(path: DocumentReference, target: string): PrivateDocumentRow {
-    const source = this.document(path);
-    if (!source) throw new Error("Conversation not found.");
-    if (this.documentForPath(target, source.machine_id)) throw new PrivateStoreConflictError("The destination already has a Tether record.");
-    return this.relinkLocation(source.id, source.location_version, source.machine_id, target);
-  }
-
   relinkLocation(documentId: string, expectedVersion: number, machineId: string, path: string): PrivateDocumentRow {
     return this.db.transaction(() => {
       const source = this.documentById(documentId);
@@ -358,13 +351,6 @@ export class PrivateStore {
         .run(machineId,path,documentId,expectedVersion);
       return this.documentById(documentId)!;
     }).immediate();
-  }
-
-  reserveLocationVersion(documentId: string, expectedVersion: number): PrivateDocumentRow {
-    const row = this.db.query("UPDATE documents SET location_version=location_version+1 WHERE id=? AND location_version=? RETURNING *")
-      .get(documentId,expectedVersion) as PrivateDocumentRow|null;
-    if (!row) throw new PrivateStoreConflictError("The document location changed; reopen it.");
-    return row;
   }
 
   deleteConversation(path: DocumentReference): boolean {

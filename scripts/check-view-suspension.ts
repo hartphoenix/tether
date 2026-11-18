@@ -25,7 +25,7 @@ try {
       const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
       const requests: string[] = [];
       page.on('request', request => { const endpoint = new URL(request.url()).pathname.split('/api/')[1]; if (endpoint) requests.push(endpoint); });
-      await page.goto(daemon.mintTicket(await daemon.service.open(path)).url);
+      await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
       await page.locator('.ProseMirror').waitFor();
       await page.waitForFunction(() => !document.querySelector('#editor')?.hasAttribute('inert'));
       await page.evaluate(() => { document.querySelector('.wm-document-scroll')!.scrollTop = 1500; });

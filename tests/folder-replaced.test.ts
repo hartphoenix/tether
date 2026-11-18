@@ -21,15 +21,15 @@ test("a document whose folder a Git checkout deleted and recreated still opens, 
   const path = join(repo, "docs", "plan.md");
   const service = new DocumentService({ storePath: join(repo, ".tether.sqlite") });
   const session = await service.open(path);
-  expect((await service.read(session)).body).toBe("Plan\n");
+  expect((await service.read(session.documentId)).body).toBe("Plan\n");
 
   git(repo, "checkout", "-q", "bare");
   git(repo, "checkout", "-q", "main");
 
-  const read = await service.read(session);
+  const read = await service.read(session.documentId);
   expect(read.body).toBe("Plan\n");
   const reopened = await service.open(path);
-  expect((await service.read(reopened)).documentId).toBe(read.documentId);
-  const saved = await service.saveBody({ session, body: "Plan, revised\n", expectedBodyRevision: read.bodyRevision });
+  expect((await service.read(reopened.documentId)).documentId).toBe(read.documentId);
+  const saved = await service.saveBody({ documentId: session.documentId, expectedLocationVersion: session.locationVersion, body: "Plan, revised\n", expectedBodyRevision: read.bodyRevision });
   expect(saved.body).toBe("Plan, revised\n");
 });

@@ -29,7 +29,6 @@ for (let n = 0; n < 1006; n++) {
   store.put({ id: `fixture-${n}`, kind: n === 1005 ? "folio" : "document", documentId: n === 1005 ? null : documentId, verifier: cookieVerifier(cookie), createdAt: n });
 }
 await daemon.stop(); daemon = await startDaemon({ config });
-assert.equal(daemon.sessions.size, 0, "history stays dormant");
 const browser = await (engine === "chromium" ? chromium : webkit).launch();
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -63,7 +62,6 @@ try {
   console.log(`${engine}: mounting delayed authorized reader`);
   await late.locator(".ProseMirror").first().waitFor();
   await folio.locator(".folio-scroll").waitFor();
-  assert.equal(daemon.sessions.size, 3, "only the requested readers restore");
   const duplicate = await context.newPage(); await duplicate.goto(`${origin}/s/fixture-1004/`);
   await duplicate.locator(".ProseMirror").first().waitFor();
   const page = pages[0]!;

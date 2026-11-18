@@ -6,6 +6,7 @@ import { commandResult } from "./results";
 import { realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
 import { readBoundedInput, writeExport } from "./io";
 import { operationArguments, operationCommand } from "../shared/operations";
+import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../../integrations/paseo/shared/plugin-version";
 import { usageText, commandSpecs, CliUsageError, parseCommand, requiredFlag, optionalFlag, readOptions, focusPreference, positiveInteger, usage } from "./commands";
 import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
@@ -225,6 +226,11 @@ function localFolioSelection(values: string[]): { documentIds: string[] } | { pa
   return { paths: values.map(path => resolve(path)) };
 }
 
+/** A command whose contract to the Paseo plugin changed refuses an older plugin; its `usage` code makes that plugin say to reload. */
+function requireCurrentPaseoPlugin(env: Record<string, string | undefined>): void {
+  if (env[PASEO_PLUGIN_ENV] !== PASEO_PLUGIN_VERSION) throw new CliUsageError("Reload the Tether plugin in Paseo; it is older than this Tether.");
+}
+
 export async function runCli(argv = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<{ response: ProtocolResponse; exitCode: number }> {
   let command = commandName(argv);
   const completed: Array<{ step: string; path?: string }> = [];
@@ -370,7 +376,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const host = await launchHost(dependencies, selectedHost, config);
       const target = host.launchTarget?.();
       const resumeId = optionalFlag(parsed, "--resume");
-      const launch = await requestControl<{ url: string; expiresAt: number; path: string; documentId: string; go?: unknown }>(config, "/control/launch", {
+      const launch = await requestControl<{ url: string; expiresAt?: number; path: string; documentId: string; go?: unknown }>(config, "/control/launch", {
         ...(documentId ? { documentId } : { path: canonicalPath }), ...(target ? { target } : {}), ...(resumeId ? { resumeId } : {}), ...(parsed.flags.has("--restore") ? { restoreArchived: true } : {}),
         ...(argv[0] === "open" ? await caller() : {}),
       });
@@ -388,7 +394,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         }
         catch (cause) { throw await launchFailure(config, launch.url, cause, resumeId); }
       }
-      return { response: success(argv[0], { path: launch.path, expiresAt: launch.expiresAt, opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
+      return { response: success(argv[0], { path: launch.path, ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
     }
     const operation = operationCommand(command);
     if (operation) {
@@ -418,8 +424,11 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const host = await launchHost(dependencies, selectedHost, config);
       const target = host.launchTarget?.();
       const launch = await controlRecentsLaunch(config, target);
-      // Embedders consume the ticket themselves; no host placement or bridge startup.
-      if (parsed.flags.has("--url")) return { response: success(command, { url: launch.url, expiresAt: launch.expiresAt }), exitCode: 0 };
+      // Embedders consume the URL themselves; no host placement or bridge startup.
+      if (parsed.flags.has("--url")) {
+        if (selectedHost === "paseo") requireCurrentPaseoPlugin(dependencies.env ?? process.env);
+        return { response: success(command, { url: launch.url, ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }) }), exitCode: 0 };
+      }
       let notified = false;
       try {
         if (host.id === "cmux" && !dependencies.host) await startCmuxBridge(config, process.env, cmuxBridgeOptions(host));
@@ -431,7 +440,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       } catch (cause) {
         throw await launchFailure(config, launch.url, cause);
       }
-      return { response: success(command, { expiresAt: launch.expiresAt, opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}) }), exitCode: 0 };
+      return { response: success(command, { ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}) }), exitCode: 0 };
     }
     if (command === "paseo.chat") {
       const input = JSON.parse(await readBoundedInput(parsed.positionals[0]!, 32 * 1024 * 1024));
@@ -455,8 +464,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/wait`, { after, folio, timeoutMs: seconds * 1000, ...(optionalFlag(parsed, "--agent-chat-host") ? { agentChatHost: optionalFlag(parsed, "--agent-chat-host") } : {}) }, { timeoutMs: seconds * 1000 + 10_000, automatic: true })), exitCode: 0 };
     }
     if (command === "paseo.turn-connection") {
+      requireCurrentPaseoPlugin(dependencies.env ?? process.env);
       const discovery = await ensureDaemon({ config, automatic: true, background: true });
-      return { response: success(command, { origin: discovery.origin, credentialPath: config.controlPath }), exitCode: 0 };
+      // Only an unchecked listener (Linux) takes the control token; on macOS the account check identifies the plugin.
+      return { response: success(command, { origin: discovery.origin, ...(discovery.controlToken ? { credentialPath: config.controlPath } : {}) }), exitCode: 0 };
     }
     if (command === "turn.send" && ((dependencies.env ?? process.env).PASEO_AGENT_ID || (dependencies.env ?? process.env).CLAUDE_CODE_SESSION_ID || (dependencies.env ?? process.env).CODEX_THREAD_ID)) usage("Agent sessions may register or inspect turns; sends require the human's CLI.");
     if (["turn.register", "turn.unregister", "turn.status", "turn.send", "turn.cancel", "turn.takeover", "turn.assign", "turn.resume"].includes(command)) {
@@ -568,8 +579,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "document.save") {
       const expectedBodyRevision = requiredFlag(parsed, "--expected-body-revision");
+      const location = optionalFlag(parsed, "--expected-location-version");
       const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
       return { response: success(command, await requestControl(config, "/control/document/save", { ...documentReference(parsed.positionals[0]!), body, expectedBodyRevision,
+        ...(location === undefined ? {} : { expectedLocationVersion: positiveInteger(location, "--expected-location-version") }),
         ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor"), ...signature } : "agentId" in signature ? { agentId: signature.agentId } : {}) })), exitCode: 0 };
     }
 

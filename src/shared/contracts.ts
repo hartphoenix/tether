@@ -9,6 +9,8 @@ export type DiscoveryRecord = {
   pid: number;
   origin: string;
   startedAt: string;
+  /** Present when the service has no account check (Linux) and its control routes need the control token. */
+  controlToken?: true;
 };
 
 export type HostCapabilities = {
@@ -65,7 +67,7 @@ export type SessionBootstrap = {
   updateControls?: boolean;
   preferences: AppPreferences;
   actor: string;
-  draft?: { body: string; baseRevision: string; scroll: number; updatedAt: number } | null;
+  draft?: { body: string; baseRevision: string; locationVersion: number | null; scroll: number; updatedAt: number } | null;
   scroll?: number;
   zoom?: number;
   tableLayouts?: import("./table-layout").TableLayout[];

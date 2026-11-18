@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { TetherError } from "./errors";
+import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../shared/plugin-version";
 export { TetherError } from "./errors";
 
 /** Runs one Tether command and returns its protocol-v1 `data`, or throws a coded error. */
@@ -50,6 +51,8 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
   env.PATH = overrides.PATH ?? searchPath();
   env.TETHER_PROFILE = profile;
   for (const name of routingNames) if (routing[name] !== undefined) env[name] = routing[name];
+  // Only the plugin's own calls carry its version; agent sessions Paseo opens never inherit it.
+  env[PASEO_PLUGIN_ENV] = PASEO_PLUGIN_VERSION;
   return env;
 }
 

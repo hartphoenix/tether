@@ -70,7 +70,7 @@ try {
     const reader = await exchange((await controlLaunch(config, path)).url);
     const folio = await exchange((await controlRecentsLaunch(config)).url);
     const initial = await (await fetch(new URL("api/bootstrap", reader.url), { headers: { cookie: reader.cookie } })).json() as any;
-    assert((await fetch(new URL("api/draft", reader.url), { method: "POST", headers: { cookie: reader.cookie, origin: reader.url.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved draft", baseRevision: initial.document.bodyRevision, scroll: 123 }) })).ok, "Draft write failed");
+    assert((await fetch(new URL("api/draft", reader.url), { method: "POST", headers: { cookie: reader.cookie, origin: reader.url.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved draft", baseRevision: initial.document.bodyRevision, locationVersion: initial.document.locationVersion, scroll: 123 }) })).ok, "Draft write failed");
     const before = await statusDaemon(config);
     if (mode === "cli") {
       const checked = await cli("update", "--check"); assert(checked.available?.version === versions[1], "CLI discovery failed");

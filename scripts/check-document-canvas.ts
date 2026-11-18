@@ -48,10 +48,10 @@ try {
         const path = join(root, `${engineName}-${theme}.md`);
         await writeFile(path, '# Document canvas\n\nA selected passage holds a comment until its agent receives it.\n\nComments keep their place in the document, and the drawer holds the conversation.\n');
         const grant = await daemon.service.open(path);
-        const threads = async () => ((await daemon.service.read(grant)).annotations.threads as DerivedThread[]).filter(thread => !thread.deleted);
+        const threads = async () => ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[]).filter(thread => !thread.deleted);
         let page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
         const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-        await page.goto(daemon.mintTicket(grant).url);
+        await page.goto((await daemon.launchView(grant.documentId)).url);
         await page.waitForSelector('.ProseMirror');
         await page.bringToFront();
         await page.evaluate(async ({ theme, custom }) => {
@@ -149,7 +149,7 @@ try {
         thread = (await threads())[0]!;
         await highlight.click(); await composer.waitFor();
         await composer.locator('textarea').fill('Unsaved at acknowledgement.');
-        const snapshot = await daemon.service.read(grant);
+        const snapshot = await daemon.service.read(grant.documentId);
         const observed = daemon.service.store.observe({ documentId: grant.documentId! }, 'canvas-check', thread.latestEvent.seq, snapshot.bodyRevision);
         daemon.service.store.acknowledge({ documentId: grant.documentId! }, 'canvas-check', 'agent:canvas', observed.cursor);
         await composer.waitFor({ state: 'hidden' });
@@ -161,7 +161,7 @@ try {
         await rail.getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.locator('#comment').click(); await deselected('acknowledgement drawer close');
         // A reply also ends unreceived editing; existing drawer editing remains available.
-        await daemon.service.delete({ session: grant, actor: 'human', threadId: thread.id, targetId: thread.id });
+        await daemon.service.appendEvent({ type: "delete",  documentId: grant.documentId, actor: 'human', threadId: thread.id, targetId: thread.id });
         await highlight.waitFor({ state: 'hidden' });
         await selectPassage(page); await composer.locator('textarea').fill('A second question.');
         await composer.locator('textarea').press('Meta+Enter'); await composer.waitFor({ state: 'hidden' });
@@ -177,7 +177,7 @@ try {
         await highlight.click(); await composer.waitFor();
         assert.equal(await composer.locator('textarea').inputValue(), 'Edited in the drawer.');
         await composer.locator('textarea').fill('Unsaved at reply.');
-        await daemon.service.reply({ session: grant, actor: 'human', threadId: thread.id, body: 'A follow-up.' });
+        await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'human', threadId: thread.id, body: 'A follow-up.' });
         await composer.waitFor({ state: 'hidden' });
         await receivedEditor.waitFor(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
         assert.equal((await threads())[0]!.comment.body, 'Edited in the drawer.');
@@ -204,9 +204,9 @@ try {
         await page.keyboard.press('Escape'); await deselected('drawer Escape');
         await page.locator('#comment').click();
         // Selecting another thread restores the previous highlight; resolved highlights use the same selected skin.
-        const secondSnapshot = await daemon.service.read(grant);
+        const secondSnapshot = await daemon.service.read(grant.documentId);
         const exact = 'Comments keep their place', start = markdownProjection(secondSnapshot.body).indexOf(exact);
-        await daemon.service.appendComment({ session: grant, actor: 'agent:canvas', body: 'Another thread.', expectedBodyRevision: secondSnapshot.bodyRevision,
+        await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'agent:canvas', body: 'Another thread.', expectedBodyRevision: secondSnapshot.bodyRevision,
           anchor: { exact, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact.length, bodyRevision: secondSnapshot.bodyRevision } });
         const second = (await threads()).find(candidate => candidate.id !== thread.id)!;
         const otherHighlight = page.locator(`.wm-annotation-highlight[data-wm-annotation-id="${second.id}"]`);
@@ -217,7 +217,7 @@ try {
         await highlight.click(); await otherHighlight.click();
         assert.equal(await highlight.evaluate(node => getComputedStyle(node).backgroundColor), original.color);
         assert.equal(await highlight.evaluate(node => getComputedStyle(node).boxShadow), 'none');
-        await daemon.service.resolve({ session: grant, actor: 'human', threadId: thread.id });
+        await daemon.service.appendEvent({ type: "resolve",  documentId: grant.documentId, actor: 'human', threadId: thread.id });
         await page.getByRole('button', { name: 'Filter threads', exact: true }).click();
         await page.locator('.wm-thread-filter-states').getByRole('button', { name: 'All', exact: true }).click();
         await page.locator('.wm-annotation-resolved').waitFor();
@@ -235,7 +235,7 @@ try {
         await writeFile(footnotePath, '# Footnotes\n\nA passage for a footnote.\n');
         page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
         page.on('pageerror', error => errors.push(error.message));
-        await page.goto(daemon.mintTicket(await daemon.service.open(footnotePath)).url);
+        await page.goto((await daemon.launchView((await daemon.service.open(footnotePath)).documentId)).url);
         await page.waitForSelector('.ProseMirror');
         await page.bringToFront();
         await page.waitForFunction(() => !document.querySelector<HTMLElement>('#editor')!.inert);
@@ -254,7 +254,7 @@ try {
         const changeGrant = await daemon.service.open(changePath);
         page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
         page.on('pageerror', error => errors.push(error.message));
-        await page.goto(daemon.mintTicket(changeGrant).url);
+        await page.goto((await daemon.launchView(changeGrant.documentId)).url);
         await page.waitForSelector('.ProseMirror');
         await page.bringToFront();
         await page.waitForFunction(() => !document.querySelector<HTMLElement>('#editor')!.inert);
@@ -266,7 +266,7 @@ try {
         const changeComposer = page.locator('.wm-comment-popover');
         await changeComposer.locator('textarea').fill('A comment on this change.');
         await changeComposer.locator('textarea').press('Meta+Enter'); await changeComposer.waitFor({ state: 'hidden' });
-        assert.ok(((await daemon.service.read(changeGrant)).annotations.threads as DerivedThread[]).some(thread => thread.comment.body === 'A comment on this change.'));
+        assert.ok(((await daemon.service.read(changeGrant.documentId)).annotations.threads as DerivedThread[]).some(thread => thread.comment.body === 'A comment on this change.'));
         assert.deepEqual(errors, []);
         console.log(`PASS ${engineName} ${theme}: selection color, stable badge, submit, reopen/edit/delete, drawer edit, live acknowledgement/reply, changes and footnotes`);
         for (const context of browser.contexts()) await context.close();

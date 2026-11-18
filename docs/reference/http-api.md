@@ -17,7 +17,7 @@ The Tether daemon serves HTTP on `127.0.0.1`, at the port it saved on first star
 The daemon reports its versions in response bodies; there is no version header.
 
 - `GET /health` returns `{service, protocol, instanceId}` and needs no authorization. `protocol` is the `/control/*` protocol version, currently `1`.
-- `GET /control/status` returns the same fields plus `origin`, `pid`, `sessions`, the release `version`, `accountCheck` and, after a port collision, `listenerCollision`.
+- `GET /control/status` returns the same fields plus `origin`, `pid`, the release `version`, `accountCheck` and, after a port collision, `listenerCollision`.
 - `/mcp` returns the release version in `serverInfo.version` from `initialize` and `server/discover`.
 
 The CLI won't send requests to a daemon that reports a different `protocol`; it reports the daemon as unreachable.
@@ -29,7 +29,7 @@ A local profile checks every request:
 1. **`Host` header.** It must equal the daemon's listener address.
 2. **`Origin`.** A state-changing request (any method other than `GET` or `HEAD`) whose `Origin` is not the daemon's own origin is refused with `403 origin_mismatch`. Requests without `Origin`, such as the CLI's and the harnesses', pass.
 3. **Account.** On macOS, the daemon refuses any connection whose socket belongs to another account, or whose owner it cannot determine.
-4. **Control token, `/control/*` and `/mcp`.** The local listener accepts these routes without a token and ignores `Authorization` when its account check reports `checked` (macOS). When the check reports `not_applicable`, it requires `Authorization: Bearer TOKEN`, where `TOKEN` is the content of the private `control.token` file in the profile's runtime directory. The CLI sends a readable token and otherwise omits the header.
+4. **Control token, `/control/*` and `/mcp` (Linux only).** When the account check reports `checked` (macOS), there is no control token: these routes need none and ignore `Authorization`. When it reports `not_applicable`, the daemon creates a private `control.token` file in the profile's runtime directory, marks its discovery record with `controlToken: true`, and requires `Authorization: Bearer TOKEN`. The CLI sends the token only to a daemon whose discovery record asks for it.
 
 No response carries CORS headers, so a web page from another origin can't read any result.
 
@@ -89,18 +89,22 @@ Request bodies name the document with `path` or `documentId`, and the caller wit
 | `/control/folio/*`, `/control/recents/*` | Folio entries and launch URLs |
 | `/control/hosts/*`, `/control/launch` | Terminal-host integration and reader views |
 | `/control/recovery/views` | Reader view lookup after a restart |
-| `/control/chat`, `/control/updates/check`, `/control/session/revoke` | Paseo chat storage, updates and reader sessions |
+| `/control/chat`, `/control/updates/check`, `/control/session/revoke` | Paseo chat storage, updates and forgetting a reader view |
 | `/control/stop`, `/control/cancel`, `/control/activate`, `/control/delivery/redeem` | Daemon lifecycle and terminal-host delivery internals |
 
 `POST /control/recovery/views` accepts `{keys: [{id, kind}]}` with at most 100 entries, where `kind` is `document` or `folio`. It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` returns the compatibility inventory, capped at 10,000 views.
 
 ## Reader routes
 
-Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. On a local listener whose account check is `checked`, `/control/launch` returns this URL directly; no ticket or reader cookie is required. View IDs retain their document, host target and presentation state across daemon restarts and idle eviction.
+Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. A view stores its document's ID, host target and presentation state; every request reads the document's path from its record, so a view keeps working across restarts and after `tether document move`. Folio views live under `/r/VIEW_ID/`.
 
-Protocol 1 keeps numeric `expiresAt`: `9007199254740991` (`Number.MAX_SAFE_INTEGER`) means the view never expires. Folio launches use the same convention under `/r/VIEW_ID/`. `revocable: true` reports support for explicit session revocation. Clients must preserve a view launched with `resumeId` when placement fails or goes unused.
+On macOS (account check `checked`), `/control/launch` and `/control/recents/launch` return `{url, viewId}`, where `url` is the view itself; no ticket, cookie or expiry exists, and `/launch` is not served. On Linux (`not_applicable`) they return `{url, ticket, expiresAt}`: a one-use ticket at `/launch` or `/recents/launch`, valid for 30 seconds, whose redirect sets the view's cookie, which every later request needs. Clients must preserve a view launched with `resumeId` when placement fails or goes unused.
 
-Unchecked listeners still require a one-use ticket and a scoped cookie. On checked listeners, legacy `/launch?ticket=` URLs work for one release and log a deprecation notice. Every request is limited to the view's document. The routes below are stable; other reader routes serve only the reader and may change in any release.
+Every request is limited to the view's document. The routes below are stable; other reader routes serve only the reader and may change in any release.
+
+### Saves
+
+`PUT api/file` with `{content, expectedBodyRevision, expectedLocationVersion, baseline?}` saves the body. `expectedLocationVersion` is the `locationVersion` the reader's text came from. A move keeps it; pointing the document at a different file changes it, and a save naming an older one is refused with `409 stale_location`, `outcome: not_applied`. An image upload (`POST api/image`) names the same value in its `x-tether-location-version` header, and so does a recovery draft (`POST api/draft`), so a draft made before a relink reopens held for review instead of saving into the new file. `api/changes` reports the current `locationVersion`.
 
 ### Body history
 
@@ -132,8 +136,6 @@ A thread is `unreceived` when the human wrote its root comment, nobody has repli
 
 ## Compatibility
 
-- Protocol version 1 changes only by addition: new routes, new optional request fields and new response fields. Clients ignore response fields they don't know.
-- Removing a route or field, or changing its meaning, increases `protocol`.
-- A deprecated route keeps working for at least one release and logs a deprecation notice that names its replacement.
-- MCP tools follow the same rules within a protocol version. A new tool or optional argument can arrive in any release.
+- `protocol` versions the response envelope, its shape, not individual routes. Clients ignore response fields they don't know.
+- While Tether is in beta, a route or field may change or be removed without a deprecation period or a bridge for older clients. The CLI, the agent tools and the Paseo plugin ship with the service and are updated together; an older Paseo plugin is told to reload.
 - Reader routes not listed above belong to the reader and carry no compatibility promise.
