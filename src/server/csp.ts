@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-/** The reader and shared gateway load the same application resources. */
+/** The reader loads these application resources. */
 export function readerContentSecurityPolicy(nonce?: string): string {
   const scripts = `'self'${nonce ? ` 'nonce-${nonce}'` : ""}`;
   return `default-src 'none'; script-src ${scripts}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;

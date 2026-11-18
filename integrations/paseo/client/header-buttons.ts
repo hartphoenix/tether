@@ -1,5 +1,5 @@
 import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
-import { openRpc, openNoticeRpc, type Notice } from "../shared/contracts";
+import { openRpc, type Notice } from "../shared/contracts";
 import { ThemeMark, DocumentNoticeIcon } from "./theme-mark";
 import { FOLIO_PANEL } from "./pump";
 import { getState, subscribeState } from "./state";
@@ -24,10 +24,7 @@ export function startHeaderButtons(client: PluginClientContext): () => void {
       kind: "action" as const,
       onPress: () => {
         if (!notice) { client.openPanel(FOLIO_PANEL, { workspaceId, location: "explorer" }); return; }
-        if (notice.sharedReader) {
-          client.openPanel(FOLIO_PANEL, { workspaceId, location: "explorer" });
-          void client.rpc(openNoticeRpc, { documentId: notice.sharedReader.documentId, workspaceId, generation }).catch(() => {});
-        } else void client.rpc(openRpc, { ...(notice.documentId ? { documentId: notice.documentId } : { path: notice.path }), workspaceId, generation }).catch(() => {});
+        void client.rpc(openRpc, { ...(notice.documentId ? { documentId: notice.documentId } : { path: notice.path }), workspaceId, generation }).catch(() => {});
       },
     },
   });
@@ -35,7 +32,7 @@ export function startHeaderButtons(client: PluginClientContext): () => void {
   const render = (workspaceId: string) => {
     const { notices, buttons: enabled, connection } = getState();
     const notice = notices[workspaceId];
-    const key = `${connection?.generation}:${enabled}:${notice?.sharedReader?.url ?? notice?.documentId ?? notice?.path ?? ""}:${notice?.name ?? ""}`;
+    const key = `${connection?.generation}:${enabled}:${notice?.documentId ?? notice?.path ?? ""}:${notice?.name ?? ""}`;
     if (shown.get(workspaceId) === key) return;
     shown.set(workspaceId, key);
     const button = present(workspaceId, notice, enabled, connection?.generation);

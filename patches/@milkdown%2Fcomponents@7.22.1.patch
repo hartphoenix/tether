@@ -357,7 +357,7 @@ index 7e1baef362d4b2e1d4bafa50da306cd06c3c04c3..82862558e6310d8edd4b37f62bc7f66c
  );
  withMeta(codeBlockView, {
 diff --git a/lib/image-block/index.js b/lib/image-block/index.js
-index ba6e478ff5d685224be694969d139901109f68c2..601a0579d869ef8ce245608290cf2ebbf384bf02 100644
+index ba6e478ff5d685224be694969d139901109f68c2..33e91ab595e22e7afc09dfa8c59b77b1d97c7298 100644
 --- a/lib/image-block/index.js
 +++ b/lib/image-block/index.js
 @@ -1,8 +1,9 @@
@@ -371,7 +371,54 @@ index ba6e478ff5d685224be694969d139901109f68c2..601a0579d869ef8ce245608290cf2ebb
  import clsx from 'clsx';
  import { customAlphabet } from 'nanoid';
  
-@@ -378,12 +379,13 @@ const ImageViewer = defineComponent({
+@@ -112,6 +113,7 @@ const imageBlockSchema = $nodeSchema("image-block", () => {
+     attrs: {
+       src: { default: "", validate: "string" },
+       caption: { default: "", validate: "string" },
++      alt: { default: "", validate: "string" },
+       ratio: { default: 1, validate: "number" }
+     },
+     parseDOM: [
+@@ -123,6 +125,7 @@ const imageBlockSchema = $nodeSchema("image-block", () => {
+           return {
+             src: dom.getAttribute("src") || "",
+             caption: dom.getAttribute("caption") || "",
++            alt: dom.getAttribute("alt") || "",
+             ratio: Number((_a = dom.getAttribute("ratio")) != null ? _a : 1)
+           };
+         }
+@@ -134,23 +137,26 @@ const imageBlockSchema = $nodeSchema("image-block", () => {
+       runner: (state, node, type) => {
+         const src = node.url;
+         const caption = node.title;
+-        let ratio = Number(node.alt || 1);
+-        if (Number.isNaN(ratio) || ratio === 0) ratio = 1;
++        const alt = node.alt ?? "";
++        const ratio = Number(alt);
++        const hasRatio = Number.isFinite(ratio) && ratio !== 0;
+         state.addNode(type, {
+           src,
+           caption,
+-          ratio
++          alt: hasRatio ? "" : alt,
++          ratio: hasRatio ? ratio : 1
+         });
+       }
+     },
+     toMarkdown: {
+       match: (node) => node.type.name === "image-block",
+       runner: (state, node) => {
++        const { alt, ratio } = node.attrs;
+         state.openNode("paragraph");
+         state.addNode("image", void 0, void 0, {
+           title: node.attrs.caption,
+           url: node.attrs.src,
+-          alt: `${Number.parseFloat(node.attrs.ratio).toFixed(2)}`
++          alt: alt || (ratio !== 1 ? ratio.toFixed(2) : "")
+         });
+         state.closeNode();
+       }
+@@ -378,12 +384,13 @@ const ImageViewer = defineComponent({
        if (!image) return;
        const host = image.closest(".milkdown-image-block");
        if (!host) return;
@@ -388,7 +435,7 @@ index ba6e478ff5d685224be694969d139901109f68c2..601a0579d869ef8ce245608290cf2ebb
        let transformedHeight = width < maxWidth ? height : maxWidth * (height / width);
        if (config.maxHeight && transformedHeight > config.maxHeight)
          transformedHeight = config.maxHeight;
-@@ -393,6 +395,30 @@ const ImageViewer = defineComponent({
+@@ -393,6 +400,30 @@ const ImageViewer = defineComponent({
        image.style.height = `${h2}px`;
        if (config.maxWidth) image.style.maxWidth = `${config.maxWidth}px`;
      };
@@ -419,7 +466,7 @@ index ba6e478ff5d685224be694969d139901109f68c2..601a0579d869ef8ce245608290cf2ebb
      const onToggleCaption = (e) => {
        e.preventDefault();
        e.stopPropagation();
-@@ -421,8 +447,9 @@ const ImageViewer = defineComponent({
+@@ -421,8 +452,9 @@ const ImageViewer = defineComponent({
        const image = imageRef.value;
        if (!image) return;
        const top = image.getBoundingClientRect().top;
@@ -431,7 +478,7 @@ index ba6e478ff5d685224be694969d139901109f68c2..601a0579d869ef8ce245608290cf2ebb
        if (config.maxHeight && height > config.maxHeight)
          height = config.maxHeight;
        const h2 = Number(height).toFixed(2);
-@@ -430,6 +457,7 @@ const ImageViewer = defineComponent({
+@@ -430,6 +462,7 @@ const ImageViewer = defineComponent({
        image.style.height = `${h2}px`;
      };
      const onResizeHandlePointerUp = () => {
@@ -439,7 +486,7 @@ index ba6e478ff5d685224be694969d139901109f68c2..601a0579d869ef8ce245608290cf2ebb
        window.removeEventListener("pointermove", onResizeHandlePointerMove);
        window.removeEventListener("pointerup", onResizeHandlePointerUp);
        const image = imageRef.value;
-@@ -446,6 +474,7 @@ const ImageViewer = defineComponent({
+@@ -446,6 +479,7 @@ const ImageViewer = defineComponent({
        if (readonly.value) return;
        e.preventDefault();
        e.stopPropagation();
@@ -1077,6 +1124,58 @@ index 329ed79d8a80da79f53d4f17b8e7da7805b53370..86f09c835c4439eea4943f6c179611ac
      this.cancelTeardown()
      getSharedObserver().unobserve(this.dom)
      visibilityCallbacks.delete(this.dom)
+diff --git a/src/image-block/schema.ts b/src/image-block/schema.ts
+index 6790c76b0a1a2765a18767b5520921b21a8a0e9e..cc1b661b88b8c6f5e3811e435741af537d38b9d3 100644
+--- a/src/image-block/schema.ts
++++ b/src/image-block/schema.ts
+@@ -18,6 +18,7 @@ export const imageBlockSchema = $nodeSchema('image-block', () => {
+     attrs: {
+       src: { default: '', validate: 'string' },
+       caption: { default: '', validate: 'string' },
++      alt: { default: '', validate: 'string' },
+       ratio: { default: 1, validate: 'number' },
+     },
+     parseDOM: [
+@@ -29,6 +30,7 @@ export const imageBlockSchema = $nodeSchema('image-block', () => {
+           return {
+             src: dom.getAttribute('src') || '',
+             caption: dom.getAttribute('caption') || '',
++            alt: dom.getAttribute('alt') || '',
+             ratio: Number(dom.getAttribute('ratio') ?? 1),
+           }
+         },
+@@ -40,24 +42,27 @@ export const imageBlockSchema = $nodeSchema('image-block', () => {
+       runner: (state, node, type) => {
+         const src = node.url as string
+         const caption = node.title as string
+-        let ratio = Number((node.alt as string) || 1)
+-        if (Number.isNaN(ratio) || ratio === 0) ratio = 1
++        const alt = (node.alt as string | undefined) ?? ''
++        const ratio = Number(alt)
++        const hasRatio = Number.isFinite(ratio) && ratio !== 0
+
+         state.addNode(type, {
+           src,
+           caption,
+-          ratio,
++          alt: hasRatio ? '' : alt,
++          ratio: hasRatio ? ratio : 1,
+         })
+       },
+     },
+     toMarkdown: {
+       match: (node) => node.type.name === 'image-block',
+       runner: (state, node) => {
++        const { alt, ratio } = node.attrs
+         state.openNode('paragraph')
+         state.addNode('image', undefined, undefined, {
+           title: node.attrs.caption,
+           url: node.attrs.src,
+-          alt: `${Number.parseFloat(node.attrs.ratio).toFixed(2)}`,
++          alt: alt || (ratio !== 1 ? ratio.toFixed(2) : ''),
+         })
+         state.closeNode()
+       },
 diff --git a/src/image-block/view/components/image-viewer.tsx b/src/image-block/view/components/image-viewer.tsx
 index b982b11339a2d0f7c7a27a78c414417d36af6980..e54a912d16cf5d7461433e3bc04767dc9b2d4eda 100644
 --- a/src/image-block/view/components/image-viewer.tsx

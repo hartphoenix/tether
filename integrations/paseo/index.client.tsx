@@ -30,7 +30,7 @@ export default function contribute(client: PluginClientContext) {
   const stopButtons = startHeaderButtons(client);
   const stopChat = startChatAnnotations(client, () => getState().connection?.generation ?? null, createComposerCollections(client), () => {
     const connection = getState().connection;
-    return connection ? JSON.stringify([connection.tetherPath, connection.profile, connection.libraryId, connection.sharedOrigin]) : null;
+    return connection ? JSON.stringify([connection.tetherPath, connection.profile]) : null;
   });
   return () => {
     for (const removeTheme of removeThemes) removeTheme();

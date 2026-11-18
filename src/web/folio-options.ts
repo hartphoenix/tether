@@ -4,10 +4,7 @@ export type FolioPageOptions = {
   stateKey?: string;
   settingsUrl?: string;
   settingsOnly?: boolean;
-  /** Give setup questions stable URLs in the local feedback staging surface. */
-  settingsStepUrls?: boolean;
   embedded?: boolean;
-  shared?: boolean;
   pageFind?: boolean;
   pickFiles?: boolean;
   /** Compatibility name used by the daemon's optional native picker. */

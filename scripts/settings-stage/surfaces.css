@@ -1,6 +1,0 @@
-#stage-controls { max-width: 900px; margin: 24px auto; }
-.stage-surfaces { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
-.stage-surfaces label { display: grid; gap: 4px; }
-#stage-preview { position: relative; max-width: 900px; margin: 24px auto; }
-#stage-preview #notice { position: static; display: block; max-inline-size: none; }
-#stage-preview #notice:empty, #stage-preview[hidden] { display: none; }

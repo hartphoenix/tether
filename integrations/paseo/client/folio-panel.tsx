@@ -1,6 +1,6 @@
 import { useAgentOpener } from "./use-agent-opener";
 import { useThemeReport } from "./use-theme-report";
-import { themedLaunch, intentBrowserUrl, themeClientId } from "./theme-sync";
+import { themedLaunch, intentBrowserUrl } from "./theme-sync";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useTetherSettings } from "./use-tether-settings";
@@ -33,7 +33,7 @@ function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorks
         launch: async () => {
           await themeReady.current;
           const result = await launch({ workspaceId, tetherPath, profile, generation });
-          const url = new URL(result.sharedOrigin ? `${result.url}?themeClient=${themeClientId()}` : themedLaunch(result.url));
+          const url = new URL(themedLaunch(result.url));
           url.searchParams.set("embedded", "1");
           return { ...result, url: url.href };
         },

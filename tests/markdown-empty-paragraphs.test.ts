@@ -34,3 +34,25 @@ test("empty-paragraph normalization leaves code and inline HTML unchanged", () =
   expect(tree).toEqual(original);
   expect(markdownProjectionDetails("```html\n<br />\n```\n\nA<br />B\n").projection).toBe("<br />\nAB");
 });
+
+test("table cell HTML breaks project as editor hard breaks", () => {
+  const schema = new Schema({ nodes: {
+    doc: { content: "block+" },
+    paragraph: { group: "block", content: "inline*" },
+    table: { group: "block", content: "table_row+" },
+    table_row: { content: "table_cell+" },
+    table_cell: { content: "paragraph" },
+    hardbreak: { group: "inline", inline: true },
+    text: { group: "inline" },
+  } });
+  const cell = (...content: ReturnType<typeof schema.node>[]) =>
+    schema.node("table_cell", null, schema.node("paragraph", null, content));
+  const doc = schema.node("doc", null, schema.node("table", null, [
+    schema.node("table_row", null, cell(schema.text("A"))),
+    schema.node("table_row", null, cell(schema.text("one"), schema.node("hardbreak"), schema.text("two"))),
+  ]));
+  const projection = renderedTextProjection(doc).projection;
+  for (const br of ["<br />", "<br>", "<br >", "<br/>"]) {
+    expect(markdownProjectionDetails(`| A |\n| - |\n| one${br}two |\n`).projection).toBe(projection);
+  }
+});

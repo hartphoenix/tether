@@ -7,7 +7,6 @@ export type PullIntentInput = {
   path?: string;
   documentId?: string;
   machineId?: string;
-  sharedReader?: { origin: string; documentId: string; url: string };
   kind: "document" | "recents" | "agent-chat";
   roleId?: string;
   agentChatHost?: string;

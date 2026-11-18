@@ -8,25 +8,20 @@ export type TurnTransport = {
   command(input: Record<string, unknown>, signal?: AbortSignal): Promise<any>;
   events(hostId: string, receive: (snapshot: TurnSnapshot) => void): Promise<void>;
 };
-type Endpoint = { origin: string; credentialPath: string; owner: string; shared: boolean };
+type Endpoint = { origin: string; credentialPath: string };
 
 /** Read the private credential in the plugin process; CLI output contains paths only. */
-export async function connectTurnTransport(run: TetherRunner, connection: string, signal: AbortSignal): Promise<TurnTransport> {
-  const endpoint = await run(["paseo", "turn-connection", ...(connection ? ["--connection", connection] : [])]) as Endpoint;
+export async function connectTurnTransport(run: TetherRunner, signal: AbortSignal): Promise<TurnTransport> {
+  const endpoint = await run(["paseo", "turn-connection"]) as Endpoint;
   const origin = new URL(endpoint.origin);
-  if (origin.origin !== endpoint.origin || (endpoint.shared ? origin.protocol !== "https:" : origin.protocol !== "http:" || origin.hostname !== "127.0.0.1")) throw new Error("Invalid Tether turn endpoint.");
+  if (origin.origin !== endpoint.origin || origin.protocol !== "http:" || origin.hostname !== "127.0.0.1") throw new Error("Invalid Tether turn endpoint.");
   const file = await open(endpoint.credentialPath, constants.O_RDONLY | constants.O_NOFOLLOW);
   let token: string;
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077 || stat.size > 8192) throw new Error("Unsafe turn connection credential.");
-    const text = await file.readFile("utf8");
-    if (endpoint.shared) {
-      const credential = JSON.parse(text);
-      if (credential.origin !== endpoint.origin || credential.clientId !== endpoint.owner || credential.expiresAt <= Date.now()) throw new Error("Turn connection changed or expired.");
-      token = credential.token;
-    } else token = text.trim();
-    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,}$/.test(token)) throw new Error("Invalid turn credential.");
+    token = (await file.readFile("utf8")).trim();
+    if (!/^[A-Za-z0-9_-]{40,}$/.test(token)) throw new Error("Invalid turn credential.");
   } finally { await file.close(); }
   const request = async (path: string, init: RequestInit) => {
     const response = await fetch(endpoint.origin + path, { ...init, redirect: "manual", signal: init.signal ?? signal,
@@ -35,13 +30,13 @@ export async function connectTurnTransport(run: TetherRunner, connection: string
     return response;
   };
   return {
-    command: async (input, override) => (await request(endpoint.shared ? "/api/shared/turn.adapter" : "/control/turn/adapter", {
+    command: async (input, override) => (await request("/control/turn/adapter", {
       method: "POST", body: JSON.stringify(input), signal: override ?? AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     })).json(),
     events: async (hostId, receive) => {
       const watchdog = new AbortController();
       let timer = setTimeout(() => watchdog.abort(), 45_000);
-      const response = await request((endpoint.shared ? "/api/turn-events" : "/control/turn/events") + `?hostId=${encodeURIComponent(hostId)}`, { method: "GET", signal: AbortSignal.any([signal, watchdog.signal]) }).catch(error => { clearTimeout(timer); throw error; });
+      const response = await request(`/control/turn/events?hostId=${encodeURIComponent(hostId)}`, { method: "GET", signal: AbortSignal.any([signal, watchdog.signal]) }).catch(error => { clearTimeout(timer); throw error; });
       if (!response.headers.get("content-type")?.startsWith("text/event-stream")) { clearTimeout(timer); watchdog.abort(); await response.body?.cancel(); throw new Error("Tether turn events are unavailable."); }
       const reader = response.body!.getReader(), decoder = new TextDecoder();
       let buffer = "";

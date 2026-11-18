@@ -7,7 +7,7 @@ import { statusDaemon } from "../server/lifecycle";
 
 type Manifest = { format: "tether-backup-v1"; files: Record<string, string> };
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
-const stateFiles = ["preferences.json", "launch.json", "recent-files.json", "updates.json", "shared-profile.json", "owner-passkey.json", "authority-transfer.json"];
+const stateFiles = ["preferences.json", "launch.json", "recent-files.json", "updates.json"];
 const allowed = (name: string) => name === "tether.sqlite" || stateFiles.includes(name) || /^documents\/[^/]+\.md$/.test(name);
 
 /** A stopped daemon plus its startup lock prevents concurrent app writes. */
@@ -71,8 +71,7 @@ export async function restoreState(source: string, destination: string): Promise
   await mkdir(directory, { mode: 0o700 });
   for (const [name, data] of files) {
     await mkdir(dirname(join(directory, name)), { recursive: true, mode: 0o700 });
-    const restored = name === "shared-profile.json" ? Buffer.from(JSON.stringify({ ...JSON.parse(data.toString("utf8")), active: false }) + "\n") : data;
-    await writeFile(join(directory, name), restored, { flag: "wx", mode: 0o600 });
+    await writeFile(join(directory, name), data, { flag: "wx", mode: 0o600 });
   }
   return { directory, files: files.length };
 }

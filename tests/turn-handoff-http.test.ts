@@ -203,36 +203,6 @@ test("assignment preserves a caller's existing identity on another document", as
   } finally { await f.close(); }
 });
 
-test("shared handoffs preserve the configured transport and receiver without treating the reference as a path", async () => {
-  const { remoteControl } = await import("../src/cli/remote");
-  const { parseCommand } = await import("../src/cli/commands");
-  const originalFetch = globalThis.fetch;
-  const handoff = `handoff:${crypto.randomUUID()}`;
-  try {
-    globalThis.fetch = Object.assign(async (input: any, init?: any) => {
-      expect(String(input)).toBe("https://library.example.test/api/shared/turn.assign");
-      expect(JSON.parse(init.body)).toEqual({ handoff, agentId: "paseo:agent", hostId: "host", receiver: "plugin" });
-      return Response.json({ identity: { name: "Shared role" } });
-    }, { preconnect: originalFetch.preconnect }) as typeof fetch;
-    const result: any = await remoteControl({ origin: "https://library.example.test", clientId: "agent", machineId: null, token: "a".repeat(43), expiresAt: Date.now() + 60000 },
-      parseCommand(["turn", "assign", handoff]), "/control/turn/assign", { handoff, agentId: "paseo:agent", hostId: "host", receiver: "plugin" });
-    expect(result.identity.name).toBe("Shared role");
-  } finally { globalThis.fetch = originalFetch; }
-});
-
-test("shared receipt recovery requires the same owner and reports an ID-based review reference", async () => {
-  const f = await fixture();
-  try {
-    f.daemon.hostTurns.lease("receiver", "host", "plugin");
-    const { handoff } = await f.prompt();
-    const input = { handoff, agentId: "paseo:shared", hostId: "host" };
-    const result: any = await f.daemon.turnOperation("assign", input, "receiver");
-    expect(result.document).toMatch(/^id:/);
-    await expect(f.daemon.turnOperation("resume", input, "different-receiver")).rejects.toMatchObject({ code: "handoff_used" });
-    expect((await f.daemon.turnOperation("resume", input, "receiver") as any).identity).toEqual(result.identity);
-  } finally { await f.close(); }
-});
-
 
 test("add-agent handoff creates a separate Go identity without replacing the existing role", async () => {
   const f = await fixture();
@@ -324,11 +294,10 @@ test('Go-docs document bridge allowlists actions and ignores client paths and ta
     expect((await runCli(['folio', 'add', f.path], { config: f.config })).response.ok).toBe(true);
     const listed = await f.cli(['folio', 'list', '--view', 'all']);
     const documentId = listed.data.files[0].id;
-    const menu = (input: object, owner = 'local') => f.daemon.turnOperation('adapter', { action: 'document-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }, owner) as Promise<any>;
+    const menu = (input: object) => f.daemon.turnOperation('adapter', { action: 'document-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }) as Promise<any>;
     for (const action of ['pin', 'unpin', 'export', 'delete-conversation', 'trash', 'delete', 'settings', 'service', 'add', '__proto__', 'constructor']) {
       await expect(menu({ action, confirmed: true })).rejects.toThrow('Unknown document menu action');
     }
-    await expect(menu({ action: 'copy-path' }, 'remote-owner')).rejects.toThrow('this machine');
     await expect(menu({ action: 'copy-path', documentId: crypto.randomUUID() })).rejects.toThrow('no longer exists');
     await expect(menu({ action: 'copy-path', documentId: undefined, path: f.path })).rejects.toThrow('document ID');
     expect(await menu({ action: 'copy-path', path: '/unregistered.md', documentIds: [crypto.randomUUID()], target: '/elsewhere' })).toEqual({ copiedPath: listed.data.files[0].path });

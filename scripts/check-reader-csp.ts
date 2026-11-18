@@ -7,11 +7,10 @@ import { resolveConfig } from "../src/server/config";
 import { createWebBundleResponder } from "../src/web/bundle";
 import { builtInDesign, builtInThemes, type CustomTheme } from "../src/shared/themes";
 
-assert(process.argv.includes("--desktop"), "Run this check with --desktop.");
 // WebKit may stall after Chromium closes in the same Bun process on macOS.
 if (!process.env.ENGINE) {
   for (const engine of ["chromium", "webkit"]) for (const renderer of ["pele", "mermaid"]) {
-    const child = Bun.spawn([process.execPath, import.meta.path, "--desktop"], {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
       env: { ...process.env, ENGINE: engine, RENDERER: renderer }, stdout: "inherit", stderr: "inherit",
     });
     const code = await child.exited;

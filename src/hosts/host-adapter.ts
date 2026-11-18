@@ -1,7 +1,6 @@
 import type { HostCapabilities } from "../shared/contracts";
 import type { RecentEntry } from "../recents/registry";
 import type { RecoveryLookup, RecoveryReport, RecoveryView } from "./recovery";
-import type { ReceiveReaderRequest, ReceiveReaderResult } from "../remote/reader-receiver";
 
 export type HostTarget = Record<string, string>;
 export type OpenViewRequest = {
@@ -39,8 +38,6 @@ export interface HostAdapter {
   capabilities(target?: HostTarget): HostCapabilities;
   launchTarget?(): HostTarget | undefined;
   openView(request: OpenViewRequest): Promise<OpenViewResult | void>;
-  /** Receive an authorized shared document without moving the user's focus. */
-  receiveReader?(request: ReceiveReaderRequest): Promise<ReceiveReaderResult>;
   openLocalFile?(request: OpenLocalFileRequest): Promise<void>;
   openExternal(pathOrUrl: string): Promise<void>;
   revealFile?(path: string): Promise<void>;

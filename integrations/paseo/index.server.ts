@@ -1,17 +1,16 @@
 import { startTurnAdapter } from "./server/turn-adapter";
-import { sharedTransport } from "./server/transport";
 import { registerChat, runChat } from "./chat/server";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { ProcessPool } from "./server/process-pool";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
-import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, turnBehaviorRpc, ackRpc, folioViewRpc, openRpc, openNoticeRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, turnBehaviorRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(tetherSettings);
   const pool = new ProcessPool();
-  type Session = { sharedConnection: string; connection: Connection; controller: AbortController; hub: Hub; turns: ReturnType<typeof startTurnAdapter> };
+  type Session = { connection: Connection; controller: AbortController; hub: Hub; turns: ReturnType<typeof startTurnAdapter> };
   let current: Session | null = null;
   let disposed = false, subscribed = false, buttons = true, readerPanels = false;
   const clear = () => {
@@ -27,23 +26,22 @@ export default function contribute(server: PluginServerContext) {
     const values = state.values;
     buttons = values.buttons;
     readerPanels = values.readerPanels;
-    if (current?.connection.tetherPath === values.tetherPath && current.connection.profile === values.profile && current.sharedConnection === values.sharedConnection) {
+    if (current?.connection.tetherPath === values.tetherPath && current.connection.profile === values.profile) {
       current.hub.presentationChanged();
       return;
     }
     clear();
-    const connection = { generation: crypto.randomUUID(), tetherPath: values.tetherPath, profile: values.profile, shared: !!values.sharedConnection };
+    const connection = { generation: crypto.randomUUID(), tetherPath: values.tetherPath, profile: values.profile };
     const controller = new AbortController();
     const run = createTetherRunner({ binary: () => resolveTether(connection.tetherPath), profile: () => connection.profile, signal: controller.signal, pool });
     const hub = new Hub({
       connection,
       run,
-      ...(values.sharedConnection ? { transport: sharedTransport(run, values.sharedConnection) } : {}),
       buttons: () => buttons,
       readerPanels: () => readerPanels,
       agentChatHost: () => current?.turns.status().hostId,
     });
-    current = { connection, controller, hub, sharedConnection: values.sharedConnection, turns: startTurnAdapter(run, values.sharedConnection, controller.signal) };
+    current = { connection, controller, hub, turns: startTurnAdapter(run, controller.signal) };
     hub.start();
   };
   let initialized!: () => void;
@@ -89,8 +87,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId) })));
   server.handle(documentMenuRpc, async raw => {
     const input = documentMenuRpc.input.parse(raw);
-    return operate(input, async ({ turns, connection }) => {
-      if (connection.shared) throw new Error("Document menus require this machine's profile.");
+    return operate(input, async ({ turns }) => {
       return documentMenuRpc.output.parse(await turns.documentMenu(input));
     });
   });
@@ -100,7 +97,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(agentChatRpc, input => operate(input, ({ hub }) => hub.agentChat(input.documentId, input.roleId)));
   server.handle(ackRpc, input => operate(input, async ({ hub }) => ({ acknowledged: await hub.ack(input.ids) })));
   server.handle(openRpc, (input, context) => operate(input, async session => { attach(session, context); await session.hub.open(input.documentId ? `id:${input.documentId}` : input.path!, input.workspaceId, input.openThreads); return { queued: true }; }));
-  server.handle(openNoticeRpc, input => operate(input, async ({ hub }) => { await hub.openNotice(input.documentId, input.workspaceId); return { queued: true }; }));
   server.handle(pinRpc, input => operate(input, async ({ hub }) => { await hub.pin(input.documentId ? `id:${input.documentId}` : input.path!, input.pinned); return { pinned: input.pinned }; }));
   server.handle(themeRpc, input => operate(input, ({ hub }) => hub.theme(input.clientId, input.theme)));
   server.handle(folioViewRpc, input => operate(input, ({ hub }) => hub.folioView(input.workspaceId)));
@@ -121,7 +117,6 @@ export default function contribute(server: PluginServerContext) {
   server.before("agent.session_open", ({ request }) => ({ ...request, env: { ...request.env,
     ...(request.workspaceId ? { TETHER_PASEO_WORKSPACE_ID: request.workspaceId } : {}),
     ...(current ? { TETHER_PROFILE: request.env.TETHER_PROFILE ?? current.connection.profile,
-      ...(current.sharedConnection ? { TETHER_CONNECTION: request.env.TETHER_CONNECTION ?? current.sharedConnection } : {}),
       ...(current.turns.status().hostId ? { TETHER_PASEO_HOST_ID: current.turns.status().hostId! } : {}) } : {}),
   } }));
   return async () => { disposed = true; const stopping = clear(); initialized(); unsubscribe(); for (const stop of stopTurnHooks) stop(); await stopping; };
