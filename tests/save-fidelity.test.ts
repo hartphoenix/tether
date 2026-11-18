@@ -28,7 +28,12 @@ test("T2b writes a table cell break as <br>", async () => {
   expect(await roundTrip(input)).toContain("| one<br>two | x |");
 });
 
-test("T3 preserves escaped backticks", async () => {
+test("T3 preserves escaped backticks before inline code", async () => {
+  const input = 'Print "keep \\`tether \\` running". `next`\n';
+  expect(await roundTrip(input)).toBe(input);
+});
+
+test("T3b preserves escaped backticks", async () => {
   const input = 'Print "keep \\`tether \\` running".\n';
   expect(await roundTrip(input)).toBe(input);
 });
