@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { chromium, type Browser } from "playwright";
+import { resolveConfig } from "../src/server/config";
+import { startDaemon, type TetherDaemon } from "../src/server/server";
+
+for (const key of Object.keys(process.env)) {
+  if (/^(PASEO_|CMUX_|TETHER_)/.test(key) || ["WAVETERM", "WAVETERM_JWT", "TERM_PROGRAM"].includes(key)) {
+    delete process.env[key];
+  }
+}
+
+const directory = await mkdtemp("/tmp/tether-loop-");
+const home = join(directory, "home");
+const configDir = join(directory, "config");
+const runtimeDir = join(directory, "runtime");
+const path = join(directory, "document.md");
+const profile = "loop-check";
+const actor = "Loop agent";
+const hostId = "loop-host";
+const errors: string[] = [];
+let daemon: TetherDaemon | undefined;
+let browser: Browser | undefined;
+
+type ReviewThread = {
+  id: string;
+  selection?: { text: string };
+  messages?: { body: string }[];
+};
+
+type ToolResults = {
+  review_start: { threads: ReviewThread[]; bodyRevision: string };
+  reply: { mutation: unknown };
+  thread: { thread: { status: string } };
+  read: { status: string; diff: string };
+};
+
+try {
+  await mkdir(home);
+  await writeFile(path, "# Loop\n\nThe first passage to discuss.\n\nA second line to edit.\n");
+  const browserCache = process.platform === "darwin"
+    ? join(homedir(), "Library", "Caches")
+    : process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(browserCache, "ms-playwright");
+  process.env.HOME = home;
+
+  const runningDaemon = await startDaemon({
+    config: resolveConfig({ profile, runtimeDir, configDir }),
+    keepAlive: true,
+    persistentViews: false,
+  });
+
+  daemon = runningDaemon;
+
+  async function tool<Name extends keyof ToolResults>(name: Name, args: Record<string, unknown>): Promise<ToolResults[Name]> {
+    const response = await fetch(`${runningDaemon.origin}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    const { result, error } = await response.json() as {
+      result?: { isError?: boolean; content: { text: string }[] };
+      error?: unknown;
+    };
+    const content = result?.content[0]?.text;
+    assert(response.ok && !result?.isError && typeof content === "string", `${name} failed: ${content ?? JSON.stringify(error)}`);
+    return JSON.parse(content) as ToolResults[Name];
+  }
+
+  // Step 1. Open the document in Chromium.
+  const grant = await runningDaemon.service.open(path);
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(runningDaemon.mintTicket(grant).url);
+  let navigations = 0;
+  page.on("framenavigated", frame => {
+    if (frame === page.mainFrame()) navigations++;
+  });
+  const editor = page.locator(".ProseMirror");
+  const passage = editor.getByText("The first passage to discuss.", { exact: true });
+  await passage.waitFor();
+
+  // Step 2. Comment on a selection and verify the anchor through review_start.
+  await editor.focus();
+  await passage.evaluate(paragraph => {
+    const text = paragraph.firstChild;
+    if (!(text instanceof Text)) throw new Error("Expected the passage in a text node");
+    const quote = "first passage";
+    const start = text.data.indexOf(quote);
+    if (start < 0) throw new Error("The passage to select is missing");
+    const range = document.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + quote.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  await page.locator('[data-toolbar-item="comment"]').click();
+  const composer = page.locator(".wm-comment-popover");
+  await composer.locator("textarea").fill("Loop comment");
+  await composer.getByRole("button", { name: "Comment", exact: true }).click();
+  await composer.waitFor({ state: "hidden" });
+  const review = await tool("review_start", { doc: path, actor: "Loop observer" });
+  const anchored = review.threads.find(({ selection, messages }) =>
+    selection?.text.includes("first passage") && messages?.[0]?.body === "Loop comment");
+  assert(anchored, "review_start did not return the comment on the selected passage");
+  const threadId = anchored.id;
+  const baseRevision = review.bodyRevision;
+
+  // Step 3. Assign Go from the clipboard and accept its signal as the test host.
+  const railToggle = page.locator("#comment");
+  const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
+  await empty.waitFor({ state: "attached" });
+  if (!await empty.isVisible()) await railToggle.click();
+  await empty.click();
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("turn assign"));
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  const handoff = /handoff:[a-f0-9-]{36}/.exec(prompt)?.[0];
+  assert(handoff, "The clipboard assignment prompt did not contain a handoff");
+  const lease = runningDaemon.hostTurns.lease("local", hostId, profile);
+  const assignment = await runningDaemon.turnOperation("assign", {
+    handoff, name: actor, agentId: "paseo:loop", hostId,
+  }) as { recipientId?: unknown } | undefined;
+  const agentId = assignment?.recipientId;
+  assert(typeof agentId === "string", "Go assignment did not return a recipient ID");
+
+  const ready = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+  await ready.waitFor({ state: "attached" });
+  if (!await ready.isVisible()) await railToggle.click();
+  await ready.click();
+  await page.locator('.wm-turn-agent[data-state="queued"]').waitFor({ state: "attached" });
+  const [signal] = runningDaemon.hostTurns.snapshot("local", hostId).signals;
+  assert(signal, "Go did not deliver a signal to the test host");
+  assert.equal(signal.documentId, grant.documentId);
+  assert.equal(signal.recipientId, agentId);
+  runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "claim");
+  runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "accepted");
+  await page.locator('.wm-turn-agent[data-state="working"]').waitFor({ state: "attached" });
+
+  // Step 4. Read as the assigned agent, then reply through MCP and the public CLI.
+  const turnReview = await tool("review_start", { doc: path, actor, agent_id: agentId });
+  assert(turnReview.threads.some(({ id, messages }) =>
+    id === threadId && messages?.[0]?.body === "Loop comment"), "The Go agent did not receive the comment");
+  await tool("reply", {
+    doc: path, actor, agent_id: agentId, id: threadId, text: "Reply through the tools", operation_id: crypto.randomUUID(),
+  });
+  const replyFile = join(directory, "reply.md");
+  await writeFile(replyFile, "Reply through the CLI");
+  const reply = Bun.spawn([
+    process.execPath, "src/cli/public.ts", "reply", path, threadId, "--actor", actor, "--agent-id", agentId,
+    "--body-file", replyFile, "--operation-id", crypto.randomUUID(),
+  ], {
+    cwd: resolve(import.meta.dir, ".."),
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      TETHER_PROFILE: profile,
+      TETHER_CONFIG_DIR: configDir,
+      TETHER_RUNTIME_DIR: runtimeDir,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    reply.exited, new Response(reply.stdout).text(), new Response(reply.stderr).text(),
+  ]);
+  assert.equal(exitCode, 0, stderr || stdout);
+
+  // Step 5. See both replies in the same page.
+  const card = page.locator(`.wm-thread-card[data-thread-id="${threadId}"]`);
+  const replies = card.locator(".wm-thread-replies");
+  const toolsReply = replies.getByText("Reply through the tools", { exact: true });
+  const cliReply = replies.getByText("Reply through the CLI", { exact: true });
+  if ((!await toolsReply.isVisible() || !await cliReply.isVisible())
+    && await railToggle.getAttribute("aria-pressed") === "false") {
+    await railToggle.click();
+  }
+  const summary = card.locator(".wm-thread-summary");
+  if (await summary.getAttribute("aria-expanded") === "false") await summary.click();
+  await toolsReply.waitFor({ timeout: 10_000 });
+  await cliReply.waitFor({ timeout: 10_000 });
+  assert.equal(navigations, 0, "The reader navigated after opening the document");
+
+  // Step 6. Resolve in the reader and verify the thread through MCP.
+  const resolveThread = card.getByRole("button", { name: "Resolve", exact: true });
+  await resolveThread.click();
+  await resolveThread.waitFor({ state: "hidden" });
+  const resolved = await tool("thread", { doc: path, id: threadId });
+  assert.equal(resolved.thread.status, "resolved");
+
+  // Step 7. Save an edit and read the diff from the original revision.
+  const line = editor.getByText("A second line to edit.", { exact: true });
+  await line.click();
+  const mac = process.platform === "darwin";
+  await page.keyboard.press(mac ? "Meta+ArrowRight" : "End");
+  await page.keyboard.type(" Edited.");
+  await page.keyboard.press(mac ? "Meta+s" : "Control+s");
+  const editedLine = "A second line to edit. Edited.";
+  const deadline = performance.now() + 10_000;
+  let savedBody = await readFile(path, "utf8");
+  while (!savedBody.includes(editedLine) && performance.now() < deadline) {
+    await Bun.sleep(50);
+    savedBody = await readFile(path, "utf8");
+  }
+  assert(savedBody.includes(editedLine), "The edited line did not reach disk");
+  const diff = await tool("read", { doc: path, mode: "diff", from: baseRevision });
+  assert.equal(diff.status, "changed");
+  const addedLines = diff.diff.split("\n").filter(line => line.startsWith("+"));
+  assert.deepEqual(addedLines, [`+${editedLine}`], "The diff did not show the single edited line");
+
+  // Finish the Go turn and check that Chromium reported no page errors.
+  runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "completed");
+  await ready.waitFor({ state: "attached" });
+  assert.deepEqual(errors, []);
+} finally {
+  try {
+    await browser?.close();
+  } finally {
+    try {
+      await daemon?.stop();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+}
+
+console.log("Loop check passed: open, comment, Go, replies through tools and CLI, reader update, resolve, edit and diff.");

@@ -6,7 +6,7 @@
 export type IdentityKind = "agent" | "human";
 export type Identity = { id: string; name: string; icon: string | null; colorSlot: number | null; kind: IdentityKind };
 
-/** Hart's own identity: never registered, never colored. */
+/** The human reader's identity: never registered, never colored. */
 export const HUMAN_ID = "human";
 /** Number of theme-able agent colors, `--tether-agent-1` through `--tether-agent-12`. */
 export const AGENT_COLOR_COUNT = 12;
