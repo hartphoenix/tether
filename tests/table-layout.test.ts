@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
+import { PrivateStore } from '../src/storage/private-store';
 import { ViewStore } from '../src/server/view-store';
 import { fitColumns, headerKeys, matchTable, matchTables, validTableLayouts } from '../src/shared/table-layout';
 const saved = { widthEm: 60, headers: ['Name', 'Details', 'Status'], widths: { 'name:Name': .2, 'name:Details': .6, 'name:Status': .2 } };
@@ -23,9 +23,9 @@ test('validates bounded, finite private layouts', () => {
   expect(validTableLayouts([{...saved, widths:{x: -1}}])).toBe(false);
 });
 test('reader layout persists independently of position updates and is forgotten with its view', () => {
-  const db = new Database(':memory:');
+  const db = new PrivateStore().db;
   const store = new ViewStore(db);
-  store.put({id:'view', kind:'document', path:null, verifier:'v', createdAt:0});
+  store.put({id:'view', kind:'folio', documentId:null, verifier:'v', createdAt:0});
   store.saveTableLayouts('view', [saved]);
   store.savePosition('view', 10, 110);
   expect(new ViewStore(db).tableLayouts('view')).toEqual([saved]);
@@ -38,8 +38,9 @@ test('reader layout persists independently of position updates and is forgotten 
 });
 
 test('drops legacy share-only layouts without losing valid resized tables', () => {
-  const db = new Database(':memory:');
+  const db = new PrivateStore().db;
   const store = new ViewStore(db);
+  store.put({id:'view', kind:'folio', documentId:null, verifier:'v', createdAt:0});
   const {widthEm, ...legacy} = saved;
   db.query('INSERT INTO reader_table_layouts VALUES (?,?)').run('view', JSON.stringify([legacy, saved]));
   expect(store.tableLayouts('view')).toEqual([saved]);

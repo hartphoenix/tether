@@ -9,12 +9,7 @@ function conflict(message: string, details?: unknown): Error {
   return Object.assign(new Error(message), { code: "move_conflict", status: 409, details });
 }
 export class DocumentMoves {
-  constructor(private readonly store: PrivateStore) {
-    store.db.exec(`CREATE TABLE IF NOT EXISTS document_moves (
-      id TEXT PRIMARY KEY, document_id TEXT NOT NULL UNIQUE, source TEXT NOT NULL UNIQUE,
-      target TEXT NOT NULL UNIQUE, dev INTEGER NOT NULL, ino INTEGER NOT NULL
-    )`);
-  }
+  constructor(private readonly store: PrivateStore) {}
   async target(path: string): Promise<string> {
     if (![".md", ".markdown"].includes(extname(path).toLowerCase())) throw conflict("Destination must be an exact .md or .markdown file path.");
     return join(await realpath(dirname(resolve(path))), basename(path));
@@ -71,8 +66,6 @@ export class DocumentMoves {
       const record = this.store.db.query("SELECT path FROM documents WHERE id=?").get(move.document_id) as { path: string } | null;
       if (!record || ![move.source, move.target].includes(record.path)) throw conflict("The conversation changed during move recovery.");
       this.store.db.query("UPDATE documents SET path=?,location_version=location_version+CASE WHEN path=? THEN 0 ELSE 1 END WHERE id=?").run(move.target, move.target, move.document_id);
-      const views = this.store.db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='reader_views'").get();
-      if (views) this.store.db.query("UPDATE reader_views SET path=? WHERE path=?").run(move.target, move.source);
     }).immediate();
     source = await info(move.source);
     if (source) {

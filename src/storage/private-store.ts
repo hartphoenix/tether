@@ -5,6 +5,8 @@ import { DocumentSeen } from "./document-seen";
 import { BodyRevisions } from "./body-revisions";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
+import { STORE_FORMAT, createSchema } from "./schema";
+import { StoreNeedsConversionError } from "./conversion";
 import { dirname, join } from "node:path";
 import {
   appendAnnotationEvent,
@@ -86,136 +88,31 @@ export class PrivateStore {
     this.path = path;
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path, { create: true, strict: true });
-    this.db.exec("PRAGMA foreign_keys = ON");
-    if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");
-    const legacyDocuments = (this.db.query("PRAGMA table_info(documents)").all() as { name: string }[]);
-    if (legacyDocuments.length && !legacyDocuments.some(column => column.name === "machine_id") && path !== ":memory:") {
-      const backup = `${path}.before-machines-${Date.now()}-${crypto.randomUUID()}.sqlite`;
-      this.db.query("VACUUM INTO ?").run(backup);
-      chmodSync(backup, 0o600);
-    }
-    this.db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    this.db.query("INSERT OR IGNORE INTO settings(key,value) VALUES ('local_machine_id',?)").run(crypto.randomUUID());
-    this.db.query("INSERT OR IGNORE INTO settings(key,value) VALUES ('library_id',?)").run(crypto.randomUUID());
+    try { this.open(); }
+    catch (cause) { this.db.close(); throw cause; }
     this.localMachineId = (this.db.query("SELECT value FROM settings WHERE key='local_machine_id'").get() as {value:string}).value;
     this.machines = new Machines(this.db);
     this.identities = new Identities(this.db);
-    if (!this.machines.get(this.localMachineId)) {
-      let name = hostname(), suffix = 2;
-      while (this.machines.list().some(machine => machine.name.toLowerCase() === name.toLowerCase())) name = `${hostname()} (${suffix++})`;
-      this.machines.set(this.localMachineId, name);
-    }
-    if (!/^[a-f0-9-]{36}$/i.test(this.localMachineId)) throw new Error("Invalid local machine identity.");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS documents (
-        id TEXT PRIMARY KEY,
-        path TEXT NOT NULL,
-        machine_id TEXT NOT NULL DEFAULT '${this.localMachineId}',
-        location_version INTEGER NOT NULL DEFAULT 1,
-        title TEXT,
-        added_at INTEGER NOT NULL,
-        opened_at INTEGER NOT NULL,
-        conversation_at INTEGER,
-        body_mtime_ms REAL,
-        created_at_ms REAL,
-        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
-        archived_at INTEGER,
-        expires_at INTEGER,
-        UNIQUE(machine_id,path)
-      );
-      CREATE TABLE IF NOT EXISTS visual_evidence (document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, hash TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY(document_id,hash));
-      CREATE TABLE IF NOT EXISTS annotation_events (
-        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        seq INTEGER NOT NULL,
-        id TEXT NOT NULL UNIQUE,
-        type TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        thread_id TEXT,
-        target_id TEXT,
-        body TEXT,
-        anchor_json TEXT,
-        through_seq INTEGER,
-        body_revision TEXT,
-        payload_json TEXT NOT NULL,
-        PRIMARY KEY (document_id, seq)
-      );
-      CREATE INDEX IF NOT EXISTS annotation_events_thread ON annotation_events(document_id, thread_id, seq);
-      CREATE TABLE IF NOT EXISTS acknowledgements (
-        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        consumer TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        cursor TEXT NOT NULL,
-        through_seq INTEGER NOT NULL,
-        body_revision TEXT NOT NULL,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (document_id, consumer)
-      );
-      CREATE TABLE IF NOT EXISTS review_observations (
-        cursor TEXT PRIMARY KEY,
-        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        consumer TEXT NOT NULL,
-        through_seq INTEGER NOT NULL,
-        body_revision TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS mutations (
-        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        operation_id TEXT NOT NULL,
-        payload_hash TEXT NOT NULL,
-        result_json TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        PRIMARY KEY (document_id, operation_id)
-      );
-      CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS reader_state (
-        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        consumer TEXT NOT NULL,
-        value_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (document_id, consumer)
-      );
-    `);
-    if (legacyDocuments.length && !legacyDocuments.some(column => column.name === "machine_id")) {
-      // Preserve child foreign keys and UUIDs; never rename the old parent table.
-      this.db.exec("PRAGMA foreign_keys = OFF");
-      try {
-        this.db.transaction(() => {
-          this.db.exec(`CREATE TABLE documents_next (
-            id TEXT PRIMARY KEY, path TEXT NOT NULL,
-            machine_id TEXT NOT NULL DEFAULT '${this.localMachineId}', location_version INTEGER NOT NULL DEFAULT 1,
-            title TEXT, added_at INTEGER NOT NULL, opened_at INTEGER NOT NULL, conversation_at INTEGER,
-            body_mtime_ms REAL, created_at_ms REAL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN(0,1)),
-            pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN(0,1)), archived_at INTEGER, expires_at INTEGER,
-            UNIQUE(machine_id,path));
-            INSERT INTO documents_next(id,path,title,added_at,opened_at,conversation_at,body_mtime_ms,created_at_ms,active,pinned,archived_at,expires_at)
-              SELECT id,path,title,added_at,opened_at,conversation_at,body_mtime_ms,created_at_ms,active,pinned,archived_at,expires_at FROM documents;
-            DROP TABLE documents;
-            ALTER TABLE documents_next RENAME TO documents;`);
-          if (this.db.query("PRAGMA foreign_key_check").all().length) throw new Error("Machine identity migration failed its foreign key check.");
-        }).immediate();
-      } finally { this.db.exec("PRAGMA foreign_keys = ON"); }
-    }
-    const columns = this.db.query("PRAGMA table_info(acknowledgements)").all() as { name: string }[];
-    if (!columns.some((column) => column.name === "observation_order")) this.db.exec("ALTER TABLE acknowledgements ADD COLUMN observation_order INTEGER NOT NULL DEFAULT 0");
-    this.db.exec(`CREATE TABLE IF NOT EXISTS observation_clock (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);
-      INSERT OR IGNORE INTO observation_clock VALUES(1,0);
-      CREATE INDEX IF NOT EXISTS review_observations_expiry ON review_observations(created_at);
-      CREATE INDEX IF NOT EXISTS annotation_events_target ON annotation_events(document_id,target_id,seq);
-      CREATE TABLE IF NOT EXISTS agent_continuations (cursor TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, payload_json TEXT NOT NULL, created_at INTEGER NOT NULL);
-      CREATE INDEX IF NOT EXISTS agent_continuations_expiry ON agent_continuations(created_at);`);
-    const observations = this.db.query("PRAGMA table_info(review_observations)").all() as { name: string }[];
-    if (!observations.some((column) => column.name === "observation_order")) this.db.exec("ALTER TABLE review_observations ADD COLUMN observation_order INTEGER NOT NULL DEFAULT 0");
-    this.db.exec(`UPDATE review_observations SET observation_order=rowid WHERE observation_order=0;
-      UPDATE acknowledgements SET observation_order=COALESCE((SELECT observation_order FROM review_observations WHERE review_observations.cursor=acknowledgements.cursor),0) WHERE observation_order=0;
-      UPDATE observation_clock SET value=MAX(value,COALESCE((SELECT MAX(observation_order) FROM review_observations),0)) WHERE id=1;`);
     this.bodyRevisions = new BodyRevisions(this.db);
     this.seen = new DocumentSeen(this.db);
     if (path !== ":memory:") chmodSync(path, 0o600);
+  }
+
+  /** Create a new store, open one in the current format, or refuse anything else. */
+  private open(): void {
+    const format = (this.db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+    const tables = (this.db.query("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table'").get() as { count: number }).count;
+    if (format === 0 && tables > 0) throw new StoreNeedsConversionError({ config: dirname(this.path) });
+    if (format !== 0 && format !== STORE_FORMAT) throw Object.assign(new Error(`This Tether data has an unsupported format (${format}).`), { code: "store_format_unsupported", status: 409 });
+    this.db.exec("PRAGMA foreign_keys = ON");
+    if (this.path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");
+    if (format === STORE_FORMAT) return;
+    this.db.transaction(() => {
+      createSchema(this.db);
+      const machineId = crypto.randomUUID();
+      this.db.query("INSERT INTO settings(key,value) VALUES ('local_machine_id',?),('library_id',?),('identity_revision','0')").run(machineId, crypto.randomUUID());
+      new Machines(this.db).set(machineId, hostname());
+    }).immediate();
   }
 
   close(): void { this.db.close(); }
@@ -480,7 +377,6 @@ export class PrivateStore {
       this.db.query("DELETE FROM document_body_activity WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM mutations WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM review_observations WHERE document_id = ?").run(document.id);
-      this.db.query("DELETE FROM agent_continuations WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM agent_continuations WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM acknowledgements WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM annotation_events WHERE document_id = ?").run(document.id);

@@ -46,6 +46,7 @@ else if (op === 'api') {
   await chmod(cli, 0o700);
   const delivery = new PaseoTurnDelivery({ env: { ...process.env, PASEO_CLI: cli, PASEO_HOME: root, FAKE_STATE: state, FAKE_SENT: sent }, apiCommand: [cli, "api"], waitTimeoutMs: 3_000 });
   const owner = new PrivateStore(join(root, "tether.sqlite"));
+  owner.ensureDocument(path);
   cleanup.push(async () => owner.close());
   const chat = new ChatStore(owner.db), store = new TurnStore(owner.db);
   const turns = new TurnSignals("test", Date.now, { delivery, store, capture: (agent, signal, event) => captureTurnAnnotations(chat, delivery.chatScope(agent), signal, event) });

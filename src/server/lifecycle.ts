@@ -99,6 +99,11 @@ async function waitForDiscovery(config: TetherConfig, attempts: number, startup?
       if (startup.child.exitCode !== null) {
         let report: unknown;
         try { const raw = await readFile(startup.report, "utf8"); if (raw.length <= 16384) report = JSON.parse(raw); } catch { /* Child may fail before its reporting hook. */ }
+        // The refusal of an old store names the fix; it is the error, not a detail of one.
+        const refusal = report as { code?: unknown; message?: unknown } | undefined;
+        if ((refusal?.code === "store_needs_conversion" || refusal?.code === "store_format_unsupported") && typeof refusal.message === "string") {
+          throw new ControlRequestError(refusal.code, refusal.message, 409, { outcome: "not_applied", stage: "startup" });
+        }
         throw new ControlRequestError("daemon_start_failed", "Tether exited before becoming ready.", 503, {
           outcome: "not_applied", stage: "startup", exitCode: startup.child.exitCode,
           ...(report ? { diagnostic: report } : lastIssue ? { diagnostic: diagnostic(lastIssue) } : {}),

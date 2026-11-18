@@ -336,7 +336,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     await service.deleteConversation(reference, onlyWithoutConversation);
     for (const [id, session] of sessions) if (documentId ? session.grant.documentId === documentId : session.grant.realPath === path && session.grant.machineId === privateStore.localMachineId) { service.close(session.grant); sessions.delete(id); }
     for (const [ticket, pending] of tickets) if (documentId ? pending.grant.documentId === documentId : pending.grant.realPath === path && pending.grant.machineId === privateStore.localMachineId) { service.close(pending.grant); tickets.delete(ticket); }
-    if (!documentId || privateStore.documentById(documentId)?.machine_id === privateStore.localMachineId) views.forgetPath(path);
+    const viewed = documentId ?? privateStore.documentForPath(path)?.id;
+    if (viewed) views.forgetDocument(viewed);
   } }), hostAdapter);
   recents.subscribeFolio(() => pullQueue.folioChanged());
   const instanceId = crypto.randomUUID();
@@ -503,7 +504,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const createdAt = saved?.createdAt ?? now();
       const session: Session = { id, grant, cookie, createdAt, lastSeen: now(), target: target ?? previous?.target ?? saved?.target };
       if (resumeId) viewGeneration++; // Fence restorations begun before this replacement.
-      views.put({ id, kind: "document", path: grant.realPath, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target: session.target });
+      views.put({ id, kind: "document", documentId: grant.documentId, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target: session.target });
       sessions.set(id, session);
       if (previous) service.close(previous.grant);
       return session;
@@ -527,7 +528,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const id = randomToken(), createdAt = now();
     const session: RecentsSession = { id, cookie, createdAt, lastSeen: createdAt, target };
     recentsSessions.set(id, session);
-    views.put({ id, kind: "folio", path: null, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target });
+    views.put({ id, kind: "folio", documentId: null, verifier: cookie ? cookieVerifier(cookie) : "", createdAt, target });
     return session;
   }
 
@@ -713,11 +714,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const relocated = await service.relink(existing.id,machineId,destination); service.close(relocated);
       await recents.refresh(); await recents.retryHostSync();
       const entry = (await recents.folioSnapshot({view:"all"})).files.find(file => file.id === existing.id)!;
-      if (existing.machine_id === privateStore.localMachineId) {
-        if (machineId === privateStore.localMachineId) {
-          privateStore.db.query("UPDATE reader_views SET path=? WHERE path=?").run(entry.path,existing.path);
-        } else views.forgetPath(existing.path);
-      }
+      if (existing.machine_id === privateStore.localMachineId && machineId !== privateStore.localMachineId) views.forgetDocument(existing.id);
       return entry;
     }
     if (action === "export") {
@@ -1133,15 +1130,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (isLocalHost(hostId)) throw invalidRequest("Tether delivers to this host itself.");
       if (body.action === "lease") {
         const lease = hostTurns.lease("local", hostId, turnIdentifier(body.instance, "adapter instance"));
-        for (const legacy of turnStore.restore()) {
-          let localHost: string | undefined;
-          try { localHost = paseoHost.turnDelivery.chatScope(legacy.agentId)?.host; } catch { continue; }
-          const document = privateStore.documentForPath(legacy.path);
-          if (localHost !== hostId || !document) continue;
-          hostTurns.adopt({ documentId: document.id, path: document.path, machineId: document.machine_id, agentId: legacy.agentId, hostId, owner: "local", label: legacy.label, behavior: "steer" },
-            legacy.state !== "ready" && legacy.signalId ? { signalId: legacy.signalId, acceptedAt: legacy.acceptedAt, reason: legacy.reason } : undefined);
-          turns.unregister(legacy.path, legacy.agentId);
-        }
         return lease;
       }
       if (body.action === "document-menu") {

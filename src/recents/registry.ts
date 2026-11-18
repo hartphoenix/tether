@@ -4,7 +4,7 @@ import type { FileMachine } from "../shared/machine-path";
 import type { DocumentReference, PrivateDocumentRow } from "../storage/private-store";
 import type { FileInspection } from "../documents/file-access";
 import { operationError } from "../shared/diagnostics";
-import { chmod, lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { fileIssue, requireFolioFile, type FileIssue } from "./file-availability";
 import { readSafe } from "../documents/safe-files";
 import { basename, dirname, extname, resolve } from "node:path";
@@ -149,8 +149,6 @@ export class RecentsRegistry {
   private readonly seen?: DocumentSeen;
   private readonly inspectLocation?: (document: PrivateDocumentRow) => Promise<FileInspection>;
   private readonly deletePrivateData: (path: string, onlyWithoutConversation?: boolean, documentId?: string) => void | Promise<void>;
-  private importedLegacy = false;
-  private importPromise?: Promise<void>;
   private readonly titles = new Map<string, { stamp: string; title: string | null }>();
 
   constructor(options: RecentsRegistryOptions | string) {
@@ -163,55 +161,13 @@ export class RecentsRegistry {
     this.seen = this.database ? new DocumentSeen(this.database) : undefined;
     this.inspectLocation = typeof options === "string" ? undefined : options.inspectLocation;
     this.deletePrivateData = typeof options === "string" ? () => {} : options.deletePrivateData ?? (() => {});
-    if (this.database) {
-      // Old implicit defaults scheduled deletion without an explicit choice.
-      // Cancel those deadlines before the service can run its expiry sweep.
-      const row = this.database.query("SELECT value FROM settings WHERE key=?").get("archive_retention") as { value: string } | null;
-      let retention: FolioRetention = { mode: "forever" };
-      try { if (row) retention = parseRetention(JSON.parse(row.value)); } catch {}
-      if (retention.mode === "forever") {
-        this.database.query("UPDATE documents SET expires_at=NULL WHERE active=0 AND expires_at IS NOT NULL").run();
-      }
-    }
   }
 
-  private async importLegacy(): Promise<void> {
-    if (!this.database || this.importedLegacy) return;
-    if (!this.importPromise) this.importPromise = (async () => {
-      const imported = this.database!.query("SELECT value FROM settings WHERE key = ?").get("folio_recents_imported") as { value: string } | null;
-      if (!imported) {
-        const entries = await this.readStored(true);
-        const importedEntries = await Promise.all(entries.map(async (entry) => ({ ...entry, path: await normalizedPath(entry.path) })));
-        const insert = this.database!.query(`INSERT INTO documents
-          (id,machine_id,path,title,added_at,opened_at,conversation_at,body_mtime_ms,created_at_ms,active,pinned,archived_at,expires_at)
-          VALUES (?,?,?,?,?,?,?,?,?,1,0,NULL,NULL) ON CONFLICT(machine_id,path) DO NOTHING`);
-        this.database!.transaction(() => {
-          for (const entry of importedEntries) insert.run(crypto.randomUUID(), this.localMachineId, entry.path, basename(entry.path), entry.createdAt, entry.createdAt, null, null, null);
-          this.database!.query("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)").run("folio_recents_imported", "1");
-        })();
-      }
-      this.importedLegacy = true;
-    })();
-    try { await this.importPromise; }
-    finally { this.importPromise = undefined; }
-  }
-
-  private async readStored(strict = false): Promise<RecentEntry[]> {
+  private async readStored(): Promise<RecentEntry[]> {
     let parsed: unknown;
     try { parsed = JSON.parse(await readFile(this.path, "utf8")); }
-    catch (cause) {
-      if (!strict) return [];
-      if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
-        try { await lstat(this.path); }
-        catch (inspection) { if ((inspection as NodeJS.ErrnoException).code === "ENOENT") return []; }
-      }
-      throw Object.assign(new Error("The legacy Recents file could not be imported. Repair it and retry; it has not been marked imported.", { cause }), { code: "legacy_recents_import_failed" });
-    }
-    const entries = Array.isArray(parsed) ? parsed.map(parseEntry) : null;
-    if (strict && (!entries || entries.some((entry) => entry === null))) {
-      throw Object.assign(new Error("The legacy Recents file contains invalid entries. Repair it and retry; it has not been marked imported."), { code: "legacy_recents_import_failed" });
-    }
-    return entries?.filter((entry): entry is RecentEntry => entry !== null) ?? [];
+    catch { return []; }
+    return Array.isArray(parsed) ? parsed.map(parseEntry).filter((entry): entry is RecentEntry => entry !== null) : [];
   }
 
   private async writeStored(entries: RecentEntry[]): Promise<void> {
@@ -314,7 +270,6 @@ export class RecentsRegistry {
       }
       if (!additions.length) return additions;
       if (this.database) {
-        await this.importLegacy();
         const upsert = this.database.query(`INSERT INTO documents
           (id,machine_id,path,title,added_at,opened_at,conversation_at,body_mtime_ms,created_at_ms,active,pinned,archived_at,expires_at)
           VALUES (?,?,?,?,?,?,?,?,?,1,0,NULL,NULL)
@@ -355,7 +310,6 @@ export class RecentsRegistry {
   async recordDocument(documentId: string): Promise<RecentEntry> {
     if (!this.database) throw new Error("Document IDs require the private Folio store.");
     return this.mutate(async () => {
-      await this.importLegacy();
       const row = this.database!.query("SELECT * FROM documents WHERE id=?").get(documentId) as DocumentRow|null;
       if (!row) throw Object.assign(new Error("The Folio entry no longer exists."), {code:"folio_entry_missing",status:404});
       if (!row.active) throw Object.assign(new Error("This document has been archived. Restore it?"), {code:"restore_required",status:409,details:{documentId}});
@@ -413,7 +367,6 @@ export class RecentsRegistry {
         archivedAt: null, expiresAt: null,
       })));
     }
-    await this.importLegacy();
     const rows = this.database.query("SELECT * FROM documents").all() as DocumentRow[];
     const knownPaths = new Set(rows.map(row => row.id));
     for (const path of this.titles.keys()) if (!knownPaths.has(path)) this.titles.delete(path);
@@ -486,7 +439,6 @@ export class RecentsRegistry {
 
   /** Resolve record identity before consulting the filesystem. */
   private async records(paths: DocumentReference[]): Promise<DocumentRow[]> {
-    await this.importLegacy();
     const rows: DocumentRow[] = [];
     for (const path of paths) {
       let row: DocumentRow | null;
@@ -513,7 +465,6 @@ export class RecentsRegistry {
   async archive(paths: DocumentReference[]): Promise<FolioMutationResult> {
     return this.mutate(async () => {
       if (!this.database) { for (const path of paths) { if (typeof path !== "string") throw new Error("Document IDs require the private Folio store."); await this.removeStored(path); } return { deleted: [] }; }
-      await this.importLegacy();
       const retention = await this.getRetention();
       if (retention.mode === "immediate") return this.deleteRecords(paths);
       const archivedAt = this.now();
@@ -527,7 +478,6 @@ export class RecentsRegistry {
   async restore(paths: DocumentReference[]): Promise<FolioMutationResult> {
     return this.mutate(async () => {
       if (!this.database) return { deleted: [] };
-      await this.importLegacy();
       const openedAt = this.now();
       const records = await this.records(paths);
       const update = this.database.query("UPDATE documents SET active=1,opened_at=?,archived_at=NULL,expires_at=NULL WHERE id=?");
@@ -538,7 +488,6 @@ export class RecentsRegistry {
   async setPinned(paths: DocumentReference[], pinned: boolean): Promise<FolioMutationResult> {
     return this.mutate(async () => {
       if (!this.database) return { deleted: [] };
-      await this.importLegacy();
       const records = await this.records(paths);
       const update = this.database.query("UPDATE documents SET pinned=? WHERE id=?");
       return this.changeRecords(records, row => Boolean(row.pinned) === pinned, row => update.run(pinned ? 1 : 0, row.id));
@@ -554,7 +503,6 @@ export class RecentsRegistry {
   async locate(oldPath: string, targetPath: string): Promise<FolioEntry> {
     return this.mutate(async () => {
       if (!this.database) throw new Error("Locate file requires the private Folio store.");
-      await this.importLegacy();
       const requested = resolve(targetPath);
       if (!isMarkdown(requested)) throw new Error("Only .md and .markdown files can be located.");
       let canonical: string;
@@ -580,7 +528,6 @@ export class RecentsRegistry {
   async deleteConversation(paths: DocumentReference[]): Promise<void> {
     await this.mutate(async () => {
       if (!this.database) return;
-      await this.importLegacy();
       for (const found of await this.records(paths)) {
         await this.deletePrivateData(found.path, false, found.id);
         this.database.query("UPDATE documents SET conversation_at=NULL WHERE id=?").run(found.id);
@@ -631,7 +578,6 @@ export class RecentsRegistry {
 
   async getRetention(): Promise<FolioRetention> {
     if (!this.database) return { mode: "forever" };
-    await this.importLegacy();
     const row = this.database.query("SELECT value FROM settings WHERE key=?").get("archive_retention") as { value: string } | null;
     if (!row) return { mode: "forever" };
     try { return parseRetention(JSON.parse(row.value)); } catch { return { mode: "forever" }; }

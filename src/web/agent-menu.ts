@@ -3,7 +3,7 @@ import type { TurnAgent } from "./turn-button";
 import { turnStatus } from "./turn-button";
 import { identityColor, type IdentityLookup } from './identities';
 import { turnIcon } from './turn-icons';
-import { agentChatSvg, iconSvg } from './icons';
+import { iconSvg } from './icons';
 
 export function dismissAgentOverlay(): void {
   document.querySelector<HTMLElement>('.wm-agent-menu, .wm-agent-rename')?.dispatchEvent(new Event('dismiss'));
@@ -111,7 +111,7 @@ export function openAgentMenu(options: {
     const icon = menuIcons[label];
     if (!options.choices && icon) button.insertAdjacentHTML('afterbegin', iconSvg(icon));
     if (!options.choices && label === 'Go to agent chat') {
-      button.insertAdjacentHTML('afterbegin', agentChatSvg);
+      button.insertAdjacentHTML('afterbegin', iconSvg('message-circle-text'));
       button.hidden = true;
       // Query the session capability on each opening: panels and role holders change.
       void options.chat!.available().then(available => {

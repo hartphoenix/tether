@@ -15,7 +15,7 @@ test('icon choices persist across restart; stale, invalid, and cross-origin writ
     expect(initial.themes.length).toBeGreaterThanOrEqual(11);
     const menuRows = initial.catalog.filter((row: { area: string }) => row.area === 'Folio menu');
     expect(menuRows).toHaveLength(7);
-    for (const row of menuRows) { expect(row.phosphor).toBeNull(); expect(row.suggestions).toHaveLength(3); }
+    for (const row of menuRows) { expect(row.lucide).toBeNull(); expect(row.suggestions).toHaveLength(3); }
     const contextRows = initial.catalog.filter((row: { area: string }) => row.area === 'Folio right-click menu');
     const themeRows = initial.catalog.filter((row: { area: string }) => row.area === 'Theme menu');
     expect(contextRows).toHaveLength(12); expect(themeRows).toHaveLength(2);

@@ -10,9 +10,7 @@ export const handoffFailure = (code: string, message: string) => Object.assign(n
 
 /** References are selectors, never authorization. All use goes through the control access checks. */
 export class TurnHandoffs {
-  constructor(private db: Database, private now = Date.now) {
-    db.exec("CREATE TABLE IF NOT EXISTS turn_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, payload TEXT NOT NULL)");
-  }
+  constructor(private db: Database, private now = Date.now) {}
   create(input: Pick<TurnHandoff, "documentId" | "kind" | "additional" | "roleId" | "expectedRecipient">): TurnHandoff {
     this.db.query("DELETE FROM turn_handoffs WHERE expires_at <= ?").run(this.now());
     const value = { ...input, id: `handoff:${crypto.randomUUID()}`, expiresAt: this.now() + 7 * 24 * 60 * 60 * 1000 };

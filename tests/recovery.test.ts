@@ -7,7 +7,7 @@ import { controlRequest, controlRecentsLaunch } from '../src/server/lifecycle';
 import { anchorForQuote } from '../src/server/quote-anchor';
 import { bodyRevision } from '../src/core/annotation-ledger';
 import { ViewStore } from '../src/server/view-store';
-import { Database } from 'bun:sqlite';
+import { PrivateStore } from '../src/storage/private-store';
 // Retain ticket/cookie compatibility checks for unchecked listeners.
 const createDaemon = (options: Parameters<typeof createLegacyDaemon>[0]) => createLegacyDaemon({ accountCheck: { status: "not_applicable" }, ...options });
 const startDaemon = (options: Parameters<typeof startLegacyDaemon>[0]) => startLegacyDaemon({ accountCheck: { status: "not_applicable" }, ...options });
@@ -103,18 +103,13 @@ test('quote anchoring ignores Markdown decorations and rejects ambiguous quotati
 });
 
 
-test('restored viewers follow authorized paths across device and parent changes but reject symlinks', async () => {
-  for (const replacement of ['device', 'parent', 'symlink', 'parent-symlink']) {
+test('restored viewers follow authorized paths across parent changes but reject symlinks', async () => {
+  for (const replacement of ['parent', 'symlink', 'parent-symlink']) {
     const f = await fixture();
     const docs = join(f.directory, 'docs'); await mkdir(docs);
     const path = await realpath(docs) + '/nested.md'; await writeFile(path, 'Original');
     let daemon = await startDaemon({config: f.config, web: () => new Response('reader')}); daemons.push(daemon);
     const view = await launch(daemon, path);
-    if (replacement === 'device') {
-      // Simulate a saved device number from before a reboot/remount.
-      daemon.service.store.db.exec('ALTER TABLE reader_views ADD COLUMN parent_dev INTEGER; ALTER TABLE reader_views ADD COLUMN parent_ino INTEGER;');
-      daemon.service.store.db.query('UPDATE reader_views SET parent_dev=-1, parent_ino=-1 WHERE path=?').run(path);
-    }
     await daemon.stop();
     if (replacement === 'symlink') { await unlink(path); await symlink(f.path, path); }
     else if (replacement === 'parent-symlink') { const moved = join(f.directory, 'old-docs'); await rename(docs, moved); await symlink(moved, docs); }
@@ -148,23 +143,8 @@ test('default document zoom is captured once and leaves saved reader zoom unchan
  expect((await setDefault(176)).status).toBe(400);
 });
 
-test('saved views ignore legacy parent identity columns when reading and updating', () => {
-  const db = new Database(':memory:');
-  try {
-    let store = new ViewStore(db);
-    const view = { id: 'legacy', kind: 'document' as const, path: '/unmounted/document.md', verifier: 'v', createdAt: 1 };
-    store.put(view);
-    db.exec('ALTER TABLE reader_views ADD COLUMN parent_dev INTEGER; ALTER TABLE reader_views ADD COLUMN parent_ino INTEGER;');
-    db.query('UPDATE reader_views SET parent_dev=123, parent_ino=456').run();
-    store = new ViewStore(db);
-    expect(store.get(view.id)).toEqual(view);
-    store.put({ ...view, verifier: 'updated' });
-    expect(store.list()).toEqual([{ ...view, verifier: 'updated' }]);
-  } finally { db.close(); }
-});
-
 test('a restored view keeps the launch surface that decides how its reader opens links', () => {
-  const store = new ViewStore(new Database(':memory:'));
-  store.put({ id: 'panel-view', kind: 'folio', path: null, verifier: 'v', createdAt: 1, target: { host: 'paseo', hostId: 'paseo-server', workspaceId: 'w1', surface: 'panel', unrelated: 'dropped' } });
+  const store = new ViewStore(new PrivateStore().db);
+  store.put({ id: 'panel-view', kind: 'folio', documentId: null, verifier: 'v', createdAt: 1, target: { host: 'paseo', hostId: 'paseo-server', workspaceId: 'w1', surface: 'panel', unrelated: 'dropped' } });
   expect(store.list().find(view => view.id === 'panel-view')?.target).toEqual({ host: 'paseo', hostId: 'paseo-server', workspaceId: 'w1', surface: 'panel' });
 });
