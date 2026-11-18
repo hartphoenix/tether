@@ -1,7 +1,9 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { runtimeRoot } from "./runtime-paths";
+import { atomicWrite } from "./cli/harness-config";
 import type { TetherConfig } from "./server/config";
 
 /** The guide a fresh setup seeds, as it should read now. */
@@ -21,13 +23,32 @@ export async function seedGuideAssets(config: TetherConfig, root = runtimeRoot()
   }
 }
 
+const guideRecord = (config: TetherConfig) => join(config.configDir, "guide.json");
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The guide is Tether's while unedited: its record holds the hash of what Tether last wrote. A copy with no record,
+ * or one the person edited, is theirs. */
+export async function guideState(config: TetherConfig, root = runtimeRoot()) {
+  const { path, content } = await welcomeGuide(config, root);
+  const current = await readFile(path, "utf8").catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+  const recorded = await readFile(guideRecord(config), "utf8").then(text => JSON.parse(text).sha256, () => null);
+  return { path, current: current === null ? "missing" as const : current === content ? "current" as const : recorded === sha256(current) ? "outdated" as const : "edited" as const };
+}
+
+/** Writes the guide as it should read now, and records it as Tether's. */
+export async function writeGuide(config: TetherConfig, root = runtimeRoot()): Promise<string> {
+  await seedGuideAssets(config, root);
+  const { path, content } = await welcomeGuide(config, root);
+  // A crash mid-write must never leave a truncated guide in the person's documents.
+  await atomicWrite(path, content);
+  await atomicWrite(guideRecord(config), JSON.stringify({ sha256: sha256(content) }) + "\n");
+  return path;
+}
+
 /** An explicit setup/help action creates one user-owned practice document. */
 export async function seedWelcome(config: TetherConfig): Promise<string> {
-  await seedGuideAssets(config);
-  const { path, content } = await welcomeGuide(config);
-  try { await writeFile(path, content, { flag: "wx", mode: 0o600 }); }
-  catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
-  return path;
+  const { path, current } = await guideState(config);
+  return current === "missing" ? writeGuide(config) : path;
 }
 
 async function runtimeVersion(): Promise<string | null> {

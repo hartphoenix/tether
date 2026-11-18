@@ -244,3 +244,27 @@ test("tether setup asks nothing, opens nothing, reports what it did and register
     expect(doctor.response.ok && (doctor.response.data as { report: string[] }).report[0]).toBe("Everything Tether installs is in place.");
   } finally { await daemon.stop(); }
 });
+
+test("uninstall removes what it can reach when one host is missing from PATH, and keeps that host's receipt", async () => {
+  const f = await fakeHome();
+  await reconcileBundle(f.config, "setup", f.options);
+  const withoutClaude = { ...f.options, which: (name: string) => name === "claude" ? null : name };
+  await expect(removeBundle(f.config, withoutClaude)).rejects.toThrow("Claude Code wasn't found on PATH. Remove its Tether plugin, then uninstall Tether again.");
+  expect((await Bun.file(f.settings).json()).permissions.allow).toEqual([]);
+  expect(f.hosts.state.codex).toMatchObject({ installed: false, marketplace: null });
+  expect(await Bun.file(join(f.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin" });
+  expect(await removeBundle(f.config, f.options)).toEqual(["The Tether plugin in Claude Code"]);
+  expect(f.hosts.state.claude.installed).toBe(false);
+});
+
+test("a guide seeded by the reader's help is recorded as Tether's, so later runs can refresh it", async () => {
+  const { seedWelcome } = await import("../src/onboarding");
+  const f = await fakeHome();
+  const path = await seedWelcome(f.config);
+  const recorded = (await Bun.file(join(f.config.configDir, "guide.json")).json()).sha256;
+  expect(recorded).toBe(new Bun.CryptoHasher("sha256").update(await readFile(path, "utf8")).digest("hex"));
+  // An edit makes it the person's; seeding again leaves it alone.
+  await writeFile(path, "My notes");
+  expect(await seedWelcome(f.config)).toBe(path);
+  expect(await readFile(path, "utf8")).toBe("My notes");
+});

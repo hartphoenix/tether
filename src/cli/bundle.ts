@@ -1,6 +1,5 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { locations, run, json, atomicWrite, type HarnessSetupOptions } from "./harness-config";
 import { defaultProfilePath, type TetherConfig } from "../server/config";
 import { runtimeRoot } from "../runtime-paths";
@@ -8,7 +7,7 @@ import { readHostContacts, type AgentHost } from "../server/host-contacts";
 import { discoverHosts, type HostInventory } from "./host-discovery";
 import { paseoPluginStatus, setupPaseo } from "./paseo-setup";
 import { enableStartup, startupStatus } from "./startup";
-import { seedGuideAssets, welcomeGuide } from "../onboarding";
+import { guideState, writeGuide } from "../onboarding";
 
 /** Install, update, repair and doctor are one operation: compare the bundle with the system and, by mode, make them match.
  * `setup` is a person's deliberate run and may restore anything. `update` runs automatically and restores only what Tether
@@ -44,7 +43,6 @@ export type BundleOutcome = { part: string; state: "ok" | "changed" | "failed" |
 
 const ok: Check = { ok: true };
 const reason = (cause: unknown) => (cause as Error).message.split("\n")[0]!.trim();
-const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const tilde = (path: string, home: string) => path.startsWith(home + "/") ? "~" + path.slice(home.length) : path;
 
 async function files(directory: string): Promise<string[]> {
@@ -232,24 +230,18 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
     id: "guide",
     // The guide is Tether's while unedited: setup adds it, and any run refreshes an unedited copy.
     async check() {
-      const { path, content } = await welcomeGuide(config, root), current = await text(path);
-      if (current === content) return ok;
-      if (current === null) return { ok: false, state: "missing", reason: "Missing from your documents folder." };
-      // A copy with no record, or one the person edited, is theirs.
-      return (await json(guideRecord(config)))?.sha256 === hash(current) ? { ok: false, state: "differs", reason: "Out of date." } : ok;
+      const { current } = await guideState(config, root);
+      return current === "missing" ? { ok: false, state: "missing", reason: "Missing from your documents folder." }
+        : current === "outdated" ? { ok: false, state: "differs", reason: "Out of date." } : ok;
     },
     repair: check => mode === "update" && !check.ok && check.state === "missing" ? null : async () => {
-      const { path, content } = await welcomeGuide(config, root);
-      await seedGuideAssets(config, root);
-      await atomicWrite(path, content);
-      await atomicWrite(guideRecord(config), JSON.stringify({ sha256: hash(content) }) + "\n");
+      const path = await writeGuide(config, root);
       return !check.ok && check.state === "missing" ? `Added the guide: ${tilde(path, paths.home)}` : "Updated the guide.";
     },
   });
   return parts.filter(part => !options.skip?.includes(part.id));
 }
 
-const guideRecord = (config: TetherConfig) => join(config.configDir, "guide.json");
 const stateMessage = (name: string, check: Exclude<Check, { ok: true }>) =>
   check.state === "could_not_check" ? `${name}: could not check. ${check.reason}` : `${name}: ${check.reason} Run tether setup to fix it.`;
 const partName: Record<string, string> = {
@@ -310,13 +302,15 @@ export async function bundleDoctor(config: TetherConfig, options: BundleOptions 
 export async function removeBundle(config: TetherConfig, options: HarnessSetupOptions = {}): Promise<string[]> {
   const receipt = await readReceipt(config), path = receiptPath(config);
   const paths = locations(options), command = options.run ?? run, which = options.which ?? Bun.which;
-  const removed: string[] = [];
+  const removed: string[] = [], unreachable: string[] = [];
   for (const host of ["claude", "codex"] as const) {
     const kind = receipt[host];
     if (!kind) continue;
-    if (kind === "plugin" && await exists(host === "claude" ? paths.claude : paths.codex)) {
-      const executable = which(host);
-      if (!executable) throw new Error(`${hostName[host]} wasn't found on PATH. Remove its Tether plugin, then uninstall Tether.`);
+    // A host that can't be reached keeps its receipt entry; everything else is still removed.
+    const executable = which(host);
+    const reachable = kind !== "plugin" || !await exists(host === "claude" ? paths.claude : paths.codex) || executable !== null;
+    if (!reachable) unreachable.push(hostName[host]);
+    if (kind === "plugin" && executable && await exists(host === "claude" ? paths.claude : paths.codex)) {
       const listed = JSON.parse(await command(executable, ["plugin", "list", "--json"], paths.env));
       const installed = host === "claude" ? listed.some?.((entry: any) => entry?.id === "tether@tether") : listed.installed?.some((entry: any) => entry?.pluginId === "tether@tether");
       if (installed) await command(executable, host === "claude" ? ["plugin", "uninstall", "tether@tether", "--scope", "user"] : ["plugin", "remove", "tether@tether", "--json"], paths.env);
@@ -333,8 +327,9 @@ export async function removeBundle(config: TetherConfig, options: HarnessSetupOp
         removed.push("Claude Code's permission rule for Tether");
       }
     }
-    delete receipt[host]; await atomicWrite(path, JSON.stringify(receipt) + "\n");
+    if (reachable) { delete receipt[host]; await atomicWrite(path, JSON.stringify(receipt) + "\n"); }
   }
+  if (unreachable.length) throw new Error(`${unreachable.join(" and ")} wasn't found on PATH. Remove its Tether plugin, then uninstall Tether again.`);
   await rm(path, { force: true });
   return removed;
 }
