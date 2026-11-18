@@ -23,7 +23,7 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 
 ## State and authorization
 
-Markdown stays at the path the user chose. Tether's private SQLite store holds comments, acknowledgement cursors, Folio state and reader recovery data. The document body and its conversation carry separate revisions. Opening or commenting on a document never changes its Markdown bytes; a save checks the expected body revision, then replaces the file atomically.
+Markdown stays at the path the user chose. Tether's private SQLite store holds comments, acknowledgement cursors, Folio state and reader recovery data. Its schema has one home, [`src/storage/schema.ts`](../../src/storage/schema.ts). The service creates a store or opens one in the current format; it refuses an older store with the command that converts it, and carries no migration code. The document body and its conversation carry separate revisions. Opening or commenting on a document never changes its Markdown bytes; a save checks the expected body revision, then replaces the file atomically.
 
 An explicit path-scoped operation, such as `tether open`, grants access to that file; a Folio entry alone grants none. Tether identifies each conversation by its file's canonical path, and the document service carries that identity through an intentional move. Mutations to a path run one at a time, even when several views have the document open.
 

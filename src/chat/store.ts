@@ -23,14 +23,7 @@ export class ChatStore {
     }
     return { ...this.read(scope), revision: this.revision(scope) };
   }
-  constructor(private db: Database) {
-    db.exec(`CREATE TABLE IF NOT EXISTS chat_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,ordinal INTEGER PRIMARY KEY AUTOINCREMENT,UNIQUE(scope,id));
-      CREATE TABLE IF NOT EXISTS chat_submissions(scope TEXT PRIMARY KEY,id TEXT NOT NULL,payload TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS chat_local_batches(scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id));
-      CREATE TABLE IF NOT EXISTS chat_removed_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(scope,id));
-      CREATE TABLE IF NOT EXISTS chat_deleted(scope TEXT PRIMARY KEY);
-      CREATE TABLE IF NOT EXISTS chat_accepted_drafts(scope TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(scope,id));`);
-  }
+  constructor(private db: Database) {}
   read(scope: string): ChatState {
     const rows = this.db.query("SELECT payload FROM chat_drafts WHERE scope=? ORDER BY ordinal").all(scope) as { payload: string }[];
     const row = this.db.query("SELECT payload FROM chat_submissions WHERE scope=?").get(scope) as { payload: string } | null;

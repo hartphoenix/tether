@@ -10,14 +10,10 @@ import { VISUAL_LIMITS, locateVisualBlock } from '../core/visual-anchor';
 import type { PrivateStore, DocumentReference } from '../storage/private-store';
 import { markdownProjectionDetails } from '../server/quote-anchor';
 import { decodePng, renderEvidence } from './visual-png';
-export function evidenceTable(store: PrivateStore) {
-    store.db.exec(`CREATE TABLE IF NOT EXISTS visual_evidence(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, hash TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY(document_id,hash))`);
-}
 export function saveEvidence(store: PrivateStore, path: DocumentReference, anchor: AnnotationAnchor, data: unknown) {
     const visual = anchor.visual;
     if (!visual)
         return;
-    evidenceTable(store);
     const id = store.document(path)!.id;
     const existing = store.db.query('SELECT png FROM visual_evidence WHERE document_id=? AND hash=?').get(id, visual.evidence) as {
         png: Uint8Array;
@@ -39,7 +35,6 @@ export function saveEvidence(store: PrivateStore, path: DocumentReference, ancho
     store.db.query('INSERT INTO visual_evidence VALUES(?,?,?)').run(id, hash, png);
 }
 export function readEvidence(store: PrivateStore, path: DocumentReference, hash: string): Buffer {
-    evidenceTable(store);
     const row = store.db.query('SELECT png FROM visual_evidence WHERE document_id=? AND hash=?').get(store.document(path)!.id, hash) as {
         png: Uint8Array;
     } | null;

@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { mkdtemp, readFile, realpath, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bodyRevision } from "../src/core/index";
 import { DocumentService, FileAccessError, LocalFileAccess, PrivateStore, type FileLocation } from "../src/documents/index";
@@ -14,36 +13,6 @@ async function fixture() {
   return {root,path:await realpath(path)};
 }
 function anchor() { return {exact:"Body",prefix:"",suffix:"\n",projectionStart:0,projectionEnd:4,bodyRevision:bodyRevision("Body\n")}; }
-
-test("legacy location migration preserves UUID, review receipts, acknowledgement and archive state", async () => {
-  const {root,path} = await fixture(), database = join(root,"private.sqlite");
-  let store = new PrivateStore(database);
-  const record = store.ensureDocument(path), id = record.id;
-  store.appendEvent({path,event:{type:"comment",id:"comment",seq:1,actor:"human",createdAt:new Date().toISOString(),body:"Keep me",anchor:anchor()},operationId:"op",payloadHash:"hash"});
-  store.db.query("INSERT INTO visual_evidence VALUES(?,?,?)").run(id, "evidence", new Uint8Array([1,2,3]));
-  const observed = store.observe(path,"agent",1,bodyRevision("Body\n"));
-  store.acknowledge(path,"agent","assistant",observed.cursor);
-  store.db.query("UPDATE documents SET active=0,pinned=1,archived_at=10 WHERE id=?").run(id);
-  store.close();
-  const legacy = new Database(database);
-  legacy.exec(`PRAGMA foreign_keys=OFF;
-    CREATE TABLE old_documents(id TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE,title TEXT,added_at INTEGER NOT NULL,opened_at INTEGER NOT NULL,
-      conversation_at INTEGER,body_mtime_ms REAL,created_at_ms REAL,active INTEGER NOT NULL DEFAULT 1,pinned INTEGER NOT NULL DEFAULT 0,archived_at INTEGER,expires_at INTEGER);
-    INSERT INTO old_documents SELECT id,path,title,added_at,opened_at,conversation_at,body_mtime_ms,created_at_ms,active,pinned,archived_at,expires_at FROM documents;
-    DROP TABLE documents; ALTER TABLE old_documents RENAME TO documents;
-    DELETE FROM settings WHERE key='local_machine_id';`);
-  legacy.close();
-  store = new PrivateStore(database);
-  expect(store.documentForPath(path)).toMatchObject({id,active:0,pinned:1,location_version:1,machine_id:store.localMachineId});
-  expect(store.events({documentId:id})).toHaveLength(1);
-  expect(store.db.query("SELECT png FROM visual_evidence WHERE document_id=?").get(id)).toEqual({png: new Uint8Array([1,2,3])});
-  expect(store.lookupMutation({documentId:id},"op").outcome).toBe("applied");
-  expect(store.acknowledgement({documentId:id},"agent")).toMatchObject({cursor:observed.cursor,throughSeq:1});
-  expect(store.db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-  expect((await readdir(root)).some(name => name.includes(".before-machines-"))).toBe(true);
-  const machineId = store.localMachineId; store.close();
-  store = new PrivateStore(database); expect(store.localMachineId).toBe(machineId); store.close();
-});
 
 test("identical paths on different machines have separate reviews and ID-scoped Folio mutations", async () => {
   const {root,path} = await fixture(), service = new DocumentService();

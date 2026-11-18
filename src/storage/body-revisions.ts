@@ -17,28 +17,7 @@ const present = (row: Row): BodyRevision => ({
 
 /** Full bodies stay private. Content hashes identify versions, sequence numbers order repeated bodies. */
 export class BodyRevisions {
-  constructor(private db: Database) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS body_revisions (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        revision TEXT NOT NULL, parent TEXT, author TEXT, saved_at INTEGER NOT NULL,
-        body TEXT NOT NULL, turn TEXT, published INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS body_revision_document ON body_revisions(document_id, seq);
-      CREATE TABLE IF NOT EXISTS body_reviews (
-        document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
-        reviewed_seq INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS document_body_activity (
-        document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
-        other_seq INTEGER NOT NULL
-      );
-      INSERT OR IGNORE INTO document_body_activity
-        SELECT document_id, MAX(seq) FROM body_revisions
-        WHERE parent IS NOT NULL AND (author IS NULL OR lower(trim(author))!='human') GROUP BY document_id;
-    `);
-  }
+  constructor(private db: Database) {}
   latest(documentId: string): Row | null {
     return this.db.query("SELECT * FROM body_revisions WHERE document_id=? ORDER BY seq DESC LIMIT 1").get(documentId) as Row | null;
   }

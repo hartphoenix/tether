@@ -1,6 +1,6 @@
+import { goDatabase } from "./go-store";
 import { expect, test } from 'bun:test';
 import { agentChoices } from '../src/server/agent-reach';
-import { Database } from 'bun:sqlite';
 import { HostTurns } from '../src/server/host-turns';
 
 const registration = { documentId: 'doc', path: '/doc.md', machineId: 'machine', agentId: 'role', recipientId: 'paseo:a', hostId: 'host', owner: 'local', behavior: 'steer' as const };
@@ -17,7 +17,7 @@ test('receiver deduplication preserves document, profile, workspace, project, ho
   expect(outside.groups[0]!.agents[0]!.disabled).toBe(true);
 });
 test('handoffs persist without registration, inherit composer behavior and share dispatch fencing', () => {
-  const db = new Database(':memory:'); let turns = new HostTurns(db);
+  const db = goDatabase([["doc", "/doc.md", "machine"], ["other", "/other.md", "machine"], ["new-doc", "/new.md", "machine"]]); let turns = new HostTurns(db);
   turns.behavior('local', 'host', 'paseo:a', 'queue');
   const input = { ...registration, operationId: 'op', text: 'handoff' };
   const signal = turns.invite(input);
@@ -38,7 +38,7 @@ test('handoffs persist without registration, inherit composer behavior and share
 });
 test('creation binds the new receiver without registering and inventory expires with its lease', () => {
   let now = 0;
-  const db = new Database(':memory:'), turns = new HostTurns(db, () => now);
+  const db = goDatabase([["doc", "/doc.md", "machine"], ["other", "/other.md", "machine"], ["new-doc", "/new.md", "machine"]]), turns = new HostTurns(db, () => now);
   const lease = turns.lease('local', 'host', 'instance');
   turns.reportInventory('local', 'host', lease.token, { agents: [], workspaces: [] });
   expect(turns.inventory('local', 'host')).toBeDefined();

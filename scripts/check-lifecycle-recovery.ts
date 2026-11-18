@@ -23,10 +23,10 @@ const config = resolveConfig({ profile: "lifecycle-browser", runtimeDir: join(ro
 let daemon = await startDaemon({ config });
 const cookies = new Map<number, string>();
 const store = new ViewStore(daemon.service.store.db);
-await daemon.service.open(path);
+const documentId = (await daemon.service.open(path)).documentId;
 for (let n = 0; n < 1006; n++) {
   const cookie = crypto.randomUUID(); cookies.set(n, cookie);
-  store.put({ id: `fixture-${n}`, kind: n === 1005 ? "folio" : "document", path: n === 1005 ? null : path, verifier: cookieVerifier(cookie), createdAt: n });
+  store.put({ id: `fixture-${n}`, kind: n === 1005 ? "folio" : "document", documentId: n === 1005 ? null : documentId, verifier: cookieVerifier(cookie), createdAt: n });
 }
 await daemon.stop(); daemon = await startDaemon({ config });
 assert.equal(daemon.sessions.size, 0, "history stays dormant");

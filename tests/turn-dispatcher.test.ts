@@ -1,12 +1,12 @@
+import { goDatabase } from "./go-store";
 import { test, expect } from "bun:test";
-import { Database } from "bun:sqlite";
 import { HostTurns } from "../src/server/host-turns";
 import { TurnDispatcher, findTurnInput } from "../integrations/paseo/server/turn-dispatcher";
 import type { TurnAgentHandle, TimelinePage, TurnHost } from "../integrations/paseo/server/turn-sdk";
 import type { TurnTransport } from "../integrations/paseo/server/turn-transport";
 
 function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgent?: TurnHost["createAgent"]) {
-  const db = new Database(":memory:"), service = new HostTurns(db), lifetime = new AbortController();
+  const db = goDatabase([["doc", "/document.md", "file-machine"], ["other-doc", "/other.md", "file-machine"], ["new-doc", "/new.md", "machine"]]), service = new HostTurns(db), lifetime = new AbortController();
   const entries: TimelinePage["entries"] = [];
   let status = "idle", permissions: unknown[] = [], lost = false, log = true;
   const sends: { text: string; options: any }[] = [], watchers = new Set<() => void>(), accessed: string[] = [];
@@ -26,6 +26,8 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
     } },
   };
   service.register({ documentId: "doc", path: "/document.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: "paseo:agent", behavior });
+  // The mid-turn behavior is the agent's setting, not part of a registration.
+  if (behavior !== "steer") service.behavior("owner", "host", "paseo:agent", behavior);
   const lease = service.lease("owner", "host", "instance");
   const transport: TurnTransport = {
     command: async input => {
@@ -53,7 +55,7 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
 }
 
 test("a reader can cancel only the current queued signal before delivery is claimed", () => {
-  const db = new Database(":memory:"), turns = new HostTurns(db);
+  const db = goDatabase([["doc", "/document.md", "file-machine"], ["other-doc", "/other.md", "file-machine"], ["new-doc", "/new.md", "machine"]]), turns = new HostTurns(db);
   try {
     turns.lease("local", "host", "worker");
     turns.register({ documentId: "doc", path: "/document.md", machineId: "machine", hostId: "host", owner: "local", agentId: "codex:agent", behavior: "steer" });

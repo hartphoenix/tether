@@ -3,12 +3,7 @@ import type { FileMachine } from "../shared/machine-path";
 
 /** Retained identities outlive connector credentials and temporary outages. */
 export class Machines {
-  constructor(private readonly db: Database) {
-    db.exec(`CREATE TABLE IF NOT EXISTS file_machines (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
-      qualify_paths INTEGER NOT NULL DEFAULT 0 CHECK(qualify_paths IN (0,1))
-    )`);
-  }
+  constructor(private readonly db: Database) {}
   list(): FileMachine[] {
     return (this.db.query("SELECT id,name,qualify_paths FROM file_machines ORDER BY name_key").all() as { id: string; name: string; qualify_paths: number }[])
       .map(row => ({ id: row.id, name: row.name, qualifyPaths: !!row.qualify_paths }));

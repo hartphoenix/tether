@@ -20,7 +20,7 @@ async function fixture() {
 
 test("move preserves conversation, receipts, acknowledgements, Folio state and live/persisted views", async () => {
   const f = await fixture(); const views = new ViewStore(f.store.db);
-  views.put({ id: "view", kind: "document", path: f.path, verifier: "hash", createdAt: 1 });
+  views.put({ id: "view", kind: "document", documentId: f.session.documentId, verifier: "hash", createdAt: 1 });
   views.saveDraft("view", { body: "Unsaved", baseRevision: "rev", scroll: 2, updatedAt: 1 });
   f.store.db.query("UPDATE documents SET pinned=1 WHERE path=?").run(f.path);
   const id = f.store.documentForPath(f.path)!.id;
