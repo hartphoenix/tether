@@ -1,9 +1,11 @@
 import { cp, mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 /** Stand-ins for `claude` and `codex` that behave as the real 2.1.322 and 0.166.0 commands did in a fake home
  * (evidence/G1.md): installing or adding turns a disabled plugin back on, Claude Code reads the plugin from its folder,
- * Codex copies it into its own cache, and removing what is absent fails except for `codex plugin remove`. */
+ * Codex copies it into its own cache and refuses to run while its home folder is missing, and removing what is absent
+ * fails except for `codex plugin remove`. */
 export function fakeAgentHosts(codexHome: string) {
   const state = {
     claude: { marketplace: null as string | null, installed: false, enabled: false },
@@ -35,6 +37,7 @@ export function fakeAgentHosts(codexHome: string) {
     }
     if (exe === "codex") {
       const host = state.codex;
+      if (!existsSync(codexHome)) throw new Error(`codex plugin failed: CODEX_HOME points to "${codexHome}", but that path does not exist`);
       if (!host.plugins && args[0] === "plugin") throw new Error("codex plugin failed: unrecognized subcommand 'plugin'");
       if (key === "codex plugin list --json") {
         if (host.listFails) throw new Error("codex plugin list failed: timed out");

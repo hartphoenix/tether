@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { locations, run, json, atomicWrite, type HarnessSetupOptions } from "./harness-config";
@@ -51,6 +51,7 @@ async function files(directory: string): Promise<string[]> {
   try { return await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: directory, dot: true })); }
   catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return []; throw cause; }
 }
+const exists = (path: string) => stat(path).then(() => true, () => false);
 async function text(path: string): Promise<string | null> {
   return readFile(path, "utf8").catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
 }
@@ -139,6 +140,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
       // turns a disabled plugin back on, which only a deliberate setup may do.
       repair: () => mode !== "setup" ? null : async () => {
         await record({ claude: "plugin" });
+        await mkdir(paths.claude, { recursive: true, mode: 0o700 });
         await command(claude, ["plugin", "marketplace", "add", directory("claude")], paths.env);
         await command(claude, ["plugin", "install", "tether@tether", "--scope", "user"], paths.env);
         return "Installed the Tether plugin in Claude Code.";
@@ -166,6 +168,8 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
     parts.push(pluginFiles("codex"), {
       id: "codex_plugin", outside: `Codex's plugin list (${tilde(join(paths.codex, "config.toml"), paths.home)})`,
       async check() {
+        // Codex refuses to run while its home folder doesn't exist, as in a home where it never ran.
+        if (!await exists(paths.codex)) return { ok: false, state: "missing", reason: "The Tether plugin isn't installed." };
         let list: any;
         try { list = JSON.parse(await command(codex, ["plugin", "list", "--json"], paths.env)); }
         catch (cause) { return { ok: false, state: "could_not_check", reason: reason(cause) }; }
@@ -182,6 +186,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
       repair: check => {
         if (mode === "update" && (check.ok || check.state !== "differs" || receipt.codex !== "plugin")) return null;
         return async () => {
+          await mkdir(paths.codex, { recursive: true, mode: 0o700 });
           const unsupported = await command(codex, ["plugin", "add", "--help"], paths.env).then(() => false, () => true);
           if (unsupported) throw new Error(`This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.`);
           const direct = receipt.codex === "direct";
@@ -309,7 +314,7 @@ export async function removeBundle(config: TetherConfig, options: HarnessSetupOp
   for (const host of ["claude", "codex"] as const) {
     const kind = receipt[host];
     if (!kind) continue;
-    if (kind === "plugin") {
+    if (kind === "plugin" && await exists(host === "claude" ? paths.claude : paths.codex)) {
       const executable = which(host);
       if (!executable) throw new Error(`${hostName[host]} wasn't found on PATH. Remove its Tether plugin, then uninstall Tether.`);
       const listed = JSON.parse(await command(executable, ["plugin", "list", "--json"], paths.env));
