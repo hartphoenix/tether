@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compareCounts } from "../scripts/convert-store";
 import { acquireStartupLock, resolveConfig } from "../src/server/config";
@@ -50,7 +50,7 @@ async function writeManifest(dir: string) {
 }
 
 async function verifyManifest(dir: string, format: string) {
-  const manifest = await Bun.file(join(dir, "manifest.json")).json();
+  const manifest = await Bun.file(join(dir, "manifest.json")).json() as { format: string; files: Record<string, string> };
   expect(manifest.format).toBe(format);
   for (const [name, checksum] of Object.entries(manifest.files)) expect(hash(await readFile(join(dir, name)))).toBe(checksum);
   return Object.keys(manifest.files).sort();
@@ -75,6 +75,9 @@ async function fixture(ref: "39b73a2" | "v0.1.5" = "39b73a2") {
     const add = db.query("INSERT INTO documents(id,path,added_at,opened_at,active,pinned,archived_at) VALUES (?,?,1,?,?,?,?)");
     add.run("a", path, 3, 1, 1, null);
     if (modern) add.run("b", archived, 2, 0, 0, 2);
+    const info = await lstat(path, { bigint: true });
+    db.query("INSERT INTO document_moves VALUES ('move','a',?,?,?,?)")
+      .run(join(root, "before-move.md"), path, info.dev, info.ino);
     const createdAt = "2026-01-01T00:00:00.000Z", actor = "human";
     const anchor = { exact: "A passage.", prefix: "", suffix: "", projectionStart: 9, projectionEnd: 19, bodyRevision: "revision" };
     const events = [
@@ -85,14 +88,13 @@ async function fixture(ref: "39b73a2" | "v0.1.5" = "39b73a2") {
       { type: "reopen", id: "reopen-b", threadId: "thread-b", seq: 5 },
     ];
     const eventRow = db.query("INSERT INTO annotation_events(document_id,seq,id,type,actor,created_at,thread_id,body,anchor_json,payload_json) VALUES ('a',?,?,?,?,?,?,?,?,?)");
-    for (const event of events) eventRow.run(event.seq, event.id, event.type, actor, createdAt, event.threadId ?? event.id,
+    for (const event of events) eventRow.run(event.seq, event.id, event.type, actor, createdAt, event.threadId ?? null,
       event.body ?? null, event.anchor ? JSON.stringify(event.anchor) : null, JSON.stringify({ ...event, actor, createdAt }));
     db.exec(`
       INSERT INTO observation_clock VALUES (1,4);
       INSERT INTO review_observations VALUES ('cursor','a','consumer',1,'revision',1,0);
       INSERT INTO acknowledgements VALUES ('a','consumer','human','cursor',1,'revision',1,0);
       INSERT INTO mutations VALUES ('a','op','hash','{}',1);
-      INSERT INTO document_moves VALUES ('move','a','/old.md','/new.md',1,2);
       INSERT INTO visual_evidence VALUES ('a','image',X'00FF');
       INSERT INTO reader_state VALUES ('a','consumer','{}',1);
       INSERT INTO agent_continuations VALUES ('continuation','a','{}',1);
@@ -136,7 +138,7 @@ async function fixture(ref: "39b73a2" | "v0.1.5" = "39b73a2") {
         INSERT INTO turn_signals VALUES ('old-receipt','{"state":"working"}');
         INSERT INTO turn_handoffs VALUES ('handoff',5,'{}');
         INSERT INTO chat_local_batches VALUES ('scope','batch','{}');
-        INSERT INTO chat_removed_drafts VALUES ('scope','draft','{}');
+        INSERT INTO chat_removed_drafts VALUES ('scope','draft');
         INSERT INTO chat_accepted_drafts VALUES ('scope','draft');
         CREATE TABLE chat_view_sends(scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id));
         CREATE TABLE chat_accepted_versions(scope TEXT NOT NULL,version TEXT NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(scope,version));
