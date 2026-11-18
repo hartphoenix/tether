@@ -2,7 +2,7 @@
 
 [CLI workflow](cli.md) · [HTTP API](http-api.md)
 
-Use this reference to read the CLI's paginated results, work out what succeeded after an error, or build a client on the CLI. Agents with Tether's MCP tools get whole items instead of fragments; the [HTTP API](http-api.md) describes those tools and the daemon's routes.
+Use this reference to read the CLI's paginated results, work out what succeeded after an error, or build a client on the CLI. Tether's MCP tools return the same results; the [HTTP API](http-api.md) describes those tools and the daemon's routes.
 
 ## Responses and diagnostics
 
@@ -32,35 +32,39 @@ Ordinary review commands return the following bounded data inside the protocol-v
 
 | Command | Data |
 | --- | --- |
-| `pending` | `bodyRevision`, `acknowledgedBodyRevision`, `reviewState`, indexed `events`, `cursor`, `throughSequence`, `continuation` |
-| `thread` | `bodyRevision`, `thread: {id, status, sequence}`, complete `messages`, `continuation` |
+| `pending` | `bodyRevision`, `reviewState`, `acknowledgedBodyRevision` when `changed`, `threads`, `cursor`, `continuation` when more |
+| `thread` | `bodyRevision`, `thread: {id, status, sequence, selection}`, `messages`, `continuation` when more |
 | `threads` | `bodyRevision`, summaries in `threads`, `continuation` |
 | Annotation mutations | `mutation: {operationId, appliedEventId, appliedSequence, replayed}` |
 | `operation` | `operationId`, `outcome`, canonical `receipt` or null |
 | `document save` | `path`, resulting `bodyRevision` |
 | `help` | Command names/groups at top level, group syntax, or focused syntax; no repeated reporting guidance |
 
-Warnings and additional outcome information are preserved. Other commands pass through unchanged, including raw `event`, document reads/context/diffs, host operations, launch results, diagnostics, and partial import outcomes. Stored receipts and browser snapshots remain unchanged; agent control responses use the canonical fields above.
+Warnings and additional outcome information are preserved. Other commands pass through unchanged, including `event`, document reads/context/diffs, host operations, launch results, diagnostics, and partial import outcomes. Stored receipts and browser snapshots remain unchanged; agent control responses use the canonical fields above.
 
-An indexed event has `id`, `seq`, `type`, `actor`, `threadId`, and `targetId` for edits/deletions. A root comment's `threadId` is its own ID. Bodies, anchors, and timestamps remain available through thread/context/event reads. Index construction occurs before byte budgeting, so long comment bodies do not inflate the index. Unusually long metadata can still fragment losslessly under the rules below. Do not treat seeing an index entry as reviewing its content.
+`pending` lists each thread with an event, other than the agent's own, since its acknowledgement, ordered by that thread's first such event. An open thread is `{id, status: "open", sequence, selection, earlier?, messages}`: `messages` starts at the message before the first new one, so a reply can be read in context, and `earlier` counts the messages before that. A resolved or deleted thread is `{id, status, sequence}`. A message is `{id, actor, body}`, with `edited: true` when its text was edited; `thread` adds `seq`. Timestamps and stored events remain available through `event`.
 
-Pending continuations bind actor/consumer and document state. Old raw-event continuation tokens cannot be reused for index reads; restart the read if a continuation is rejected.
+Pending continuations bind actor/consumer and document state; restart the read if a continuation is rejected.
 
-`acknowledgedBodyRevision` is null before the first acknowledgement. `reviewState` is `never_reviewed`, `current`, or `changed`, independently of whether events are pending. Review relevant body changes before acknowledging their revision. Thread reads can observe events newer than the pending snapshot; acknowledge only the pending cursor actually handled.
+`reviewState` is `never_reviewed`, `current`, or `changed`, independently of whether threads are listed; `acknowledgedBodyRevision` accompanies `changed`. Review relevant body changes before acknowledging their revision. Thread reads can observe events newer than the pending snapshot; acknowledge only the pending cursor actually handled.
 
-### Pages and fragments
+### Pages
 
 `pending`, `thread`, and `threads` default to 50 items and 16 KiB of serialized result data. Use `--limit` for 1–200 items and `--max-bytes` for 2–64 KiB. The small CLI envelope adds to that size.
 
 The `threads` command returns summaries; `thread` returns current messages. To read another page, pass the returned `--continuation` with the same document and actor/consumer or thread/filter settings. The `--before-sequence` bound includes only sequences below the value you specify. Continuations keep the annotation snapshot from the original read and reject a read if the Markdown has changed.
 
-Review cursors (`r-…`) and continuation tokens (`p-…`) serve different purposes; both expire after 30 days. A page's review cursor never advances past an incomplete or omitted event. Finish all pages before acknowledging the final reviewed cursor.
+Review cursors (`r-…`) and continuation tokens (`p-…`) serve different purposes; both expire after 30 days. A page's review cursor never advances past a thread it did not show. Finish all pages before acknowledging the final reviewed cursor.
 
-Large events and messages arrive as lossless JSON fragments. Join `fragment.text` in offset order, then parse the reconstructed JSON. Use `event <file> <event-id> --offset <returned-offset>` to retrieve an immutable event in bounded fragments. Always use the returned offsets.
+Pages hold whole items. A message longer than 4 KiB is cut, with `truncated: true` and an `offset`; an item still too large for the page alone is cut the same way. `event <file> <event-id> --offset <offset>` returns the stored event with its body from that offset, cut again with a new `offset` if it does not fit. A cut edited message names the edit as `event`.
 
-Use `document diff <file> --from-revision <revision>` to get a bounded change from a recently observed body. The cache lives in the process and holds at most 64 bodies or 32 MiB, with a 2 MiB limit per body. Restarting clears it; deleting a conversation clears its cached bodies.
+### Diffs
 
-If a revision is unavailable, the result includes `revision_unavailable` and a bounded outline instead of the full document. Large changes report how many characters were omitted. Context results describe anchors as located, ambiguous, or orphaned against the current rendered text. Use the returned `nextOffset` for another outline page.
+`document diff <file> --from-revision <revision>` returns `status` and, when `changed`, `diff`: the lines that differ, each changed region with one line of context, in unified-diff form (`@@ -old,count +new,count @@`, then lines marked ` `, `-` or `+`). A diff over the budget keeps whole regions and adds `truncated: true`; a first region too large alone is cut at a line.
+
+The diff leaves out lines a reader save only respelled. A save from the reader sends `baseline`, the text it would have saved with no edit; the lines that differ between the replaced body and that baseline are respellings, and the rest are the user's changes. Across several saves since `revision`, a line shows unless every change to it came from a respelling. A write that is not a reader save, including a `document save` or a change to the file outside Tether, shows as it is. When only respellings changed the body, `status` is `unchanged`.
+
+Bodies and save records live in the process: at most 64 bodies or 32 MiB, with a 2 MiB limit per body. Restarting clears them; deleting a conversation clears its cached bodies. If a revision is unavailable, the result is `revision_unavailable` with a bounded outline instead of the full document. Context results describe anchors as located, ambiguous, or orphaned against the current rendered text. Use the returned `nextOffset` for another outline page.
 
 When a quote repeats, pass `--prefix` or `--suffix` to `comment` with the text just before or after the occurrence you mean; two or three words usually suffice. If the quote is still ambiguous, the error lists candidates, each with a suggested `prefix` and `suffix`. Alternatively, use `quote-candidates <file> --quote <text>` to get bounded surrounding text and candidate IDs tied to a body revision, then pass your chosen `--candidate-id` and `--expected-body-revision` to `comment`, without calculating rendered offsets. You can use a unique quote directly. Tether always enforces a body precondition if you supply one.
 

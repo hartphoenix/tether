@@ -190,12 +190,12 @@ export class AgentReads {
             return { ...row, body: edit.body, edit: { id: edit.id, seq: edit.seq, actor: edit.actor } };
         });
     }
-    /** A message as an agent reads it; a long one is cut and names the event that holds its whole text. */
+    /** A message as an agent reads it. A long one is cut; `read` mode event continues it from `offset`, in `event` when it was edited. */
     private message(message: Message, withSequence: boolean) {
         const body = fitText(message.body, MESSAGE_BYTES), cut = body.length < message.body.length;
         return { id: message.id, ...(withSequence ? { seq: message.seq } : {}), actor: message.actor, body,
             ...(message.edit ? { edited: true } : {}),
-            ...(cut ? { truncated: true, ...(message.edit ? { event: message.edit.id } : {}) } : {}) };
+            ...(cut ? { truncated: true, offset: body.length, ...(message.edit ? { event: message.edit.id } : {}) } : {}) };
     }
     /**
      * The review: each thread with events the agent has not acknowledged, in the order those

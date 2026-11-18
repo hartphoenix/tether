@@ -104,7 +104,7 @@ const mutation = (name: string, usage: string, args: readonly string[], required
 export const operations: readonly Operation[] = [
   {
     name: "review_start",
-    description: "Review a document: each thread with new activity, and whether the body changed since you last acknowledged.",
+    description: "Review a document: threads with new activity, and whether the body changed.",
     readOnly: true,
     arguments: ["doc", "actor", "agent_id", "continuation"],
     required: ["doc", "actor"],
@@ -172,7 +172,7 @@ export const operations: readonly Operation[] = [
   },
   {
     name: "read",
-    description: "Read the document: a body page, outline, a thread's context, the changed lines since a revision, or one stored event.",
+    description: "Read the document: a body page, outline, a thread's context, a diff from a revision, or one event.",
     readOnly: true,
     arguments: ["doc", "mode", "thread", "from", "event", "offset"],
     required: ["doc", "mode"],

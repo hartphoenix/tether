@@ -639,6 +639,25 @@ describe("browser launch authorization", () => {
     expect(await readFile(file.path, "utf8")).toBe("Changed granted file\n");
     expect(await readFile(file.other, "utf8")).toBe("Other body\n");
   });
+
+  test("an agent's diff leaves out what a reader save only respelled", async () => {
+    const source = "* one\n* two\n\nKeep this.\n", file = await fixture(source);
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000, web: () => new Response("web") });
+    daemons.push(daemon);
+    await daemon.ready;
+    const token = await ensureControlToken(file.config);
+    const control = (route: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path: file.path, ...body }) }).then(response => response.json() as Promise<any>);
+    const seen = await control("review/pending", { actor: "assistant" });
+    const session = await exchange(daemon, file.path);
+    const baseline = "- one\n- two\n\nKeep this.\n";
+    const saved = await sessionFetch(daemon, session.location, session.cookie, "api/file", {
+      method: "PUT", headers: { origin: daemon.origin },
+      body: JSON.stringify({ content: baseline.replace("Keep this.", "Keep that."), baseline, expectedBodyRevision: seen.bodyRevision }),
+    });
+    expect(saved.status).toBe(200);
+    const diff = await control("document/diff", { fromRevision: seen.bodyRevision });
+    expect(diff.diff).toBe("@@ -3,3 +3,3 @@\n \n-Keep this.\n+Keep that.\n \n");
+  });
 });
 
 describe("session API", () => {

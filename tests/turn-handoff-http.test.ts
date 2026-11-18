@@ -47,15 +47,15 @@ test("one copied assignment command creates identity, retrieves review context, 
     expect(applied.data.identity.icon).toBeTruthy();
     expect(applied.data.identity.colorSlot).toBeGreaterThan(0);
     expect(applied.data.context.document.body).toContain("# Garden editor");
-    expect(applied.data.context.threads).toHaveLength(1);
-    expect(applied.data.context.pending.reviewState).toBe("never_reviewed");
+    expect(applied.data.context.review.threads).toHaveLength(1);
+    expect(applied.data.context.review.reviewState).toBe("never_reviewed");
     expect((await f.cli(["turn", "assign", handoff])).data.identity).toEqual(applied.data.identity);
     expect((await f.cli(["turn", "assign", handoff], "other")).error.code).toBe("handoff_used");
     await f.restart();
     // A read-only resume works even before the host reconnects.
     const resumed = await f.cli(["turn", "resume", handoff]);
     expect(resumed.ok).toBe(true);
-    expect(resumed.data.context.pending.reviewState).toBe("never_reviewed");
+    expect(resumed.data.context.review.reviewState).toBe("never_reviewed");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
   } finally { await f.close(); }
 });
@@ -149,7 +149,7 @@ test("a lost mutation response is retried once using its durable receipt", async
     expect(applied.ok).toBe(true);
     expect(requests).toBe(2);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
-    expect(applied.data.context.pending.reviewState).toBe("never_reviewed");
+    expect(applied.data.context.review.reviewState).toBe("never_reviewed");
   } finally { globalThis.fetch = originalFetch; await f.close(); }
 });
 
@@ -377,7 +377,8 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
     const role = assigned.data.identity.id;
     const call = async (name: string, args: Record<string, unknown>) => {
       const response = await fetch(`${f.daemon.origin}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc: f.path, ...args } } }) });
-      return (await response.json() as any).result;
+      const { result } = await response.json() as any;
+      return { isError: result.isError, structuredContent: JSON.parse(result.content[0].text) };
     };
     const note = await call("comment", { actor: "Human", agent_id: "human-note", quote: "Review this", text: "Please review" });
     expect(note.isError).toBeUndefined();

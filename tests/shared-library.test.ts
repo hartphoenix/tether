@@ -89,12 +89,12 @@ test("shared registration, UUID operations and browser annotations use one centr
   const created = await request(reader,"api/annotations",{type:"comment",actor:"hart",body:"Clarify this",operationId:"browser-comment",expectedBodyRevision:boot.document.bodyRevision,
     anchor:{exact:"Remote",prefix:"",suffix:" body",projectionStart:0,projectionEnd:6,bodyRevision:boot.document.bodyRevision}});
   expect(created.status).toBe(200);
-  const pending = await f.library.dispatch("review.pending",{documentId:f.remote.documentId,actor:"assistant",consumer:"remote-agent"}) as {events:Array<{id:string;actor:string;body:string}>;cursor:string};
-  expect(pending.events).toHaveLength(1); expect(pending.events[0]).toMatchObject({actor:"hart",type:"comment"});
-  await f.library.dispatch("review.reply",{documentId:f.remote.documentId,threadId:pending.events[0]!.id,actor:"assistant",body:"Reviewed",operationId:"agent-reply"});
-  const thread = await request(reader,`api/annotations/thread?threadId=${pending.events[0]!.id}`);
+  const pending = await f.library.dispatch("review.pending",{documentId:f.remote.documentId,actor:"assistant",consumer:"remote-agent"}) as {threads:Array<{id:string;messages:Array<{actor:string}>}>;cursor:string};
+  expect(pending.threads).toHaveLength(1); expect(pending.threads[0]!.messages[0]).toMatchObject({actor:"hart"});
+  await f.library.dispatch("review.reply",{documentId:f.remote.documentId,threadId:pending.threads[0]!.id,actor:"assistant",body:"Reviewed",operationId:"agent-reply"});
+  const thread = await request(reader,`api/annotations/thread?threadId=${pending.threads[0]!.id}`);
   expect((await thread.json()).thread.replies[0]).toMatchObject({actor:"assistant",body:"Reviewed"});
-  expect((await f.library.dispatch("review.pending",{documentId:f.local.documentId,actor:"assistant"}) as {events:unknown[]}).events).toHaveLength(0);
+  expect((await f.library.dispatch("review.pending",{documentId:f.local.documentId,actor:"assistant"}) as {threads:unknown[]}).threads).toHaveLength(0);
   expect((await f.library.dispatch("review.operation",{documentId:f.remote.documentId,operationId:"agent-reply"}) as {outcome:string}).outcome).toBe("applied");
   expect(await readFile(f.remotePath,"utf8")).toBe("Remote body\n"); expect((await stat(f.remotePath)).mtimeMs).toBe(before.mtimeMs);
   await reader.close();
@@ -143,10 +143,9 @@ test("offline readers expose bounded historical threads without substituting a b
   const bootstrap = await request(reader,"api/bootstrap"); expect(bootstrap.status).toBe(503); expect((await bootstrap.json()).error.code).toBe("connector_disconnected");
   const historyResponse = await request(reader,"api/history?limit=1&maxBytes=2048"); expect(historyResponse.status).toBe(200);
   const history = await historyResponse.json(); expect(history.bodyRevision).toBeNull(); expect(history.anchorContext).toBe("unavailable"); expect(history.threads).toHaveLength(1); expect("body" in history).toBe(false);
-  const detail = await f.library.dispatch("document.history",{documentId:f.remote.documentId,threadId:created.mutation.appliedEventId,maxBytes:2048}) as {bodyRevision:null;continuation:string;messages:unknown[]};
-  expect(Buffer.byteLength(JSON.stringify(detail))).toBeLessThanOrEqual(2048); expect(detail.continuation).toBeString();
-  const next = await request(reader,`api/history?threadId=${created.mutation.appliedEventId}&maxBytes=2048&continuation=${detail.continuation}`);
-  expect(next.status).toBe(200); expect((await next.json()).messages).not.toEqual(detail.messages);
+  const detail = await f.library.dispatch("document.history",{documentId:f.remote.documentId,threadId:created.mutation.appliedEventId,maxBytes:2048}) as {bodyRevision:null;continuation?:string;messages:Array<{truncated?:boolean}>};
+  // A page holds whole messages; a long one is cut with a mark.
+  expect(Buffer.byteLength(JSON.stringify(detail))).toBeLessThanOrEqual(2048); expect(detail.messages[0]!.truncated).toBe(true); expect(detail.continuation).toBeUndefined();
   expect((await f.library.reader.list!()).find(row => row.id === f.remote.documentId)?.unavailable).toBe(true);
   await reader.close();
 });

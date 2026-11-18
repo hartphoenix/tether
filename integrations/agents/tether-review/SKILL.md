@@ -19,7 +19,7 @@ Edit Markdown directly with your file tools. Review data is private: never edit 
 
 ## Review comments
 
-Handle every pending event, or give it a clear next owner, before acknowledging. An index entry is not reviewed content. If the body changed since your last acknowledgement, review the change too.
+Handle every thread the review returns, or give it a clear next owner, before acknowledging. If the body changed since your last acknowledgement, review the diff too.
 
 Keep passage-specific responses in their threads and broader synthesis in the document. When a thread asks for a document change, make it and reply briefly with what changed.
 
