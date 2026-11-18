@@ -227,7 +227,7 @@ describe("selection metadata", () => {
       anchor:createAnchor("Heading\nA unique passage.",0,7,revision)});
     store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
     expect(reads.threads(path,body).threads[0]?.selection?.text).toBe("Heading");
-    expect(reads.thread(path,body,"comment-1").thread.selection.text).toBe("Heading");
+    expect(reads.thread(path,body,"comment-1").thread.selection?.text).toBe("Heading");
     expect(reads.pending(path,body).threads[0]).toMatchObject({selection:{text:"Heading"}});
     store.close();
   });
