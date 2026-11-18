@@ -82,7 +82,7 @@ const knownSettings = ["local_machine_id", "library_id", "identity_revision", "a
 
 type Counts = Record<string, number | string>;
 type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
-type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed";
+type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed" | "leftover_conversion";
 type Step = "backup" | "check" | "convert" | "counts" | "copy" | "replace" | "cleanup";
 type Progress = { step: Step };
 type Failure =
@@ -435,6 +435,8 @@ function withDatabase<T>(db: Database, action: (db: Database) => T): T {
 
 const sqliteParts = [databaseName, databaseName + "-wal"];
 const sqliteSidecars = ["-wal", "-shm"];
+const observedFiles = [...discardedFiles, ...sqliteParts];
+const beforeConversion = databaseName + ".before-conversion";
 const quit = "Quit Tether before converting: tether daemon stop";
 const originalCommand = "Run the command exactly as Tether printed it.";
 
@@ -442,11 +444,14 @@ function sourceChanged(): never {
   return refuse("source_changed", "Tether's data changed during the conversion. Quit every Tether service that uses it, then run the command again.");
 }
 
-function readStorePart(directory: string, name: string) {
+function readStorePart(directory: string, name: string, rechecking = false) {
   const path = join(directory, name);
   const before = fileInfo(path);
   if (!before) return null;
-  if (!before.isFile()) refuse("invalid_backup", `Unsupported state file: ${name}.`);
+  if (!before.isFile()) {
+    if (rechecking) sourceChanged();
+    refuse("invalid_backup", `Unsupported state file: ${name}.`);
+  }
   let bytes: Buffer;
   try { bytes = readFileSync(path); }
   catch (error) {
@@ -454,13 +459,14 @@ function readStorePart(directory: string, name: string) {
     throw error;
   }
   const after = fileInfo(path);
-  if (!after || after.mtimeMs !== before.mtimeMs || after.size !== before.size || bytes.length !== before.size) {
+  if (!after?.isFile() || after.mtimeMs !== before.mtimeMs || after.size !== before.size || bytes.length !== before.size) {
     sourceChanged();
   }
-  return { bytes, fingerprint: `${before.size}:${before.mtimeMs}:${digest(bytes)}` };
+  const checksum = digest(bytes);
+  return { bytes, checksum, fingerprint: `${before.size}:${before.mtimeMs}:${checksum}` };
 }
 
-function liveBackup(configDir: string, backup: string, progress: Progress): (string | null)[] {
+function liveBackup(configDir: string, backup: string, progress: Progress): Map<string, string | null> {
   progress.step = "backup";
   const partial = `${backup}.partial-${process.pid}`;
   mkdirSync(partial, { mode: 0o700 });
@@ -468,13 +474,13 @@ function liveBackup(configDir: string, backup: string, progress: Progress): (str
     // Opening a WAL database can create its WAL index even in read-only mode.
     const source = join(partial, "source");
     mkdirSync(source, { mode: 0o700 });
-    const fingerprints = sqliteParts.map(name => {
+    const fingerprints = new Map<string, string | null>();
+    for (const name of sqliteParts) {
       const part = readStorePart(configDir, name);
-      if (!part) return null;
-      writeBackupFile(source, name, part.bytes);
-      return part.fingerprint;
-    });
-    if (fingerprints[0] === null) sourceChanged();
+      fingerprints.set(name, part?.fingerprint ?? null);
+      if (part) writeBackupFile(source, name, part.bytes);
+    }
+    if (fingerprints.get(databaseName) === null) sourceChanged();
 
     const snapshot = join(partial, databaseName);
     withDatabase(new Database(join(source, databaseName), { readonly: true }), db => {
@@ -492,13 +498,11 @@ function liveBackup(configDir: string, backup: string, progress: Progress): (str
     const documents = join(configDir, "documents");
     const managed = fileInfo(documents) ? readdirSync(documents).map(name => "documents/" + name).filter(managedDocument).sort() : [];
     for (const name of [...stateFiles, ...managed]) {
-      const path = join(configDir, name);
-      const info = fileInfo(path);
-      if (!info) continue;
-      if (!info.isFile()) refuse("invalid_backup", `Unsupported state file: ${name}.`);
-      const bytes = readFileSync(path);
-      writeBackupFile(partial, name, bytes);
-      files[name] = digest(bytes);
+      const part = readStorePart(configDir, name);
+      if (discardedFiles.includes(name)) fingerprints.set(name, part?.fingerprint ?? null);
+      if (!part) continue;
+      writeBackupFile(partial, name, part.bytes);
+      files[name] = part.checksum;
     }
     writeManifest(partial, "tether-backup-v1", files);
     renameSync(partial, backup);
@@ -559,11 +563,11 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
   });
 }
 
-function replaceLiveDatabase(directory: string, partial: string, fingerprints: (string | null)[], progress: Progress): string[] {
+function replaceLiveDatabase(directory: string, partial: string, fingerprints: Map<string, string | null>, progress: Progress): string[] {
   const database = join(directory, databaseName);
-  const before = database + ".before-conversion";
+  const before = join(directory, beforeConversion);
   const converted = join(partial, databaseName);
-  if (sqliteParts.some((name, i) => (readStorePart(directory, name)?.fingerprint ?? null) !== fingerprints[i])) {
+  if (observedFiles.some(name => (readStorePart(directory, name, true)?.fingerprint ?? null) !== fingerprints.get(name))) {
     sourceChanged();
   }
   const ready = withDatabase(new Database(database, { readwrite: true }), db => {
@@ -597,14 +601,33 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: (
   return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
 }
 
+/** A link to the still-live inode can only be from before the atomic rename. */
+function clearEarlierLink(directory: string): void {
+  const names = readdirSync(directory).filter(name => name.startsWith(beforeConversion));
+  if (!names.length) return;
+  const flags = { bigint: true, throwIfNoEntry: false } as const;
+  const before = join(directory, beforeConversion);
+  const link = lstatSync(before, flags);
+  const current = lstatSync(join(directory, databaseName), flags);
+  if (names.length !== 1 || names[0] !== beforeConversion || !link?.isFile() || !current?.isFile() ||
+    link.dev !== current.dev || link.ino !== current.ino) {
+    refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
+  }
+  rmSync(before);
+}
+
 async function convertLive(directory: string, progress: Progress) {
   const config = resolveConfig({ configDir: directory });
   if (process.env.TETHER_RUNTIME_DIR === undefined && config.configDir !== resolveConfig().configDir) {
     refuse("runtime_unknown", originalCommand);
   }
   const database = join(config.configDir, databaseName);
-  if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
-  if (pathWithin(realpathSync(config.configDir), outputRealPath(config.runtimeDir))) {
+  const directoryInfo = fileInfo(config.configDir);
+  const realConfig = directoryInfo && realpathSync(config.configDir);
+  if (!realConfig || !fileInfo(realConfig)?.isDirectory()) {
+    refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
+  }
+  if (pathWithin(realConfig, outputRealPath(config.runtimeDir))) {
     refuse("runtime_unknown", originalCommand);
   }
 
@@ -614,6 +637,8 @@ async function convertLive(directory: string, progress: Progress) {
   });
   try {
     if ((await statusDaemon(config)).running) refuse("service_running", quit);
+    clearEarlierLink(config.configDir);
+    if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
     const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
     const fingerprints = liveBackup(config.configDir, backup, progress);
     const partial = join(config.configDir, `convert-${process.pid}`);

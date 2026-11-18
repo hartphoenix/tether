@@ -401,6 +401,40 @@ mock.module("node:fs", () => ({ ...fs, mkdirSync(path, options) {
   } finally { await lock.release(); }
 });
 
+test("live conversion preserves a changed recent-files or newly added shelved file", async () => {
+  for (const name of ["recent-files.json", "owner-passkey.json"]) {
+    const { root, source } = await fixture();
+    const path = join(source, name);
+    const recent = name === "recent-files.json";
+    const original = recent ? await readFile(path, "utf8") : null;
+    if (!recent) await rm(path);
+    const newBytes = recent ? '[{"path":"/fixture/late.md","createdAt":42}]' : '{"fixture":true}';
+    const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const mkdir = fs.mkdirSync;
+let written = false;
+mock.module("node:fs", () => ({ ...fs, mkdirSync(path, options) {
+  if (!written && String(path).split("/").at(-1)?.startsWith("convert-")) {
+    written = true;
+    fs.writeFileSync(${JSON.stringify(path)}, ${JSON.stringify(newBytes)});
+  }
+  return mkdir(path, options);
+}}));`);
+    const database = join(source, "tether.sqlite");
+    const before = hash(await readFile(database));
+    const result = conversionProcess(root, ["--config", source], { preload });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "source_changed" });
+    expect(await readFile(path, "utf8")).toBe(newBytes);
+    expect(hash(await readFile(database))).toBe(before);
+    expect((await readdir(source)).some(name => name.startsWith("convert-"))).toBe(false);
+    const backup = (await readdir(root)).find(name => name.startsWith("backup-before-conversion-"))!;
+    const names = await verifyManifest(join(root, backup), "tether-backup-v1");
+    if (original !== null) expect(await readFile(join(root, backup, name), "utf8")).toBe(original);
+    else expect(names).not.toContain(name);
+  }
+});
+
 test("an interruption immediately before or after replacement leaves a complete database", async () => {
   for (const afterRename of [false, true]) {
     const { root, source } = await fixture();
@@ -425,11 +459,36 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
     const backup = (await readdir(root)).find(name => name.startsWith("backup-before-conversion-"));
     expect(backup).toBeDefined();
     await verifyManifest(join(root, backup!), "tether-backup-v1");
+    const staged = (await readdir(source)).find(name => name.startsWith("convert-"))!;
+    if (afterRename) {
+      expect(convert(root, "--config", source)).toEqual({
+        exit: 1, ok: false, error: "leftover_conversion",
+        message: "An earlier conversion was interrupted, and its files are still in the data folder.",
+      });
+      expect((await readdir(root)).filter(name => name.startsWith("backup-before-conversion-"))).toEqual([backup!]);
+    } else {
+      const staleSidecar = join(source, "tether.sqlite.before-conversion-wal");
+      await writeFile(staleSidecar, "reserved");
+      expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "leftover_conversion" });
+      expect(await readFile(staleSidecar, "utf8")).toBe("reserved");
+      expect(await Bun.file(join(source, "tether.sqlite.before-conversion")).exists()).toBe(true);
+      await rm(staleSidecar);
+      expect(convert(root, "--config", source)).toMatchObject({ exit: 0, ok: true });
+      expect(await Bun.file(join(source, "tether.sqlite.before-conversion")).exists()).toBe(false);
+      const retried = new Database(join(source, "tether.sqlite"), { readonly: true });
+      try {
+        expect(retried.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
+        expect(retried.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b"]);
+      } finally { retried.close(); }
+    }
+    expect(await readdir(source)).toContain(staged);
   }
 });
 
 test("failed replacement reports the step and code; cleanup failure reports committed conversion", async () => {
   const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
   const preload = await inject(root, `import * as fs from "node:fs";
 import { mock } from "bun:test";
 const rename = fs.renameSync;
@@ -437,11 +496,16 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   if (String(from).includes("/convert-")) throw Object.assign(new Error("Private detail"), { code: "EIO" });
   rename(from, to);
 }}));`);
-  const before = hash(await readFile(join(source, "tether.sqlite")));
   const failed = conversionProcess(root, ["--config", source], { preload });
   expect(failed.exitCode).toBe(1);
   expect(JSON.parse(failed.stdout.toString())).toEqual({ ok: false, error: "unexpected", step: "replace", code: "EIO" });
-  expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(before);
+  const old = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(old.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+    expect(old.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "wal"]);
+  } finally { old.close(); }
+  const backup = (await readdir(root)).find(name => name.startsWith("backup-before-conversion-"))!;
+  await verifyManifest(join(root, backup), "tether-backup-v1");
   expect((await readdir(source)).some(name => name.startsWith("convert-") || name.endsWith(".before-conversion"))).toBe(false);
 
   await inject(root, `import * as fs from "node:fs";
