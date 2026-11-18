@@ -2,6 +2,8 @@ import { mountFolio, type FolioOptions } from "./folio";
 import { openFolioBrowser } from "./folio-browser.js";
 import { createReconnectLoop } from "./reconnect";
 import { viewIsVisible } from "./view-activity";
+import { describeError } from "../shared/errors";
+import { answered, responseFailure, type ApiFailure } from "./api-error";
 
 const options: FolioOptions = JSON.parse(document.getElementById("folio-options")!.textContent!);
 const root = document.getElementById("folio-root")!;
@@ -14,8 +16,8 @@ let mounted = false;
 let disposeFolio: (() => void) | undefined;
 const connection = createReconnectLoop({
   run: async signal => {
-    const response = await fetch(`${api}/snapshot`, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
-    if (!response.ok) throw Object.assign(new Error("Folio unavailable"), { status: response.status });
+    const response = await answered(`${api}/snapshot`, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    if (!response.ok) throw await responseFailure(response);
     const snapshot = await response.json();
     signal.throwIfAborted();
     if (mounted) return;
@@ -26,9 +28,8 @@ const connection = createReconnectLoop({
   },
   onError: error => {
     if (!stylesLoaded()) { notice.textContent = "Tether could not load its styles. Reload to try again."; retry.textContent = "Reload Tether"; return; }
-    notice.textContent = [401, 403].includes((error as { status?: number }).status ?? 0)
-      ? "This view no longer has access. Reopen it from Tether."
-      : "Reconnecting to Tether… If you quit Tether, start it again.";
+    const shown = describeError(error as ApiFailure, "folio");
+    notice.textContent = shown.detail ? `${shown.message} ${shown.detail}` : shown.message;
   },
 });
 retry.onclick = event => { event.preventDefault(); if (!stylesLoaded()) { location.reload(); return; } if (viewIsVisible()) connection.refresh(); };

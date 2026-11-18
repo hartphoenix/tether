@@ -29,7 +29,7 @@ export class DocumentMoves {
     try { await this.finish(move); }
     catch (cause) {
       if (await this.cancelUntouched(move)) throw cause;
-      throw Object.assign(new Error("Move interrupted. Restart the daemon to reconcile its recorded state."), { code: "move_recovery_required", status: 409, details: { source, target, reason: cause instanceof Error ? cause.message : String(cause) } });
+      throw Object.assign(new Error("Move interrupted. Restart the daemon to reconcile its recorded state."), { code: "move_recovery_required", status: 409, details: { outcome: "outcome_unknown", retrySafe: false, source, target, reason: cause instanceof Error ? cause.message : String(cause) } });
     }
   }
   async recover(): Promise<void> {

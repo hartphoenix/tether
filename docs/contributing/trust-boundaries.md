@@ -76,10 +76,6 @@ These checks do not justify remembering a file's or folder's identity, meaning i
 
 **If you believe a check is unnecessary,** do not delete it on your own either. Say what it was added for, why that reason no longer holds, and what else depends on it. The maintainer decides.
 
-## Where the code differs from this page
-
-* The file layer (`src/documents/file-access.ts`) remembers the identity of an open document's folder between operations, and refuses the document when it changes. The section on checks that protect work says it should not. Removing this is planned. Do not copy the pattern.
-
 ## When to revise this page
 
 Revise it when Tether is deployed in a new way, when callers are authorized differently, or when the list of protected things changes. The maintainer approves changes to it.

@@ -2,6 +2,7 @@ import { recipientInstruction } from "../shared/agent-identity";
 import { operations, operationArguments, checkOperationArguments, mcpCommand } from "../shared/operations";
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
+import { withErrorFacts } from "../shared/errors";
 
 type ObjectValue = Record<string, any>;
 type Dispatch = (route: string, body: ObjectValue) => Promise<any>;
@@ -15,7 +16,7 @@ export const mcpInstructions = [
   "reply, set_status and comment take `operation_id`: choose a unique one, and if the result is lost or uncertain, retry with the same ID and arguments. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
   "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the few words just before it as `prefix` or after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
   "When you have handled the threads and any body change, acknowledge with the `cursor` of the last review_start page you handled. Reading never acknowledges.",
-  "Errors set `isError` and `error.code`; `error.details.outcome`, when present, says whether anything applied.",
+  "Errors set `isError` and `error.code`; `error.details.outcome` says whether anything applied, and `error.details.retrySafe` whether repeating the identical call is harmless.",
 ].join("\n");
 export const mcpTools = operations.map(operation => ({
   name: operation.name, description: operation.description,
@@ -82,11 +83,12 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   try { result = await callTool(message.params?.name, message.params?.arguments ?? {}, new URL(request.url).searchParams.get("callerAgentId"), dispatch); }
   catch (cause) {
     isError = true;
-    const error = cause as Error & { code?: string; details?: unknown };
-    const message = error?.code === "agent_name_taken"
+    const error = cause as Error & { code?: string; status?: number; details?: unknown };
+    const text = error?.code === "agent_name_taken"
       ? "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor."
       : String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
-    result = { error: { code: error?.code ?? "internal_error", message, ...(error?.details ? { details: error.details } : {}) } };
+    const tool = operations.find(item => item.name === message.params?.name), args = object(message.params?.arguments) ? message.params.arguments : {};
+    result = { error: { code: error?.code ?? "internal_error", message: text, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
   }
   // One representation: clients that print both structuredContent and text would show every result twice.
   return reply({ content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });

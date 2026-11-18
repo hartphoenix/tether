@@ -63,15 +63,18 @@ test("move journal resumes before link, after link, and after SQLite path commit
   }
 });
 
-test("existing grants reject symlinks and parent replacement but accept ordinary editor atomic saves", async () => {
+test("existing grants reject symlinks but accept ordinary editor atomic saves and a replaced folder", async () => {
   const f = await fixture(); const unrelated = join(f.root, "unrelated.md"); await writeFile(unrelated, "Private unrelated content");
   await unlink(f.path); await symlink(unrelated, f.path);
   await expect(f.service.read(f.session)).rejects.toBeTruthy();
   await unlink(f.path); const replacement = join(f.root, "replacement.md"); await writeFile(replacement, "Editor replacement"); await rename(replacement, f.path);
   expect((await f.service.read(f.session)).body).toBe("Editor replacement");
   const subdir = join(f.root, "docs"); await mkdir(subdir); const nested = join(subdir, "nested.md"); await writeFile(nested, "Original"); const nestedSession = await f.service.open(nested);
-  await rename(subdir, join(f.root, "old-docs")); await mkdir(subdir); await writeFile(nested, "Redirected");
-  await expect(f.service.read(nestedSession)).rejects.toBeTruthy(); f.store.close();
+  await rename(subdir, join(f.root, "old-docs")); await mkdir(subdir); await writeFile(nested, "Recreated");
+  // The saved path is the document; a folder recreated there, as a checkout does, holds it.
+  expect((await f.service.read(nestedSession)).body).toBe("Recreated");
+  await rm(subdir, { recursive: true }); await symlink(join(f.root, "old-docs"), subdir);
+  await expect(f.service.read(nestedSession)).rejects.toMatchObject({ code: "path_changed" }); f.store.close();
 });
 
 test("cooperating writer conflicts are explicit and locks release after failures", async () => {

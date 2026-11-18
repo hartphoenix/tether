@@ -20,7 +20,7 @@ An import can report overall command success even when some items fail. Its resu
 
 Errors have a stable `error.code` and a readable message. When available, `error.details.diagnostic` includes the underlying filesystem or transport codes, syscall, path, and child exit status. HTTP status appears in `error.details.httpStatus`. Diagnostics redact known credential forms and indicate when output has been truncated to fit a limit.
 
-For commands with several steps, `details.completed` lists the steps known to have finished. The `details.outcome` value distinguishes `not_applied`, `partially_applied`, `applied`, and `outcome_unknown` when the outcome can be established. An export that was written but failed directory synchronization reports `applied` and `durability: "unconfirmed"`. An error here doesn't mean the file is absent.
+For commands with several steps, `details.completed` lists the steps known to have finished. Every error's `details.outcome` is one of `not_applied`, `partially_applied`, `applied` and `outcome_unknown`, and `details.retrySafe` says whether repeating the identical command is harmless. A refusal or a failed read is `not_applied`; a change interrupted without an answer is `outcome_unknown`, safe to retry only with the same operation ID. An export that was written but failed directory synchronization reports `applied` and `durability: "unconfirmed"`. An error here doesn't mean the file is absent.
 
 If a recorded daemon can't be reached, Tether reports a reachability error. It doesn't assume the daemon has stopped or start another process.
 
@@ -74,7 +74,7 @@ Input limits are 256 KiB for review text, 64 KiB for quotes, 16 MiB for Markdown
 
 Annotation changes and their operation receipts commit together in SQLite. Receipts last for the conversation's lifetime; Tether removes expired review observations and continuations. Body saves require `--expected-body-revision` and `--body-file` and do not use annotation operation IDs. If a save's outcome is uncertain, read the current body and revision before retrying. Check Folio state before retrying an uncertain mutation there, too; not every operation is safe to repeat blindly.
 
-Body reads use no-follow descriptors and check canonical paths and parent identity. Ordinary atomic file replacement by an editor is supported. A body save rechecks the file’s contents and path immediately before replacement. It also syncs the temporary file and parent directory.
+Body reads use no-follow descriptors and check the canonical path, and that the file and its folder do not change during the read. Tether keeps no file or folder identity between reads, so ordinary atomic replacement by an editor, and a folder deleted and recreated by a Git checkout, are both supported. A body save rechecks the file’s contents and path immediately before replacement. It also syncs the temporary file and parent directory.
 
 OS advisory locks coordinate cooperating Tether profiles even if they use different runtime directories. The locks release when the process exits. External editors don't participate, so an external write can still race with the final check and rename. Durability depends on the filesystem and hardware; a Markdown write and a SQLite change aren't one atomic transaction.
 

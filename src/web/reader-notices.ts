@@ -4,31 +4,51 @@ export const FILE_CONFLICT_MESSAGE = "This file changed elsewhere. Your unsaved 
 export const RECOVERED_DRAFT_CONFLICT_MESSAGE = "Recovered draft: the file changed. Review your draft before saving or reload the file.";
 export const RECOVERED_DRAFT_NOTICE = "Recovered unsaved draft.";
 const DEFAULT_NOTICE_TIMEOUT = 4_000;
+export type NoticeAction = { label: string; run: () => void };
 
 /** Reader notice presentation, independent of document state and toolbar controls. */
 export function createReaderNotice(notice: HTMLElement) {
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
   notice.classList.add("wm-notice", "tether-notice");
+  const compact = notice.classList.contains("tether-notice--compact");
 
-  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT): void {
+  /** With actions, the notice stays until replaced and wraps its text beside its buttons. */
+  let shown = 0;
+  /** Returns this notice's token, which `clearNotice` takes. */
+  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT, actions: readonly NoticeAction[] = []): number {
+    shown++;
     if (noticeTimer !== undefined) {
       clearTimeout(noticeTimer);
       noticeTimer = undefined;
     }
-    if (destroyed) return;
-    if (renderRelaunchNotice(notice, message)) return;
+    if (destroyed) return shown;
+    notice.classList.toggle("tether-notice--compact", compact && !actions.length);
+    if (renderRelaunchNotice(notice, message)) return shown;
     notice.textContent = message;
+    if (message && actions.length) {
+      for (const action of actions) {
+        const button = notice.ownerDocument.createElement("button");
+        button.type = "button";
+        button.textContent = action.label;
+        button.addEventListener("click", action.run);
+        notice.append(" ", button);
+      }
+      return shown;
+    }
     if (message && timeout > 0 && Number.isFinite(timeout)) {
       noticeTimer = setTimeout(() => {
         notice.textContent = "";
         noticeTimer = undefined;
       }, timeout);
     }
+    return shown;
   }
 
   return {
     setNotice,
+    /** Clear the notice only if it is still the one `token` names. */
+    clearNotice(token: number) { if (token === shown) setNotice(""); },
     destroy() {
       destroyed = true;
       if (noticeTimer !== undefined) {

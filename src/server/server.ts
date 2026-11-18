@@ -20,6 +20,7 @@ import { setDeliberateStop } from "./start-policy";
 import { linkFragment } from '../shared/link-fragment';
 import { version as sourceVersion } from "../../package.json";
 import { diagnosticText, diagnosticValue, errorDetails } from "../shared/diagnostics";
+import { withErrorFacts } from "../shared/errors";
 import { isPaseoThemeMode, preferencesFrom, storedPreferencesFrom, updatePreferences, type PaseoThemeMode } from "../shared/themes";
 import { runtimeRoot } from "../runtime-paths";
 import { releaseNotesDocument, seedReleaseNotes, seedWelcome } from "../onboarding";
@@ -151,34 +152,43 @@ function json(data: unknown, init: ResponseInit = {}): Response {
   return Response.json(data, { ...init, headers: { "content-type": "application/json; charset=utf-8", ...init.headers } });
 }
 
-function codedError(cause: unknown, fallbackCode: string, fallbackStatus: number): Response {
+function codedError(cause: unknown, fallbackCode: string, fallbackStatus: number, request?: ErrorRequest): Response {
   const value = cause && typeof cause === "object" ? cause as { code?: unknown; status?: unknown; details?: unknown } : undefined;
   const code = typeof value?.code === "string" ? value.code : fallbackCode;
   const status = typeof value?.status === "number" ? value.status : fallbackStatus;
-  return error(code, cause instanceof Error ? cause.message : String(cause), status, errorDetails(cause));
+  return error(code, cause instanceof Error ? cause.message : String(cause), status, errorDetails(cause), request);
 }
 
-function error(code: string, message: string, status: number, details?: unknown): Response {
-  return json({ error: { code, message: diagnosticText(message), ...(details === undefined ? {} : { details: diagnosticValue(details) }) } }, { status });
+/** The path itself when it exists, otherwise its nearest existing folder. */
+async function nearestExisting(path: string): Promise<string> {
+  for (let current = path; ; current = dirname(current)) {
+    if (await stat(current).then(() => true, () => false) || dirname(current) === current) return current;
+  }
 }
 
-function controlError(cause: unknown): Response {
+type ErrorRequest = { read?: boolean; replayable?: boolean };
+/** Every error response says whether the change applied and whether a retry is safe. */
+function error(code: string, message: string, status: number, details?: unknown, request?: ErrorRequest): Response {
+  return json({ error: { code, message: diagnosticText(message), details: diagnosticValue(withErrorFacts(status, details, request)) } }, { status });
+}
+
+function controlError(cause: unknown, request?: ErrorRequest): Response {
   const message = cause instanceof Error ? cause.message : String(cause);
   const evidence = errorDetails(cause);
-  if (cause instanceof PrivateStoreConflictError) return error("conflict", message, 409, { outcome: "not_applied" });
-  if (cause instanceof PrivateStoreDocumentNotFoundError) return error("document_not_found", message, 404);
-  if (cause instanceof AnnotationLedgerError) return error(cause.code === "missing-thread" ? "thread_not_found" : "invalid_annotation", message, 400, { outcome: "not_applied" });
+  if (cause instanceof PrivateStoreConflictError) return error("conflict", message, 409, { outcome: "not_applied" }, request);
+  if (cause instanceof PrivateStoreDocumentNotFoundError) return error("document_not_found", message, 404, undefined, request);
+  if (cause instanceof AnnotationLedgerError) return error(cause.code === "missing-thread" ? "thread_not_found" : "invalid_annotation", message, 400, { outcome: "not_applied" }, request);
   const systemCode = (cause as NodeJS.ErrnoException | null)?.code;
-  if (systemCode === "ENOENT") return error("path_not_found", "The requested file or directory does not exist.", 404, evidence);
-  if (systemCode === "EACCES" || systemCode === "EPERM") return error("file_access_denied", "The operating system denied file access.", 403, evidence);
-  if (systemCode === "EEXIST") return error("destination_exists", "The destination already exists.", 409, evidence);
-  if (systemCode?.startsWith("SQLITE_") || systemCode === "ENOSPC" || systemCode === "EIO") return error("storage_unavailable", "Storage is unavailable. Inspect current state before retrying.", 503, { outcome: "outcome_unknown", ...evidence });
-  if (cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string") return codedError(cause, "invalid_request", 400);
-  if (cause instanceof DocumentConflictError) return error("conflict", message, 409, cause.details);
-  if (cause instanceof DocumentReadOnlyError) return error("ledger_invalid", message, 422, cause.ledgerError);
-  if (cause instanceof DocumentNotFoundError) return error("document_not_found", message, 404);
-  if (cause instanceof DocumentAccessError) return error("document_unauthorized", message, 403);
-  return error("internal_error", "The operation failed unexpectedly. Check storage availability before retrying.", 500, { outcome: "outcome_unknown", ...evidence });
+  if (systemCode === "ENOENT") return error("path_not_found", "The requested file or directory does not exist.", 404, evidence, request);
+  if (systemCode === "EACCES" || systemCode === "EPERM") return error("file_access_denied", "The operating system denied file access.", 403, evidence, request);
+  if (systemCode === "EEXIST") return error("destination_exists", "The destination already exists.", 409, evidence, request);
+  if (systemCode?.startsWith("SQLITE_") || systemCode === "ENOSPC" || systemCode === "EIO") return error("storage_unavailable", "Storage is unavailable. Inspect current state before retrying.", 503, { outcome: "outcome_unknown", ...evidence }, request);
+  if (cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string") return codedError(cause, "invalid_request", 400, request);
+  if (cause instanceof DocumentConflictError) return error("conflict", message, 409, cause.details, request);
+  if (cause instanceof DocumentReadOnlyError) return error("ledger_invalid", message, 422, cause.ledgerError, request);
+  if (cause instanceof DocumentNotFoundError) return error("document_not_found", message, 404, undefined, request);
+  if (cause instanceof DocumentAccessError) return error("document_unauthorized", message, 403, undefined, request);
+  return error("internal_error", "The operation failed unexpectedly. Check storage availability before retrying.", 500, { outcome: "outcome_unknown", ...evidence }, request);
 }
 
 /** True when a present Origin names another site. Requests without Origin (CLI, agent harnesses) are not foreign. */
@@ -1261,12 +1271,22 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     });
   }
 
+  /** The one path for the CLI and the agent tools; a failure leaves with its outcome and retry safety. */
   async function operationDispatch(pathname: string, body: Record<string, unknown>): Promise<unknown> {
-    if (pathname.startsWith("/control/folio/")) {
-      validateControlInput(body, pathname);
-      return folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target));
+    try {
+      if (pathname.startsWith("/control/folio/")) {
+        validateControlInput(body, pathname);
+        return await folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target));
+      }
+      return await documentOperation(pathname, body);
+    } catch (cause) {
+      if (!cause || typeof cause !== "object") throw cause;
+      const failure = cause as { status?: unknown; details?: unknown };
+      const command = operationRoute(pathname)?.command;
+      const status = typeof failure.status === "number" ? failure.status : 500;
+      failure.details = withErrorFacts(status, failure.details, { read: command ? commandReadsOnly(command) : false, replayable: typeof body.operationId === "string" });
+      throw cause;
     }
-    return documentOperation(pathname, body);
   }
 
   async function documentOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
@@ -1711,7 +1731,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === '/file/reveal' && request.method === 'POST') {
         requireLocalMachine(session.grant.machineId);
         if (!hostAdapter.capabilities(session.target).revealFile || !hostAdapter.revealFile) throw invalidRequest('Revealing files is unavailable in this host.');
-        await hostAdapter.revealFile(session.grant.realPath);
+        // A file that is gone is shown by the nearest folder that still exists.
+        await hostAdapter.revealFile(await nearestExisting(session.grant.realPath));
         return json({ revealed: true });
       }
       if (apiPath === '/file/move' && request.method === 'POST') {
@@ -1777,8 +1798,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       return error("not_found", "API endpoint not found.", 404);
     } catch (cause) {
-      if (cause && typeof cause === "object" && typeof (cause as {code?:unknown}).code === "string") return controlError(cause);
-      return error("invalid_request",cause instanceof Error ? cause.message : "Request failed.",400);
+      const read = request.method === "GET" || request.method === "HEAD";
+      if (cause && typeof cause === "object" && typeof (cause as {code?:unknown}).code === "string") return controlError(cause, { read });
+      return error("invalid_request",cause instanceof Error ? cause.message : "Request failed.",400, undefined, { read });
     }
   }
 

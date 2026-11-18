@@ -1,5 +1,5 @@
 import { createMenu } from './menus';
-import { createReaderNotice } from "./reader-notices";
+import { createReaderNotice, type NoticeAction } from "./reader-notices";
 
 export interface ChromeControlsOptions {
   notice: HTMLElement;
@@ -11,7 +11,8 @@ export interface ChromeControlsOptions {
 }
 
 export interface ChromeControls {
-  setNotice(message: string, timeout?: number): void;
+  setNotice(message: string, timeout?: number, actions?: readonly NoticeAction[]): number;
+  clearNotice(token: number): void;
   setZoom(scale: number): void;
   getZoom(): number;
   destroy(): void;
@@ -78,6 +79,7 @@ export function createChromeControls(options: ChromeControlsOptions): ChromeCont
 
   return {
     setNotice: noticePresenter.setNotice,
+    clearNotice: noticePresenter.clearNotice,
     setZoom,
     getZoom: () => zoom,
     destroy: () => {

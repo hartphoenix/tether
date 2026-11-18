@@ -12,7 +12,7 @@ export function pathChanged(): Error {
   return Object.assign(new Error("The document path changed. Reopen the intended file."), { code: "path_changed", status: 409 });
 }
 
-/** Pin the opened file, reject symlinks, and check the granted parent before returning bytes. */
+/** Pin the opened file, reject symlinks, and check that the folder did not change during this operation. `parent` is an identity observed earlier in the same operation, never kept between operations. */
 export async function readSafe(path: string, parent?: DirectoryIdentity): Promise<string> {
   if (await realpath(path) !== path) throw pathChanged();
   const directory = await directoryIdentity(path);
@@ -21,7 +21,7 @@ export async function readSafe(path: string, parent?: DirectoryIdentity): Promis
   try {
     const before = await handle.stat();
     if (!before.isFile()) throw pathChanged();
-    if (before.size > INPUT_LIMITS.markdown) throw Object.assign(new Error("Markdown exceeds the 16 MiB read limit."), { code: "input_too_large", status: 413 });
+    if (before.size > INPUT_LIMITS.markdown) throw Object.assign(new Error("Markdown exceeds the 16 MiB read limit."), { code: "file_too_large", status: 413 });
     const value = await handle.readFile("utf8");
     const after = await handle.stat();
     const current = await stat(path);

@@ -1,7 +1,7 @@
 import { bodyRevision, type Revision } from "../core/index";
 import { chmod, open, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { directoryIdentity, readSafe, syncDirectory, type DirectoryIdentity } from "./safe-files";
+import { directoryIdentity, readSafe, syncDirectory } from "./safe-files";
 import { withPathLock } from "./path-lock";
 import { RealPathMutationQueue } from "./mutation-queue";
 import { INPUT_LIMITS } from "../shared/control-input";
@@ -27,7 +27,8 @@ export interface FileAccess {
 export class FileAccessError extends Error {
   constructor(readonly code: string, message: string, readonly status = 503, readonly details?: unknown) { super(message); this.name = "FileAccessError"; }
 }
-type Binding = { location: FileLocation; parent: DirectoryIdentity; fenced: boolean };
+/** A location this process has checked; it holds no file or folder identity, which each operation observes for itself. */
+type Binding = { location: FileLocation; fenced: boolean };
 
 /** Filesystem operations only; connectors never need a review database. */
 export class LocalFileAccess implements FileAccess {
@@ -58,11 +59,10 @@ export class LocalFileAccess implements FileAccess {
     }
     const inspected = await this.inspect(location.path);
     if (inspected.path !== location.path) throw new FileAccessError("path_changed", "The document path changed; register its current location.", 409);
-    const parent = await directoryIdentity(location.path);
     if ((this.fenced.get(location.documentId) ?? 0) >= location.version) throw new FileAccessError("stale_location", "The document location changed; reopen it.", 409);
     const current = this.bindings.get(location.documentId);
     if (current && current.location.version >= location.version) { this.binding(location); return; }
-    this.bindings.set(location.documentId, { location: { ...location }, parent, fenced: false });
+    this.bindings.set(location.documentId, { location: { ...location }, fenced: false });
   }
   private binding(location: FileLocation): Binding {
     const binding = this.bindings.get(location.documentId);
@@ -70,8 +70,8 @@ export class LocalFileAccess implements FileAccess {
     return binding;
   }
   private async source(location: FileLocation): Promise<string> {
-    const binding = this.binding(location);
-    try { return await (this.options.readText?.(location.path) ?? readSafe(location.path, binding.parent)); }
+    this.binding(location);
+    try { return await (this.options.readText?.(location.path) ?? readSafe(location.path)); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FileAccessError("file_missing", "The Markdown file does not exist.", 404);
       throw error;
@@ -115,9 +115,10 @@ export class LocalFileAccess implements FileAccess {
   }
   async uploadImage(location: FileLocation, input: ImageUpload): Promise<string> {
     return this.queue.run(location.path, () => withPathLock(location.path, async () => {
-      const binding = this.binding(location);
-      return writeImageUpload(location.path, binding.parent, input, async () => {
-        await readSafe(location.path, binding.parent);
+      this.binding(location);
+      const parent = await directoryIdentity(location.path);
+      return writeImageUpload(location.path, parent, input, async () => {
+        await readSafe(location.path, parent);
         this.binding(location);
       });
     }));

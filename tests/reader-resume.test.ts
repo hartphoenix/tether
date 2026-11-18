@@ -20,7 +20,7 @@ test("the actual reader recovers its draft before post-mount requests, and prese
     fetch: async (input: string, init?: RequestInit) => {
       const route = String(input);
       if (route === "api/bootstrap") {
-        if (++bootstraps === 1) return Response.json({ error: { message: "starting" } }, { status: 503 });
+        if (++bootstraps === 1) return Response.json({ error: { code: "service_stopping", message: "Tether is restarting." } }, { status: 503 });
         return Response.json({ preferences: { theme: "tether" }, scroll: 900, zoom: 150,
           document: { path: "/tmp/reader.md", body: "# Disk changed\n", bodyRevision: "disk", ledgerRevision: "ledger", annotations: { threads: [] } },
           draft: { body: "# My unsaved draft\n", baseRevision: "original", scroll: 900 },

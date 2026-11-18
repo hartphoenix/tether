@@ -21,7 +21,8 @@ export function turnStatus(agent: TurnAgent): string {
     : agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
 }
 
-type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean };
+/** `failure` holds the reason the last press failed, until the next press or until the agent is no longer ready. */
+type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean; failure?: string };
 
 /**
  * One Go button per agent waiting on this document, stacked from the drawer's
@@ -96,8 +97,10 @@ export function createTurnControls(options: {
     }
     const identity = options.identity?.(agent.agentId);
     const name = identityName(options.identity, agent.agentId);
-    const status = turnStatus(agent);
+    if (agent.state !== 'ready') entry.failure = undefined;
+    const status = entry.failure ? `Go failed: ${entry.failure}` : turnStatus(agent);
     item.dataset.state = agent.state;
+    item.toggleAttribute('data-failed', entry.failure !== undefined);
     const color = identityColor(identity);
     if (color) item.style.setProperty('--wm-agent-color', color); else item.style.removeProperty('--wm-agent-color');
     if (identity?.icon && entry.icon !== identity.icon) { button.innerHTML = turnIcon(identity.icon); entry.icon = identity.icon; }
@@ -121,6 +124,7 @@ export function createTurnControls(options: {
     }
     if (!agent || agent.state !== 'ready' || entry.pending) return;
     entry.pending = true;
+    entry.failure = undefined;
     render(entry);
     try {
       const result = await options.request(agent.agentId);
@@ -130,7 +134,7 @@ export function createTurnControls(options: {
       entry.item.classList.add('is-sent');
       setTimeout(() => entry.item.classList.remove('is-sent'), 700);
     } catch (error) {
-      options.notice(`Could not send the turn: ${(error as Error).message}`);
+      entry.failure = (error as Error).message;
     } finally {
       entry.pending = false;
       render(entry);

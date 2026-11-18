@@ -181,3 +181,38 @@ test('unavailable Go explains its reason on focus and in the menu in reader and 
     dom.window.close();
   }
 });
+
+test("a failed Go says why on its button until the next press", async () => {
+  const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+  const keys = ["window", "document", "Event", "innerWidth", "innerHeight", "requestAnimationFrame"] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  try {
+    let fail = true;
+    const notices: string[] = [];
+    const identity = (id: string) => ({ id, name: 'Sol', kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
+    const controls = createTurnControls({ identity, notice: message => notices.push(message), request: async agentId => {
+      if (fail) throw Object.assign(new Error('The host turn adapter is disconnected'), { status: 503 });
+      return { agentId, signalId: 'signal', sequence: 1, cursor: '', state: 'working' };
+    } });
+    document.body.append(controls.root);
+    const ready = { agentId: 'paseo:sol', state: 'ready' as const };
+    controls.update([ready]);
+    await controls.send('paseo:sol');
+    const item = controls.root.querySelector<HTMLElement>('.wm-turn-agent:not([hidden])')!;
+    const button = item.querySelector('button')!;
+    expect(item.hasAttribute('data-failed')).toBe(true);
+    expect(button.getAttribute('aria-label')).toBe('Sol: Go failed: The host turn adapter is disconnected');
+    // A routine status update does not erase the reason.
+    controls.update([ready]);
+    expect(item.querySelector('.wm-turn-caption')!.textContent).toBe('Sol · Go failed: The host turn adapter is disconnected');
+    expect(notices).toEqual([]);
+    fail = false;
+    await controls.send('paseo:sol');
+    expect(item.hasAttribute('data-failed')).toBe(false);
+    expect(item.dataset.state).toBe('working');
+  } finally {
+    keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete (globalThis as any)[key]; });
+    dom.window.close();
+  }
+});
