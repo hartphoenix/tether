@@ -16,7 +16,8 @@ async function fixture() {
     TEST_CURL_LOG: join(dir, "download.log"), TEST_SETUP_LOG: join(dir, "setup.log") };
   // A minimal package exercises real installation without opening a host or daemon.
   await writeFile(join(app, "release.json"), JSON.stringify({ version: "1.2.3", platform: "darwin", architecture: "arm64" }));
-  for (const name of ["tether", "mdreview"]) await writeFile(join(app, name), '#!/bin/bash\nprintf "%s\\n" "$@" >> "$TEST_SETUP_LOG"\n', { mode: 0o755 });
+  const result = JSON.stringify({ ok: true, data: { report: ["Done:", "  Installed the Tether plugin in Claude Code."], next: "Start a new session.", path: "/tmp/guide with spaces.md" } });
+  for (const name of ["tether", "mdreview"]) await writeFile(join(app, name), `#!/bin/bash\nprintf "%s\\n" "$@" >> "$TEST_SETUP_LOG"\n[ "$1" = setup ] && echo '${result}'\nexit 0\n`, { mode: 0o755 });
   await writeFile(join(app, "runtime/bun"), `#!/bin/bash\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o755 });
   await mkdir(join(app, "lib"));
   await writeFile(join(app, "lib/cli.js"), 'import { appendFileSync } from "node:fs"; if(process.env.TETHER_PROFILE) throw new Error("Loaded caller env"); appendFileSync(process.env.TEST_SETUP_LOG, process.argv.slice(2).join("\\n") + "\\n");');
@@ -45,25 +46,27 @@ test("bootstrap rejects failed downloads, wrong hashes and unsupported machines 
   expect(await Bun.file(f.env.TEST_SETUP_LOG).exists()).toBe(false);
 });
 
-test.skipIf(process.platform !== "darwin")("bootstrap installs through spaced paths, opens setup, and uses the installed verifier on repeat", async () => {
+test.skipIf(process.platform !== "darwin")("bootstrap installs through spaced paths, sets up, reports, opens the guide, and uses the installed verifier on repeat", async () => {
   const f = await fixture();
   const first = await f.run([], {}, true);
   expect(first.code).toBe(0);
-  expect(await readFile(f.env.TEST_SETUP_LOG, "utf8")).toBe("setup\n--release-notes\n");
+  expect(await readFile(f.env.TEST_SETUP_LOG, "utf8")).toBe("setup\nopen\n/tmp/guide with spaces.md\n");
+  // The installer's last lines are setup's report and the line about new sessions.
+  expect(first.out.trimEnd().split("\n").slice(-4)).toEqual(["Done:", "  Installed the Tether plugin in Claude Code.", "", "Start a new session."]);
   expect(await realpath(join(f.env.TETHER_BIN_DIR, "tether"))).toBe(await realpath(join(f.root, "current/tether")));
   expect(first.out).toContain('export PATH=');
   const download = await readFile(f.env.TEST_CURL_LOG, "utf8");
   expect(download).toContain("/releases/download/v1.2.3/tether-darwin-arm64.tar.gz");
   expect(download).toContain("--proto-redir\n=https");
   expect((await f.run([], { TEST_DOWNLOAD_FAIL: "1" })).code).toBe(0);
-  expect(await readFile(f.env.TEST_SETUP_LOG, "utf8")).toBe("setup\n--release-notes\nupdate\n");
+  expect(await readFile(f.env.TEST_SETUP_LOG, "utf8")).toBe("setup\nopen\n/tmp/guide with spaces.md\nupdate\n");
 });
 
-test.skipIf(process.platform !== "darwin")("bootstrap --no-open installs without invoking setup", async () => {
+test.skipIf(process.platform !== "darwin")("bootstrap --no-open sets up without opening the guide", async () => {
   const f = await fixture();
   expect((await f.run(["--no-open"])).code).toBe(0);
   expect(await Bun.file(join(f.root, "current/tether")).exists()).toBe(true);
-  expect(await Bun.file(f.env.TEST_SETUP_LOG).exists()).toBe(false);
+  expect(await readFile(f.env.TEST_SETUP_LOG, "utf8")).toBe("setup\n");
 });
 
 test("bootstrap generation validates archive identities and preserves existing output", async () => {

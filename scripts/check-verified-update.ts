@@ -44,7 +44,9 @@ try {
     const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: base, TMPDIR: "/tmp", TETHER_INSTALL_DIR: installation, TETHER_BIN_DIR: bin,
       TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, TETHER_PROFILE: config.profile, TETHER_SUPPRESS_BROWSER: "1",
       // One simulated agent signs every review command; releases before agent IDs ignore it.
-      CLAUDE_CODE_SESSION_ID: "verified-update" };
+      CLAUDE_CODE_SESSION_ID: "verified-update",
+      // Login items and Paseo live outside the fake home.
+      TETHER_SETUP_SKIP: "login_item,paseo_plugin" };
     const hash = (await readFile(`${archives[0]}.sha256`, "utf8")).split(/\s/)[0]!;
     await run(["/bin/bash", resolve("scripts/install.sh"), "--archive", archives[0]!, "--sha256", hash, "--no-open"], env);
     await run(["/bin/bash", resolve("scripts/install.sh"), "--archive", archives[1]!, "--sha256", (await readFile(`${archives[1]}.sha256`, "utf8")).split(/\s/)[0]!, "--version", "v0.9.9", "--no-open"], env, false);
@@ -54,8 +56,8 @@ try {
       assert(envelope.ok, "CLI failure"); return envelope.data;
     };
     const skills = join(base, "skills"), customized = join(base, "customized-skills");
-    await cli("setup", "--host", "browser", "--agent-directory", skills, "--no-open");
-    await cli("setup", "--host", "browser", "--agent-directory", customized, "--no-open");
+    await cli("setup", "--host", "browser", "--agent-directory", skills);
+    await cli("setup", "--host", "browser", "--agent-directory", customized);
     await writeFile(join(customized, "tether-review/SKILL.md"), "My retained instructions");
     const path = join(base, "doc.md"); await writeFile(path, "# Verified update\n\nKeep this review.\n");
     const note = join(base, "note.txt"); await writeFile(note, "Retain this thread.");
@@ -101,8 +103,8 @@ try {
       assert(await readFile(join(skills, "tether-review/SKILL.md"), "utf8") === await readFile(join(selected, "integrations/agents/tether-review/SKILL.md"), "utf8"), "Legacy registered skill did not update");
       assert(await readFile(join(customized, "tether-review/SKILL.md"), "utf8") === "My retained instructions", "Customized skill overwritten");
       assert((await cli("skills", "list")).reviews.length === 1, "Customized skill proposal missing");
-      await cli("setup", "--agent-directory", skills, "--skills", "tetherball", "--no-open");
-      await cli("setup", "--agent-directory", customized, "--skills", "tetherball", "--no-open");
+      await cli("setup", "--agent-directory", skills, "--skills", "tetherball");
+      await cli("setup", "--agent-directory", customized, "--skills", "tetherball");
       assert((await cli("skills", "list")).reviews.length === 1, "Adding Tetherball cleared a pending dependency review");
       assert((await readFile(join(skills, "tetherball/SKILL.md"), "utf8")).includes("name: tetherball"), "Optional skill unavailable after upgrade");
     }

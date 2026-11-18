@@ -102,7 +102,8 @@ export async function wireCmuxShell(config: TetherConfig, options: StartupOption
   return { installed: true, path: paths[0], paths };
 }
 
-/** App-owned registration; repeated setup preserves macOS consent and the stable bundle. */
+/** App-owned registration; repeated setup preserves macOS consent and the stable bundle.
+ * The login item only starts the service: the cmux shell hook is `tether cmux setup`'s, an explicit step. */
 export async function enableStartup(config: TetherConfig, options: StartupOptions = {}) {
   if (process.platform !== "darwin") throw new Error("Login startup requires macOS 13 or newer.");
   const root = options.root ?? process.env.TETHER_INSTALL_ROOT;
@@ -113,22 +114,12 @@ export async function enableStartup(config: TetherConfig, options: StartupOption
   await mkdir(config.configDir, { recursive: true, mode: 0o700 });
   await prepareServiceApp(app, join(root, "tether.app"), startupLabel(config), label, startupPlist(config, installBase), command);
   const registration = await registerService(app, label, { path: jobPath(config, options.home ?? homedir()), label: startupLabel(config), ownedPath: installBase }, command);
-  if (!registration.legacyDisabled) await writeAsset(cmuxHookPath(config), cmuxStartupHook(config, installBase));
   if (!registration.legacyDisabled) await removeAsset(join(config.configDir, "startup-disabled"));
-  const shell = registration.legacyDisabled ? { installed: false, reason: "disabled" } : await wireCmuxShell(config, options);
-  let attached = false;
-  if (!registration.legacyDisabled && process.env.CMUX_SOCKET_CAPABILITY && !options.command) {
-    const { ensureDaemon } = await import("../server/lifecycle");
-    const { startCmuxBridge } = await import("../hosts/cmux-bridge");
-    await ensureDaemon({ config, background: true });
-    await startCmuxBridge(config, process.env);
-    attached = true;
-  }
-  return { shell, attached, enabled: registration.status === 1 || registration.status === 2, registration: registration.status,
-    plist: join(app, "Contents/Library/LaunchAgents", `${label}.plist`), hook: cmuxHookPath(config), shellLine: hookLine(config),
+  return { enabled: registration.status === 1 || registration.status === 2, registration: registration.status,
+    plist: join(app, "Contents/Library/LaunchAgents", `${label}.plist`),
     message: registration.legacyDisabled ? "Legacy startup is disabled in macOS and was preserved. Allow it in Login Items before migrating."
       : registration.status === 2 ? "Allow tether in System Settings > General > Login Items & Extensions > Allow in the Background."
-      : "Tether starts at login. cmux attachment runs when its configured shell starts; inspect shell.installed for wiring readiness." };
+      : "Tether starts at login." };
 }
 
 /** Unregister before removing the app; failed unloads preserve all recovery assets. */

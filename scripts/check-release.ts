@@ -10,7 +10,9 @@ if (!process.argv[2]) throw new Error("Usage: bun scripts/check-release.ts <cand
 const scratch = await mkdtemp(join(tmpdir(), "tether-release-check-"));
 const config = resolveConfig({ configDir: join(scratch, "config"), runtimeDir: join(scratch, "runtime") });
 const env = { HOME: join(scratch, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: tmpdir(), TETHER_CONFIG_DIR: config.configDir,
-  TETHER_RUNTIME_DIR: config.runtimeDir, WAVETERM_CONFIG_DIR: join(scratch, "wave"), TETHER_SUPPRESS_BROWSER: "1" };
+  TETHER_RUNTIME_DIR: config.runtimeDir, WAVETERM_CONFIG_DIR: join(scratch, "wave"), TETHER_SUPPRESS_BROWSER: "1",
+  // Login items and Paseo live outside the fake home.
+  TETHER_SETUP_SKIP: "login_item,paseo_plugin" };
 async function command(...args: string[]) {
   const child = Bun.spawn([join(root, "tether"), ...args], { cwd: scratch, env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -36,9 +38,9 @@ try {
   await writeFile(join(scratch, ".env"), "TETHER_PROFILE=invalid/profile\n");
   await command("daemon", "status");
   await chmod(join(scratch, ".env"), 0o000);
-  const setup = await command("setup", "--host", "browser", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball", "--no-open");
+  const setup = await command("setup", "--host", "browser", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball");
   if (setup.agents.length !== 2) throw new Error("Both skills were not registered");
-  await command("setup", "--host", "browser", "--no-open");
+  await command("setup", "--host", "browser");
   await command();
   const folio = await command("folio", "list");
   if (folio.files.length !== 1) throw new Error("Repeat setup duplicated the welcome document.");

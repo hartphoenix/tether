@@ -2,6 +2,7 @@ import { isViewPath } from "../shared/view-path";
 import { secureReaderHtml } from "./csp";
 import { listenerCollisionMessage } from "../shared/listener-collision";
 import { handleMcp } from "./mcp";
+import { hostContactRecorder } from "./host-contacts";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
@@ -303,6 +304,7 @@ const fallbackHtml = `<!doctype html><meta charset="utf-8"><title>Tether</title>
 export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const releaseVersion = process.env.TETHER_INSTALL_ROOT ? JSON.parse(readFileSync(resolve(runtimeRoot(), "release.json"), "utf8")).version : sourceVersion;
   const config = options.config ?? resolveConfig();
+  const recordHostContact = hostContactRecorder(config);
   const now = options.now ?? Date.now;
   const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
@@ -1818,7 +1820,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const token = await readControlToken(config);
       if (!token || request.headers.get("authorization") !== `Bearer ${token}`) return error("forbidden", "Control authorization is required.", 403);
     }
-    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion);
+    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion, recordHostContact);
     if (pathname === "/favicon.png" && request.method === "GET") {
       return new Response(await readFile(resolve(runtimeRoot(), process.env.TETHER_INSTALL_ROOT ? "dist/favicon.png" : "src/web/favicon.png")), {
         headers: { "content-type": "image/png", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" },

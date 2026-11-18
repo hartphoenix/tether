@@ -33,11 +33,3 @@ export async function atomicWrite(path: string, content: string) {
   try { await writeFile(temp, content, { mode }); await chmod(temp, mode); await rename(temp, target); }
   finally { await rm(temp, { force: true }); }
 }
-
-/** Invoked only by an approved skill-review decision; the harness owns all cache writes. */
-export async function refreshHarnessPlugin(config: TetherConfig, host: "claude" | "codex", text: string, options: HarnessSetupOptions = {}) {
-  const paths = locations(options), command = options.run ?? run, executable = (options.which ?? Bun.which)(host);
-  if (!executable) throw new Error(`${host} is unavailable; the plugin review remains pending.`);
-  await atomicWrite(join(paths.plugins, host, "tether/skills/tether-review/SKILL.md"), text);
-  await command(executable, host === "claude" ? ["plugin", "update", "tether@tether", "--scope", "user"] : ["plugin", "add", "tether@tether", "--json"], paths.env);
-}

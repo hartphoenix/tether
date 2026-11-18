@@ -44,6 +44,16 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
     next: result.status === "disabled" ? "Enable plugins in Paseo Settings → Plugins when ready. Tether left the global switch unchanged." : "The plugin follows Tether package updates. Reload it in Paseo after updating to activate the new code." };
 }
 
+/** Read-only: whether this installation's plugin is registered in Paseo. */
+export async function paseoPluginStatus(host: HostInventory, options: PaseoSetupOptions = {}): Promise<boolean> {
+  if (!host.cli) return false;
+  const path = await managedPath(options.root ?? runtimeRoot());
+  const home = resolve(options.home ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo"));
+  const plugins: Plugin[] = JSON.parse(await (options.run ?? hostCommand)(host.cli, ["plugin", "ls", "--home", home, "--json"]));
+  if (!Array.isArray(plugins)) throw new Error("Invalid Paseo plugin inventory.");
+  return plugins.some(plugin => plugin.id === "tether" && plugin.path === path);
+}
+
 /** Remove only the exact managed registration; never remove another installation. */
 export async function removeManagedPaseo(host: HostInventory, options: PaseoSetupOptions = {}): Promise<boolean> {
   const receipt = resolve(dirname(dirname(options.root ?? runtimeRoot())), "paseo-installation.json");
