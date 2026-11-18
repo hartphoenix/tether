@@ -24,16 +24,17 @@ const errors: string[] = [];
 let daemon: TetherDaemon | undefined;
 let browser: Browser | undefined;
 
-type Thread = {
-  thread: { id: string; status: string; selection: { text: string } };
-  messages: { body: string }[];
+type ReviewThread = {
+  id: string;
+  selection?: { text: string };
+  messages?: { body: string }[];
 };
 
 type ToolResults = {
-  review_start: { threads: Thread[]; bodyRevision: string };
+  review_start: { threads: ReviewThread[]; bodyRevision: string };
   reply: { mutation: unknown };
-  thread: Thread;
-  read: { status: string; changes: { after: string }[] };
+  thread: { thread: { status: string } };
+  read: { status: string; diff: string };
 };
 
 try {
@@ -60,11 +61,12 @@ try {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     });
     const { result, error } = await response.json() as {
-      result?: { isError?: boolean; structuredContent: ToolResults[Name] };
+      result?: { isError?: boolean; content: { text: string }[] };
       error?: unknown;
     };
-    assert(response.ok && result && !result.isError, `${name} failed: ${JSON.stringify(error ?? result?.structuredContent)}`);
-    return result.structuredContent;
+    const content = result?.content[0]?.text;
+    assert(response.ok && !result?.isError && typeof content === "string", `${name} failed: ${content ?? JSON.stringify(error)}`);
+    return JSON.parse(content) as ToolResults[Name];
   }
 
   // Step 1. Open the document in Chromium.
@@ -104,10 +106,10 @@ try {
   await composer.getByRole("button", { name: "Comment", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
   const review = await tool("review_start", { doc: path, actor: "Loop observer" });
-  const anchored = review.threads.find(({ thread, messages }) =>
-    thread.selection.text.includes("first passage") && messages[0]?.body === "Loop comment");
+  const anchored = review.threads.find(({ selection, messages }) =>
+    selection?.text.includes("first passage") && messages?.[0]?.body === "Loop comment");
   assert(anchored, "review_start did not return the comment on the selected passage");
-  const threadId = anchored.thread.id;
+  const threadId = anchored.id;
   const baseRevision = review.bodyRevision;
 
   // Step 3. Assign Go from the clipboard and accept its signal as the test host.
@@ -121,10 +123,11 @@ try {
   const handoff = /handoff:[a-f0-9-]{36}/.exec(prompt)?.[0];
   assert(handoff, "The clipboard assignment prompt did not contain a handoff");
   const lease = runningDaemon.hostTurns.lease("local", hostId, profile);
-  const assignment = await runningDaemon.turnOperation("assign", { handoff, name: actor, agentId: "paseo:loop", hostId });
-  assert(assignment && typeof assignment === "object" && "recipientId" in assignment
-    && typeof assignment.recipientId === "string", "Go assignment did not return a recipient ID");
-  const agentId = assignment.recipientId;
+  const assignment = await runningDaemon.turnOperation("assign", {
+    handoff, name: actor, agentId: "paseo:loop", hostId,
+  }) as { recipientId?: unknown } | undefined;
+  const agentId = assignment?.recipientId;
+  assert(typeof agentId === "string", "Go assignment did not return a recipient ID");
 
   const ready = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await ready.waitFor({ state: "attached" });
@@ -141,8 +144,8 @@ try {
 
   // Step 4. Read as the assigned agent, then reply through MCP and the public CLI.
   const turnReview = await tool("review_start", { doc: path, actor, agent_id: agentId });
-  assert(turnReview.threads.some(({ thread, messages }) =>
-    thread.id === threadId && messages[0]?.body === "Loop comment"), "The Go agent did not receive the comment");
+  assert(turnReview.threads.some(({ id, messages }) =>
+    id === threadId && messages?.[0]?.body === "Loop comment"), "The Go agent did not receive the comment");
   await tool("reply", {
     doc: path, actor, agent_id: agentId, id: threadId, text: "Reply through the tools", operation_id: crypto.randomUUID(),
   });
@@ -207,8 +210,8 @@ try {
   assert(savedBody.includes(editedLine), "The edited line did not reach disk");
   const diff = await tool("read", { doc: path, mode: "diff", from: baseRevision });
   assert.equal(diff.status, "changed");
-  // B4 (a real diff) tightens this to the whole line `A second line to edit. Edited.`
-  assert(diff.changes.some(change => change.after.includes("Edited.")), "The diff did not contain the edit");
+  const addedLines = diff.diff.split("\n").filter(line => line.startsWith("+"));
+  assert.deepEqual(addedLines, [`+${editedLine}`], "The diff did not show the single edited line");
 
   // Finish the Go turn and check that Chromium reported no page errors.
   runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "completed");
