@@ -60,8 +60,9 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
   return result;
 }
 
-/** Stateless JSON Streamable HTTP; all document behavior lives behind dispatch. */
-export async function handleMcp(request: Request, dispatch: Dispatch, version: string): Promise<Response> {
+/** Stateless JSON Streamable HTTP; all document behavior lives behind dispatch.
+ * `onInitialize` receives the plugin's `host` parameter, so the service knows which agent host reached it. */
+export async function handleMcp(request: Request, dispatch: Dispatch, version: string, onInitialize: (host: string | null) => void = () => {}): Promise<Response> {
   if (request.method === "DELETE") return new Response(null, { status: 200 });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
   let message: ObjectValue;
@@ -74,6 +75,7 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   if (message.id === undefined) return new Response(null, { status: 202 });
   const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
   const server = { serverInfo: { name: "tether", version }, capabilities: { tools: {} }, instructions: mcpInstructions };
+  if (message.method === "initialize") onInitialize(new URL(request.url).searchParams.get("host"));
   if (message.method === "initialize") return reply({ ...server, protocolVersion: versions.includes(message.params?.protocolVersion) ? message.params.protocolVersion : versions.at(-1) });
   if (message.method === "server/discover") return reply({ ...server, protocolVersion: "2026-07-28", tools: mcpTools });
   if (message.method === "ping") return reply({});

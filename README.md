@@ -5,6 +5,41 @@
 
 Tether is a local Markdown editor that works with your coding agent. It's crafted to improve your focus even when agentic work gets complex. Highlight a passage, leave a comment, and get a reply beside the text.
 
+## Install
+
+Paste this into Terminal:
+
+```sh
+bash -o pipefail -c 'curl --proto "=https" --proto-redir "=https" -fsSL https://github.com/hartphoenix/tether/releases/latest/download/install.sh | bash'
+```
+
+It installs Tether and connects it to each agent host it finds, without further questions:
+
+- The reader, the service and the `tether` command, in Tether's own folders.
+- A macOS login item that starts Tether when you log in.
+- Tether's plugin in Claude Code and Codex, when they're installed. It carries the review tools, the review skill and the Tetherball skill.
+- One rule in Claude Code's settings, so Tether's tools run without asking.
+- Tether's plugin in Paseo, when it's installed. Paseo's own plugin switch stays as you set it.
+- The getting-started guide, in Tether's documents folder.
+
+Nothing is added to your shell profile. The installer's last lines list what it installed, what it changed outside Tether's folders and anything that failed. Then it opens the [getting-started guide](docs/getting-started.md) for a practice exchange. If it prints a PATH command, run that to make `tether` available in your terminal.
+
+Start a new Claude Code or Codex session to use Tether's tools. A session that was already open doesn't have them.
+
+An agent can run the same line for you. Its own session started before the plugin existed, so you'll still need a new session. Its harness may also ask before the installer changes the agent's settings, or refuse. If any part fails, run `tether setup` in a terminal; it repairs whatever `tether doctor` reports missing.
+
+**To uninstall**, quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the `tether` command, the plugins and the permission rule it added, Tether's plugin registration in Paseo and the login item. Your documents, comments and Tether's private data stay.
+
+### Opening documents
+
+Resume with `tether`, or use the **Open Tether.command** launcher at the path printed by the installer. To open a particular document:
+
+```sh
+tether open /path/to/doc.md
+```
+
+Tether opens documents in the supported terminal you're in; `tether setup --host browser` selects a separate browser instead. See [host setup](docs/guide/hosts.md) for requirements and optional integrations. If an old tab can't connect, launch Tether again.
+
 ### The perennial focus problem
 
 Your agent hands you a design document. Halfway through, you find a claim that needs more research, followed by a whole section you'd like to rethink. Meanwhile, you're still trying to parse the neuralese.
@@ -21,33 +56,7 @@ Click **Resolve** on any thread you're done with to hide it. Quit the session an
 
 The macOS package includes everything Tether needs to run.
 
-[Try Tether](#try-tether) · [Set up your agent](#agent-review-cli) · [CLI reference](docs/reference/cli.md)
-
-## Try Tether
-
-If your agent can install and run programs on your Mac, give it this:
-
-```
-Help me install Tether from https://github.com/hartphoenix/tether. Read the README and follow the packaged installation instructions for my Mac. Then open the getting-started guide so we can test drive it.
-```
-
-### Prefer the terminal?
-
-Run this in your terminal:
-
-```sh
-bash -o pipefail -c 'curl --proto "=https" --proto-redir "=https" -fsSL https://github.com/hartphoenix/tether/releases/latest/download/install.sh | bash'
-```
-
-When it finishes, the installer opens the [getting-started guide](docs/getting-started.md) for a practice exchange, followed by the release notes. If it prints a PATH command, run that to make `tether` available in your terminal. Setup uses the supported terminal you're in; `tether setup --host browser` selects a separate browser instead. See [host setup](docs/guide/hosts.md) for requirements and optional integrations.
-
-Resume with `tether`, or use the **Open Tether.command** launcher at the path printed by the installer. To open a particular document:
-
-```sh
-tether open /path/to/doc.md
-```
-
-If an old tab can't connect, launch Tether again.
+[Install](#install) · [Your agent and Tether](#your-agent-and-tether) · [CLI reference](docs/reference/cli.md)
 
 ## Working in Tether
 
@@ -67,15 +76,13 @@ The reader includes Tether Light, Tether Dark, Light Treason, and Dark Academia,
 
 Tether includes a WYSIWYG Markdown editor; any change to the document body saves automatically in that file. The app stores comments separately on your machine; opening or commenting on a file doesn't change its Markdown. Sharing the file alone doesn't share its comments. A `.tether` export lets you share the document with its open threads.
 
-## Agent review CLI
+## Your agent and Tether
 
-The package includes the `tether` command. Agents use it under the same OS account and profile as the reader; `tether --help` lists the commands.
+Agents in Claude Code and Codex use Tether's tools through its plugin. Any other agent with access to your files can use the `tether` command under the same macOS account and profile as the reader; `tether --help` lists the commands.
 
-The [Tether review skill](integrations/agents/tether-review/SKILL.md) equips your agent for the review workflow, safe edits, and formatting. During agent-led setup, your agent asks whether you'd like the skill and installs it if you say yes. If you installed Tether yourself, ask your agent to run `tether setup --help` and help you add it.
+The plugin carries two skills. The [review skill](integrations/agents/tether-review/SKILL.md) equips your agent for the review workflow, safe edits and formatting. The [Tetherball skill](integrations/agents/tetherball/SKILL.md) helps you and your agent build a shared understanding in a document that evolves as questions, evidence and feedback reshape the work. The plugin's files belong to Tether, and updates replace them. To give your agent different instructions, write them in its own instruction files.
 
-The skill keeps your agent's Tether instructions in step with the app. Setup installs the version bundled with the package, and updates refresh it when those instructions change. **You're welcome to customize your copy**: during later updates, Tether keeps your edits and offers the new instructions for your review, so stale instructions don't steer future sessions. See [skill updates](docs/guide/agent-setup.md#skill-updates).
-
-The optional [Tetherball skill](integrations/agents/tetherball/SKILL.md) helps you and your agent build a shared understanding in a document that evolves as questions, evidence and feedback reshape the work. Installing it also installs `tether-review`, and updates keep both current. Tether offers Tetherball in the release notes it opens after you install or update; you can also ask your agent to run `tether setup --agent-directory /absolute/path/to/skills --skills tetherball --no-open`.
+For an agent without a plugin, setup can copy both skills into its skills directory: `tether setup --agent-directory /absolute/path/to/skills --skills tetherball`. Updates keep those copies current and preserve your edits for review; see [skill updates](docs/guide/agent-setup.md#skill-updates).
 
 Agents can also use the [CLI reference](docs/reference/cli.md) directly. It covers reading only the relevant comments and context, replying in threads, making safe edits, and registering finished documents in Folio.
 

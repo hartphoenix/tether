@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, stat, chmod, rm, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tetherUserPaths, type TetherConfig } from "../server/config";
 
 type Run = (executable: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
@@ -17,7 +17,8 @@ export async function run(executable: string, args: string[], env: NodeJS.Proces
   const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    if (code) throw new Error(`${executable} ${args.slice(0, 3).join(" ")} failed: ${stderr.trim() || stdout.trim()}`);
+    // The last line usually holds the cause; earlier lines are often warnings.
+    if (code) throw new Error(`${basename(executable)} ${args.slice(0, 3).join(" ")} failed: ${(stderr.trim() || stdout.trim()).split("\n").map(line => line.trim()).filter(Boolean).at(-1) ?? `exit ${code}`}`);
     return stdout;
   } finally { clearTimeout(timer); }
 }
@@ -32,12 +33,4 @@ export async function atomicWrite(path: string, content: string) {
   const temp = `${target}.${crypto.randomUUID()}.tmp`;
   try { await writeFile(temp, content, { mode }); await chmod(temp, mode); await rename(temp, target); }
   finally { await rm(temp, { force: true }); }
-}
-
-/** Invoked only by an approved skill-review decision; the harness owns all cache writes. */
-export async function refreshHarnessPlugin(config: TetherConfig, host: "claude" | "codex", text: string, options: HarnessSetupOptions = {}) {
-  const paths = locations(options), command = options.run ?? run, executable = (options.which ?? Bun.which)(host);
-  if (!executable) throw new Error(`${host} is unavailable; the plugin review remains pending.`);
-  await atomicWrite(join(paths.plugins, host, "tether/skills/tether-review/SKILL.md"), text);
-  await command(executable, host === "claude" ? ["plugin", "update", "tether@tether", "--scope", "user"] : ["plugin", "add", "tether@tether", "--json"], paths.env);
 }

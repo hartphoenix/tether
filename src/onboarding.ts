@@ -4,18 +4,28 @@ import { join } from "node:path";
 import { runtimeRoot } from "./runtime-paths";
 import type { TetherConfig } from "./server/config";
 
-/** An explicit setup/help action creates one user-owned practice document. */
-export async function seedWelcome(config: TetherConfig): Promise<string> {
+/** The guide a fresh setup seeds, as it should read now. */
+export async function welcomeGuide(config: TetherConfig, root = runtimeRoot()): Promise<{ path: string; content: string }> {
+  const path = join(config.configDir, "documents", "Getting started with Tether.md");
+  const template = await readFile(join(root, "docs/getting-started.md"), "utf8");
+  return { path, content: template.replaceAll("{{DOCUMENT_PATH}}", path) };
+}
+
+/** The guide's images, copied beside it once. */
+export async function seedGuideAssets(config: TetherConfig, root = runtimeRoot()): Promise<void> {
   const directory = join(config.configDir, "documents");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
   await mkdir(join(directory, "assets"), { recursive: true, mode: 0o700 });
   for (const banner of ["tether-banner-dark.webp", "tether-banner-light.webp"]) {
-    try { await copyFile(join(runtimeRoot(), "docs/assets", banner), join(directory, "assets", banner), constants.COPYFILE_EXCL); }
+    try { await copyFile(join(root, "docs/assets", banner), join(directory, "assets", banner), constants.COPYFILE_EXCL); }
     catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
   }
-  const path = join(directory, "Getting started with Tether.md");
-  const template = await readFile(join(runtimeRoot(), "docs/getting-started.md"), "utf8");
-  try { await writeFile(path, template.replaceAll("{{DOCUMENT_PATH}}", path), { flag: "wx", mode: 0o600 }); }
+}
+
+/** An explicit setup/help action creates one user-owned practice document. */
+export async function seedWelcome(config: TetherConfig): Promise<string> {
+  await seedGuideAssets(config);
+  const { path, content } = await welcomeGuide(config);
+  try { await writeFile(path, content, { flag: "wx", mode: 0o600 }); }
   catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
   return path;
 }

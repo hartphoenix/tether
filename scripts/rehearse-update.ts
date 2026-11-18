@@ -17,7 +17,8 @@ const base = join(publisher.directory, "rehearsal");
 const config = resolveConfig({ profile: "update-rehearsal", configDir: join(base, "config"), runtimeDir: join(base, "runtime") });
 const installation = join(base, "installation"), bin = join(base, "bin");
 const env = {
-  PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: process.env.TMPDIR ?? "/tmp",
+  // A first installation runs setup, which must stay inside this rehearsal's own home.
+  PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: process.env.TMPDIR ?? "/tmp", HOME: join(base, "home"), TETHER_SETUP_SKIP: "login_item,paseo_plugin",
   TETHER_INSTALL_DIR: installation, TETHER_BIN_DIR: bin,
   TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, TETHER_PROFILE: config.profile,
 };

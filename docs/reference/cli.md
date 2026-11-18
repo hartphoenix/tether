@@ -218,12 +218,12 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 - `tether resume --inspect`: inspect existing cmux panes, without starting a stopped daemon or navigating.
 - `tether resume`: start the service, attach cmux, and inspect existing Tether panes. Shared shells recover independently; this command does not reload mounted readers or legacy error pages.
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
-- `tether startup enable`: start Tether at login for the current packaged installation, install the cmux shell hook, and activate it in supported regular shell startup files. Reports wiring/attachment readiness; preserves managed files. Safe to repeat.
+- `tether startup enable`: start Tether at login for the current packaged installation. Setup does this too. It doesn't touch the cmux shell hook; `tether cmux setup` does. Safe to repeat.
 - `tether startup disable`: remove the login job and the shell hook. Running processes keep running; `tether daemon stop` stops them.
 - `tether cmux setup [--no-shell]`: explicitly provision automatic attachment for a source checkout or packaged installation without starting or registering a service; managed shell files are preserved and reported.
 - `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which starts or reuses an available profile and never reverses a deliberate quit.
 
-See [recovery](../guide/recovery.md) for limits and host constraints. Packaged `setup --host cmux` provisions startup unless explicitly disabled.
+See [recovery](../guide/recovery.md) for limits and host constraints.
 
 ## Folio reader metadata
 
@@ -251,15 +251,15 @@ Inside Paseo, `tether open` picks the `paseo` host automatically when the plugin
 
 Operations are `read`, `save` (draft), `remove` (draft ID), `capture` (batch ID, prose, attachment metadata), `dispatch` (batch ID, native message ID, text, wire options), `accepted` (matching batch/message IDs), `cancelPrepared` (batch ID) and `deleteChat`. Captured drafts are immutable; dispatch precedes transport, and acceptance deletes only that batch. `cancelPrepared` rejects uncertain delivery. `deleteChat` is reserved for confirmed permanent chat deletion and fences subsequent stale writes. Validation and state conflicts return `chat_state`. Requests are scoped by daemon and agent, independently of document paths and review ledgers.
 
-## Installer setup
+## Setup and doctor
 
-`tether setup --no-open` reports host discovery, update-channel configuration, and optional integration guidance while preserving focus. A configured update channel is not a live connectivity check; use `tether update --check` for that.
+`tether setup` makes the installed bundle whole and opens nothing. In a packaged installation it adds the login item and, when Paseo is installed, Tether's plugin in Paseo. Everywhere, it installs Tether's plugin in each agent host on PATH (Claude Code and Codex), adds Claude Code's permission rule for Tether's tools, records the default profile, and adds the getting-started guide. It asks no question and repairs what was turned off or removed. A part that fails does not stop the others.
 
-`--agent-directory /absolute/skills` keeps its existing review-skill behavior. Add `--skills tetherball` to accept both skills, or `--skills tether-review,tetherball` explicitly. Setup reports `agents` with each identity/path/result and retains the legacy `agent` field for the review skill. Neither skill is installed without the directory flag.
+The result's `bundle` lists each part with its `state`: `ok`, `changed`, `failed`, `not_found`, or what still differs. `report` holds the same as lines for a person: what changed, what changed outside Tether's folders, and what was not done. `next` is the line an agent relays: a session that was already open needs a new one to gain Tether's tools. `updates` reports update-channel configuration, which is not a live connectivity check; use `tether update --check` for that.
 
-The installer runs `tether setup --release-notes`, which also copies the current release notes into Tether's documents folder, adds them to Folio, and opens them after the welcome guide. The optional Tetherball offer appears only in that release-notes reader.
+`--agent-directory /absolute/skills` copies the review skill into a skills directory, for an agent without a plugin. Add `--skills tetherball` for both skills, or `--skills tether-review,tetherball` explicitly. Setup reports `agents` with each identity, path and result. No skill is copied without the directory flag.
 
-`--paseo` accepts installation of the packaged plugin into the local Paseo daemon. It preserves unmanaged installations and the global plugin switch. `hosts` distinguishes installation, version, active environment, and known connection state; `null` means a connection was not probed. `warnings` reports optional integration steps that need attention even when core setup succeeds.
+`tether doctor` runs the same comparison without changing anything. `bundle.differences` lists each part that differs, with `state` `missing`, `differs`, `disabled` or `could_not_check` and a message; `could_not_check` carries the reason and never means "not set up". `bundle.connections` gives, for each agent host, `lastReached`: when it last connected to this profile's service, or null. `report` holds the same as lines.
 
 ## Visual evidence
 

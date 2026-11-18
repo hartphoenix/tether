@@ -61,7 +61,7 @@ try {
   await launch();
   child!.kill("SIGTERM"); await child!.exited;
   const disabled = await disableStartup(config, options);
-  if (!disabled.unloaded || await Bun.file(enabled.plist).exists() || await Bun.file(enabled.hook).exists()) throw new Error("Packaged startup cleanup failed.");
+  if (!disabled.unloaded || await Bun.file(enabled.plist).exists()) throw new Error("Packaged startup cleanup failed.");
   console.log(`Packaged login start, reuse, clean logout, restart after a crash, and disable passed without launchd registration. Evidence: ${directory}`);
 } finally {
   if (child?.exitCode === null) { child.kill("SIGKILL"); await child.exited; }

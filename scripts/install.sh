@@ -7,16 +7,14 @@ install_root="${TETHER_INSTALL_DIR:-$HOME/.local/share/tether}"
 bin_directory="${TETHER_BIN_DIR:-$HOME/.local/bin}"
 archive_path=
 expected_sha=
-open_setup=1
-setup_yes=0
+open_guide=1
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version) release_version="${2:?Missing version}"; shift 2 ;;
     --archive) archive_path="${2:?Missing archive}"; shift 2 ;;
     --sha256) expected_sha="${2:?Missing checksum}"; shift 2 ;;
-    --yes) setup_yes=1; shift ;;
-    --no-open) open_setup=0; shift ;;
-    --help) echo 'Usage: bash install.sh [--version vX.Y.Z] [--archive file --sha256 hash] [--no-open] [--yes]'; exit 0 ;;
+    --no-open) open_guide=0; shift ;;
+    --help) echo 'Usage: bash install.sh [--version vX.Y.Z] [--archive file --sha256 hash] [--no-open]'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -69,6 +67,9 @@ if [ -e "$install_root/current" ] && [ ! -L "$install_root/current" ]; then
   echo 'Existing current path is not a Tether symlink; preserved.' >&2; exit 1
 fi
 destination="$install_root/releases/$actual_sha"
+# A first installation sets up the whole bundle; an update restores only what Tether owns.
+first_install=1
+[ -L "$install_root/current" ] && first_install=0
 if [ -L "$install_root/current" ] && [ "$(readlink "$install_root/current")" != "$destination" ]; then
   "$candidate/runtime/bun" --no-env-file -e 'const [old,next]=await Promise.all(process.argv.slice(1).map(p=>Bun.file(p).json()));const a=old.version.split(/[.-]/).slice(0,3).map(Number),b=next.version.split(/[.-]/).slice(0,3).map(Number);for(let i=0;i<3;i++){if(b[i]>a[i])break;if(b[i]<a[i]){console.error("Downgrade refused; restore into an isolated configuration instead.");process.exit(1)}}' "$install_root/current/release.json" "$candidate/release.json"
   current_root=$(cd "$install_root/current" && pwd -P)
@@ -92,12 +93,20 @@ if [ -f "$destination/lib/migrate-startup.js" ]; then
   TETHER_INSTALL_ROOT="$destination" "$destination/runtime/bun" --no-env-file "$destination/lib/migrate-startup.js"
 fi
 echo "Installed Tether: $destination"
-echo "Launcher: $install_root/current/Open Tether.command"
-if [ -f "$install_root/paseo-installation.json" ]; then
-  echo 'Paseo plugin updated on disk. Reload Tether in Paseo Settings > Plugins when ready; disabled plugins remain disabled.'
-fi
 case ":$PATH:" in *":$bin_directory:"*) ;; *) echo "To use tether in this shell: export PATH=\"$bin_directory:\$PATH\"" ;; esac
-if [ "$open_setup" = 1 ]; then
-  if [ "$setup_yes" = 1 ]; then "$install_root/current/tether" setup --release-notes --yes
-  else "$install_root/current/tether" setup --release-notes; fi
+if [ "$first_install" = 0 ]; then
+  if [ -f "$install_root/paseo-installation.json" ]; then
+    echo 'Paseo plugin updated on disk. Reload Tether in Paseo Settings > Plugins when ready; disabled plugins remain disabled.'
+  fi
+  exit 0
+fi
+# Setup reports what it changed; one failed part never stops the rest or this installation.
+setup_output=$("$install_root/current/tether" setup) || true
+"$destination/runtime/bun" --no-env-file -e '
+const [raw, guideFile] = process.argv.slice(1);
+let result; try { result = JSON.parse(raw.trim().split("\n").at(-1)); } catch {}
+if (result?.ok) { console.log(["", ...result.data.report, "", result.data.next].join("\n")); await Bun.write(guideFile, result.data.path); }
+else console.log(`\nSetup did not finish: ${result?.error?.message ?? "it gave no result"}\nRun tether setup to finish.`);' "$setup_output" "$scratch/guide"
+if [ "$open_guide" = 1 ] && [ -s "$scratch/guide" ]; then
+  "$install_root/current/tether" open "$(cat "$scratch/guide")" >/dev/null 2>&1 || echo "Open the guide: $(cat "$scratch/guide")"
 fi

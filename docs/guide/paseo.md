@@ -15,17 +15,16 @@
 
 Packaged Tether includes a compiled plugin for Paseo 0.11.2 and later. The full Folio, reader panels and chat annotations need the Paseo desktop app, the Paseo daemon and Tether on the same Mac; Paseo's web and mobile clients show a basic document list.
 
-Setup reports installed hosts without launching them. To install the plugin, run:
+The installer registers the bundled plugin with the local Paseo daemon when it finds Paseo, using the CLI inside the Paseo app if `paseo` isn't on your PATH. If you install Paseo later, run:
 
 ```sh
-tether setup --paseo --no-open
+tether setup
 ```
-
-The command registers the bundled plugin with the local Paseo daemon, using the CLI inside the Paseo app if `paseo` isn't on your PATH. Setup refuses only a Paseo older than 0.11.2. For any other version, it installs the plugin and notes when the version differs from the tested one. If you already have an unmanaged Tether plugin, setup keeps it and reports it for review.
+ Setup refuses only a Paseo older than 0.11.2. For any other version, it installs the plugin and notes when the version differs from the tested one. If you already have an unmanaged Tether plugin, setup keeps it and reports it for review.
 
 Paseo plugins run trusted, unsandboxed code, so setup leaves Paseo's global plugin switch alone. Turn it on in **Settings → Plugins** when you're ready. Disable other chat annotation plugins before using Tether's.
 
-After a Tether update, reload the plugin in **Settings → Plugins**, or run the command above again, to load the new code. A disabled plugin stays disabled. `tether paseo status` reports whether the plugin is connected.
+After a Tether update, reload the plugin in **Settings → Plugins** to load the new code. An update never turns on a disabled plugin. `tether paseo status` reports whether the plugin is connected.
 
 ## Folio and documents
 

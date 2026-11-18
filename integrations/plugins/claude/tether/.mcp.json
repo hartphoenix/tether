@@ -2,7 +2,7 @@
   "mcpServers": {
     "tether": {
       "type": "http",
-      "url": "http://127.0.0.1:PORT/mcp?callerAgentId=${PASEO_AGENT_ID:-}"
+      "url": "http://127.0.0.1:PORT/mcp?host=claude&callerAgentId=${PASEO_AGENT_ID:-}"
     }
   }
 }

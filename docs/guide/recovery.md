@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [Installation and updates](installation.md)
 
-Agent runbook. Run commands under the user's macOS account. Bare `tether` reaches the profile `tether setup` recorded; set `TETHER_PROFILE` only to recover a different profile. Explicit startup enable adds a profile-specific source line to supported shell startup files. Obtain the user’s consent before enabling it; managed symlinks are preserved and reported for their owner to wire.
+Agent runbook. Run commands under the user's macOS account. Bare `tether` reaches the profile `tether setup` recorded; set `TETHER_PROFILE` only to recover a different profile. `tether setup` repairs whatever `tether doctor` reports missing, including the login item and agent plugins. `tether cmux setup` adds a profile-specific source line to supported shell startup files; obtain the user’s consent before running it. Managed symlinks are preserved and reported for their owner to wire.
 
 ## Diagnose
 
@@ -40,15 +40,13 @@ A restored terminal does not attach anything unless its shell actually sources t
 
 ## Login startup
 
-`tether startup enable` (packaged installations; safe to repeat) registers a per-user LaunchAgent. It starts the service once per login, follows the `current` release across updates, and never retries a failed start.
-
-Enable also installs the app-owned attachment hook and wires it into a regular zsh or bash startup file, preserving other content. Packaged `setup --host cmux` enables this integration unless `startup disable` recorded an opt-out. Repeated setup is idempotent. The result reports shell wiring and immediate attachment readiness; unsupported shells and managed symlinks require their owner to wire the returned `shellLine`. The hook stores no credentials.
+A packaged installation's setup registers a per-user LaunchAgent; `tether startup enable` does the same alone (safe to repeat). It starts the service once per login, follows the `current` release across updates, and never retries a failed start. It doesn't touch shell startup files: cmux attachment is the separate, explicit `tether cmux setup` above. The hook stores no credentials.
 
 A new or restored cmux terminal supplies fresh authority at shell startup; later prompts are a fallback. An existing bridge reconnects after temporary socket loss and service replacement without a prompt. A browser-only restored layout cannot supply fresh authority: cmux's documented [session restoration](https://cmux.com/docs/session-restore) restores terminal processes, and its [shell integration](https://github.com/manaflow-ai/cmux/blob/main/Resources/shell-integration/cmux-bash-integration.bash) supplies the inherited capability. No supported app-start capability callback was found. Open a cmux terminal in that case; no recurring command is needed once wiring is active.
 
 If `startup status` reports `login_job_not_loaded`, the user must allow "tether" (older installations may still show the Bun runtime's developer) in **System Settings > General > Login Items & Extensions > Allow in the Background**.
 
-`tether startup disable` unregisters the app-owned service before removing its bundle and hook. If the CLI is broken, run the service bundle’s `Contents/MacOS/tether --service LABEL.plist unregister`, using the bundle and label shown by `startup status`; preserve the bundle if unregister fails. Legacy jobs are migrated by installer upgrades, except those disabled in System Settings.
+`tether startup disable` unregisters the app-owned service before removing its bundle and any cmux hook. An update leaves it off; `tether setup`, run on purpose, turns it back on. If the CLI is broken, run the service bundle’s `Contents/MacOS/tether --service LABEL.plist unregister`, using the bundle and label shown by `startup status`; preserve the bundle if unregister fails. Legacy jobs are migrated by installer upgrades, except those disabled in System Settings.
 
 ## Saved views
 

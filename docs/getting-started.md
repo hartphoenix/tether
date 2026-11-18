@@ -8,11 +8,11 @@ Tether turns Markdown files into a conversation surface, keeping your attention 
 
 1. **Leave a comment.** Highlight any sentence of this document, choose **Comment** (the rightmost button in the tooltip menu), and ask your agent a question or give an instruction.
 
-   * You can leave dozens of comments on the same doc before the next turn. Your agent gets them all, each with context, using Tether's CLI tool.
+   * You can leave dozens of comments on the same doc before the next turn. Your agent gets them all, each with context, through Tether's tools.
    * Each comment starts a **thread**, helping you keep track of the many subtasks a single doc can produce.
    * The **Threads drawer**, opened with the top-right button in this window, shows all the open threads on a doc.
 
-2. **Prompt your agent.** Tether collects your comments without activating an agent turn on every one. Once you want your agent to respond, say something like:
+2. **Prompt your agent.** Tether collects your comments without activating an agent turn on every one. Use a Claude Code or Codex session started after you installed Tether; one that was already open doesn't have Tether's tools. Once you want your agent to respond, say something like:
 
    > see comments
 
@@ -55,15 +55,15 @@ The folio has these tools:
 
 To get even more out of Tether:
 
-1. **Install Tether's bundled skills**
+1. **Use Tether's skills**
 
-   Copy this prompt and paste it to your agent:
+   Claude Code and Codex already have them, in Tether's plugin. **tether-review** works in the background to help your agent handle documents and comments. Ask for **/tetherball** when you want to work through research, learning, or planning together in a shared document.
+
+   For another agent, copy this prompt and paste it to your agent:
 
    ```
-   Install Tether’s bundled skills. Run `tether setup --help`, find your skills directory, then run `tether setup --agent-directory <skills-directory> --skills tetherball --no-open` under the same OS account and Tether profile as this guide. This installs both tether-review and Tetherball and registers them for package updates. If existing instructions differ, preserve them and help me review the differences before replacing them.
+   Install Tether’s bundled skills. Run `tether setup --help`, find your skills directory, then run `tether setup --agent-directory <skills-directory> --skills tetherball` under the same OS account and Tether profile as this guide. This installs both tether-review and Tetherball and registers them for package updates. If existing instructions differ, preserve them and help me review the differences before replacing them.
    ```
-
-   **tether-review** works in the background to help your agent handle documents and comments. Ask for **/tetherball** when you want to work through research, learning, or planning together in a shared document.
 
 2. **Resolve finished threads & Archive old docs**
 

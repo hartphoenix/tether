@@ -14,7 +14,7 @@ Setup chooses the host. `tether setup --host auto` uses the supported terminal y
 
 ## Paseo
 
-[Paseo](https://paseo.sh) is a desktop app for coding agents. Tether's Paseo plugin puts Folio in each workspace's sidebar, opens documents in Tether panels, lets you annotate agent chats, and shares themes with Paseo. To install it, run `tether setup --paseo --no-open`. [Tether in Paseo](paseo.md) covers setup and use.
+[Paseo](https://paseo.sh) is a desktop app for coding agents. Tether's Paseo plugin puts Folio in each workspace's sidebar, opens documents in Tether panels, lets you annotate agent chats, and shares themes with Paseo. The installer adds it when it finds Paseo; if you install Paseo later, run `tether setup`. [Tether in Paseo](paseo.md) covers setup and use.
 
 ## cmux
 

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { join } from "node:path";
 import { enableStartup, disableStartup, startupStatus, migrateStartup, migrateInstalledStartups } from "../src/cli/startup";
 import { resolveConfig } from "../src/server/config";
-import { cmuxStartupHook, startupLabel, startupApp, managedStartupLabel } from "../src/server/startup-assets";
+import { cmuxHookPath, cmuxStartupHook, startupLabel, startupApp, managedStartupLabel } from "../src/server/startup-assets";
 
 import { serviceCommand, type ServiceCommand } from "../src/server/macos-service";
 const directories: string[] = [];
@@ -46,7 +46,8 @@ test.skipIf(process.platform !== "darwin")("enable embeds an app-owned job follo
   expect(plist).not.toContain(f.root);
   expect(plist).not.toContain("KeepAlive");
   expect(await Bun.file(f.plist).exists()).toBe(false);
-  expect(await readFile(result.hook, "utf8")).toContain("cmux attach");
+  // The login item starts the service only; the cmux shell hook stays an explicit step.
+  expect(await Bun.file(cmuxHookPath(f.config)).exists()).toBe(false);
   expect(mock.calls.some(args => args.includes("bootstrap"))).toBe(false);
 });
 
@@ -67,10 +68,11 @@ test.skipIf(process.platform !== "darwin")("disable unregisters before removing 
   const f = await fixture(), mock = mockService();
   const options = { root: f.root, home: f.home, command: mock.command };
   const enabled = await enableStartup(f.config, options);
+  await writeFile(cmuxHookPath(f.config), cmuxStartupHook(f.config, join(f.directory, "install")));
   const result = await disableStartup(f.config, options);
   expect(result).toEqual({ enabled: false, unloaded: true });
   expect(await Bun.file(enabled.plist).exists()).toBe(false);
-  expect(await Bun.file(enabled.hook).exists()).toBe(false);
+  expect(await Bun.file(cmuxHookPath(f.config)).exists()).toBe(false);
   expect(mock.calls.some(args => args[3] === "unregister")).toBe(true);
 });
 
@@ -78,9 +80,10 @@ test.skipIf(process.platform !== "darwin")("failed unregister preserves the serv
   const f = await fixture(), mock = mockService();
   const options = { root: f.root, home: f.home, command: mock.command };
   const enabled = await enableStartup(f.config, options);
+  await writeFile(cmuxHookPath(f.config), cmuxStartupHook(f.config, join(f.directory, "install")));
   await expect(disableStartup(f.config, { ...options, command: async args => args[3] === "unregister" ? { code: 1, stdout: "", stderr: "denied" } : mock.command(args) })).rejects.toThrow("denied");
   expect(await Bun.file(enabled.plist).exists()).toBe(true);
-  expect(await Bun.file(enabled.hook).exists()).toBe(true);
+  expect(await Bun.file(cmuxHookPath(f.config)).exists()).toBe(true);
 });
 
 test("status reads state without starting Tether", async () => {
