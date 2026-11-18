@@ -121,5 +121,13 @@ test("a turn-wait unregister never removes a host-delivered registration", () =>
   turns.save({ path: document.path, agentId: "agent", state: "ready" });
   expect(turns.restore()).toEqual([{ path: document.path, agentId: "agent", state: "ready" }]);
   expect(hosts.subscriptions()).toEqual([]);
+  // A participant with a host registration elsewhere: the new registration persists and is host-delivered.
+  const other = store.ensureDocument("/notes/b.md");
+  turns.remove(document.path, "agent");
+  hosts.register({ documentId: other.id, path: other.path, machineId: other.machine_id, agentId: "agent", hostId: "paseo-daemon", owner: "local", behavior: "steer" });
+  turns.save({ path: document.path, agentId: "agent", state: "ready", signalId: "turn-signal" });
+  expect(hosts.subscriptions().map(s => s.documentId).sort()).toEqual([document.id, other.id].sort());
+  turns.save({ path: other.path, agentId: "agent", state: "ready", signalId: "turn-signal" });
+  expect(hosts.subscriptions().every(s => s.signalId === undefined)).toBe(true);
   store.close();
 });
