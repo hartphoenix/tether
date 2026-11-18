@@ -3,7 +3,7 @@ name: tether-review
 description: Use Tether to create or revise Markdown documents, respond to document comments, and register/edit files for review. Use whenever Tether is requested, but not when a brief chat answer suffices.
 ---
 
-Tether's tools (`review_start`, `thread`, `reply`, `set_status`, `comment`, `read`, `acknowledge`, `folio_add`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account. The CLI also handles document creation and moves and Go registration, which have no tools. `tether --help` and the CLI reference (`docs/reference/cli.md`) give its syntax. This skill covers judgment.
+Tether's tools (`review_start`, `thread`, `reply`, `set_status`, `comment`, `read`, `acknowledge`, `folio_add`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account. The CLI also handles document creation and moves and Go registration, which have no tools. `tether --help` gives its syntax. This skill covers judgment.
 
 Name yourself for your role, such as `"Go button design"`, and keep that name for the session. If Tether refuses it as taken, choose one that's easy to tell apart. Check every result for warnings; partial success can accompany an error.
 

@@ -2,17 +2,17 @@
 
 [Documentation](../README.md) · [Recovery and backups](recovery.md)
 
-To install the macOS package, follow [Try Tether](../../README.md#try-tether).
+To install the macOS package, follow [Install](../../README.md#install).
 
 ## How installation works
 
 The download script detects your Mac's architecture and fetches the release archive over HTTPS. It checks the archive against the SHA-256 hash embedded in the script, then runs the packaged installer. A first installation trusts the official HTTPS source; later updates verify signed metadata against the public trust material the first installation put in place.
 
-The installer puts versioned releases in `~/.local/share/tether` and the `tether` command in `~/.local/bin`. To use other locations, set `TETHER_INSTALL_DIR` and `TETHER_BIN_DIR` to absolute paths. The installer preserves other commands and shell profiles; explicitly enabling cmux through `tether setup --host cmux` or `tether startup enable` adds the attachment hook to supported shell startup files. If `~/.local/bin` isn't on your PATH, it prints the line to add. It keeps temporary download files and older release directories for recovery.
+The installer puts versioned releases in `~/.local/share/tether` and the `tether` command in `~/.local/bin`. To use other locations, set `TETHER_INSTALL_DIR` and `TETHER_BIN_DIR` to absolute paths. The installer preserves other commands and never changes shell profiles; `tether cmux setup`, run on purpose, adds cmux's attachment hook to supported shell startup files. If `~/.local/bin` isn't on your PATH, it prints the line to add. It keeps temporary download files and older release directories for recovery.
 
-When it finishes, the installer runs `tether setup`, which opens the getting-started guide and then this release's notes. To install without opening anything, save the official release's `install.sh` and run `bash install.sh --no-open`; afterward, run `tether setup` to choose a [host](hosts.md) and open the guide.
+A first installation then runs `tether setup`, which installs the rest of the bundle with no question: the login item, Tether's plugin in each agent host it finds ([agent setup](agent-setup.md)), Tether's plugin in Paseo when Paseo is installed, and the getting-started guide. The installer's last lines list what setup installed, what it changed outside Tether's folders and what failed, and then it opens the guide. To skip opening the guide, save the official release's `install.sh` and run `bash install.sh --no-open`.
 
-Setup reports whether Paseo and cmux are installed, and which version, separately from whether they're connected. The Paseo plugin and the agent skills install only when you accept them: the plugin through `tether setup --paseo --no-open`, the skills as described in [agent setup](agent-setup.md). Agents handling setup should offer the skills once and install them only if the user agrees. Updates need no account or mailing-list registration.
+Setup itself opens nothing, and running it again repairs whatever `tether doctor` reports. Updates need no account or mailing-list registration.
 
 ## Updates
 
@@ -32,11 +32,11 @@ tether
 
 The update saves its backup beside the configuration directory, verifies the signed metadata and the archive, and then runs the installer. If the download or verification is interrupted, your current installation stays in place. If an upgrade fails, keep the backup and the old release files. Don't run an older `tether` against a database that a newer version has upgraded unless you have a tested way to restore it.
 
-After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** when you're ready; an update never enables a disabled plugin. To accept newly offered skills or integrations, run setup again.
+An update rewrites only Tether's own files: the plugin's files and skills, the port and an unedited guide. It never connects an agent host you didn't set up, turns on a plugin you turned off, puts back a permission rule you removed, or adds a login item. Run `tether setup` to do those. After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** when you're ready.
 
 ## Uninstall
 
-`tether uninstall --confirm` removes the `tether` command links, the Claude Code and Codex plugin entries that `tether setup` added, the packaged Paseo plugin registration that Tether manages and any legacy Wave widgets, and moves the current-release pointer aside. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, agent skills, Markdown files and private data stay in place, and reinstalling restores the command launchers.
+Quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the login item, the `tether` command links, the Claude Code and Codex plugins and the Claude Code permission rule that setup recorded, the packaged Paseo plugin registration that Tether manages and any legacy Wave widgets, and moves the current-release pointer aside. Setup records each change before making it, so uninstall also removes what an interrupted installation left. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, skills copied into a skills directory, Markdown files and private data stay in place, and reinstalling restores the command launchers.
 
 ## Verify an archive independently
 

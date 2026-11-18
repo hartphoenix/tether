@@ -44,9 +44,9 @@ See Apple's [helper migration requirements](https://developer.apple.com/document
 
 `check-release.ts` uses isolated home, configuration and runtime directories with a minimal PATH. It checks the bundled documentation, skills and Paseo plugin, then exercises setup, skill installation, Folio, reader assets, private review, backup and restore. It also rejects personal workspace-migration code in the plugin. The script stops its test daemon and retains its evidence directory.
 
-`check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly and a later start recovers from a crash. Its disable check verifies removal of the service bundle, embedded plist and shell hook. It does not switch release versions or remove a real launchd job.
+`check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly and a later start recovers from a crash. Its disable check verifies removal of the service bundle and embedded plist. It does not switch release versions or remove a real launchd job.
 
-`check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, legacy widget cleanup and uninstall. It verifies that uninstall preserves private data and unrelated widgets.
+`check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, the first installation's setup report, a repeated setup that changes nothing, doctor, legacy widget cleanup and uninstall. It verifies that uninstall preserves private data and unrelated widgets. It sets `TETHER_SETUP_SKIP=login_item,paseo_plugin`, as `check-release.ts`, `check-verified-update.ts` and `rehearse-update.ts` do, because a login item and Paseo's plugin list live outside the fake home; `tests/bundle.test.ts` covers those parts' rules with stand-in hosts.
 
 [The macOS CI workflow](../../.github/workflows/check.yml) runs `bun run check`, builds a candidate, then runs `check-release.ts` and `check-install.ts`. It also installs the Paseo plugin's dependencies and checks its types. The standalone startup, native service, Paseo package and update-rehearsal checks require separate runs.
 
@@ -88,16 +88,16 @@ With Playwright's Chromium installed, `bun scripts/rehearse-update.ts --verify` 
 
 ## Recovery in a disposable account
 
-Use this matrix when changing login startup, the cmux shell hook or pane recovery. A local candidate is sufficient. Fresh installation and ordinary setup leave login startup off. An installer upgrade can register replacements for existing legacy jobs, while `tether startup enable` explicitly registers startup.
+Use this matrix when changing login startup, the cmux shell hook or pane recovery. A local candidate is sufficient. A fresh installation and `tether setup` register login startup; neither touches shell files, which only `tether cmux setup` wires. An update never adds startup to an installation without it, though it can register replacements for existing legacy jobs.
 
 Record the macOS version, architecture and host versions. In the disposable account, prepare saved documents, a persisted draft, a conflict, reading positions and Folio in several cmux workspaces. Distinguish saved state from keystrokes that had not been saved before termination. Keep the working startup configuration in your main account unchanged.
 
 | Test | Required result |
 | --- | --- |
-| Install with startup off, then log out or reboot | No Tether login job starts. Manual Folio/open and uninstall still work. |
+| Install, run `tether startup disable`, then log out or reboot | No Tether login job starts. Manual Folio/open and uninstall still work. |
 | Run `resume --inspect` with the daemon stopped and running | Inspection starts no process when stopped and navigates no views when running. |
 | Resume after restoring the layout | Eligible error panes recover saved state. Mounted, dirty, loading and unrelated pages remain untouched. Focus and layout stay fixed. Browser recovery reloads only error pages at exact Tether routes. |
-| Enable startup, source the hook, then log out or reboot twice | Each profile has a daemon and a cmux bridge. Old bridges exit, Folio links work and restored panes recover cookies and saved state without duplication. Repeat with delayed cmux launch. For browser-only restoration, opening a terminal reconnects the bridge. |
+| Install, run `tether cmux setup`, then log out or reboot twice | Each profile has a daemon and a cmux bridge. Old bridges exit, Folio links work and restored panes recover cookies and saved state without duplication. Repeat with delayed cmux launch. For browser-only restoration, opening a terminal reconnects the bridge. |
 | Switch users and exercise two profiles | Accounts and profiles remain isolated. Switching back creates no duplicate processes. |
 | Occupy the port, remove cookies or delete a session | Recovery reports skipped views or required authorization. Enumerating saved routes grants no new access. |
 | Stop or quit, then restart | Stop/Quit stops the daemon and cmux bridge. The next CLI, hook or login starts cleanly. Menu restart preserves a working bridge and replaces a broken bridge. |
