@@ -60,7 +60,7 @@ Pages hold whole items. A message longer than 4 KiB is cut, with `truncated: tru
 
 ### Diffs
 
-`document diff <file> --from-revision <revision>` returns `status` and, when `changed`, `diff`: the lines that differ, each changed region with one line of context, in unified-diff form (`@@ -old,count +new,count @@`, then lines marked ` `, `-` or `+`). A diff over the budget keeps whole regions and adds `truncated: true`; a first region too large alone is cut at a line.
+`document diff <file> --from-revision <revision>` returns `status` and, when `changed`, `diff`: the lines that differ, each changed region with the nearest line of text on each side (and any blank lines between), in unified-diff form (`@@ -old,count +new,count @@`, then lines marked ` `, `-` or `+`). A diff over the budget keeps whole regions and adds `truncated: true`; a first region too large alone is cut at a line.
 
 The diff leaves out lines a reader save only respelled. A save from the reader sends `baseline`, the text it would have saved with no edit; the lines that differ between the replaced body and that baseline are respellings, and the rest are the user's changes. Across several saves since `revision`, a line shows unless every change to it came from a respelling. A write that is not a reader save, including a `document save` or a change to the file outside Tether, shows as it is. When only respellings changed the body, `status` is `unchanged`.
 

@@ -656,7 +656,7 @@ describe("browser launch authorization", () => {
     });
     expect(saved.status).toBe(200);
     const diff = await control("document/diff", { fromRevision: seen.bodyRevision });
-    expect(diff.diff).toBe("@@ -3,3 +3,3 @@\n \n-Keep this.\n+Keep that.\n \n");
+    expect(diff.diff).toBe("@@ -2,4 +2,4 @@\n - two\n \n-Keep this.\n+Keep that.\n \n");
   });
 });
 

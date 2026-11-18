@@ -146,7 +146,7 @@ describe("diff",()=>{
     const result=reads.diff(path,to,bodyRevision(from));
     expect(result).toMatchObject({status:"changed",bodyRevision:bodyRevision(to),fromRevision:bodyRevision(from)});
     expect(result).not.toHaveProperty("truncated");
-    expect((result as any).diff).toBe("@@ -40,3 +40,3 @@\n \n-Paragraph 20 is unchanged prose.\n+Paragraph 20 was unchanged prose.\n \n");
+    expect((result as any).diff).toBe("@@ -39,5 +39,5 @@\n Paragraph 19 is unchanged prose.\n \n-Paragraph 20 is unchanged prose.\n+Paragraph 20 was unchanged prose.\n \n Paragraph 21 is unchanged prose.\n");
     store.close();
   });
   test("two distant edits omit the text between them",()=>{
@@ -163,7 +163,8 @@ describe("diff",()=>{
     reads.saved(path,bodyRevision(from),saved,baseline);
     const result=reads.diff(path,saved,bodyRevision(from)) as any;
     expect(changed(result)).toEqual(["-* two","+- two, revised","-Keep this.","+Keep that."]);
-    expect(result.diff).not.toContain("three");expect(result.diff).not.toContain("***");
+    // Respelled lines appear only as context, in their current spelling.
+    expect(result.diff).not.toContain("* three");expect(result.diff).not.toContain("***");
     store.close();
   });
   test("across several saves, only lines the user changed show; a write with no save shows as it is",()=>{
@@ -176,6 +177,13 @@ describe("diff",()=>{
     // An external write breaks the chain: everything since the acknowledged version shows.
     const outside="- a\n\nB\n\n- c\n\ne\n";
     expect(changed(reads.diff(path,outside,bodyRevision(from)))).toEqual(["-* a","+- a","-b","+B","-* c","+- c","+","+e"]);
+    store.close();
+  });
+  test("a body too large to cache diffs as a write with no recorded save",()=>{
+    const {store,reads}=fixture(),from=lines(20);reads.pending(path,from);
+    const to=from+"x".repeat(2.1*1024*1024)+"\n";
+    const result=reads.diff(path,to,bodyRevision(from),{maxBytes:2048}) as any;
+    expect(result).toMatchObject({status:"changed",truncated:true});expect(size(result)).toBeLessThanOrEqual(2048);
     store.close();
   });
   test("a diff over its budget keeps whole hunks and marks what it left out",()=>{

@@ -79,6 +79,7 @@ type Line = { kind: " " | "-" | "+"; text: string; old: number; new: number };
  * a starting line with no unchanged continuation was removed or edited, and a touched line was
  * added. Untouched lines that only a respelling produced do not appear.
  */
+/** `context` counts lines with text on each side of a change; blank lines between them are included. */
 export function unifiedBlocks(from: readonly string[], to: readonly string[], lines: Lineage, context: number): string[] {
   const ops: Line[] = [];
   let i = 0, added: Line[] = [];
@@ -98,7 +99,10 @@ export function unifiedBlocks(from: readonly string[], to: readonly string[], li
   const ranges: Array<[number, number]> = [];
   ops.forEach((op, index) => {
     if (op.kind === " ") return;
-    const start = Math.max(0, index - context), end = Math.min(ops.length, index + context + 1), last = ranges.at(-1);
+    let start = index, end = index + 1;
+    for (let lines = 0; start > 0 && ops[start - 1]!.kind === " " && lines < context; start--) if (ops[start - 1]!.text.trim()) lines++;
+    for (let lines = 0; end < ops.length && ops[end]!.kind === " " && lines < context; end++) if (ops[end]!.text.trim()) lines++;
+    const last = ranges.at(-1);
     if (last && start <= last[1]) last[1] = end;
     else ranges.push([start, end]);
   });

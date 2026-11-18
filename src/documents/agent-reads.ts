@@ -29,6 +29,7 @@ type PageState = {
 type Version = { body: string; parent?: string; baseline?: string | null };
 type Message = { id: string; seq: number; actor: string; body: string; edit?: { id: string; seq: number; actor: string } };
 const MESSAGE_BYTES = 4096;
+/** Context around a change, in lines with text: the blank lines between them come along. */
 const CONTEXT_LINES = 1;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function fail(message: string): never { throw Object.assign(new Error(message), { code: message === "Annotation thread not found." ? "thread_not_found" : "invalid_request", status: message === "Annotation thread not found." ? 404 : 400 }); }
@@ -428,7 +429,7 @@ export class AgentReads {
             return result;
         }
         const from = prior.body.split("\n"), to = body.split("\n");
-        const blocks = unifiedBlocks(from, to, this.lineage(id, fromRevision, from, revision), CONTEXT_LINES);
+        const blocks = unifiedBlocks(from, to, this.lineage(id, fromRevision, from, revision, to), CONTEXT_LINES);
         if (!blocks.length)
             return { bodyRevision: revision, fromRevision, status: "unchanged" };
         // Whole hunks while they fit; a first hunk too large for the budget is cut at a line.
@@ -442,20 +443,21 @@ export class AgentReads {
         return { bodyRevision: revision, fromRevision, status: "changed", diff, ...(shown < blocks.length ? { truncated: true } : {}) };
     }
     /** The lineage of the current body's lines from `fromRevision`, following recorded saves. */
-    private lineage(id: string, fromRevision: string, from: string[], revision: string): Lineage {
+    private lineage(id: string, fromRevision: string, from: string[], revision: string, to: string[]): Lineage {
         const chain: Version[] = [], seen = new Set<string>();
         let at = revision;
         while (at !== fromRevision && !seen.has(at)) {
             seen.add(at);
-            const version = this.versions.get(`${id}:${at}`)!;
-            if (!version.parent || !this.versions.has(`${id}:${version.parent}`)) break;
+            // A body too large to cache has no recorded save.
+            const version = this.versions.get(`${id}:${at}`);
+            if (!version?.parent || !this.versions.has(`${id}:${version.parent}`)) break;
             chain.push(version);
             at = version.parent;
         }
         let lines = from, result = lineage(from.length);
         if (at !== fromRevision) {
             // A write with no recorded save: everything it changed shows.
-            lines = this.versions.get(`${id}:${at}`)!.body.split("\n");
+            lines = at === revision ? to : this.versions.get(`${id}:${at}`)!.body.split("\n");
             result = carry(from, lines, result, false);
         }
         for (const version of chain.reverse()) {
