@@ -134,7 +134,7 @@ export function createThemePicker(
     if (signature === menuSignature) return;
     menuSignature = signature;
     const focused = !menu.hidden && menu.contains(document.activeElement) ? document.activeElement as HTMLButtonElement : null;
-    const focusKey = focused && ['theme', 'editTheme', 'readerMode', 'paseoTheme'].find(key => key in focused.dataset);
+    const focusKey = focused && ['theme', 'editTheme', 'paseoTheme'].find(key => key in focused.dataset);
     const labelButton = (item: HTMLButtonElement, label: string, icon?: Parameters<typeof iconSvg>[0]) => {
       item.classList.add('wm-theme-choice', 'tether-menu-choice');
       const slot = document.createElement('span'); slot.className = 'wm-theme-icon tether-menu-icon'; slot.setAttribute('aria-hidden', 'true');

@@ -403,7 +403,7 @@ export function mountFolio(
   );
   const fileKey = (file: FolioEntry) => file.id;
   const post = async (endpoint: string, body: Record<string, unknown> = {}) => {
-    if (endpoint !== "pick" && endpoint !== "relink") {
+    if (endpoint !== "pick") {
       body = {
         ...body,
         ...(body.path ? { documentId: body.path, path: undefined } : {}),
