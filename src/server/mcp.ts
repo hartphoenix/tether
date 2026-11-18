@@ -100,16 +100,15 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   if (message.method === "tools/list") return reply({ tools: mcpTools });
   if (message.method !== "tools/call") return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found." } });
   let result: ObjectValue, isError = false;
-  const call = message;
   try { result = await callTool(message.params?.name, message.params?.arguments ?? {}, new URL(request.url).searchParams.get("callerAgentId"), dispatch); }
   catch (cause) {
     isError = true;
     const error = cause as Error & { code?: string; status?: number; details?: unknown };
-    const message = error?.code === "agent_name_taken"
+    const text = error?.code === "agent_name_taken"
       ? "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor."
       : String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
-    const tool = operations.find(item => item.name === call.params?.name), args = object(call.params?.arguments) ? call.params.arguments : {};
-    result = { error: { code: error?.code ?? "internal_error", message, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
+    const tool = operations.find(item => item.name === message.params?.name), args = object(message.params?.arguments) ? message.params.arguments : {};
+    result = { error: { code: error?.code ?? "internal_error", message: text, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
   }
   return reply({ structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) });
 }

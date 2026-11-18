@@ -31,23 +31,27 @@ const fileMessages: Record<string, string> = {
 };
 const outcomes = new Set<string>(["applied", "not_applied", "partially_applied", "outcome_unknown"]);
 
+/** A gateway's answer without Tether's error code means Tether behind it can't be reached. */
+const gatewayStatuses = new Set([502, 503, 504]);
+
 export function errorCategory(failure: Failure): ErrorCategory {
   const code = failure.code ?? "";
-  if (connectionCodes.has(code)) return "connection";
+  if (connectionCodes.has(code) || !code && gatewayStatuses.has(failure.status ?? 0)) return "connection";
   if (code in fileMessages) return "file";
   if (conflictCodes.has(code)) return "conflict";
   if (failure.status === 401 || failure.status === 403) return "access";
   return "unexpected";
 }
 
-/** What the reader shows: what happened, and the actions that help. */
-export function describeError(failure: Failure): { category: ErrorCategory; message: string; detail?: string; actions: ErrorAction[] } {
+/** What a page shows: what happened, and the actions that help. `subject` names what failed to load. */
+export function describeError(failure: Failure, subject: "document" | "folio" = "document"): { category: ErrorCategory; message: string; detail?: string; actions: ErrorAction[] } {
   const category = errorCategory(failure);
   if (category === "connection") return { category, message: CONNECTION_MESSAGE, actions: ["retry"] };
   if (category === "access") return { category, message: ACCESS_MESSAGE, actions: [] };
   if (category === "file") return { category, message: fileMessages[failure.code!]!, actions: ["retry", "show-in-folder"] };
   if (category === "conflict") return { category, message: failure.message ?? "", actions: [] };
-  return { category, message: UNEXPECTED_MESSAGE, ...(failure.message ? { detail: failure.message } : {}), actions: ["reload"] };
+  const message = subject === "folio" ? FOLIO_UNAVAILABLE_MESSAGE : UNEXPECTED_MESSAGE;
+  return { category, message, ...(failure.message ? { detail: failure.message } : {}), actions: ["reload"] };
 }
 
 /**

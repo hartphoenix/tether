@@ -26,7 +26,8 @@ import type {
 } from "../recents/registry";
 
 import type { FolioSnapshot } from "../recents/service";
-import { FOLIO_UNAVAILABLE_MESSAGE } from "../shared/errors";
+import { describeError } from "../shared/errors";
+import { answered, responseFailure } from "./api-error";
 import type { folioTheme } from "./folio-page";
 type Preferences = ReturnType<typeof folioTheme> & {
   uiScale?: number;
@@ -768,7 +769,7 @@ export function mountFolio(
   let initialSnapshot = options.initialSnapshot;
   const revalidate = async (signal?: AbortSignal) => {
     if (lifecycle.signal.aborted || !viewIsVisible()) return;
-    const response = initialSnapshot ? undefined : await fetch(api + "/snapshot", {
+    const response = initialSnapshot ? undefined : await answered(api + "/snapshot", {
       signal:
         signal instanceof AbortSignal
           ? AbortSignal.any([
@@ -778,10 +779,7 @@ export function mountFolio(
             ])
           : AbortSignal.any([lifecycle.signal, AbortSignal.timeout(10000)]),
     });
-    if (response && !response.ok)
-      throw Object.assign(new Error("Cannot refresh Folio"), {
-        status: response.status,
-      });
+    if (response && !response.ok) throw await responseFailure(response);
     const snapshot = initialSnapshot ?? await response!.json();
     initialSnapshot = undefined;
     supportsHostUpdates = snapshot?.hostUpdates === true;
@@ -1588,17 +1586,14 @@ export function mountFolio(
         throw error;
       }
     } else {
-      const response = await fetch(api + "/presence", {
+      const response = await answered(api + "/presence", {
         signal: AbortSignal.any([
           signal,
           lifecycle.signal,
           AbortSignal.timeout(10000),
         ]),
       });
-      if (!response.ok)
-        throw Object.assign(new Error("Cannot renew Folio"), {
-          status: response.status,
-        });
+      if (!response.ok) throw await responseFailure(response);
       const state = await response.json();
       if (state.preferences) applyTheme(state.preferences);
       if (state.instanceId !== lastInstance) {
@@ -1622,15 +1617,8 @@ export function mountFolio(
       recoveryRetry.hidden = false;
       render();
       freshness.hidden = false;
-      const status = (error as { status?: number }).status;
-      if (status === 401 || status === 403) {
-        freshness.textContent =
-          "This view no longer has access. Open it again from Tether.";
-      } else if (status === undefined)
-        freshness.textContent =
-          "Reconnecting to Tether… This page will retry automatically. If Tether was explicitly stopped, launch it again.";
-      // Tether answered, so it is reachable; say what it answered.
-      else freshness.textContent = `${FOLIO_UNAVAILABLE_MESSAGE} ${error.message}`;
+      const shown = describeError(error, "folio");
+      freshness.textContent = shown.detail ? `${shown.message} ${shown.detail}` : shown.message;
     },
   });
   const wakeSnapshot = (invalidate = false) => {

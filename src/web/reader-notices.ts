@@ -14,14 +14,17 @@ export function createReaderNotice(notice: HTMLElement) {
   const compact = notice.classList.contains("tether-notice--compact");
 
   /** With actions, the notice stays until replaced and wraps its text beside its buttons. */
-  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT, actions: readonly NoticeAction[] = []): void {
+  let shown = 0;
+  /** Returns this notice's token, which `clearNotice` takes. */
+  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT, actions: readonly NoticeAction[] = []): number {
+    shown++;
     if (noticeTimer !== undefined) {
       clearTimeout(noticeTimer);
       noticeTimer = undefined;
     }
-    if (destroyed) return;
+    if (destroyed) return shown;
     notice.classList.toggle("tether-notice--compact", compact && !actions.length);
-    if (renderRelaunchNotice(notice, message)) return;
+    if (renderRelaunchNotice(notice, message)) return shown;
     notice.textContent = message;
     if (message && actions.length) {
       for (const action of actions) {
@@ -31,7 +34,7 @@ export function createReaderNotice(notice: HTMLElement) {
         button.addEventListener("click", action.run);
         notice.append(" ", button);
       }
-      return;
+      return shown;
     }
     if (message && timeout > 0 && Number.isFinite(timeout)) {
       noticeTimer = setTimeout(() => {
@@ -39,10 +42,13 @@ export function createReaderNotice(notice: HTMLElement) {
         noticeTimer = undefined;
       }, timeout);
     }
+    return shown;
   }
 
   return {
     setNotice,
+    /** Clear the notice only if it is still the one `token` names. */
+    clearNotice(token: number) { if (token === shown) setNotice(""); },
     destroy() {
       destroyed = true;
       if (noticeTimer !== undefined) {

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describeError, errorFacts, CONNECTION_MESSAGE, UNREACHABLE_CODE } from "../src/shared/errors";
+import { describeError, errorFacts, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_MESSAGE, UNREACHABLE_CODE } from "../src/shared/errors";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlRequest } from "../src/server/lifecycle";
@@ -27,6 +27,11 @@ test("only an unreachable service reads as a lost connection", () => {
   expect(describeError({ status: 401, code: "session_expired" }).category).toBe("access");
   expect(describeError({ status: 500, code: "internal_error", message: "boom" })).toMatchObject({ category: "unexpected", detail: "boom", actions: ["reload"] });
   expect(describeError({ status: 503, code: "storage_unavailable" }).category).toBe("unexpected");
+  // A gateway in front of Tether answers without Tether's code while the service is down.
+  for (const status of [502, 503, 504]) expect(describeError({ status, message: "Bad Gateway" }).category).toBe("connection");
+  expect(describeError({ status: 500, message: "boom" }).category).toBe("unexpected");
+  expect(describeError({ status: 503, code: "service_stopping" }, "folio").message).toBe(CONNECTION_MESSAGE);
+  expect(describeError({ status: 500, code: "internal_error", message: "boom" }, "folio")).toMatchObject({ message: FOLIO_UNAVAILABLE_MESSAGE, detail: "boom" });
 });
 
 async function service() {

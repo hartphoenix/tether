@@ -2,7 +2,8 @@ import { mountFolio, type FolioOptions } from "./folio";
 import { openFolioBrowser } from "./folio-browser.js";
 import { createReconnectLoop } from "./reconnect";
 import { viewIsVisible } from "./view-activity";
-import { ACCESS_MESSAGE, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_MESSAGE } from "../shared/errors";
+import { describeError } from "../shared/errors";
+import { answered, responseFailure, type ApiFailure } from "./api-error";
 
 const options: FolioOptions = JSON.parse(document.getElementById("folio-options")!.textContent!);
 const root = document.getElementById("folio-root")!;
@@ -15,8 +16,8 @@ let mounted = false;
 let disposeFolio: (() => void) | undefined;
 const connection = createReconnectLoop({
   run: async signal => {
-    const response = await fetch(`${api}/snapshot`, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
-    if (!response.ok) throw Object.assign(new Error("Folio unavailable"), { status: response.status });
+    const response = await answered(`${api}/snapshot`, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    if (!response.ok) throw await responseFailure(response);
     const snapshot = await response.json();
     signal.throwIfAborted();
     if (mounted) return;
@@ -27,11 +28,8 @@ const connection = createReconnectLoop({
   },
   onError: error => {
     if (!stylesLoaded()) { notice.textContent = "Tether could not load its styles. Reload to try again."; retry.textContent = "Reload Tether"; return; }
-    const status = (error as { status?: number }).status;
-    notice.textContent = status === 401 || status === 403 ? ACCESS_MESSAGE
-      : status === undefined ? CONNECTION_MESSAGE
-      // Tether answered, so it is reachable; say what it answered.
-      : `${FOLIO_UNAVAILABLE_MESSAGE} (HTTP ${status})`;
+    const shown = describeError(error as ApiFailure, "folio");
+    notice.textContent = shown.detail ? `${shown.message} ${shown.detail}` : shown.message;
   },
 });
 retry.onclick = event => { event.preventDefault(); if (!stylesLoaded()) { location.reload(); return; } if (viewIsVisible()) connection.refresh(); };

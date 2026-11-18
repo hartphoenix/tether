@@ -53,8 +53,8 @@ import { createIdentityCache, identityColor } from "./identities";
 import { createAgentMenu } from "./agent-menu";
 import type { Identity } from "../shared/agent-identity";
 import { createAnnotationUi, captureAnchor, captureRange, registerDocumentRevision, type AnnotationThread, type AnnotationUiController } from "./annotations-ui";
-import { apiErrorMessage } from "./api-error";
-import { describeError, errorFacts, UNREACHABLE_CODE, type ErrorAction } from "../shared/errors";
+import { answered, responseFailure, type ApiFailure } from "./api-error";
+import { describeError, errorFacts, type ErrorAction } from "../shared/errors";
 import type { NoticeAction } from "./reader-notices";
 import { createChromeControls } from "./chrome-controls";
 import { createCanvas } from './canvas';
@@ -490,27 +490,13 @@ function labelCrepeTools(): void {
   });
 }
 
-type ApiFailure = Error & { status?: number; code?: string; details?: unknown };
-/** A request that never got an answer is the only failure that means Tether can't be reached. */
-async function request(pathname: string, init: RequestInit = {}): Promise<Response> {
-  try {
-    return await fetch(apiPath(pathname), {
-      ...init,
-      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
-      credentials: "same-origin",
-      headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(currentLocationVersion === undefined || pathname === "api/bootstrap" ? {} : { "x-tether-location-version": String(currentLocationVersion) }), ...init.headers },
-    });
-  } catch (cause) {
-    if (init.signal?.aborted) throw cause;
-    throw Object.assign(new Error("Tether can't be reached.", { cause }), { code: UNREACHABLE_CODE });
-  }
-}
-async function responseFailure(response: Response): Promise<ApiFailure> {
-  const text = await response.text();
-  const error: ApiFailure = new Error(apiErrorMessage(text, response.statusText));
-  error.status = response.status;
-  try { const payload = JSON.parse(text); error.code = payload.error?.code; error.details = payload.error?.details; } catch {}
-  return error;
+function request(pathname: string, init: RequestInit = {}): Promise<Response> {
+  return answered(apiPath(pathname), {
+    ...init,
+    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+    credentials: "same-origin",
+    headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(currentLocationVersion === undefined || pathname === "api/bootstrap" ? {} : { "x-tether-location-version": String(currentLocationVersion) }), ...init.headers },
+  });
 }
 async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<Response> {
   const response = await request(pathname, init);
@@ -1335,7 +1321,7 @@ addEventListener("focus", () => { void reportSeen(); });
 document.addEventListener("visibilitychange", () => { void reportSeen(); });
 addEventListener("tether-host-state", () => { void reportSeen(); });
 /** A failure other than a lost connection stops the loop until the reader looks again. */
-let stoppedOnError = false, shownError = "";
+let stoppedOnError = false, errorNotice = 0;
 const errorActions: Record<ErrorAction, NoticeAction> = {
   retry: { label: "Retry", run: () => { if (viewIsVisible()) connection.refresh(); } },
   "show-in-folder": { label: "Show in Folder", run: () => { void api("api/file/reveal", { method: "POST" }).catch(error => chrome.setNotice(error.message, 0)); } },
@@ -1354,15 +1340,14 @@ const connection = createReconnectLoop({
     await persistDraft();
     await reportSeen();
     // Clear the error once it no longer applies, leaving any notice the recovery itself set.
-    if (shownError && notice.textContent?.startsWith(shownError)) chrome.setNotice("");
-    shownError = ""; stoppedOnError = false;
+    chrome.clearNotice(errorNotice);
+    stoppedOnError = false;
   },
   onError: error => {
     const failure = describeError(error as ApiFailure);
     // Before the first load the host's abilities are unknown; the service refuses a reveal it can't do.
     const actions = failure.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized).map(action => errorActions[action]);
-    shownError = failure.message;
-    chrome.setNotice(failure.detail ? `${failure.message} ${failure.detail}` : failure.message, 0, actions);
+    errorNotice = chrome.setNotice(failure.detail ? `${failure.message} ${failure.detail}` : failure.message, 0, actions);
     if (failure.category !== "connection") { stoppedOnError = true; connection.pause(); }
   },
 });
