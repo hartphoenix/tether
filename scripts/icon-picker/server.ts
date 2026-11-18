@@ -42,7 +42,7 @@ export async function startPicker(options: { port?: number; proxyOrigin?: string
   async function persist(next: PickerState) {
     await mkdir(dirname(statePath), { recursive: true });
     const record = { ...next, library: 'lucide-static', libraryVersion: (await Bun.file(join(assets, '../package.json')).json()).version,
-      controls: catalog.map(({ id, label, area, source, phosphor, lucide, size, note, targets }) => ({ id, label, area, source, phosphor, lucide, defaultSize: size, note, targets })) };
+      controls: catalog.map(({ id, label, area, source, lucide, size, note, targets }) => ({ id, label, area, source, lucide, defaultSize: size, note, targets })) };
     await writeFile(`${statePath}.tmp`, JSON.stringify(record, null, 2) + '\n');
     await rename(`${statePath}.tmp`, statePath);
   }

@@ -61,10 +61,10 @@ assert.throws(() => assertUnique(new Map([['comment', new Set(['Comment'])], ['m
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
-  const controls = await page.locator('svg.lucide, svg.phosphor, svg[data-tether-icon]').evaluateAll(icons => icons.flatMap(svg => {
+  const controls = await page.locator('svg.lucide, svg[data-tether-icon]').evaluateAll(icons => icons.flatMap(svg => {
     const control = svg.closest('button, summary, [role="menuitem"]');
     if (!control || svg.closest('.pin, .wm-agent-icon, .wm-turn-stack')) return [];
-    const icon = svg.getAttribute('data-tether-icon') ?? [...svg.classList].find(name => /^(lucide|phosphor)-/.test(name))?.replace(/^(lucide|phosphor)-/, '');
+    const icon = svg.getAttribute('data-tether-icon') ?? [...svg.classList].find(name => /^lucide-/.test(name))?.replace(/^lucide-/, '');
     let label = control.getAttribute('aria-label') || control.textContent?.trim() || control.getAttribute('title');
     if (control.matches('[data-view="archive"]')) label = 'Show archive';
     if (control.id === 'select' && label === 'Finish selecting') label = 'Finish selecting documents';
@@ -174,7 +174,9 @@ try {
       await reader.locator('#save-review').waitFor({ state: 'visible' });
       await expectIcon(reader.locator('#save-review'), 'check-check');
       await expectIcon(reader.locator('#revert-review'), 'undo-2');
-      for (const id of ['save-review', 'revert-review']) {
+      await expectIcon(reader.locator('#previous-change'), 'arrow-up');
+      await expectIcon(reader.locator('#next-change'), 'arrow-down');
+      for (const id of ['save-review', 'revert-review', 'previous-change', 'next-change']) {
         const paint = await reader.locator(`#${id} svg`).evaluate(svg => ({ fill: getComputedStyle(svg).fill, stroke: getComputedStyle(svg).stroke }));
         assert.equal(paint.fill, 'none', `${id} must render as an outline`);
         assert.notEqual(paint.stroke, 'none', `${id} stroke is hidden`);
@@ -271,10 +273,10 @@ try {
       assert.equal(await reader.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
       const chat = reader.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
       await chat.waitFor();
-      assert.equal(await chat.locator('svg.phosphor-chat-circle-text').count(), 1);
+      assert.equal(await chat.locator('svg.lucide-message-circle-text').count(), 1);
       await expectMenuStroke(chat);
       await collect(reader, assignments);
-      assert.deepEqual([...assignments.get('chat-circle-text')!], ['Go to agent chat']);
+      assert.deepEqual([...assignments.get('message-circle-text')!], ['Go to agent chat']);
       await reader.keyboard.press('Escape');
       // The code-language picker remains functional without a search magnifier.
       const codePath = join(scratch, `${name}-code.md`);
