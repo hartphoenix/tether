@@ -12,7 +12,7 @@ export function pathChanged(): Error {
   return Object.assign(new Error("The document path changed. Reopen the intended file."), { code: "path_changed", status: 409 });
 }
 
-/** Pin the opened file, reject symlinks, and check the granted parent before returning bytes. */
+/** Pin the opened file, reject symlinks, and check that the folder did not change during this operation. `parent` is an identity observed earlier in the same operation, never kept between operations. */
 export async function readSafe(path: string, parent?: DirectoryIdentity): Promise<string> {
   if (await realpath(path) !== path) throw pathChanged();
   const directory = await directoryIdentity(path);
