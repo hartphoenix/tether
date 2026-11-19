@@ -51,7 +51,7 @@ test("pump acknowledgements keep the generation of the delivered intent", async 
       if (contract.name === "tether.ack") { acknowledgements.push(input); return Promise.resolve({ acknowledged: 1 }); }
       if (first) {
         first = false;
-        return Promise.resolve({ ...batch("A", "daemon-A", 1), intents: [{ id: "open", workspaceId: "w", url: "http://127.0.0.1:1/launch?ticket=test" }] });
+        return Promise.resolve({ ...batch("A", "daemon-A", 1), intents: [{ id: "open", workspaceId: "w", url: "http://127.0.0.1:1/s/view-test/" }] });
       }
       return new Promise<PumpBatch>(resolve => { next = resolve; });
     },

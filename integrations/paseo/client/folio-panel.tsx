@@ -10,7 +10,7 @@ import { ackRpc, folioViewRpc, type TetherSettings } from "../shared/contracts";
 import { FolioList } from "./folio-list";
 import { lendOpener, useTetherState } from "./state";
 import { isDesktop } from "./web";
-import { folioViewKey, mountFolioWebview, type FolioViewState } from "./web-folio";
+import { folioViewKey, mountFolioWebview, refusedLaunchText, type FolioViewState } from "./web-folio";
 
 function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorkspacePanelProps & { settings: TetherSettings; cacheKey: string; generation: string }) {
   const launch = useRpc(folioViewRpc);
@@ -47,7 +47,11 @@ function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorks
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       {state === "loading" ? <Text style={{ color: theme.colors.foregroundMuted, padding: 12 }}>Loading Folio…</Text> : null}
-      <View ref={container} style={{ flex: 1, display: state === "failed" ? "none" : "flex" }} />
+      <View ref={container} style={{ flex: 1, display: state === "failed" || state === "refused" ? "none" : "flex" }} />
+      {state === "refused" ? <>
+        <Text style={{ color: theme.colors.foregroundMuted, padding: 10 }}>{refusedLaunchText}, so the full Folio can't open here.</Text>
+        <FolioList {...props} />
+      </> : null}
       {state === "failed" ? <>
         <View style={{ padding: 10, gap: 6 }}>
           <Text style={{ color: theme.colors.foregroundMuted }}>Full Folio is unavailable. Showing the document list.</Text>

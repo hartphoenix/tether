@@ -80,6 +80,8 @@ import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, r
 
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_TICKET_MS = 30_000;
+/** How long a host may take to carry out a queued open; a later window must not open what the user asked for long ago. */
+const PULL_INTENT_TTL_MS = 30_000;
 /** A request, or a reader socket, for a view that no longer exists. */
 const VIEW_GONE = { status: 401, error: { code: "session_expired", message: "This view no longer exists." } };
 /** Returned by a route that upgraded its request to a WebSocket, which then needs no response. */
@@ -325,7 +327,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const trashFile = options.trashFile ?? moveToTrash;
   const pickFiles = options.pickFiles ?? (process.platform === "darwin" ? pickMarkdownFiles : undefined);
   const pickMoveDirectory = options.pickMoveDirectory ?? (process.platform === 'darwin' ? chooseMoveDirectory : undefined);
-  const pullQueue = new PullQueue({ now, ttlMs: ticketMs });
+  const pullQueue = new PullQueue({ now, ttlMs: PULL_INTENT_TTL_MS });
   const accountCheck = options.accountCheck ?? checkAccounts();
   const checkedLocal = accountCheck.status === "checked";
   const accountAllows = connectionAccountGate(options.connectionOwnerReader);

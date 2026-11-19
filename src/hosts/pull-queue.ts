@@ -32,7 +32,7 @@ type Channel = { intents: PullIntent[]; lastWait: number; waiting: number; waite
 /**
  * Daemon-held open requests for hosts that cannot be driven from outside and
  * instead pull work: the host long-polls, carries out intents, and acks them.
- * An intent lives no longer than its launch ticket.
+ * An intent that no host carried out in time is dropped, so it never opens long after it was asked for.
  */
 export class PullQueue {
   private readonly channels = new Map<string, Channel>();

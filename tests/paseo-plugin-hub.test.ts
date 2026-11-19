@@ -32,7 +32,7 @@ function fakeTether(files: Array<Record<string, unknown>> = []) {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 const entry = (path: string, openedAt: number) => ({ path, name: path.split("/").pop(), directory: "/w", repository: null, pinned: false, missing: false, attentionCount: 0, openedAt });
-const intent = (id: string, seq: number, extra: Record<string, unknown> = {}) => ({ id, seq, url: `http://127.0.0.1:1/launch?ticket=${id}`, path: "/w/a/doc.md", kind: "document", origin: "user", target: { host: "paseo", workspaceId: "ws-a" }, expiresAt: Date.now() + 30_000, ...extra });
+const intent = (id: string, seq: number, extra: Record<string, unknown> = {}) => ({ id, seq, url: `http://127.0.0.1:1/s/view-${id}/`, path: "/w/a/doc.md", kind: "document", origin: "user", target: { host: "paseo", workspaceId: "ws-a" }, expiresAt: Date.now() + 30_000, ...extra });
 const lookup: PaseoLookup = { terminalWorkspace: async id => id === "t1" ? "ws-t" : null };
 
 describe("plugin hub", () => {
@@ -46,7 +46,7 @@ describe("plugin hub", () => {
     const viewer = await hub.pump(0, false);
     expect(viewer.intents).toEqual([]);
     const first = await hub.pump(0, true);
-    expect(first.intents).toEqual([{ id: "i1", url: "http://127.0.0.1:1/launch?ticket=i1", workspaceId: "ws-a", path: "/w/a/doc.md" }]);
+    expect(first.intents).toEqual([{ id: "i1", url: "http://127.0.0.1:1/s/view-i1/", workspaceId: "ws-a", path: "/w/a/doc.md" }]);
     expect((await hub.pump(first.revision, true)).intents).toEqual([]);
     now += 10_001;
     expect((await hub.pump(first.revision, true)).intents.map(item => item.id)).toEqual(["i1"]);
@@ -216,15 +216,21 @@ describe("plugin hub", () => {
     hub.stop();
   });
 
-  test("expired intents are dropped and a restarted daemon resets the cursor", async () => {
+  test("a request no window carried out in time is dropped, and a restarted daemon resets the cursor", async () => {
     let now = 1_000;
     const tether = fakeTether();
     const hub = new Hub({ run: tether.run, now: () => now, pumpMs: 20 });
     hub.start();
-    tether.push({ cursor: 5, folio: 0, intents: [intent("old", 5, { expiresAt: 2_000 })], instanceId: "d1" });
+    // Neither carries a ticket: a view URL and an agent chat. They wait while no client can open them.
+    const chat = intent("chat", 5, { kind: "agent-chat", url: undefined, roleId: "paseo:role", documentId: crypto.randomUUID(), expiresAt: 2_000 });
+    tether.push({ cursor: 5, folio: 0, intents: [intent("old", 4, { expiresAt: 2_000 }), chat], instanceId: "d1" });
     await settle();
-    now = 2_001;
-    expect((await hub.pump(0, true)).intents).toEqual([]);
+    expect((await hub.pump(0, false)).intents).toEqual([]);
+    now = 1_999;
+    expect((await hub.pump(0, true, true)).intents.map(item => item.id)).toEqual(["old", "chat"]);
+    // Leased but never opened: after the bound, a window that arrives later opens neither.
+    now = 12_000;
+    expect((await hub.pump(0, true, true)).intents).toEqual([]);
     tether.push({ cursor: 1, folio: 0, intents: [], instanceId: "d2" });
     await settle();
     await settle();
@@ -300,7 +306,7 @@ printf '{"protocol":1,"ok":true,"data":{"profile":"%s","workspace":"%s","termina
 
 test("Folio launch uses explicit workspace/user context and validates its result", async () => {
   const calls: Array<{ args: string[]; env: Record<string, string> | undefined }> = [];
-  const launch = { url: "http://127.0.0.1:1234/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
+  const launch = { url: "http://127.0.0.1:1234/r/view-folio/" };
   const hub = new Hub({ readerHost: async () => "test-host", run: async (args, env) => { calls.push({ args, env }); return launch; } });
   expect(await hub.folioView("workspace-a")).toEqual(launch);
   expect(calls).toEqual([{ args: ["folio", "--url", "--host", "paseo"], env: { TETHER_PASEO_WORKSPACE_ID: "workspace-a", TETHER_PASEO_ORIGIN: "user", TETHER_PASEO_HOST_ID: "test-host" } }]);
@@ -374,7 +380,7 @@ test("plugin launches carry the current Paseo host identity", async () => {
   const calls: Array<Record<string, string> | undefined> = [];
   let hostId = "first-host";
   const hub = new Hub({ readerHost: async () => hostId, agentChatHost: () => undefined, run: async (_args, env) => {
-    calls.push(env); return { url: "http://127.0.0.1:1234/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
+    calls.push(env); return { url: "http://127.0.0.1:1234/r/view-folio/" };
   } });
   try {
     await hub.folioView("workspace");

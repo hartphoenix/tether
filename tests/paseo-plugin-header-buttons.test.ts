@@ -44,7 +44,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
     expect(requests).toHaveLength(1);
     expect(panels).toEqual([]);
     // The existing reader accepts the launch without loading a new session or updating openedAt.
-    intents = [{ id: "launch", seq: 2, path, documentId, url: "http://127.0.0.1:1234/launch?ticket=test", kind: "document", origin: "user", target: { workspaceId: "ws" }, expiresAt: Date.now() + 30_000 }];
+    intents = [{ id: "launch", seq: 2, path, documentId, url: "http://127.0.0.1:1234/s/view-test/", kind: "document", origin: "user", target: { workspaceId: "ws" }, expiresAt: Date.now() + 30_000 }];
     await hub.pullOnce();
     await hub.ack(["launch"]);
     acceptBatch(await hub.pump(-1, false));

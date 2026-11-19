@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { acceptBatch, hasOpener, lendOpener, runOrHold, sourceKey, type Delivery } from "../integrations/paseo/client/state";
 import type { Intent } from "../integrations/paseo/shared/contracts";
+import { intentBrowserUrl } from "../integrations/paseo/client/theme-sync";
 
-const intent = (id: string): Delivery => ({ generation: "g1", source: sourceKey(), id, url: `http://127.0.0.1:1/launch?ticket=${id}`, workspaceId: "w" });
+const intent = (id: string): Delivery => ({ generation: "g1", source: sourceKey(), id, url: `http://127.0.0.1:1/s/view-${id}/`, workspaceId: "w" });
 
 test("intents wait for a Folio panel, open exactly once, and use the oldest panel", () => {
   acceptBatch({ connection: { generation: "g1", tetherPath: "", profile: "preview" }, revision: 0, folio: [], notices: {}, intents: [], buttons: true, status: { connected: true, tether: "daemon", error: null } });
@@ -57,5 +58,21 @@ test("connection transitions drop waiting launches and preserve same-daemon dupl
   acceptBatch(batch("a3", "A", "daemon-A-restarted"));
   runOrHold({ ...intent("lost-ack"), generation: "a3" }, ack);
   expect(opened).toEqual(["lost-ack", "lost-ack"]);
+  release();
+});
+
+test("a browser tab refuses a ticket URL and retires its intent instead of having it offered again", () => {
+  acceptBatch({ connection: { generation: "g1", tetherPath: "", profile: "preview" }, revision: 0, folio: [], notices: {}, intents: [], buttons: true, status: { connected: true, tether: "daemon", error: null } });
+  const opened: string[] = [];
+  const acked: string[] = [];
+  const release = lendOpener(item => { opened.push(intentBrowserUrl(item)); }, item => { acked.push(item.id); });
+  const linux = { ...intent("linux"), url: "http://127.0.0.1:1/launch?ticket=one-use" };
+  expect(runOrHold(linux, item => { acked.push(item.id); })).toBe(true);
+  expect(runOrHold(linux, item => { acked.push(item.id); })).toBe(true);
+  expect(opened).toEqual([]);
+  expect(acked).toEqual(["linux", "linux"]);
+  runOrHold(intent("mac"), item => { acked.push(item.id); });
+  expect(opened).toHaveLength(1);
+  expect(new URL(opened[0]!).pathname).toBe("/s/view-mac/");
   release();
 });
