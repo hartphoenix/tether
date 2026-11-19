@@ -1,6 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
+export const REPOSITORY = "hartphoenix/tether";
+export const BOOTSTRAP_ASSET = "install.sh";
+export const installLine = `bash -o pipefail -c 'curl --proto "=https" --proto-redir "=https" -fsSL https://github.com/${REPOSITORY}/releases/latest/download/${BOOTSTRAP_ASSET} | bash'`;
+
 type Archive = { architecture: "arm64" | "x64"; sha256: string };
 
 /** Hashes and URLs belong to this versioned installer, never a downloaded sidecar. */
@@ -41,7 +45,7 @@ ${cases}
   download_dir=$(mktemp -d)
   echo 'Downloading Tether ${version}…'
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 600 \\
-    "https://github.com/hartphoenix/tether/releases/download/v${version}/$asset" --output "$download_dir/$asset"
+    "https://github.com/${REPOSITORY}/releases/download/v${version}/$asset" --output "$download_dir/$asset"
   # The embedded installer verifies the archive before extracting or running anything.
   /bin/bash -s -- --archive "$download_dir/$asset" --sha256 "$expected_sha" --version v${version} \${no_open:+"$no_open"} <<'TETHER_PACKAGE_INSTALLER'
 ${installer.trimEnd()}
