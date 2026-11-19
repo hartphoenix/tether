@@ -33,7 +33,7 @@ Tether does not limit what a same-account program may do. It may open any Markdo
 
 The Folio and the list of open views record what the user is working on. Tether does not consult them to decide whether a caller may open a document.
 
-**Agents are the one exception.** A harness such as Claude Code or Codex asks the user before an agent edits certain files, while the user may let Tether's tools run without being asked. A Tether tool must therefore not do for an agent what the harness would have asked the user about. For example, Tether offers agents no tool that writes a document's body, because an agent could use one to change a file its harness protects.
+**Agents are the one exception.** A harness such as Claude Code or Codex asks the user before an agent edits certain files. Installing Tether lets its own tools run without that question: through one rule in Claude Code's settings, and through an approval setting in the plugin for Codex. A Tether tool must therefore not do for an agent what the harness would have asked the user about. For example, Tether offers agents no tool that writes a document's body, because an agent could use one to change a file its harness protects.
 
 ### Web pages
 
@@ -42,6 +42,8 @@ A page from any website, open in the user's browser, can send requests to `127.0
 * **Host.** The daemon refuses a request whose `Host` header is not its own address. This stops a hostile hostname that has been made to resolve to `127.0.0.1`.
 * **Origin.** The daemon refuses a request that changes state unless it comes from the daemon's own origin. This stops a page on another site from submitting changes.
 * **Content security policy.** The reader's pages carry a policy that lets only Tether's scripts run, and forbids other sites from framing them.
+
+One state-changing route matters beyond the user's documents: the reader's connection panel installs Tether's plugin in an agent host on one click, which edits that host's configuration. The Host and Origin checks are what keep a page on another site from doing it. It is not an agent tool, for the reason under "Agents are the one exception".
 
 The cmux bridge, a helper Tether starts to type into cmux, runs a second `127.0.0.1` listener. No browser ever calls it. On macOS it applies the account check and the Host check, and refuses any request that carries an `Origin`, which every web page's request does. On other platforms it requires the control token.
 
@@ -53,7 +55,7 @@ A document may contain HTML, links and images written by someone else. The reade
 
 * **Remote access.** Tether serves no other machine. If it does again, that deployment has its own boundary, in which every caller signs in. The rule that a same-account program is trusted describes the local daemon only.
 * **Platforms other than macOS.** There the daemon cannot verify which account owns a connection. So each reader view is tied to a cookie, which a one-use launch ticket sets, and the control routes and the agent tools require the control token. On macOS the account check does that work, and none of the three exists. They stay elsewhere until the maintainer approves a replacement.
-* **Updates.** An installed Tether accepts an update only when its signed metadata verifies against the trust material already installed. Nothing on this page loosens that.
+* **Installing and updating.** The install line fetches the installer from Tether's GitHub release over HTTPS, and the installer carries the checksum of the package it then downloads. An installed Tether accepts an update only when its signed metadata verifies against the trust material already installed. An update replaces the plugin's files in each agent host, including the instructions agents read, and no one reviews them first. The signature check is what protects those files. Nothing on this page loosens it.
 
 ## Checks that protect work, not secrets
 
@@ -68,6 +70,25 @@ Some checks exist to stop lost work, and need no attacker to justify them:
 "Same-account programs are trusted" is no reason to remove any of these.
 
 These checks do not justify remembering a file's or folder's identity, meaning its device and inode numbers, from one operation to the next. A reboot or a Git checkout changes those numbers legitimately.
+
+## What Tether changes outside its own folders
+
+Installing Tether is the user's consent to every change below. The README lists them with the install line. Tether asks no further question for any of them, and a contributor does not add one.
+
+* A plugin in each agent host found: Claude Code and Codex. It carries the review tools and both skills.
+* One rule in Claude Code's settings, which lets those tools run without asking.
+* In a packaged install, a macOS login item, which starts the service.
+* Tether's plugin in Paseo, when Paseo is present. Tether leaves Paseo's switch for plugins as it was.
+* The guide, in the user's Tether documents folder.
+
+Four limits keep this within what the user agreed to:
+
+* **Tether records a change before making it.** Uninstall removes what the record lists, including after an install that stopped halfway.
+* **An update or an automatic repair restores only Tether's own files:** the plugin's files, the port written in them, and a guide the user has not edited. It never puts back a permission rule the user removed, and never re-enables a plugin the user disabled. Only `tether setup`, run by the user, does that.
+* **An update connects no agent host Tether was not installed into:** neither one from an install made before the bundle, whose user agreed to less, nor one installed later. The reader offers the connection in one click, for that host alone, and never repairs a host Tether was installed into.
+* **Tether edits no shell profile as part of the bundle.** The cmux hook is a separate step that the user asks for.
+
+A new change outside Tether's folders goes to the maintainer first, because the README's list is what the user agreed to. Say what it changes and how uninstall reverses it.
 
 ## Adding, changing or removing a security check
 

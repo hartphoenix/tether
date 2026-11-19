@@ -338,7 +338,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
         agentSkillReviews: await pendingAgentSkillReviews(config),
         configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, bundle,
-        report: [...bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."], ...bundle.notFound, ...bundle.connections.map(item => item.message)],
+        report: [...bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."], ...bundle.notFound, ...bundle.hosts.map(item => item.message)],
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };
     }

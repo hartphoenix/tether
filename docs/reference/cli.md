@@ -263,7 +263,7 @@ The result's `bundle` lists each part with its `state`: `ok`, `changed`, `failed
 
 `--agent-directory /absolute/skills` copies the review skill into a skills directory, for an agent without a plugin. Add `--skills tetherball` for both skills, or `--skills tether-review,tetherball` explicitly. Setup reports `agents` with each identity, path and result. No skill is copied without the directory flag.
 
-`tether doctor` runs the same comparison without changing anything. `bundle.differences` lists each part that differs, with `state` `missing`, `differs`, `disabled` or `could_not_check` and a message; `could_not_check` carries the reason and never means "not set up". `bundle.connections` gives, for each agent host, `lastReached`: when it last connected to this profile's service, or null. `report` holds the same as lines.
+`tether doctor` runs the same comparison without changing anything. `bundle.differences` lists each part that differs, with `state` `missing`, `differs`, `disabled` or `could_not_check` and a message; `could_not_check` carries the reason and never means "not set up". `bundle.hosts` gives, for each agent host, its `state`: `connected` (in place, and it has reached this profile's service), `set_up` (in place, not yet reached), `differs` (Tether was installed into it and something differs), `available` (found, but Tether was never installed into it) or `not_found`; `lastReached`, when it last connected, or null; `differences`, doctor's messages for its parts; and `message`, its line in `report`. The reader's connection panel shows the same. `report` holds the same as lines.
 
 ## Visual evidence
 
