@@ -54,8 +54,8 @@ try {
   await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
   const disconnectedLease = daemon.hostTurns.lease("local", "fixture-host", "reader-check");
   daemon.hostTurns.release("local", "fixture-host", disconnectedLease.token);
-  // A Go waiting for its host stays underway while the host is away.
-  await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="underway"]') !== null);
+  // A Go waiting for its host stays underway while the host is away, and says so.
+  await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="underway"] .wm-turn-button')?.getAttribute("aria-label")?.includes("The host turn adapter is disconnected") === true);
   const queuedButton = page.locator('.wm-turn-agent[data-state="underway"] .wm-turn-button');
   if (!await queuedButton.isVisible()) await page.locator("#comment").click();
   await queuedButton.press("ContextMenu");
@@ -103,6 +103,7 @@ try {
   // Pressed while the host is away: kept for the host, which delivers it when it returns.
   await unavailable.dispatchEvent("click");
   await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="underway"] .wm-turn-button')?.getAttribute("aria-label")?.includes("The host turn adapter is disconnected") === true);
   const held = daemon.hostTurns.snapshot("local", "fixture-host").signals;
   assert.equal(held.length, signalCount + 1);
   const back = daemon.hostTurns.lease("local", "fixture-host", "reader-check");

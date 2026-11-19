@@ -7,7 +7,7 @@ import { receiptOf, type Receipt, type TurnRoute } from "../turn-route";
 import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { HostSignal, HostTurns } from "../../server/host-turns";
+import { carriedReview, type HostSignal, type HostTurns } from "../../server/host-turns";
 
 import { LOCAL_HOSTS, LOCAL_HOST_IDS, isLocalHost, type LocalHostId } from "./local-target";
 export { LOCAL_HOSTS, isLocalHost, deliveryOf, cmuxTurnLine, refusedText, type LocalHostId, type Delivery } from "./local-target";
@@ -160,10 +160,9 @@ export class LocalTurnDelivery {
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {
     this.routes = [new CmuxClaudeRoute(this), new CodexQueueRoute(this), new CmuxTypeRoute(this), new PullRoute(this)];
   }
+  /** The agent's own turn wait claims a pulled Go; until then the registration says nobody is listening. */
   async deliverPull(signal: HostSignal): Promise<Receipt> {
-    const current = this.turns.signal(signal.signalId) ?? signal;
-    if (current.state === "pending") this.note(current, PULL_REASON);
-    return receiptOf(this.turns.signal(signal.signalId) ?? current);
+    return receiptOf(this.turns.signal(signal.signalId) ?? signal);
   }
   async deliverPush(signal: HostSignal): Promise<Receipt> {
     // Always reread durable state: a stale caller cannot resend an already claimed press.
@@ -382,6 +381,6 @@ export class LocalTurnDelivery {
   }
   private result(signal: HostSignal): Wait {
     return { turn: { signalId: signal.signalId, cursor: cursorOf(signal), sequence: 0, requestedAt: signal.requestedAt, path: signal.path, agentId: signal.agentId },
-      ...(signal.review === undefined ? {} : { review: JSON.parse(signal.review) }) };
+      ...(carriedReview(signal.text) === undefined ? {} : { review: carriedReview(signal.text) }) };
   }
 }

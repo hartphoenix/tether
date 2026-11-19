@@ -1,6 +1,6 @@
 import { goDatabase } from "./go-store";
 import { test, expect } from "bun:test";
-import { HostTurns, UNCONFIRMED_GO_LIMIT_MS, turnEventStream } from "../src/server/host-turns";
+import { HostTurns, UNCONFIRMED_GO_LIMIT_MS, carriedReview, turnEventStream } from "../src/server/host-turns";
 
 const registration = { documentId: "doc-a", machineId: "machine-a", path: "/a.md", agentId: "paseo:agent-a", hostId: "host-a", owner: "local" };
 test("role takeover moves every registration, cancels unsent invitations, and fences stale receivers", () => {
@@ -121,7 +121,8 @@ test("transport loss preserves a queued invitation across restart without making
     const first = service.lease("local", "host-a", "adapter");
     const signal = service.enqueue(service.prepare("doc-a", registration.agentId, "offline-press"));
     service.release("local", "host-a", first.token);
-    expect(service.agents("doc-a")[0]).toMatchObject({ state: "underway", signalId: signal.signalId, cancellable: true });
+    // Underway, and it says what holds it: nothing moves until the host returns.
+    expect(service.agents("doc-a")[0]).toMatchObject({ state: "underway", signalId: signal.signalId, cancellable: true, reason: "The host turn adapter is disconnected" });
     expect(service.agents("idle-document")[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("disconnected") });
     service = new HostTurns(db);
     expect(service.agents("doc-a")[0]).toMatchObject({ state: "underway", signalId: signal.signalId });
@@ -258,5 +259,24 @@ test("a host's turn error fails the Go it had accepted", () => {
     f.update(press.signalId, "claim"); f.update(press.signalId, "accepted");
     f.activity(false, { error: "Paseo reported a failed turn. Review the agent conversation.", at: Date.now() + 1 });
     expect(f.agent()).toMatchObject({ state: "failed", reason: "Paseo reported a failed turn. Review the agent conversation." });
+  } finally { f.db.close(); }
+});
+
+test("Go reads only unsettled invitations, through the state index, and stores each review once", () => {
+  const f = lifecycle();
+  try {
+    for (let i = 0; i < 50; i++) {
+      const done = f.service.enqueue(f.service.prepare("doc-a", registration.agentId, `done-${i}`, JSON.stringify({ threads: [{ body: "x".repeat(1000) }] })));
+      f.update(done.signalId, "claim"); f.update(done.signalId, "failed", { reason: "fixture" });
+    }
+    const open = f.service.enqueue(f.service.prepare("doc-a", registration.agentId, "open", JSON.stringify({ threads: [{ body: "<tether-review> inside" }] })));
+    expect(f.service.snapshot("local", "host-a").signals.map(s => s.signalId)).toEqual([open.signalId]);
+    const plans = [`SELECT payload FROM host_turn_signals WHERE json_extract(payload, '$.state') IN ('pending', 'dispatching', 'sent', 'accepted')`,
+      `SELECT MIN(json_extract(payload, '$.sentAt')) FROM host_turn_signals WHERE json_extract(payload, '$.state') = 'sent'`]
+      .map(query => (f.db.query(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[]).map(row => row.detail).join(" "));
+    for (const plan of plans) expect(plan).toContain("USING INDEX host_turn_signals_state");
+    const payload = (f.db.query("SELECT payload FROM host_turn_signals WHERE id=?").get(open.signalId) as { payload: string }).payload;
+    expect(payload.split("inside").length - 1).toBe(1);
+    expect(carriedReview(open.text)).toEqual({ threads: [{ body: "<tether-review> inside" }] });
   } finally { f.db.close(); }
 });

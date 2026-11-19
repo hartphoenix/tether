@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { LOCAL_HOSTS, deliveryOf, isLocalHost } from "../hosts/routes/local";
-import { settled, type HostSubscription, type HostSignal, type InvitationState, type ReachInventory } from "../../integrations/paseo/shared/turns";
+import { settled, type HostSubscription, type HostSignal, type ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
 
 export const MAX_LABEL_LENGTH = 60;
@@ -26,6 +26,13 @@ const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&
 const goMarker = (path: string, documentId: string, signalId: string) => `<tether-turn path="${xml(path)}" document-id="${xml(documentId)}" signal-id="${signalId}" />`;
 /** A review carried in a Go: JSON with `<` escaped, so the block's end tag never occurs inside it. */
 const goReview = (review: string) => `<tether-review>${review.replaceAll("<", "\\u003c")}</tether-review>`;
+/** The review a Go's message carries, parsed; the message is its one copy. */
+export const carriedReview = (text: string): unknown => {
+  const block = /<tether-review>([^]*)<\/tether-review>/.exec(text)?.[1];
+  return block === undefined ? undefined : JSON.parse(block);
+};
+/** Rows of unsettled invitations; settled ones stay for receipts and are never read in bulk. */
+const UNSETTLED = `json_extract(payload, '$.state') IN ('pending', 'dispatching', 'sent', 'accepted')`;
 
 /**
  * Durable Go invitations: one lifecycle for every host. A press is never refused. A send is
@@ -112,8 +119,8 @@ export class HostTurns {
   }
   /** Every unsettled invitation. */
   private unsettled(): HostSignal[] {
-    return (this.db.query("SELECT payload FROM host_turn_signals").all() as { payload: string }[])
-      .map(row => JSON.parse(row.payload) as HostSignal).filter(s => !settled(s.state));
+    return (this.db.query(`SELECT payload FROM host_turn_signals WHERE ${UNSETTLED}`).all() as { payload: string }[])
+      .map(row => JSON.parse(row.payload) as HostSignal);
   }
   /** Invitations of one registration, oldest first. */
   private invitationsOf(documentId: string, agentId: string): HostSignal[] {
@@ -192,7 +199,7 @@ export class HostTurns {
     const signalId = crypto.randomUUID();
     const marker = goMarker(subscription.path, documentId, signalId);
     return { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
-      ...(review === undefined ? {} : { review }), text: review === undefined ? marker : `${goReview(review)}\n\n${marker}` };
+      text: review === undefined ? marker : `${goReview(review)}\n\n${marker}` };
   }
   /**
    * Publish a prepared invitation once. A press is never refused: an earlier press of the same
@@ -231,11 +238,12 @@ export class HostTurns {
       const unavailable = !this.connected(s.owner, s.hostId) ? "The host turn adapter is disconnected" : s.availability;
       const busy = this.activities.get(this.activityKey(s.owner, s.hostId, recipient(s)))?.running === true;
       const state: AgentState = underway ? "underway" : unavailable ? "unavailable" : signal?.state === "failed" ? "failed" : busy ? "busy" : "ready";
-      const reason = state === "unavailable" ? unavailable : state === "failed" || state === "underway" ? signal!.reason : undefined;
+      // A Go underway says what holds it: first the host's own unavailability, since nothing moves until it returns.
+      const reason = state === "unavailable" ? unavailable : state === "underway" ? unavailable ?? signal!.reason : state === "failed" ? signal!.reason : undefined;
       return { agentId: s.agentId, delivery: deliveryOf(s.hostId), ...(s.label ? { label: s.label } : {}), state,
         ...(reason ? { reason } : {}), ...(signal ? { signalId: signal.signalId } : {}),
         ...(signal?.state === "pending" ? { cancellable: true } : {}),
-        ...(underway && signal!.wait ? { wait: signal!.wait } : {}) };
+        ...(underway && !unavailable && signal!.wait ? { wait: signal!.wait } : {}) };
     });
   }
   lease(owner: string, hostId: string, instance: string): { token: string; until: number } {
@@ -349,7 +357,8 @@ export class HostTurns {
   }
   private schedule(): void {
     clearTimeout(this.limitTimer);
-    const due = Math.min(...this.unsettled().filter(s => s.state === "sent").map(s => Date.parse(s.sentAt!) + UNCONFIRMED_GO_LIMIT_MS));
+    const sent = this.db.query(`SELECT MIN(json_extract(payload, '$.sentAt')) AS at FROM host_turn_signals WHERE json_extract(payload, '$.state') = 'sent'`).get() as { at: string | null };
+    const due = sent.at ? Date.parse(sent.at) + UNCONFIRMED_GO_LIMIT_MS : Infinity;
     if (!Number.isFinite(due)) return;
     this.limitTimer = setTimeout(() => this.expire(), Math.max(0, due - this.now()) + 10);
     this.limitTimer.unref?.();

@@ -153,6 +153,8 @@ export function createSchema(db: Database): void {
       PRIMARY KEY (document_id, participant_id)
     );
     CREATE TABLE host_turn_signals (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL);
+    -- Go reads only unsettled invitations; settled ones accumulate as receipts.
+    CREATE INDEX host_turn_signals_state ON host_turn_signals(json_extract(payload, '$.state'));
     CREATE TABLE host_turn_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
     INSERT INTO host_turn_meta VALUES (1, 0);
     CREATE TABLE turn_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, payload TEXT NOT NULL);

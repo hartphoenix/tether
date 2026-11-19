@@ -317,8 +317,9 @@ test("retained tether:wave registrations persist and complete Go through the loc
     const stored = f.daemon.service.store.db.query("SELECT host_id FROM endpoints WHERE participant_id=?").get(subscription.agentId) as { host_id: string };
     expect(stored.host_id).toBe("tether:wave");
     await r.press("claude:legacy");
-    // This reason is written by the lease/snapshot loop, before turn wait claims the press.
-    await until(async () => (await r.turns())[0]?.reason === "Waiting for the agent's turn wait");
+    // Until turn wait claims the press, the Go says what holds it: nobody is listening.
+    await until(async () => (await r.turns())[0]?.reason === "The agent is not listening; run turn wait");
+    expect((await r.turns())[0]?.state).toBe("underway");
     const received = await f.agents.terminal("legacy")(["turn", "wait", f.path, "--actor", "Legacy", "--timeout", "0"]);
     expect(received.data.turn.agentId).toBe("claude:legacy");
     expect((await r.turns())[0]).toMatchObject({ state: "underway", delivery: "pull" });
@@ -355,8 +356,8 @@ test("plain terminals pull through turn wait, and rearming never replays", async
     await until(async () => (await r.turns())[0]?.state === "unavailable");
     expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("turn wait") });
     await r.press("claude:plain");
-    await until(async () => (await r.turns())[0]?.reason === "Waiting for the agent's turn wait");
-    expect((await r.turns())[0]).toMatchObject({ state: "underway", reason: "Waiting for the agent's turn wait" });
+    await until(async () => (await r.turns())[0]?.state === "underway");
+    expect((await r.turns())[0]).toMatchObject({ state: "underway", reason: "The agent is not listening; run turn wait" });
     const terminal = await f.agents.codex("thread")(["turn", "assign", handoffOf((await r.prompt("?add=1")).prompt)]);
     expect(terminal.data).toMatchObject({ identity: { id: "codex:thread" }, delivery: { mode: "pull" } });
     expect(f.subscriptions().find(s => s.recipientId === "codex:thread")!.hostId).toBe("tether:terminal");

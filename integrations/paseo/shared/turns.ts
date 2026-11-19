@@ -14,8 +14,6 @@ export type InvitationState = "pending" | "dispatching" | "sent" | "accepted" | 
 export type HostSignal = HostSubscription & {
   signalId: string; operationId: string; requestedAt: string; text: string;
   state: InvitationState;
-  /** The review this Go carries, as review_start returns it; absent for a handoff. */
-  review?: string;
   sentAt?: string; acceptedAt?: string; reason?: string; position?: unknown;
   /** Sends made after a check proved an earlier one did not arrive. */
   resent?: number;
