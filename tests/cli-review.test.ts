@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runCli } from "../src/cli/main";
 import { resolveConfig } from "../src/server/config";
@@ -75,6 +75,51 @@ test("ordinary writes retain safe receipts, replay, conflicts, and file safety",
   expect(await readFile(f.path, "utf8")).toBe("New body\n");
   // The agent's reply acknowledged its own thread, up to the reply; its resolve is its own event.
   expect((await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
+});
+
+test("oversized reply and save body files are refused before applying changes", async () => {
+  const f = await fixture();
+  const original = await readFile(f.path, "utf8");
+  const { bodyRevision } = await f.call(["document", "read", f.path]);
+  const { mutation: { appliedEventId: threadId } } = await f.comment("oversize-seed");
+  const replyFile = join(f.root, "reply.txt");
+  const saveFile = join(f.root, "save.txt");
+  await writeFile(replyFile, "r".repeat(300_000));
+  await writeFile(saveFile, "s".repeat(17 * 1024 * 1024));
+  const refused = {
+    exitCode: 1,
+    response: { ok: false, error: { code: "input_too_large", details: { outcome: "not_applied", retrySafe: true } } },
+  };
+  // Use the actual file reader, which the fixture's body injection bypasses.
+  const run = (args: string[]) => runCli(args, { config: f.config });
+  const save = await run(["document", "save", f.path, "--expected-body-revision", bodyRevision, "--body-file", saveFile]);
+  const reply = await run(["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", replyFile, "--operation-id", "oversize-reply", "--expected-thread-sequence", "1"]);
+  expect(await readFile(f.path, "utf8")).toBe(original);
+  expect((await f.call(["thread", f.path, threadId])).thread.sequence).toBe(1);
+  expect([save, reply]).toMatchObject([refused, refused]);
+});
+
+test("folio locate follows a symlinked parent to a missing document's conversation", async () => {
+  const f = await fixture();
+  const real = join(f.root, "real");
+  const alias = join(f.root, "alias");
+  await mkdir(real);
+  await symlink(real, alias, "dir");
+  const original = join(real, "doc.md");
+  const destination = join(real, "other.md");
+  const body = "A unique passage to discuss.\n";
+  await writeFile(original, body);
+  await f.call(["folio", "add", original]);
+  const { documentId } = await f.call(["document", "read", original]);
+  const { mutation: { appliedEventId: threadId } } = await f.call(
+    ["comment", original, "--actor", "hart", "--agent-id", "hart", "--quote", "unique passage", "--body-file", "-", "--operation-id", "locate-seed"],
+  );
+  await writeFile(destination, body);
+  await rm(original);
+  expect(await f.call(["folio", "locate", join(alias, "doc.md"), "--new-path", destination])).toMatchObject({
+    id: documentId, path: destination,
+  });
+  expect((await f.call(["thread", destination, threadId])).messages[0].body).toBe("A question");
 });
 
 test("review commands accept the document ID delivered by a Go press", async () => {
@@ -155,4 +200,21 @@ test("a long edited message is cut on its page and read whole from its edit even
     expect(++pages).toBeLessThan(200);
   }
   expect(joined).toBe(text);
+});
+
+test("an offset event read marks the remainder truncated only when it is cut", async () => {
+  const f = await fixture();
+  const { mutation: { appliedEventId: threadId } } = await f.comment("offset-seed");
+  const body = "a".repeat(10_000) + "z";
+  const { mutation: { appliedEventId: eventId } } = await f.call(
+    ["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "offset-reply", "--expected-thread-sequence", "1"],
+    body,
+  );
+  const args = ["event", f.path, eventId, "--offset", "4094"];
+  const { event: cut } = await f.call([...args, "--max-bytes", "2048"]);
+  expect(cut).toMatchObject({ truncated: true, offset: expect.any(Number) });
+  const { event: complete } = await f.call(args);
+  expect(complete.body).toBe(body.slice(4094));
+  expect(complete).not.toHaveProperty("truncated");
+  expect(complete).not.toHaveProperty("offset");
 });

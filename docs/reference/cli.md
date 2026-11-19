@@ -35,14 +35,16 @@ Use `event FILE EVENT_ID` for immutable historical details when current thread t
 Acknowledgement records what the agent has reviewed. Resolution records whether the human still needs to read or act on a thread.
 
 ```sh
-tether reply /path/to/doc.md THREAD_ID --actor "Go button review" --body-file /tmp/reply.txt --operation-id UNIQUE_ID --expected-thread-sequence THREAD_SEQUENCE
-tether acknowledge /path/to/doc.md --actor "Go button review" --cursor REVIEWED_CURSOR --operation-id ANOTHER_UNIQUE_ID
+tether reply /path/to/doc.md THREAD_ID --actor "Go button review" --agent-id AGENT_ID --body-file /tmp/reply.txt --operation-id UNIQUE_ID --expected-thread-sequence THREAD_SEQUENCE
+tether acknowledge /path/to/doc.md --actor "Go button review" --agent-id AGENT_ID --cursor REVIEWED_CURSOR --operation-id ANOTHER_UNIQUE_ID
 ```
+
+`AGENT_ID` is the `agent.id` your first command returned; an agent session's own ID needs no flag (see [Agent identity](#agent-identity)).
 
 Start a thread on a passage with `comment`. The quote is rendered text, without Markdown syntax. When it repeats in the document, add the words just before it with `--prefix` or just after it with `--suffix`:
 
 ```sh
-tether comment /path/to/doc.md --actor "Go button review" --quote "the limit" --suffix " is 20 MB" --body-file /tmp/comment.txt --operation-id UNIQUE_ID
+tether comment /path/to/doc.md --actor "Go button review" --agent-id AGENT_ID --quote "the limit" --suffix " is 20 MB" --body-file /tmp/comment.txt --operation-id UNIQUE_ID
 ```
 
 If the quote is still ambiguous, the error lists candidates, each with up to 120 characters before and after it as `prefix` and `suffix`. Either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`.

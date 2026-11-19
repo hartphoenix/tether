@@ -563,7 +563,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return record;
     }
     let path = resolve(reference), record = privateStore.documentForPath(path);
-    if (!record) { try { path = await realpath(path); } catch {} record = privateStore.documentForPath(path); }
+    if (!record) {
+      try {
+        path = await realpath(path);
+      } catch {
+        try { path = join(await realpath(dirname(path)), basename(path)); } catch {}
+      }
+      record = privateStore.documentForPath(path);
+    }
     if (!record) throw Object.assign(new Error("The path is not registered in Folio."), {code:"folio_entry_missing",status:403});
     return record;
   }

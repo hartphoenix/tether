@@ -64,7 +64,7 @@ export function wholeItem(item: Record<string, any>, maxBytes: number, offset = 
     const original = typeof result.body === "string" ? result.body : undefined;
     if (offset > (original?.length ?? 0)) fail("Offset is beyond this item.");
     if (original !== undefined) result.body = original.slice(offset);
-    if (bytes(result) <= maxBytes && offset === 0) return result;
+    if (bytes(result) <= maxBytes) return result;
     const strings: Array<{ parent: Record<string, any>; key: string }> = [];
     const visit = (value: Record<string, any>) => {
         for (const [key, child] of Object.entries(value)) {
