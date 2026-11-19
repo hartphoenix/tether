@@ -54,7 +54,7 @@ export async function installAgentSkill(directory: string, config: TetherConfig,
     try { await copyFile(source, path, constants.COPYFILE_EXCL); }
     catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
-      if (await regularFile(path) !== content) throw new Error(`Existing skill differs; review it before updating: ${path}`);
+      if (await regularFile(path) !== content) throw Object.assign(new Error(`Existing skill differs; review it before updating: ${path}`), { code: "skill_differs", status: 409 });
       installed = false;
     }
     await atomicWrite(registryPath(config), JSON.stringify([...entries.filter(entry => entry.path !== path), { skill, path, sha256: hash(content) }]) + "\n");
@@ -65,7 +65,7 @@ export async function installAgentSkill(directory: string, config: TetherConfig,
 /** Adding Tetherball must preserve an already registered, customized dependency. */
 export async function installSelectedAgentSkills(directory: string, config: TetherConfig, selection?: string, root = runtimeRoot(), onInstalled: (path: string) => void = () => {}) {
   const ids = selectedAgentSkills(selection);
-  const installed: Array<{ skill: AgentSkillId; path: string; installed: boolean }> = [];
+  const installed: Array<{ skill: AgentSkillId; path: string; installed: boolean; differs?: true }> = [];
   for (const skill of ids) {
     const path = resolve(directory, skill, "SKILL.md");
     if (skill === "tether-review" && ids.includes("tetherball")) {
@@ -75,7 +75,13 @@ export async function installSelectedAgentSkills(directory: string, config: Teth
         if (present) { installed.push({ skill, path, installed: false }); onInstalled(path); continue; }
       }
     }
-    installed.push({ skill, ...await installAgentSkill(directory, config, root, skill) });
+    try {
+      installed.push({ skill, ...await installAgentSkill(directory, config, root, skill) });
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "skill_differs") throw cause;
+      installed.push({ skill, path, installed: false, differs: true });
+      continue;
+    }
     onInstalled(path);
   }
   return installed;

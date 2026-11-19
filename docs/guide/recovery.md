@@ -67,7 +67,7 @@ tether daemon stop
 tether backup --output /absolute/path/to/new-backup-directory
 ```
 
-The backup is private; it contains conversations and drafts. It writes its checksum manifest last, so an interrupted backup isn't treated as complete. It leaves out Markdown files, customized skills, skill update registrations, login startup and browser cookies. After restoring, run setup to re-register skills and recreate the guide's banner, enable login startup again if wanted, and reopen documents; unchecked listeners also issue new cookies.
+The backup is private; it contains conversations and drafts. It writes its checksum manifest last, so an interrupted backup isn't treated as complete. It leaves out your Markdown files, customized skills, skill update registrations, login startup and browser cookies. It keeps the Markdown files in Tether's own documents folder, such as the guide, and restore writes them back. After restoring, run setup to re-register skills and recreate the guide's banner, enable login startup again if wanted, and reopen documents; unchecked listeners also issue new cookies.
 
 Restore into a new directory and run Tether against it, as two separate commands:
 

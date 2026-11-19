@@ -17,7 +17,7 @@ tether setup
 - **Claude Code** gets the plugin and one rule in its `settings.json`, `mcp__plugin_tether_tether__*`, so it doesn't ask before each Tether tool.
 - **Codex** gets the plugin with its tools approved. Codex needs `codex plugin add`, which 0.166.0 has; setup says so if your Codex lacks it.
 
-Setup also records your profile as the default, so `tether` commands reach it without `TETHER_PROFILE`. It keeps the plugin's files in `~/Library/Application Support/tether/plugins/`. Claude Code reads them there; Codex keeps its own copy, which setup and updates refresh.
+Setup also records your profile as the default, so `tether` commands reach it without `TETHER_PROFILE`. It keeps the plugin's files in `~/Library/Application Support/tether/plugins/`. Claude Code reads them there, though it also keeps a copy under `~/.claude/plugins/cache/`; Codex keeps its own copy, which setup and updates refresh.
 
 Start a new Claude Code or Codex session after setup. A session that was already open, including one whose agent ran setup, doesn't have Tether's tools.
 
@@ -49,7 +49,7 @@ An agent without plugin support can still use Tether through the `tether` CLI, d
 tether setup --agent-directory /absolute/path/to/skills --skills tetherball
 ```
 
-`--skills tetherball` copies both bundled skills; `--skills tether-review` copies the review skill alone, which is also the default. Agents: if you can't determine your skills directory, ask the user. Setup won't overwrite a copy that differs from the bundled one.
+`--skills tetherball` copies both bundled skills; `--skills tether-review` copies the review skill alone, which is also the default. Agents: if you can't determine your skills directory, ask the user. Setup won't overwrite a copy that differs from the bundled one; it lists the copy under "Not done:" and finishes the rest.
 
 ## Tetherball
 

@@ -1,12 +1,42 @@
-import { mkdtemp, readFile, writeFile, chmod, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdtemp, readFile, writeFile, chmod, readdir, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
+import type { Nodes } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { resolveConfig } from "../src/server/config";
 import { controlLaunch } from "../src/server/lifecycle";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
 
 const root = resolve(process.argv[2] ?? "");
 if (!process.argv[2]) throw new Error("Usage: bun scripts/check-release.ts <candidate-directory>");
+
+function* linkTargets(node: Nodes): Generator<string> {
+  if (node.type === "link" || node.type === "image") yield node.url;
+  if (node.type === "text") {
+    for (const match of node.value.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)) yield match[1]!;
+  }
+  if ("children" in node) for (const child of node.children) yield* linkTargets(child);
+}
+
+async function checkDocLinks(docs: string) {
+  const parser = unified().use(remarkParse);
+  for await (const file of new Bun.Glob("**/*.md").scan({ cwd: docs, dot: true })) {
+    const path = join(docs, file);
+    for (const target of linkTargets(parser.parse(await readFile(path, "utf8")))) {
+      if (/^https?:/i.test(target)) continue;
+      const localPath = decodeURIComponent(target.split(/[?#]/, 1)[0]!.trim());
+      if (!localPath) continue;
+      const resolved = await realpath(resolve(dirname(path), localPath)).catch(() => null);
+      const fromDocs = resolved ? relative(docs, resolved) : "";
+      if (!resolved || isAbsolute(fromDocs) || fromDocs === ".." || fromDocs.startsWith(`..${sep}`) || !(await stat(resolved)).isFile()) {
+        throw new Error(`docs/${file}: ${target} does not resolve to a file inside the package's docs.`);
+      }
+    }
+  }
+}
+
+await checkDocLinks(await realpath(join(root, "docs")));
 const scratch = await mkdtemp(join(tmpdir(), "tether-release-check-"));
 const config = resolveConfig({ configDir: join(scratch, "config"), runtimeDir: join(scratch, "runtime") });
 const env = { HOME: join(scratch, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: tmpdir(), TETHER_CONFIG_DIR: config.configDir,

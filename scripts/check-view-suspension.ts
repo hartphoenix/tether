@@ -1,5 +1,5 @@
 import { chromium, webkit, type Page } from 'playwright';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createDaemon } from '../src/server/server';
@@ -18,13 +18,16 @@ const hostState = (page: Page, visible: boolean, folioRevision?: string) => page
 try {
   await daemon.ready;
   const path = join(root, 'document.md');
-  await writeFile(path, '# Suspension\n\n' + Array.from({ length: 70 }, (_, i) => `Paragraph ${i}: reading position and retained state.\n\n`).join(''));
   for (const [name, engine] of Object.entries({ chromium, webkit })) {
+    await writeFile(path, '# Suspension\n\n' + Array.from({ length: 70 }, (_, i) => `Paragraph ${i}: reading position and retained state.\n\n`).join(''));
     const browser = await engine.launch({ headless: true });
     try {
       const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
       const requests: string[] = [];
       page.on('request', request => { const endpoint = new URL(request.url()).pathname.split('/api/')[1]; if (endpoint) requests.push(endpoint); });
+      const isEventSocket = (socket: { url(): string }) => new URL(socket.url()).pathname.endsWith('/api/events');
+      let eventSockets = 0;
+      page.on('websocket', socket => { if (isEventSocket(socket)) eventSockets++; });
       await page.goto((await daemon.launchView((await daemon.service.open(path)).documentId)).url);
       await page.locator('.ProseMirror').waitFor();
       await page.waitForFunction(() => !document.querySelector('#editor')?.hasAttribute('inert'));
@@ -34,18 +37,27 @@ try {
       const draftWrites = requests.filter(x => x === 'draft').length;
       await page.waitForTimeout(3200);
       check(requests.filter(x => x === 'draft').length === draftWrites, `${name}: unchanged reader kept writing drafts`);
+      const socketsBeforeHide = eventSockets;
       await hostState(page, false);
       await page.waitForTimeout(400);
       const hiddenStart = requests.length;
       await page.waitForTimeout(8000);
       check(requests.length === hiddenStart, `${name}: hidden reader made requests: ${requests.slice(hiddenStart)}`);
+      const hiddenEdit = 'Paragraph changed while hidden.';
+      await appendFile(path, `\n${hiddenEdit}\n`);
       const started = Date.now();
       await hostState(page, true);
       await page.waitForFunction(scroll => document.querySelector('.wm-document-scroll')?.scrollTop === scroll, initialScroll);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const resumeMs = Date.now() - started;
-      await page.waitForTimeout(300);
-      check(requests.slice(hiddenStart).some(x => x.startsWith('changes')), `${name}: reader did not revalidate on return`);
+      try {
+        await Promise.all([
+          eventSockets > socketsBeforeHide ? undefined : page.waitForEvent('websocket', { predicate: isEventSocket, timeout: 5000 }),
+          page.waitForFunction(text => document.querySelector('.ProseMirror')?.textContent?.includes(text), hiddenEdit, { timeout: 5000 }),
+        ]);
+      } catch (cause) {
+        throw Error(`${name}: reader did not revalidate on return`, { cause });
+      }
       console.log(`${name}: reader quiet while hidden; unchanged drafts deduplicated; retained scroll=${initialScroll}; warm visible check=${resumeMs}ms`);
       await page.close();
 

@@ -252,6 +252,40 @@ test("tether setup asks nothing, opens nothing, reports what it did and register
   } finally { await daemon.stop(); }
 });
 
+test("setup preserves a differing skill and restores a missing guide", async () => {
+  const { runCli } = await import("../src/cli/main");
+  const { createDaemon } = await import("../src/server/server");
+  const f = await fakeHome();
+  const daemon = createDaemon({ config: f.config, web: () => new Response("test") });
+  await daemon.ready;
+  try {
+    const dependencies = { config: f.config, harnessSetup: f.options, env: { TETHER_SETUP_SKIP: "login_item,paseo_plugin" } };
+    const skills = join(f.home, "skills");
+    const args = ["setup", "--agent-directory", skills];
+    expect((await runCli(["setup"], dependencies)).exitCode).toBe(0);
+    const path = join(skills, "tether-review", "SKILL.md");
+    const edited = Buffer.from("---\nname: tether-review\n---\n\nMy local instructions.\n");
+    await mkdir(join(skills, "tether-review"), { recursive: true });
+    await writeFile(path, edited);
+    const guide = (await welcomeGuide(f.config)).path;
+    const originalGuide = await readFile(guide);
+    await rm(guide);
+
+    const result = await runCli(args, dependencies);
+    expect(result).toMatchObject({ exitCode: 0, response: { ok: true, data: {
+      agents: [{ skill: "tether-review", path, installed: false, differs: true }],
+    } } });
+    if (!result.response.ok) throw new Error("setup failed");
+    const { report } = result.response.data as { report: string[] };
+    expect(report.slice(report.indexOf("Not done:"))).toEqual([
+      "Not done:",
+      `  The tether-review skill in ${join(skills, "tether-review")} differs from Tether's copy, so setup left it as it is.`,
+    ]);
+    expect(await readFile(path)).toEqual(edited);
+    expect(await readFile(guide)).toEqual(originalGuide);
+  } finally { await daemon.stop(); }
+});
+
 test("doctor labels a missing guide", async () => {
   const { runCli } = await import("../src/cli/main");
   const f = await fakeHome();
