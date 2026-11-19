@@ -342,12 +342,17 @@ esac
     [readerUrl, "recents"], [folio.url, "document"],
     [`${daemon.origin}/s/bad%20id/`, "document"],
     [`${readerUrl}?ticket=unexpected`, "document"],
-    [`${readerUrl}#arbitrary`, "document"],
+    // Only fragments of the shape a reader link produces pass.
+    [`${readerUrl}#a/b`, "document"],
     [`${daemon.origin}/r/folio/?instance=old`, "recents"],
     [`${daemon.origin}/r/folio/?instance=${daemon.instanceId}&extra=1`, "recents"],
     [readerUrl.replace(daemon.origin, "https://example.com"), "document"],
   ] as const) await expect(openThroughCmuxBridge(config, { url, kind, focus: false, target })).rejects.toMatchObject({ code: "invalid_request" });
   await openThroughCmuxBridge(config, { url: `${readerUrl}#tether-threads`, kind: "document", focus: false, target });
+  // A heading link from a cmux reader reaches cmux with its fragment unchanged.
+  await writeFile(linkedDocument, "# Linked\n\n## Second Heading\n");
+  const headingLink = await fetch(new URL("api/open", readerUrl), { method: "POST", headers: { origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ target: "linked.md#Second Heading", format: "wikilink" }) });
+  expect(headingLink.status).toBe(200);
   await openLocalFileThroughCmuxBridge(config, { path: "/tmp/transcript with spaces.txt", sourceUrl: readerUrl, target });
   await expect(openLocalFileThroughCmuxBridge(config, { path: "/tmp/transcript.txt", sourceUrl: "https://example.com/s/reader/", target })).rejects.toMatchObject({ code: "invalid_target" });
   const commands = await readFile(log, "utf8");
@@ -355,6 +360,7 @@ esac
   expect(commands).toContain("open /tmp/transcript with spaces.txt");
   expect(commands).toContain("ping");
   expect(commands).toContain("rpc browser.open_split");
+  expect(commands.split("\n").filter(line => / navigate /.test(line)).at(-1)).toMatch(/ navigate http:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9_-]+\/#Second%20Heading$/);
   expect(commands).toContain('"show_omnibar":false');
   expect(commands).not.toContain("in-memory-only");
   await expect(openThroughCmuxBridge(config, {

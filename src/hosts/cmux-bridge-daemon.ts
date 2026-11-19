@@ -1,4 +1,5 @@
 import { isViewPath } from "../shared/view-path";
+import { LINK_FRAGMENT } from "../shared/link-fragment";
 import { registerMacIdentity } from "../server/macos-identity";
 import { diagnosticText, errorDetails } from "../shared/diagnostics";
 import { PROTOCOL_VERSION, SERVICE_ID } from "../shared/contracts";
@@ -136,7 +137,7 @@ function openRequest(value: unknown): OpenViewRequest {
     ? !destination.search
     : destination.searchParams.size === 1 && destination.searchParams.get("instance") === discovery.instanceId);
   if (destination.origin !== discovery.origin || (!ticket && !view) ||
-    (destination.hash && destination.hash !== "#tether-threads") || destination.username || destination.password) {
+    (destination.hash && !LINK_FRAGMENT.test(destination.hash)) || destination.username || destination.password) {
     throw new BridgeServiceError("invalid_request", "Only a current Tether launch URL of the requested kind may be opened.", 400);
   }
   return {
