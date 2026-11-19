@@ -9,6 +9,7 @@ import { buildPaseoPlugin } from "./build-paseo-plugin";
 // Uses a disposable Paseo daemon and deterministic provider; no model is called.
 const cli = process.argv[2] ?? "/Applications/Paseo.app/Contents/Resources/bin/paseo";
 const scratch = await mkdtemp("/tmp/tether-go-runtime-");
+console.log(`Isolated runtime scratch: ${scratch}`);
 const home = join(scratch, "paseo"), plugin = join(scratch, "plugin");
 await mkdir(home, { recursive: true });
 await mkdir(join(scratch, "user"));
@@ -79,7 +80,7 @@ const inspect = (minimum = 1, mode = "status", agent = "", timeoutMs = 10_000) =
   [join(resources, "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"), "node-script", probe, String(minimum), mode, agent, String(timeoutMs)],
   { ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" });
 try {
-  const version = (await run(cli, ["--version"])).trim();
+  const version = (await host("--version")).trim();
   await host("daemon", "start", "--timeout", "30");
   await host("plugin", "install", plugin, "--json");
   await host("plugin", "install", provider, "--json");
