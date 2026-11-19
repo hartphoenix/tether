@@ -7,13 +7,7 @@ Tether is a local Markdown editor that works with your coding agent. It's crafte
 
 ## Install
 
-Paste this into Terminal:
-
-```sh
-bash -o pipefail -c 'curl --proto "=https" --proto-redir "=https" -fsSL https://github.com/hartphoenix/tether/releases/latest/download/install.sh | bash'
-```
-
-It installs Tether and connects it to each agent host it finds, without further questions:
+One line installs Tether and connects it to each agent host it finds, without further questions:
 
 - The reader, the service and the `tether` command, in Tether's own folders.
 - A macOS login item that starts Tether when you log in.
@@ -21,6 +15,12 @@ It installs Tether and connects it to each agent host it finds, without further 
 - One rule in Claude Code's settings, so Tether's tools run without asking.
 - Tether's plugin in Paseo, when it's installed. Paseo's own plugin switch stays as you set it.
 - The getting-started guide, in Tether's documents folder.
+
+Paste this into Terminal:
+
+```sh
+bash -o pipefail -c 'curl --proto "=https" --proto-redir "=https" -fsSL https://github.com/hartphoenix/tether/releases/latest/download/install.sh | bash'
+```
 
 Nothing is added to your shell profile. The installer's last lines list what it installed, what it changed outside Tether's folders and anything that failed. Then it opens the [getting-started guide](docs/getting-started.md) for a practice exchange. If it prints a PATH command, run that to make `tether` available in your terminal.
 

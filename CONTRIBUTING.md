@@ -20,9 +20,13 @@ Keep the `TETHER_PROFILE=development` prefix on later CLI calls. It gives your d
 bun run check
 ```
 
-This runs unit and integration tests, TypeScript checking of Tether and the Paseo plugin, and the browser build. The plugin's check needs its dependencies: run `npm ci` in `integrations/paseo` once. It also checks the documentation: links and heading anchors resolve, every page under `docs/` is in the documentation map, the README's install line matches the release build's, every command and flag a page names exists, and no removed feature is named. The tests need temporary loopback ports. If you change editor geometry, also run `bun run check:geometry`. For reader connection or restart changes, run `bun run check:reader-views` for desktop Chromium and WebKit. After a change to how a document is opened, commented on, delivered by Go, replied to, resolved or saved, run `bun run check:loop`. `--config-dir` runs it against an existing configuration copy. Check native host behavior in the host you changed.
+This runs unit and integration tests, TypeScript checking of Tether and the Paseo plugin, and the browser build. The plugin's check needs its dependencies: run `npm ci` in `integrations/paseo` once. It also checks the documentation: links and heading anchors resolve, every page under `docs/` is in the documentation map, the README's install line matches the release build's, every command and flag a page names exists, and no removed feature is named. The tests need temporary loopback ports. If you change editor geometry, also run `bun run check:geometry`. For reader connection or restart changes, run `bun run check:reader-views` for desktop Chromium and WebKit. After a change to how a document is opened, commented on, delivered by Go, replied to, resolved or saved, run `bun run check:loop`; CI runs it too. `--config-dir` runs it against an existing configuration copy. Check native host behavior in the host you changed.
 
 The [architecture guide](docs/contributing/architecture.md) explains the code boundaries; [package verification](docs/contributing/packages.md) covers installation and runtime checks. The GitHub workflow runs the full check plus package and installer checks on macOS.
+
+## Patched dependencies
+
+`patches/` holds Bun patches to Milkdown and one ProseMirror package. Change one with `bun patch <package>`, edit the package in `node_modules`, then `bun patch --commit <package>`. Bun 1.3.9 identifies a patch by about its first 16 KB, so a change only past that point leaves every checkout on the machine on the old copy in Bun's shared cache. After changing a patch, run `BUN_INSTALL_CACHE_DIR="$(mktemp -d)" bun install` and confirm your change is in `node_modules`; if it isn't, move the changed section to the front of the patch file, which doesn't change how it applies.
 
 ## Submit a contribution
 

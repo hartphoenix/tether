@@ -45,8 +45,7 @@ try {
       await page.getByRole("button", { name: "Comment", exact: true }).last().click();
       await page.waitForSelector(".cm-line .wm-annotation-highlight");
       await page.waitForSelector(".cm-line .wm-annotation-count");
-      await page.locator(".cm-selectionBackground").waitFor({ state: "detached" });
-      check(!(await page.locator(".cm-selectionBackground").count()), `${name}: the commented code stayed selected after saving`);
+      await page.locator(".cm-selectionBackground").waitFor({ state: "detached" }).catch(() => check(false, `${name}: the commented code stayed selected after saving`));
       check((await page.locator(".cm-line").first().boundingBox())!.height === lineHeight, `${name}: the comment badge changed the code line height`);
 
       for (const target of [".cm-line .wm-annotation-highlight", ".cm-line .wm-annotation-count"]) {
