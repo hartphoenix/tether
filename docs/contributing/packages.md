@@ -68,7 +68,7 @@ Inspect System Settings for a single entry with the Tether logo, then verify the
 
 `check-paseo-package.ts <candidate-directory> <paseo-cli>` requires Paseo 0.11.2. Using a disposable home and daemon, it checks directory registration, preservation of disabled plugins, runtime compilation and loading, updates through `current`, explicit reload and removal. Desktop interactions require separate testing.
 
-Run `bun run check:go` to exercise the Go button and Paseo agent chat navigation in browsers. Run `bun run check:paseo-runtime` to check Go delivery and recovery against the installed Paseo runtime with a disposable daemon and a deterministic provider.
+Run `bun run check:go` to exercise the Go button, Paseo agent chat navigation, and the Paseo document and turn-chip fixtures (`check-go-documents.ts` and `check-paseo-turn-chip.ts`) in browsers. Run `bun run check:paseo-runtime` to check Go delivery and recovery against the installed Paseo runtime with a disposable daemon and a deterministic provider.
 
 ### Verified updates
 

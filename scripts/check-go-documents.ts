@@ -181,7 +181,7 @@ try {
       await page.getByRole('textbox', { name: 'Agent name' }).press('Enter');
       await page.locator('.host-popover header').filter({hasText:'Reviewer'}).waitFor();
       await page.evaluate(() => (window as any).fixture.update());
-      await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 1); await page.locator('.tether-go-docs [data-state=queued]').first().waitFor();
+      await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 1); await page.locator('.tether-go-docs [data-state=underway]').first().waitFor();
       const badge = page.locator('.tether-go-docs .wm-turn-button:visible').last(); await badge.focus(); await badge.press('Shift+F10');
       await page.getByRole('menuitem', { name: 'Copy role takeover prompt' }).waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(() => (window as any).fixture.remove()); await pill.waitFor({ state: 'detached' });
