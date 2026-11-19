@@ -33,6 +33,7 @@ function runPage(snapshot: Record<string, unknown>, savedView?: string, settings
       currentSnapshot = { ...currentSnapshot, sequence: Number(currentSnapshot.sequence) + 1, filters };
       return Response.json(currentSnapshot);
     }
+    if (endpoint === "action" && JSON.parse(String(init?.body)).action === "candidates") return Response.json({ candidates: [] });
     return Response.json({ ok: true });
   } });
   mountFolioPage(dom);
@@ -97,14 +98,17 @@ test("renders Folio Active and Archive views with organization controls", async 
 
   dom.window.document.querySelector<HTMLButtonElement>('[data-view="archive"]')!.click();
   expect([...dom.window.document.querySelectorAll(".name")].map((node) => node.textContent)).toEqual(["two.md"]);
-  expect(dom.window.document.querySelector(".file.missing .file-path")?.textContent).toBe("File missing");
+  // A lost file keeps its saved path under its title; the mark says the file is gone.
+  expect(dom.window.document.querySelector(".file.lost .lost-mark")?.getAttribute("aria-label")).toBe("File not found");
+  expect(dom.window.document.querySelector(".file.lost .file-path")?.textContent).toBe("~/notes/two.md");
   expect(dom.window.document.querySelector("#missing")).toBeNull();
   expect(dom.window.document.querySelector('[data-action="start-fresh"]')).toBeNull();
   expect(dom.window.document.querySelector("#attention")?.textContent).toBe("Open threads");
   dom.window.document.querySelector<HTMLButtonElement>(".file.missing")!.click();
   await Bun.sleep(0);
   expect(dom.window.document.querySelector("#recovery-dialog.open")).not.toBeNull();
-  expect(requests).toEqual([]);
+  // Opening a lost file asks only for its candidates; nothing relinks until one is chosen.
+  expect(requests.map(request => request.body.action)).toEqual(["candidates"]);
 
   dom.window.document.querySelector<HTMLSelectElement>("#group")!.value = "directory";
   dom.window.document.querySelector("#group")!.dispatchEvent(new dom.window.Event("change"));

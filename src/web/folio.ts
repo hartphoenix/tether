@@ -1,5 +1,6 @@
 import { configureFolioDocumentMenu } from "./folio-menu";
-import { createFolioFileButton, bindFolioRow, createFolioAgentControls, appendFolioThreads } from "./folio-row";
+import { createFolioFileButton, bindFolioRow, createFolioAgentControls, appendFolioThreads, createRelinkCandidate } from "./folio-row";
+import type { RelinkCandidate } from "../recents/relink-candidates";
 import { interfaceScaleFactor } from '../shared/interface-scale';
 import { createTurnControls, type TurnAgent, type TurnPress } from "./turn-button";
 import { createAgentMenu } from "./agent-menu";
@@ -596,8 +597,8 @@ export function mountFolio(
       };
       const button = createFolioFileButton({
         name: file.name,
-        path: file.fileIssue ? file.fileIssue.message : file.missing ? "File missing" : compactPath(file.path),
-        pinned: file.pinned, missing: !!(file.missing || file.fileIssue),
+        path: file.missing || !file.fileIssue ? compactPath(file.path) : file.fileIssue.message,
+        pinned: file.pinned, missing: !!file.fileIssue, lost: file.missing,
         count: file.attentionCount ?? (file.needsAttention ? 1 : 0), time: time(timestamp(file)),
       });
       row.dataset.documentId = file.id;
@@ -607,7 +608,11 @@ export function mountFolio(
           checkbox.click();
           return;
         }
-        if (file.fileIssue || file.missing) {
+        if (file.missing) {
+          showRelink(file);
+          return;
+        }
+        if (file.fileIssue) {
           showRecovery(
             fileKey(file),
             file.fileIssue?.message ||
@@ -940,12 +945,44 @@ export function mountFolio(
     pendingConfirm = null;
     confirmDialog.classList.remove("open");
   };
-  const closeRecovery = () => $("#recovery-dialog").classList.remove("open");
+  const relinkList = $<HTMLOListElement>("#relink-candidates");
+  let relinkSearch = 0;
+  const closeRecovery = () => {
+    relinkSearch++;
+    relinkList.hidden = true;
+    $("#recovery-dialog").classList.remove("open");
+  };
+  /** A lost file's candidates, best first. Choosing one relinks; nothing relinks without that click. */
+  const showRelink = (file: FolioEntry) => {
+    showRecovery(fileKey(file), "The file could not be found at its saved location.");
+    // showRecovery focused its first action; the best candidate takes focus unless the user moved it.
+    const search = ++relinkSearch, initialFocus = document.activeElement;
+    relinkList.replaceChildren();
+    relinkList.setAttribute("aria-busy", "true");
+    void jsonPost("action", { path: fileKey(file), action: "candidates" }).then(
+      (result: { candidates: RelinkCandidate[] }) => {
+        if (search !== relinkSearch) return;
+        relinkList.replaceChildren(...result.candidates.map(candidate => createRelinkCandidate(candidate, compactPath(candidate.path.slice(0, candidate.path.lastIndexOf("/")) || "/"), () => {
+          closeRecovery();
+          void action("locate", fileKey(file), false, candidate.path);
+        })));
+        relinkList.hidden = !result.candidates.length;
+        relinkList.removeAttribute("aria-busy");
+        if (document.activeElement === initialFocus) relinkList.querySelector<HTMLElement>("button")?.focus();
+      },
+      (cause) => {
+        if (search !== relinkSearch || lifecycle.signal.aborted) return;
+        relinkList.removeAttribute("aria-busy");
+        setStatus(failure(cause).message);
+      },
+    );
+  };
   const showRecovery = (path: string, message: string) => {
     closeMenus();
     const file = files.find((file) => fileKey(file) === path),
       actions = $("#recovery-actions");
     $("#recovery-message").textContent = message;
+    relinkList.hidden = true;
     actions.replaceChildren();
     const choice = (label: string, run: () => void) => {
       const button = document.createElement("button");
@@ -1007,7 +1044,7 @@ export function mountFolio(
   // Embedded hosts receive an explicit open request; the Folio page never navigates away.
   const openBrowser = (url: string) =>
     options.openBrowser?.(new URL(url, location.href).href);
-  const action = async (name: string, path: string, openThreads = false) => {
+  const action = async (name: string, path: string, openThreads = false, target?: string) => {
     if (!verified || busy) {
       showError(
         busy
@@ -1085,12 +1122,13 @@ export function mountFolio(
         () => runAction(name, [path], true),
         true,
       );
-    await runAction(name, [path], false);
+    await runAction(name, [path], false, target);
   };
   const runAction = async (
     name: string,
     paths: string[],
     confirmed: boolean,
+    target?: string,
   ) => {
     busy = true;
     closeConfirm();
@@ -1104,6 +1142,7 @@ export function mountFolio(
         const result = await jsonPost("action", {
           path: paths[0],
           action: name,
+          ...(target ? { target } : {}),
         });
         setStatus(result.cancelled ? "Locate cancelled." : "File located.");
       } else if (paths.length === 1)

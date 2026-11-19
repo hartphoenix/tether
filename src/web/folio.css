@@ -116,8 +116,63 @@
 :where(.tether-folio) .file.missing .name {
   color: var(--danger);
 }
-:where(.tether-folio) .file.missing .file-path {
+:where(.tether-folio) .file.missing:not(.lost) .file-path {
   direction: ltr;
+}
+/* A lost file keeps its row's shape; the mark before its name says the file is gone. */
+:where(.tether-folio) .lost-mark {
+  display: inline-flex;
+  vertical-align: -0.15em;
+  margin-right: calc(5px * var(--wm-ui-scale));
+}
+:where(.tether-folio) .lost-mark svg {
+  width: 1.05em;
+  height: 1.05em;
+}
+:where(.tether-folio) .relink-list {
+  display: grid;
+  gap: calc(5px * var(--wm-ui-scale));
+  margin: 0 0 calc(14px * var(--wm-ui-scale));
+  padding: 0;
+  list-style: none;
+}
+:where(.tether-folio) .relink-candidate {
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--wm-ui-scale));
+  width: 100%;
+  text-align: left;
+  padding: calc(7px * var(--wm-ui-scale)) calc(10px * var(--wm-ui-scale));
+  border: calc(1px * var(--wm-ui-scale)) solid var(--line);
+  border-radius: calc(8px * var(--wm-ui-scale));
+  background: var(--panel);
+}
+:where(.tether-folio) .relink-candidate:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+:where(.tether-folio) .relink-candidate .file-label .name {
+  transform: none;
+}
+:where(.tether-folio) .relink-candidate .file-path {
+  visibility: visible;
+}
+/* The meter fills to the candidate's share of the document's last known text. */
+:where(.tether-folio) .relink-match {
+  position: relative;
+  flex: none;
+  width: calc(36px * var(--wm-ui-scale));
+  height: calc(5px * var(--wm-ui-scale));
+  border-radius: calc(3px * var(--wm-ui-scale));
+  background: var(--line);
+  overflow: hidden;
+}
+:where(.tether-folio) .relink-match::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--match) * 100%);
+  border-radius: inherit;
+  background: var(--accent);
 }
 :where(.tether-folio) .name {
   font-weight: 650;
