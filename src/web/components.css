@@ -614,7 +614,8 @@ button.tether-badge { cursor: pointer; }
 .wm-turn-agent[data-state="failed"] .wm-turn-button::before {
   content: "!";
   position: absolute;
-  top: calc(-4px * var(--wm-ui-scale, 1));
+  /* Bottom right: the hover hint opens above the cursor. */
+  bottom: calc(-4px * var(--wm-ui-scale, 1));
   right: calc(-4px * var(--wm-ui-scale, 1));
   width: calc(15px * var(--wm-ui-scale, 1));
   height: calc(15px * var(--wm-ui-scale, 1));
