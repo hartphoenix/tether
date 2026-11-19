@@ -102,6 +102,46 @@ async function readerStartup(page: Page, kind: string, scale: number) {
   check(await page.evaluate(() => (window as any).audit.crepe.getMarkdown()) === state.markdown, 'startup or image selection changed Markdown');
   console.log(`PASS reader startup=${kind} scale=${scale}`);
 }
+// WebKit sends a mousemove at the unchanged point after content scrolls under a
+// still pointer; Chromium does not. Dispatch one in both engines: it is not a
+// pointer movement, so link 8's preview stays shown and attached. A move to
+// plain text still hides it.
+async function stillPointerScroll(page: Page, scale: number) {
+  const link = page.locator('.ProseMirror a').nth(8);
+  const preview = page.locator('.milkdown-link-preview');
+  await page.evaluate(() => document.addEventListener('mousemove', event => {
+    (window as any).lastMove = { x: event.clientX, y: event.clientY };
+  }, { capture: true }));
+  const box = (await link.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 - 3, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(100);
+  check(await preview.getAttribute('data-show') === 'true', `still pointer setup did not show preview at ${scale}`);
+  const linkBefore = (await link.boundingBox())!;
+  const previewBefore = (await preview.boundingBox())!;
+  await page.evaluate(() => {
+    document.querySelector('.wm-document-scroll')!.scrollTop += 60;
+    const { x, y } = (window as any).lastMove;
+    document.elementFromPoint(x, y)!.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y }));
+  });
+  await page.waitForTimeout(200);
+  const linkAfter = await link.boundingBox();
+  const previewAfter = await preview.boundingBox();
+  const shown = { dataShow: await preview.getAttribute('data-show'), href: (await preview.textContent())?.trim() };
+  check(linkAfter && previewAfter && shown.dataShow === 'true' && shown.href === 'https://example.com/8',
+    `still-pointer mousemove after scroll changed the preview at ${scale}: ${JSON.stringify({ shown, linkAfter, previewAfter })}`);
+  check(Math.abs((linkAfter.y - linkBefore.y) - (previewAfter.y - previewBefore.y)) < 2, `still-pointer mousemove detached the preview at ${scale}`);
+  const offLink = await page.evaluate(({ x, y }) => {
+    const target = document.elementFromPoint(x, y)!;
+    const plain = target.closest('.ProseMirror') && !target.closest('a') && !target.closest('.milkdown-link-preview');
+    if (plain) target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y }));
+    return plain;
+  }, { x: linkAfter.x - 10, y: linkAfter.y + linkAfter.height / 2 });
+  check(offLink, `no plain text beside link 8 at ${scale}`);
+  await page.waitForTimeout(120);
+  check(await preview.getAttribute('data-show') === 'false', `mousemove onto plain text kept the preview at ${scale}`);
+  console.log(`PASS still pointer keeps link preview through scroll at ${scale}`);
+}
 async function topology(page: Page, scale: number) {
   await page.goto(server.url.toString());
   await page.waitForFunction(() => (window as any).ready);
@@ -195,6 +235,7 @@ async function topology(page: Page, scale: number) {
   await page.locator('.ProseMirror a').nth(8).hover();
   await page.waitForTimeout(100);
   check(await preview.getAttribute('data-show') === 'true', 'preview did not recover after source loss');
+  await stillPointerScroll(page, scale);
   check(await page.evaluate(() => (window as any).audit.crepe.getMarkdown()) === originalMarkdown, 'zoom, selection or hover changed Markdown');
   await page.evaluate(() => (window as any).audit.comment(8));
   const composer = page.locator('.wm-comment-popover');
