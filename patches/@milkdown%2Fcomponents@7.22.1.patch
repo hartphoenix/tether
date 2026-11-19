@@ -1,3 +1,92 @@
+diff --git a/lib/link-tooltip/index.js b/lib/link-tooltip/index.js
+index beb0075e791ec3ab70ea3372fd126b452d820581..4824dfa8e26082ea8bcbcef4e4d980851664bc61 100644
+--- a/lib/link-tooltip/index.js
++++ b/lib/link-tooltip/index.js
+@@ -463,7 +463,8 @@ function findMarkPosition(mark, node, doc, from, to) {
+   return markPos;
+ }
+ function shouldShowPreviewWhenHover(ctx, view, event) {
+-  const $pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
++  const link = event.target instanceof Element ? event.target.closest('a') : null;
++  const $pos = link && view.dom.contains(link) ? { pos: view.posAtDOM(link, 0) } : null;
+   if (!$pos) return;
+   const { pos } = $pos;
+   const node = view.state.doc.nodeAt(pos);
+@@ -587,6 +588,7 @@ class LinkPreviewTooltip {
+       __privateSet(this, _hovering, false);
+     });
+     __privateAdd(this, _hide, () => {
++      __privateSet(this, _hovering, false);
+       __privateGet(this, _provider).hide();
+       __privateGet(this, _provider).element.removeEventListener("mouseenter", __privateGet(this, _onMouseEnter));
+       __privateGet(this, _provider).element.removeEventListener("mouseleave", __privateGet(this, _onMouseLeave));
+@@ -601,15 +603,16 @@ class LinkPreviewTooltip {
+         this.ctx.get(linkTooltipAPI.key).removeLink(from, to);
+         __privateGet(this, _hide).call(this);
+       };
+-      __privateGet(this, _provider).show({ getBoundingClientRect: () => rect }, __privateGet(this, _editorView));
++      __privateGet(this, _provider).show({ getBoundingClientRect: () => typeof rect === 'function' ? rect() : posToDOMRect(__privateGet(this, _editorView), from, to) }, __privateGet(this, _editorView));
+       __privateGet(this, _provider).element.addEventListener("mouseenter", __privateGet(this, _onMouseEnter));
+       __privateGet(this, _provider).element.addEventListener("mouseleave", __privateGet(this, _onMouseLeave));
+     };
+-    this.hide = () => {
+-      if (__privateGet(this, _hovering)) return;
++    this.hide = (force = false) => {
++      if (!force && __privateGet(this, _hovering)) return;
+       __privateGet(this, _hide).call(this);
+     };
+-    this.update = () => {
++    this.update = (view, previous) => {
++      if (previous && !previous.doc.eq(view.state.doc)) __privateGet(this, _hide).call(this);
+     };
+     this.destroy = () => {
+       __privateGet(this, _app).unmount();
+@@ -677,7 +680,7 @@ function configureLinkPreviewTooltip(ctx) {
+         result.mark,
+         from,
+         to,
+-        posToDOMRect(view, from, to)
++        liveLinkRect(view, from, to, event, () => linkPreviewTooltipView?.hide(true))
+       );
+       return;
+     }
+@@ -688,10 +691,17 @@ function configureLinkPreviewTooltip(ctx) {
+       linkPreviewTooltipView == null ? void 0 : linkPreviewTooltipView.hide();
+     }, DELAY);
+   };
++  // WebKit sends a mousemove at the unchanged point when content scrolls under
++  // a still pointer. That is not a pointer movement: it neither shows nor hides.
++  let lastMove;
+   ctx.set(linkPreviewTooltip.key, {
+     props: {
+       handleDOMEvents: {
+-        mousemove: onMouseMove,
++        mousemove: (view, event) => {
++          const still = lastMove?.x === event.clientX && lastMove?.y === event.clientY;
++          lastMove = { x: event.clientX, y: event.clientY };
++          if (!still) onMouseMove(view, event);
++        },
+         mouseleave: onMouseLeave
+       }
+     },
+@@ -718,3 +728,17 @@ const linkTooltipPlugin = [
+ 
+ export { configureLinkTooltip, linkEditTooltip, linkPreviewTooltip, linkTooltipAPI, linkTooltipConfig, linkTooltipPlugin, linkTooltipState, toggleLinkCommand };
+ //# sourceMappingURL=index.js.map
++
++function liveLinkRect(view, from, to, event, lost) {
++  const link = event.target instanceof Element ? event.target.closest('a') : null
++  const fragments = link ? Array.from(link.getClientRects()) : []
++  const index = Math.max(0, fragments.findIndex(r => event.clientY >= r.top && event.clientY <= r.bottom && event.clientX >= r.left && event.clientX <= r.right))
++  return () => {
++    if (link && !link.isConnected) { lost(); return new DOMRect() }
++    const rects = link ? Array.from(link.getClientRects()) : []
++    const rect = rects[Math.min(index, rects.length - 1)] ?? posToDOMRect(view, from, to)
++    const toolbar = view.dom.closest('.milkdown')?.querySelector('.milkdown-top-bar')?.getBoundingClientRect()
++    if (rect.bottom < Math.max(0, toolbar?.bottom ?? 0) || rect.top > window.innerHeight) lost()
++    return rect
++  }
++}
 diff --git a/lib/code-block/index.js b/lib/code-block/index.js
 index 7e1baef362d4b2e1d4bafa50da306cd06c3c04c3..82862558e6310d8edd4b37f62bc7f66c321b221f 100644
 --- a/lib/code-block/index.js
@@ -494,76 +583,6 @@ index ba6e478ff5d685224be694969d139901109f68c2..33e91ab595e22e7afc09dfa8c59b77b1
        window.addEventListener("pointermove", onResizeHandlePointerMove);
        window.addEventListener("pointerup", onResizeHandlePointerUp);
      };
-diff --git a/lib/link-tooltip/index.js b/lib/link-tooltip/index.js
-index beb0075e791ec3ab70ea3372fd126b452d820581..f91e0d7c4c429cfac7f97efab26ee5b0a915266f 100644
---- a/lib/link-tooltip/index.js
-+++ b/lib/link-tooltip/index.js
-@@ -463,7 +463,8 @@ function findMarkPosition(mark, node, doc, from, to) {
-   return markPos;
- }
- function shouldShowPreviewWhenHover(ctx, view, event) {
--  const $pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
-+  const link = event.target instanceof Element ? event.target.closest('a') : null;
-+  const $pos = link && view.dom.contains(link) ? { pos: view.posAtDOM(link, 0) } : null;
-   if (!$pos) return;
-   const { pos } = $pos;
-   const node = view.state.doc.nodeAt(pos);
-@@ -587,6 +588,7 @@ class LinkPreviewTooltip {
-       __privateSet(this, _hovering, false);
-     });
-     __privateAdd(this, _hide, () => {
-+      __privateSet(this, _hovering, false);
-       __privateGet(this, _provider).hide();
-       __privateGet(this, _provider).element.removeEventListener("mouseenter", __privateGet(this, _onMouseEnter));
-       __privateGet(this, _provider).element.removeEventListener("mouseleave", __privateGet(this, _onMouseLeave));
-@@ -601,15 +603,16 @@ class LinkPreviewTooltip {
-         this.ctx.get(linkTooltipAPI.key).removeLink(from, to);
-         __privateGet(this, _hide).call(this);
-       };
--      __privateGet(this, _provider).show({ getBoundingClientRect: () => rect }, __privateGet(this, _editorView));
-+      __privateGet(this, _provider).show({ getBoundingClientRect: () => typeof rect === 'function' ? rect() : posToDOMRect(__privateGet(this, _editorView), from, to) }, __privateGet(this, _editorView));
-       __privateGet(this, _provider).element.addEventListener("mouseenter", __privateGet(this, _onMouseEnter));
-       __privateGet(this, _provider).element.addEventListener("mouseleave", __privateGet(this, _onMouseLeave));
-     };
--    this.hide = () => {
--      if (__privateGet(this, _hovering)) return;
-+    this.hide = (force = false) => {
-+      if (!force && __privateGet(this, _hovering)) return;
-       __privateGet(this, _hide).call(this);
-     };
--    this.update = () => {
-+    this.update = (view, previous) => {
-+      if (previous && !previous.doc.eq(view.state.doc)) __privateGet(this, _hide).call(this);
-     };
-     this.destroy = () => {
-       __privateGet(this, _app).unmount();
-@@ -677,7 +680,7 @@ function configureLinkPreviewTooltip(ctx) {
-         result.mark,
-         from,
-         to,
--        posToDOMRect(view, from, to)
-+        liveLinkRect(view, from, to, event, () => linkPreviewTooltipView?.hide(true))
-       );
-       return;
-     }
-@@ -718,3 +721,17 @@ const linkTooltipPlugin = [
- 
- export { configureLinkTooltip, linkEditTooltip, linkPreviewTooltip, linkTooltipAPI, linkTooltipConfig, linkTooltipPlugin, linkTooltipState, toggleLinkCommand };
- //# sourceMappingURL=index.js.map
-+
-+function liveLinkRect(view, from, to, event, lost) {
-+  const link = event.target instanceof Element ? event.target.closest('a') : null
-+  const fragments = link ? Array.from(link.getClientRects()) : []
-+  const index = Math.max(0, fragments.findIndex(r => event.clientY >= r.top && event.clientY <= r.bottom && event.clientX >= r.left && event.clientX <= r.right))
-+  return () => {
-+    if (link && !link.isConnected) { lost(); return new DOMRect() }
-+    const rects = link ? Array.from(link.getClientRects()) : []
-+    const rect = rects[Math.min(index, rects.length - 1)] ?? posToDOMRect(view, from, to)
-+    const toolbar = view.dom.closest('.milkdown')?.querySelector('.milkdown-top-bar')?.getBoundingClientRect()
-+    if (rect.bottom < Math.max(0, toolbar?.bottom ?? 0) || rect.top > window.innerHeight) lost()
-+    return rect
-+  }
-+}
 diff --git a/lib/link-tooltip/preview/preview-view.d.ts b/lib/link-tooltip/preview/preview-view.d.ts
 index 84a91cd1e565b6c0a9b0cf07be36d56d3dd441e3..c26e46fd985279a1dbe1f800a0c6b6f32a1f9314 100644
 --- a/lib/link-tooltip/preview/preview-view.d.ts
