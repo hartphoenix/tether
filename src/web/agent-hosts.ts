@@ -44,7 +44,7 @@ export function createAgentHosts(options: {
   let problem: string | undefined;
 
   const render = () => {
-    const shown = last?.hosts.filter(host => host.state !== 'not_found') ?? [];
+    const shown = last?.hosts?.filter(host => host.state !== 'not_found') ?? [];
     // Shape carries the attention: a dot on the plug when a host can be connected or differs.
     root.classList.toggle('needs-attention', shown.some(host => host.state === 'available' || host.state === 'differs'));
     panel.replaceChildren();
