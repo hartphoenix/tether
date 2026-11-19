@@ -88,7 +88,7 @@ test("oversized messages are whole objects with event offsets, and pages can be 
   const thread = (await call("thread", { doc, id })).data;
   expect(thread.messages[0].fragment).toBeUndefined(); expect(thread.messages[0].truncated).toBe(true);
   let body = thread.messages[0].body, offset = thread.messages[0].offset;
-  while (offset !== null) {
+  while (typeof offset === "number") {
     const event = (await call("read", { doc, mode: "event", event: id, offset })).data.event;
     body += event.body; offset = event.offset;
   }
@@ -166,7 +166,7 @@ test("body pages exclude the review index and retain useful body capacity", asyn
   expect(result.review).toBeUndefined();
   expect(result.body.length).toBeGreaterThan(10000);
   let recovered = result.body;
-  while (result.offset !== null) {
+  while (typeof result.offset === "number") {
     expect(result).not.toHaveProperty("next");
     result = (await call("read", { doc, mode: "body", offset: result.offset })).data;
     expect(result.review).toBeUndefined();
@@ -234,7 +234,7 @@ test("diagram targets survive MCP and CLI reads with whole-message paging", asyn
   expect(thread.messages[0].fragment).toBeUndefined();
   expect(thread.messages[0].truncated).toBe(true);
   let text = thread.messages[0].body, offset = thread.messages[0].offset;
-  while (offset !== null) {
+  while (typeof offset === "number") {
     const event = (await call("read", { doc, mode: "event", event: id, offset })).data.event;
     text += event.body; offset = event.offset;
   }

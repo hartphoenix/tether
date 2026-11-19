@@ -13,7 +13,9 @@ export async function readBoundedInput(path: string, limit: number): Promise<str
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > limit) throw Object.assign(new Error(`Input exceeds ${limit} bytes.`), { code: "input_too_large" });
+      if (size > limit) throw Object.assign(new Error(`Input exceeds ${limit} bytes.`), {
+        code: "input_too_large", status: 413, details: { outcome: "not_applied", retrySafe: true },
+      });
       chunks.push(value);
     }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
