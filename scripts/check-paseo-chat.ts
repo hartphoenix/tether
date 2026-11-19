@@ -353,6 +353,8 @@ try {
   assert.deepEqual(saved().drafts.map(d => d.quote), ['selection', 'context']);
   await page.getByRole('button', { name: 'Remove all annotations', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#a [data-tether-chat="badge"]'));
+  // The badges leave before the store write lands; wait for the store, not the screen.
+  for (let i = 0; i < 100 && saved().drafts.length; i++) await page.waitForTimeout(20);
   assert.equal(saved().drafts.length, 0);
   // A submitted quote remains selectable, anchorable and sendable as a new annotation.
   await page.evaluate(text => {

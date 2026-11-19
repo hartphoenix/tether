@@ -17,7 +17,7 @@ export function openGoAgentMenu(options: {
     documentContext: !!options.row,
     identity: id => { const agent = options.rows.flatMap(r => r.agents ?? []).find(a => a.agentId === id); return agent ? { id, name: agent.name, icon: agent.icon, colorSlot: agent.colorSlot, kind: 'agent' } : undefined; },
     hasGo: id => options.rows.some(r => r.agents?.some(a => a.agentId === id)),
-    go: { ready: agentId => options.row?.agents?.some(a => a.agentId === agentId && a.state === 'ready') === true, send: async agentId => { await options.action({ action: 'go', documentId, agentId, operationId: crypto.randomUUID() }); options.changed(); } },
+    go: { send: async agentId => { await options.action({ action: 'go', documentId, agentId, operationId: crypto.randomUUID() }); options.changed(); } },
     remove: async agentId => { await options.action({ action: 'remove', documentId, agentId }); options.changed(); },
     saveName: async (agentId, name) => { await options.action({ action: 'rename', documentId, agentId, name }); options.changed(); },
     prompt: async request => (await options.action({ action: 'prompt', documentId: request.documentId ?? documentId, agentId: request.agentId, additional: request.additional }) as { prompt: string }).prompt,
