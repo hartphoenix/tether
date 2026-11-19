@@ -116,6 +116,6 @@ test("a draft from before a relink is held for review; one from before a move re
   // A relink to an identical file matches the body revision; only the generation tells them apart.
   expect(recoverDraft({ body: "saved", bodyRevision: "rev-1", locationVersion: 2 }, draft)?.conflicted).toBe(true);
   expect(recoverDraft({ body: "saved", bodyRevision: "rev-1", locationVersion: 1 }, draft)?.conflicted).toBe(false);
-  // A draft carried from before the rebuild has no generation and is checked by body revision alone.
-  expect(recoverDraft({ body: "saved", bodyRevision: "rev-1", locationVersion: 2 }, { ...draft, locationVersion: null })?.conflicted).toBe(false);
+  // A draft carried from before the rebuild has no generation, so it may predate a relink: it is held too.
+  expect(recoverDraft({ body: "saved", bodyRevision: "rev-1", locationVersion: 1 }, { ...draft, locationVersion: null })?.conflicted).toBe(true);
 });

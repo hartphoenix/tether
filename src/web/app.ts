@@ -191,8 +191,12 @@ let overflowMenu: ReturnType<typeof createMenu> | null = null;
 let headingMenuCleanup: (() => void) | null = null;
 let currentPath = "";
 let currentBodyRevision = "";
-/** The locator generation of the file this reader's text came from. A save names it, so after a relink an edit never lands in the newly chosen file. */
-let currentLocationVersion = 0;
+/**
+ * The locator generation of the file this reader's text came from. A save names it, so after a relink an edit
+ * never lands in the newly chosen file. Null while a recovered draft of unknown provenance awaits review: only
+ * reloading the file, which adopts its generation, ends that.
+ */
+let currentLocationVersion: number | null = 0;
 let currentLedgerRevision = "";
 let currentFrontmatter = "";
 let savedEditorMarkdown = "";
@@ -606,7 +610,7 @@ function isUnconfirmedSaveFailure(failure: ApiFailure): boolean {
   return errorFacts(failure.status ?? 0, failure.details).outcome === "outcome_unknown";
 }
 /** A save whose answer was lost, held until the file shows whether it landed. Saving waits meanwhile. */
-let unconfirmedSave: { markdown: string; body: string; baseRevision: string; failure: string; sawBase?: boolean } | null = null;
+let unconfirmedSave: { markdown: string; body: string; baseRevision: string; locationVersion: number | null; failure: string; sawBase?: boolean } | null = null;
 async function confirmSave(): Promise<void> {
   const attempted = unconfirmedSave;
   if (!attempted) return;
@@ -615,6 +619,8 @@ async function confirmSave(): Promise<void> {
   // A save still queued on the service may land after the first look; look once more on the next poll.
   if (disk.bodyRevision === attempted.baseRevision && !attempted.sawBase) { attempted.sawBase = true; return; }
   unconfirmedSave = null;
+  // The document now points at a different file: matching bytes there say nothing about this save.
+  if ((disk.locationVersion ?? 0) !== attempted.locationVersion) { showConflict(); return; }
   if (disk.body === attempted.body) {
     currentBodyRevision = disk.bodyRevision; diskBody = disk.body; currentLocationVersion = disk.locationVersion ?? currentLocationVersion;
     currentLedgerRevision = disk.ledgerRevision; savedEditorMarkdown = attempted.markdown;
@@ -637,14 +643,14 @@ async function save(): Promise<boolean> {
   }
   saveInFlight = true;
   let succeeded = true;
-  const attempted = { markdown, body: currentContent(markdown), baseRevision: currentBodyRevision };
+  const attempted = { markdown, body: currentContent(markdown), baseRevision: currentBodyRevision, locationVersion: currentLocationVersion };
   // What this reader would save with no edit: the agent's diff leaves out lines that differ only by it.
   // The service keeps no history for bodies over 2 MiB, so a larger one sends none.
   const baseline = attempted.body.length < 2 * 1024 * 1024 ? currentContent(savedEditorMarkdown) : undefined;
   try {
     const result = await api<DocumentResponse>("api/file", {
       method: "PUT",
-      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision, expectedLocationVersion: currentLocationVersion }),
+      body: JSON.stringify({ content: attempted.body, baseline, expectedBodyRevision: attempted.baseRevision, expectedLocationVersion: attempted.locationVersion }),
     });
     currentBodyRevision = result.bodyRevision;
     currentLocationVersion = result.locationVersion ?? currentLocationVersion;
@@ -1118,8 +1124,8 @@ async function start(signal: AbortSignal): Promise<void> {
       const prepared = prepareMarkdown(recovery.body);
       currentFrontmatter = prepared.frontmatter;
       currentBodyRevision = recovery.baseRevision;
-      // A save of the recovered text names the file it was written against.
-      currentLocationVersion = recovery.locationVersion ?? currentLocationVersion;
+      // The recovered text keeps the generation it was written against, unknown included, in every save and draft.
+      currentLocationVersion = recovery.locationVersion;
       if (recovery.conflicted) showConflict(RECOVERED_DRAFT_CONFLICT_MESSAGE);
       crepe.editor.action(replaceAll(prepared.editorMarkdown));
       if (!recovery.conflicted) chrome.setNotice(RECOVERED_DRAFT_NOTICE);
