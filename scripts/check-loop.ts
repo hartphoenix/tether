@@ -99,6 +99,7 @@ try {
   const editor = page.locator(".ProseMirror");
   const passage = editor.getByText("The first passage to discuss.", { exact: true });
   await passage.waitFor();
+  await page.waitForFunction(() => !document.querySelector<HTMLElement>("#editor")!.inert);
 
   // Step 2. Comment on a selection and verify the anchor through review_start.
   await editor.focus();
