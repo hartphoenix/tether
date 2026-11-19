@@ -356,7 +356,21 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "setup") {
       // The service's port goes into each host's plugin, so the service must be running.
       const daemon = await ensureDaemon({ config });
-      if (parsed.flags.has("--host")) { await saveHostPreference(config, selectedHost); completed.push({ step: "host_preference_saved", path: resolve(config.configDir, "launch.json") }); }
+      const setupOutcomes: BundleOutcome[] = [];
+      if (parsed.flags.has("--host")) {
+        const previousHost = await readHostPreference(config);
+        await saveHostPreference(config, selectedHost);
+        completed.push({ step: "host_preference_saved", path: resolve(config.configDir, "launch.json") });
+        if (previousHost !== selectedHost) {
+          const messages: Record<HostPreference, string> = {
+            auto: "Tether now chooses where to open documents.",
+            browser: "Tether now opens documents in your browser.",
+            cmux: "Tether now opens documents in cmux.",
+            paseo: "Tether now opens documents in Paseo.",
+          };
+          setupOutcomes.push({ part: "host_preference", state: "changed", message: messages[selectedHost] });
+        }
+      }
       const skillDirectory = optionalFlag(parsed, "--agent-directory");
       const agents = skillDirectory ? await installSelectedAgentSkills(skillDirectory, config, optionalFlag(parsed, "--skills"), runtimeRoot(), path => completed.push({ step: "agent_skill_installed", path })) : [];
       const guide = (await welcomeGuide(config)).path, firstRun = !await Bun.file(guide).exists();
@@ -367,12 +381,11 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const release = await readFile(resolve(runtimeRoot(), "release.json"), "utf8").then(JSON.parse).catch(() => null);
       const trusted = Boolean(process.env.TETHER_INSTALL_ROOT) && await Promise.all(["update-root.json", "update-trust.json"].map(name => readFile(resolve(runtimeRoot(), name), "utf8").then(JSON.parse))).then(() => true, () => false);
       const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? "Signed update channel configured. Run tether update --check to verify current service availability." : "This source checkout or local package has no configured signed update channel." };
-      const skillOutcomes: BundleOutcome[] = [];
       for (const { skill, path, installed, differs } of agents) {
-        if (differs) skillOutcomes.push({ part: "agent_skill", state: "differs", message: `The ${skill} skill in ${dirname(path)} differs from Tether's copy, so setup left it as it is.` });
-        if (installed) skillOutcomes.push({ part: "agent_skill", state: "changed", message: `Copied the ${skill} skill to ${dirname(path)}.` });
+        if (differs) setupOutcomes.push({ part: "agent_skill", state: "differs", message: `The ${skill} skill in ${dirname(path)} differs from Tether's copy, so setup left it as it is.` });
+        if (installed) setupOutcomes.push({ part: "agent_skill", state: "changed", message: `Copied the ${skill} skill to ${dirname(path)}.` });
       }
-      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...skillOutcomes]), defaultProfile, hostPreference: selectedHost, agents, updates,
+      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...setupOutcomes]), defaultProfile, hostPreference: selectedHost, agents, updates,
         next: reloadLine }), exitCode: 0 };
     }
     if (argv[0] === "open" || argv[0] === "recent") {
