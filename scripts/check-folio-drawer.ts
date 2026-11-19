@@ -97,7 +97,24 @@ try {
   await page.mouse.move(1100, 0);
   const resize = page.getByRole('separator', { name: 'Folio width', exact: true });
   const factorNow = () => page.evaluate(() => Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')));
-  const savedWidth = (width: number) => page.waitForFunction(async width => (await (await fetch('api/preferences')).json()).folioWidth === width, width);
+  const waitForDrawer = async (expected: string, condition: Promise<unknown>) => {
+    await condition.catch(async cause => {
+      const state = await page.evaluate(async () => {
+        const box = document.querySelector('#folio-drawer')?.getBoundingClientRect();
+        const scale = getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale');
+        const resizeWidth = document.querySelector('[aria-label="Folio width"]')?.getAttribute('aria-valuenow');
+        const captions = [...document.querySelectorAll('#folio-drawer .wm-turn-caption')].map(node => node.textContent);
+        const prefs = await fetch('api/preferences', { signal: AbortSignal.timeout(1000) })
+          .then(response => response.json())
+          .then(({ folioWidth, uiScale }) => ({ folioWidth, uiScale }))
+          .catch(error => ({ error: String(error) }));
+        return { viewportWidth: innerWidth, drawerWidth: box?.width, scale, resizeWidth, captions, prefs };
+      }).catch(error => ({ error: String(error) }));
+      throw new Error(`Folio drawer wait for ${expected}. State ${JSON.stringify(state)}`, { cause });
+    });
+  };
+  const savedWidth = (width: number) => waitForDrawer(`saved width ${width}`,
+    page.waitForFunction(async width => (await (await fetch('api/preferences')).json()).folioWidth === width, width));
   await drawer.evaluate(async el => { await new Promise(requestAnimationFrame); await Promise.all(el.getAnimations().map(a => a.finished)); });
   await resize.focus(); await page.keyboard.press('ArrowRight');
   await savedWidth(376);
@@ -138,12 +155,14 @@ try {
       if (!response.ok) throw Error('Cannot set interface scale');
       dispatchEvent(new Event('online'));
     }, uiScale);
-    await page.waitForFunction(factor => Math.abs(Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) - factor) < 0.000001, interfaceScaleFactor(uiScale));
+    await waitForDrawer(`interface scale ${uiScale}`,
+      page.waitForFunction(factor => Math.abs(Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) - factor) < 0.000001, interfaceScaleFactor(uiScale)));
   };
   for (const scale of [interfaceScale.min, 1, interfaceScale.max, 1 / interfaceScale.base]) {
     const factor = interfaceScaleFactor(scale);
     await setInterfaceScale(scale);
-    await page.waitForFunction(factor => Math.abs(document.querySelector('#folio-drawer')!.getBoundingClientRect().width - 360 * factor) < 1, factor);
+    await waitForDrawer(`scaled width ${360 * factor}`,
+      page.waitForFunction(factor => Math.abs(document.querySelector('#folio-drawer')!.getBoundingClientRect().width - 360 * factor) < 1, factor));
     assert.equal(await resize.getAttribute('aria-valuemin'), '280');
     assert.equal(await resize.getAttribute('aria-valuemax'), '640');
     await drawer.locator('.organization > summary').click();
@@ -175,11 +194,13 @@ try {
     if (scale === interfaceScale.max) {
       await dragTo(2000); await savedWidth(640);
       await page.setViewportSize({ width: 800, height: 800 });
-      await page.waitForFunction(() => document.querySelector('#folio-drawer')!.getBoundingClientRect().width <= 721);
+      await waitForDrawer('width clamped to 721 px',
+        page.waitForFunction(() => document.querySelector('#folio-drawer')!.getBoundingClientRect().width <= 721));
       assert(Math.abs((await drawer.boundingBox())!.width - 720) < 1, 'Folio clamps to available desktop viewport');
       await savedWidth(640);
       await page.setViewportSize({ width: 1200, height: 800 });
-      await page.waitForFunction(factor => Math.abs(document.querySelector('#folio-drawer')!.getBoundingClientRect().width - 640 * factor) < 1, factor);
+      await waitForDrawer(`restored width ${640 * factor}`,
+        page.waitForFunction(factor => Math.abs(document.querySelector('#folio-drawer')!.getBoundingClientRect().width - 640 * factor) < 1, factor));
       await resize.dblclick(); await savedWidth(360);
     }
   }
@@ -202,7 +223,8 @@ try {
   assert.equal((await rename).postDataJSON().documentId, grants[1]!.documentId);
   await go.filter({ has: page.locator('svg') }).waitFor();
   assert.equal(daemon.service.store.identities.resolve(['paseo:agent-2'])[0]!.name, 'Second agent');
-  await page.waitForFunction(() => [...document.querySelectorAll('#folio-drawer .wm-turn-caption')].filter(node => node.textContent === 'Second agent').length === 2);
+  await waitForDrawer('two captions named Second agent',
+    page.waitForFunction(() => [...document.querySelectorAll('#folio-drawer .wm-turn-caption')].filter(node => node.textContent === 'Second agent').length === 2));
 
   // The shared role also lives on the first document; a menu Go must use that row.
   await dots.last().click();

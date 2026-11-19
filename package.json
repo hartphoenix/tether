@@ -17,6 +17,7 @@
     "check:icons": "bun scripts/check-icon-assignments.ts",
     "check:reader-views": "bun scripts/check-reader-views.ts",
     "check:loop": "bun scripts/check-loop.ts",
+    "check:lifecycle": "bun scripts/check-resume.ts && bun scripts/check-lifecycle-recovery.ts",
     "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts && bun scripts/check-reader-errors.ts && bun scripts/check-reader-events.ts && bun scripts/check-relink-draft.ts && bun scripts/check-folio-relink.ts && bun scripts/check-agent-hosts.ts && bun scripts/check-heading-links.ts",
     "check:canvas": "bun scripts/check-document-canvas.ts",
     "check:codebar": "bun scripts/check-code-toolbar.ts",
@@ -40,7 +41,7 @@
     "@milkdown/kit": "7.22.1",
     "github-slugger": "2.0.0",
     "mdast-util-to-markdown": "^2.1.2",
-    "mermaid": "12.0.0",
+    "mermaid": "12.2.0",
     "pele": "1.5.2",
     "reflect-metadata": "0.2.2",
     "remark-gfm": "^4.0.1",
@@ -65,5 +66,9 @@
     "@milkdown/plugin-slash@7.22.1": "patches/@milkdown%2Fplugin-slash@7.22.1.patch",
     "@milkdown/components@7.22.1": "patches/@milkdown%2Fcomponents@7.22.1.patch",
     "prosemirror-virtual-cursor@0.4.2": "patches/prosemirror-virtual-cursor@0.4.2.patch"
+  },
+  "overrides": {
+    "dompurify": "3.4.17",
+    "minimatch": "11.0.1"
   }
 }

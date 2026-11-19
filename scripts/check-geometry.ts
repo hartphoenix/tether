@@ -175,7 +175,15 @@ async function topology(page: Page, scale: number) {
   await page.waitForTimeout(120);
   const linkAfter = await page.locator('.ProseMirror a').nth(8).boundingBox();
   const previewAfter = await preview.boundingBox();
-  check(linkBefore && linkAfter && previewBefore && previewAfter, 'preview disappeared on ordinary scroll');
+  if (!(linkBefore && linkAfter && previewBefore && previewAfter)) {
+    const boxes = { linkBefore, linkAfter, previewBefore, previewAfter };
+    const missing = Object.entries(boxes).filter(([, box]) => !box).map(([name]) => name);
+    const previewAtFailure = await preview.evaluateAll(([element]) => element ? {
+      dataShow: element.getAttribute('data-show'),
+      rect: element.getBoundingClientRect().toJSON(),
+    } : null);
+    throw new Error(`preview disappeared on ordinary scroll at scale ${scale}: ${JSON.stringify({ missing, boxes, previewAtFailure })}`);
+  }
   check(Math.abs((linkAfter.y-linkBefore.y)-(previewAfter.y-previewBefore.y)) < 2, `link preview detached after scroll at ${scale}`);
   await page.mouse.move(previewAfter.x+previewAfter.width/2, previewAfter.y+previewAfter.height/2, { steps: 5 });
   await page.waitForTimeout(100);

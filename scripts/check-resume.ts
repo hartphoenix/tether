@@ -1,3 +1,4 @@
+// Runs the daemon in Linux mode (no account check), where reader views need a cookie.
 import { chromium, webkit, type BrowserContext, type Page } from "playwright";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,7 +38,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     const original = "# Resume fixture\n\n" + Array.from({ length: 80 }, (_, i) => `Paragraph ${i}: saved text.\n\n`).join("");
     await writeFile(path, original);
     const config = resolveConfig({ profile: "resume", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-    daemon = await startDaemon({ config, web });
+    daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config, web });
     const profile = join(directory, "browser");
     context = await browser.launchPersistentContext(profile, { headless: true });
     const page = await context.newPage();
@@ -82,7 +83,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     await controlRecentsAdd(config, queued);
     const queuedId = daemon.service.store.documentForPath(await realpath(queued))!.id;
     await daemon.stop();
-    daemon = await startDaemon({ config, web });
+    daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config, web });
     context = await browser.launchPersistentContext(profile, { headless: true });
     const restored = await context.newPage();
     let bootstraps = 0, sockets = 0, framed = () => {};
@@ -109,7 +110,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     await restoredFolio.locator(`[data-document-id="${queuedId}"]`).waitFor();
     // Already-loaded pages recover after service replacement at the saved origin.
     await daemon.stop(); await wake(restored);
-    daemon = await startDaemon({ config, web });
+    daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config, web });
     const reconnected = new Promise<void>(resolve => { framed = resolve; });
     await wake(restored); await wake(restoredFolio);
     await reconnected;
@@ -134,7 +135,8 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
       check(!(await missing.content()).includes(await realpath(path)), "unauthorized shell disclosed the document path");
       const deniedUrl = missing.url();
       await missingContext.addCookies((await context.cookies(readerUrl)).filter(cookie => cookie.name === "tether_session"));
-      await missing.getByRole("button", { name: "Retry", exact: true }).click();
+      // Access errors offer no Retry (src/shared/errors.ts); the reader re-checks on pageshow.
+      await wake(missing);
       await loaded(missing);
       check(missing.url() === deniedUrl, "authorized shell recovery navigated instead of mounting");
     } finally { await missingContext.close(); }
