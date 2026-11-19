@@ -8,6 +8,7 @@ import { readDiscovery, acquireStartupLock, prepareConfig, readControlToken, rem
 import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/contracts";
 import { commandReadsOnly, isMutationReceipt, operationRoute, operations } from "../shared/operations";
 import { runtimeEntry } from "../runtime-paths";
+import { pickHostEnvironment } from "../cli/harness-config";
 import type { HostTarget } from "../hosts/host-adapter";
 
 import { clearDeliberateStop, deliberatelyStopped, setDeliberateStop } from "./start-policy";
@@ -158,9 +159,10 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
     const command = options.command ?? defaultCommand();
     const inherited = options.env ?? process.env;
     // Never pass host/browser credentials or the caller's arbitrary secrets to
-    // the detached daemon. The daemon receives only launch/runtime essentials.
+    // the detached daemon. The daemon receives only launch/runtime essentials,
+    // and where the agent hosts live, as the caller sees it.
     const env: NodeJS.ProcessEnv = {
-      PATH: inherited.PATH,
+      ...pickHostEnvironment(inherited),
       TMPDIR: inherited.TMPDIR,
       LANG: inherited.LANG,
       LC_ALL: inherited.LC_ALL,
