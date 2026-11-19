@@ -29,7 +29,7 @@ test("the same text ranks first, an edited copy next, a same-named file after; u
     "project/drafts/plan.md": "# Plan\n\nSomething else entirely.\n",
     "project/notes/groceries.md": "# Groceries\n\nApples and bread.\n",
   });
-  const candidates = await relinkCandidates({ path: join(root, "project/notes/plan.md"), body, registered: () => false, home: "/nonexistent-home" });
+  const candidates = await relinkCandidates({ path: join(root, "project/notes/plan.md"), body, registered: () => false, home: root });
   expect(candidates.map(candidate => candidate.path.slice(root.length + 1))).toEqual(["project/notes/renamed.md", "project/notes/edited.md", "project/drafts/plan.md"]);
   expect(candidates[0]).toMatchObject({ match: 1, sameName: false });
   expect(candidates[1]!.match).toBeGreaterThan(0.5);
@@ -39,23 +39,25 @@ test("the same text ranks first, an edited copy next, a same-named file after; u
 
 test("a file moved into a sibling folder is found when its old folder is gone", async () => {
   const root = await tree({ "project/elsewhere/deep/plan-final.md": body, "project/README.md": "# Readme\n" });
-  const candidates = await relinkCandidates({ path: join(root, "project/gone/plan.md"), body, registered: () => false, home: "/nonexistent-home" });
+  const candidates = await relinkCandidates({ path: join(root, "project/gone/plan.md"), body, registered: () => false, home: root });
   expect(candidates[0]?.path).toBe(join(root, "project/elsewhere/deep/plan-final.md"));
 });
 
 test("files that already have a Tether record are not offered, and an unknown body offers same-named files only", async () => {
   const root = await tree({ "notes/copy.md": body, "notes/other/plan.md": body, "notes/unrelated.md": body });
   const registered = (path: string) => path.endsWith("copy.md");
-  const known = await relinkCandidates({ path: join(root, "notes/plan.md"), body, registered, home: "/nonexistent-home" });
+  const known = await relinkCandidates({ path: join(root, "notes/plan.md"), body, registered, home: root });
   expect(known.map(candidate => candidate.path)).not.toContain(join(root, "notes/copy.md"));
-  const unknown = await relinkCandidates({ path: join(root, "notes/plan.md"), body: null, registered, home: "/nonexistent-home" });
+  const unknown = await relinkCandidates({ path: join(root, "notes/plan.md"), body: null, registered, home: root });
   expect(unknown).toEqual([{ path: join(root, "notes/other/plan.md"), match: null, sameName: true }]);
 });
 
-test("the search never widens past the home folder", async () => {
-  const root = await tree({ "home/notes/renamed.md": body, "home/other/plan.md": body });
-  const candidates = await relinkCandidates({ path: join(root, "home/notes/plan.md"), body, registered: () => false, home: join(root, "home") });
-  expect(candidates.map(candidate => candidate.path)).toEqual([join(root, "home/notes/renamed.md")]);
+test("the search never widens to the home folder, nor beyond a surviving folder outside it", async () => {
+  const root = await tree({ "home/notes/renamed.md": body, "home/other/plan.md": body, "volume/kept/renamed.md": body, "volume/other/plan.md": body });
+  const inside = await relinkCandidates({ path: join(root, "home/notes/plan.md"), body, registered: () => false, home: join(root, "home") });
+  expect(inside.map(candidate => candidate.path)).toEqual([join(root, "home/notes/renamed.md")]);
+  const outside = await relinkCandidates({ path: join(root, "volume/kept/gone/plan.md"), body, registered: () => false, home: join(root, "home") });
+  expect(outside.map(candidate => candidate.path)).toEqual([join(root, "volume/kept/renamed.md")]);
 });
 
 test("the Folio's candidates operation lists matches and relinks nothing", async () => {
