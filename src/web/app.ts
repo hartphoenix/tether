@@ -684,8 +684,8 @@ async function save(): Promise<boolean> {
   } finally {
     saveInFlight = false;
     if (saveAgain) { saveAgain = false; if (succeeded) return await save(); }
-    // A change announced during the save was set aside until now.
-    void catchUp();
+    // A change announced during the save was set aside until now; a failure here waits for the next change.
+    void catchUp().catch(() => {});
   }
   return succeeded;
 }

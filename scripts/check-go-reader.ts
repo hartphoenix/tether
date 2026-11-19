@@ -17,6 +17,7 @@ try {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const requests: string[] = [], errors: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
+  page.on("websocket", socket => requests.push(new URL(socket.url()).pathname));
   page.on("pageerror", error => errors.push(error.message));
   await page.goto((await daemon.launchView(grant.documentId)).url);
   const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
@@ -99,7 +100,7 @@ try {
   assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, signalCount);
   daemon.hostTurns.lease("local", "fixture-host", "reader-check");
   await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="ready"]').length === 2);
-  assert(requests.some(path => path.endsWith("/api/turn-events")));
+  assert(requests.some(path => path.endsWith("/api/events")), "Go status arrives on the reader's event socket");
   assert(!requests.some(path => path.endsWith("/api/turns")), "Go status must use events, not polling");
   assert.deepEqual(errors, []);
   console.log("Go reader passed: empty-slot clipboard, role takeover clipboard, caption rename, replacement recipient, press, reload recovery, live completion, adapter disconnect/recovery and no Go polling.");

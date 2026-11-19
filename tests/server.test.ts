@@ -1137,6 +1137,24 @@ test('the reader socket sends body, conversation and appearance changes separate
   socket.close();
 });
 
+test("the reader socket refuses another site's page and a request without the view's cookie", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+  daemons.push(daemon); await daemon.ready;
+  const session = await exchange(daemon, file.path);
+  const url = `${daemon.origin.replace(/^http/, "ws")}${session.location}api/events`;
+  const opens = (headers: Record<string, string>) => new Promise<boolean>(resolve => {
+    const socket = new WebSocket(url, { headers } as never);
+    socket.onopen = () => { socket.close(); resolve(true); };
+    socket.onerror = () => resolve(false);
+  });
+  expect(await opens({ origin: daemon.origin, cookie: session.cookie })).toBe(true);
+  expect(await opens({ origin: "http://evil.invalid", cookie: session.cookie })).toBe(false);
+  expect(await opens({ origin: daemon.origin })).toBe(false);
+  // Asked plainly, the route says only that it is a socket.
+  expect((await sessionFetch(daemon, session.location, session.cookie, "api/events")).status).toBe(426);
+});
+
 test("only the current release notes reader receives the Tetherball offer", async () => {
   const file = await fixture();
   const offer = { revision: "offered", destinations: [] };

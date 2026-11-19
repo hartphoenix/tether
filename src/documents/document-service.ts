@@ -297,11 +297,6 @@ export class DocumentService {
       return this.opened(documentId);
     });
   }
-  /** Revision probes skip annotation derivation. */
-  async revisions(documentId: string) {
-    const { path, source, reference } = await this.readSource(documentId);
-    return { path, bodyRevision: bodyRevision(source), ledgerRevision: this.store.conversationRevision(reference) };
-  }
   async read(documentId: string): Promise<DocumentSnapshot> {
     const value = await this.readSource(documentId);
     this.store.bodyRevisions.publish(documentId, bodyRevision(value.source));

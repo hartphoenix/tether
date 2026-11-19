@@ -1620,12 +1620,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         return json(await appendReview(documentId, body, body.type));
       }
       if (apiPath === "/events" && request.method === "GET") {
+        // A plain request lands here; the reader makes one to learn why its socket was refused. It carries nothing.
+        if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return error("upgrade_required", "The reader's event stream is a WebSocket.", 426);
         // A WebSocket is not covered by CORS, so without this Origin check a page on another site could read
         // the stream. It never refuses the reader, whose browser always sends its own origin on the upgrade.
         if (request.headers.get("origin") !== daemon.origin) return error("origin_mismatch", "The reader's event stream must use the daemon origin.", 403);
         const data: ReaderSocket = { viewId: view.id, documentId, themeClient: themeClient(request, view.target) };
         if (bunServer.upgrade(request, { data })) return UPGRADED;
-        // A plain request lands here; the reader makes one to learn why its socket was refused.
         return error("upgrade_required", "The reader's event stream is a WebSocket.", 426);
       }
       const agentResponse = await agentRequest(request, apiPath, documentRecord(documentId), view.target);
@@ -2182,7 +2183,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       response = await secureReaderHtml(response);
       response = new Response(response.body, { status: response.status, headers: response.headers });
       response.headers.set("referrer-policy", "no-referrer");
-      const match = /^\/(s|r)\/([^/]+)\/(?:api\/(?:bootstrap|lease|changes|snapshot))?$/.exec(new URL(request.url).pathname);
+      const match = /^\/(s|r)\/([^/]+)\/(?:api\/(?:bootstrap|lease|snapshot))?$/.exec(new URL(request.url).pathname);
       if (checkedLocal || !response.ok || !match) return response;
       const view = views.get(match[2]!);
       const name = match[1] === "s" ? "tether_session" : "tether_recents";

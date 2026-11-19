@@ -73,5 +73,5 @@ test("the Folio's candidates operation lists matches and relinks nothing", async
   const listed = await controlRequest<{ path: string; candidates: Array<{ path: string; match: number }> }>(config, "/control/folio/candidates", { documentId: opened.documentId });
   expect(listed.path).toBe(original);
   expect(listed.candidates[0]).toMatchObject({ path: renamed, match: 1 });
-  expect((await daemon.service.revisions(opened.documentId).catch((error: { code?: string }) => error.code))).toBe("file_missing");
+  expect((await daemon.service.read(opened.documentId).catch((error: { code?: string }) => error.code))).toBe("file_missing");
 });

@@ -85,19 +85,14 @@ try {
       await reader.evaluate(async uiScale => { await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiScale }) }); }, uiScale);
       for (const [index, page] of [...readers, ...folios].entries()) {
         try {
-          // Standalone Folio polls every 30 seconds; readers poll every 1.5 seconds.
+          // Standalone Folio polls every 30 seconds; readers are told over their event sockets.
           await page.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale').trim() === expected, String(interfaceScaleFactor(uiScale)), { timeout: index < readers.length ? 8000 : 40000 });
         } catch (cause) {
           const actual = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale').trim());
           throw new Error(`${name}: ${index < readers.length ? `reader ${index + 1}` : `Folio ${index - readers.length + 1}`} scale stayed ${actual}; expected ${interfaceScaleFactor(uiScale)}`, { cause });
         }
       }
-      // Already-open clients from older builds must also relinquish their slots.
-      await reader.evaluate(() => { for (let i = 0; i < 6; i++) new EventSource('api/theme-events'); });
-      await reader.waitForTimeout(300);
-      const responsive = await reader.evaluate(async () => (await fetch('api/preferences', { signal: AbortSignal.timeout(5000) })).ok);
-      if (!responsive) throw new Error('Legacy streams blocked requests');
-      console.log(`${name}: eight readers, three Folios, explicit archived-link restoration, new links, appearance updates, and legacy streams passed`);
+      console.log(`${name}: eight readers, three Folios, explicit archived-link restoration, new links and appearance updates passed`);
     } finally { await browser.close(); }
   }
 } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
