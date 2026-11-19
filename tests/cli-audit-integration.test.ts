@@ -56,6 +56,38 @@ test("comment preconditions and invalid revision inputs fail before mutation", a
   await expect(controlRequest(f.config, "/control/document/diff", { path: f.path, fromRevision: "x".repeat(8192), maxBytes: 2048 })).rejects.toMatchObject({ code: "invalid_request" });
 });
 
+test("pending accepts 200 items and reports a larger limit as a usage error", async () => {
+  const { path, config } = await fixture();
+  const args = ["pending", path, "--actor", "Audit reader", "--agent-id", "audit-reader", "--limit"];
+  const dependencies = { config, env: {} };
+  expect(await runCli([...args, "200"], dependencies)).toMatchObject({
+    exitCode: 0, response: { ok: true },
+  });
+  expect(await runCli([...args, "201"], dependencies)).toMatchObject({
+    exitCode: 2, response: { ok: false, error: { code: "usage" } },
+  });
+});
+
+test("setup reports a changed host preference once", async () => {
+  const { root, config } = await fixture();
+  const home = join(root, "home");
+  await mkdir(home);
+  const env = { HOME: home, TETHER_SETUP_SKIP: "login_item,paseo_plugin" };
+  const dependencies = { config, env, harnessSetup: { home, env, installRoot: null, which: () => null } };
+  const args = ["setup", "--host", "browser"];
+  const message = "  Tether now opens documents in your browser.";
+
+  expect(await runCli(["setup", "--host", "auto"], dependencies)).toMatchObject({
+    exitCode: 0, response: { ok: true, data: { hostPreference: "auto" } },
+  });
+  expect(await runCli(args, dependencies)).toMatchObject({
+    exitCode: 0, response: { ok: true, data: { hostPreference: "browser", report: expect.arrayContaining(["Done:", message]) } },
+  });
+  expect(await runCli(args, dependencies)).toMatchObject({
+    exitCode: 0, response: { ok: true, data: { hostPreference: "browser", report: expect.not.arrayContaining([message]) } },
+  });
+});
+
 test("partial import keeps complete outcomes when a prior imported file is missing", async () => {
   const f = await fixture(); const directory = join(f.root, "imports"); await mkdir(directory);
   const value = { format: "tether-review", version: 1, documents: [{ name: "one.md", body: "One", threads: [] }, { name: "two.md", body: "Two", threads: [] }] };

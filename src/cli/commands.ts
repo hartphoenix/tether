@@ -165,6 +165,10 @@ export function parseCommand(argv: string[]): ParsedCommand {
     }
     const maxBytes = flags.get("--max-bytes");
     if (typeof maxBytes === "string" && (Number(maxBytes) < 2048 || Number(maxBytes) > 65536)) usage("--max-bytes must be between 2048 and 65536.");
+    const limit = flags.get("--limit");
+    if ((spec.name === "pending" || spec.name === "threads" || spec.name === "thread") && typeof limit === "string" && Number(limit) > 200) {
+      usage("--limit must be between 1 and 200.");
+    }
     const status = flags.get("--status");
     if (status !== undefined && status !== "open" && status !== "resolved") usage("--status must be open or resolved.");
     const view = flags.get("--view");
