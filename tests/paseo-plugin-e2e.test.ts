@@ -15,7 +15,47 @@ let config: TetherConfig;
 let daemon: TetherDaemon;
 let hub: Hub;
 let project: string;
-const saved = { ...process.env };
+const profile = "paseo-e2e";
+const pending = new Set<Promise<unknown>>();
+let closing = false;
+const savedWorkspace = process.env.TETHER_PASEO_WORKSPACE_ID;
+
+async function whileRunning<T>(operation: () => Promise<T>): Promise<T> {
+  if (closing) throw new Error("Paseo test fixture is closing.");
+  const result = operation();
+  pending.add(result);
+  try { return await result; }
+  finally { pending.delete(result); }
+}
+
+function fixtureCli(args: string[]) {
+  return whileRunning(() => runCli(args, { config }));
+}
+
+function fixturePids(pattern: string): number[] {
+  const matches = Bun.spawnSync(["pgrep", "-f", pattern]);
+  if (matches.exitCode === 1) return [];
+  if (matches.exitCode !== 0) throw new Error("Could not inspect Paseo fixture processes.");
+  return matches.stdout.toString().trim().split("\n").map(Number).filter(pid => {
+    const processInfo = Bun.spawnSync(["ps", "eww", "-p", String(pid), "-o", "command="]);
+    if (processInfo.exitCode === 1) return false; // Exited after pgrep.
+    if (processInfo.exitCode !== 0) throw new Error(`Could not inspect fixture candidate ${pid}.`);
+    const fields = processInfo.stdout.toString().trim().split(/\s+/);
+    return fields.includes(`TETHER_CONFIG_DIR=${config.configDir}`) &&
+      fields.includes(`TETHER_RUNTIME_DIR=${config.runtimeDir}`);
+  });
+}
+
+async function stopFixtureProcesses(pattern: string): Promise<void> {
+  for (const pid of fixturePids(pattern)) {
+    try { process.kill(pid, "SIGKILL"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+  }
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (fixturePids(pattern).length === 0) return;
+    await Bun.sleep(20);
+  }
+}
 
 /** Pump from the start, following revisions, until the hub reaches a state. */
 async function until(executor: boolean, check: (batch: PumpBatch) => boolean, attempts = 30): Promise<PumpBatch> {
@@ -29,10 +69,11 @@ async function until(executor: boolean, check: (batch: PumpBatch) => boolean, at
   throw new Error(`condition not reached: ${JSON.stringify(last?.status)}`);
 }
 
-beforeAll(async () => {
+beforeAll(() => whileRunning(async () => {
   root = await realpath(await mkdtemp("/tmp/tether-paseo-e2e-"));
   const dirs = { TETHER_RUNTIME_DIR: join(root, "runtime"), TETHER_CONFIG_DIR: join(root, "config") };
-  config = resolveConfig({ runtimeDir: dirs.TETHER_RUNTIME_DIR, configDir: dirs.TETHER_CONFIG_DIR });
+  if (closing) return;
+  config = resolveConfig({ profile, runtimeDir: dirs.TETHER_RUNTIME_DIR, configDir: dirs.TETHER_CONFIG_DIR });
   daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("test") });
   await daemon.ready;
   project = join(root, "project");
@@ -41,22 +82,45 @@ beforeAll(async () => {
   await writeFile(join(project, "notes.md"), "# Notes\n");
   await writeFile(join(project, "agent.md"), "# Agent draft\n");
   await writeFile(join(project, "research.md"), "# Research\n");
+  if (closing) return;
+  const run = createTetherRunner({ binary: () => resolve("tether"), profile: () => profile, env: { ...dirs, HOME: root } });
   hub = new Hub({
-    run: createTetherRunner({ binary: () => resolve("tether"), profile: () => "paseo-e2e", env: dirs }),
+    run: (...args) => whileRunning(() => run(...args)),
     pumpMs: 1_500,
     waitSeconds: 1,
   });
   hub.attach({ terminalWorkspace: async () => null });
   hub.start();
   await until(false, batch => batch.status.connected && batch.folio !== null);
-}, 60_000);
+}), 60_000);
 
 afterAll(async () => {
+  closing = true;
   hub?.stop();
-  await daemon?.stop();
-  for (const key of ["TETHER_PASEO_WORKSPACE_ID"]) if (saved[key] === undefined) delete process.env[key];
-  if (root) await rm(root, { recursive: true, force: true });
-});
+  // A CLI call already launched by the hub can start a detached replacement
+  // if it reaches discovery after the in-process daemon has stopped.
+  await Promise.allSettled(pending);
+  try {
+    await daemon?.stop();
+  } finally {
+    try {
+      if (config) {
+        // A timed-out runner can reject before its launcher exits. Stop those
+        // launchers first so even an unpublished daemon cannot escape cleanup.
+        const cli = "/tether ";
+        const service = "/(src/server/daemon[.]ts|lib/daemon[.]js) serve$";
+        await stopFixtureProcesses(cli);
+        await stopFixtureProcesses(service);
+        expect(fixturePids(service)).toEqual([]);
+        expect(fixturePids(cli)).toEqual([]);
+      }
+    } finally {
+      if (savedWorkspace === undefined) delete process.env.TETHER_PASEO_WORKSPACE_ID;
+      else process.env.TETHER_PASEO_WORKSPACE_ID = savedWorkspace;
+      if (root) await rm(root, { recursive: true, force: true });
+    }
+  }
+}, 60_000);
 
 test("a Folio click becomes one reader tab for an executor", async () => {
   await hub.open(join(project, "plan.md"), "ws-project");
@@ -83,7 +147,7 @@ test("a Folio click becomes one reader tab for an executor", async () => {
 test("an agent's open and an agent's recents add each light only its own workspace's button", async () => {
   process.env.TETHER_PASEO_WORKSPACE_ID = "ws-agent";
   try {
-    const opened = await runCli(["open", join(project, "agent.md")], { config });
+    const opened = await fixtureCli(["open", join(project, "agent.md")]);
     expect(opened.response).toMatchObject({ ok: true, data: { notified: true, opened: false } });
     // Notices can arrive before Folio has refreshed their document titles.
     const noticed = await until(true, batch => batch.notices["ws-agent"]?.name === "Agent draft");
@@ -92,7 +156,7 @@ test("an agent's open and an agent's recents add each light only its own workspa
     expect(noticed.intents).toEqual([]);
 
     process.env.TETHER_PASEO_WORKSPACE_ID = "ws-other";
-    const added = await runCli(["recents", "add", join(project, "research.md")], { config });
+    const added = await fixtureCli(["recents", "add", join(project, "research.md")]);
     expect(added.response).toMatchObject({ ok: true, data: { announced: true } });
     const both = await until(false, batch => batch.notices["ws-other"]?.name === "Research");
     expect(both.notices["ws-other"]).toEqual({ path: join(project, "research.md"), name: "Research" });
@@ -110,11 +174,11 @@ test("pinning round-trips through Folio", async () => {
 
 test("embedded Folios mint directly and route row opens to their own workspace", async () => {
   // Folio only opens registered paths; it does not grant arbitrary filesystem access.
-  await runCli(["folio", "add", join(project, "plan.md"), join(project, "notes.md")], { config });
+  await fixtureCli(["folio", "add", join(project, "plan.md"), join(project, "notes.md")]);
   for (const workspaceId of ["ws-embed-a", "ws-embed-b"]) {
     process.env.TETHER_PASEO_WORKSPACE_ID = workspaceId;
     try {
-      await runCli(["recents", "add", join(project, "notes.md")], { config });
+      await fixtureCli(["recents", "add", join(project, "notes.md")]);
       await until(false, batch => batch.notices[workspaceId]?.path === join(project, "notes.md"));
     } finally { delete process.env.TETHER_PASEO_WORKSPACE_ID; }
     const launch = await hub.folioView(workspaceId);
@@ -149,7 +213,7 @@ test("embedded Folios mint directly and route row opens to their own workspace",
 test("Paseo theme inheritance is cookie-scoped, live, and unavailable in other hosts", async () => {
   const clientId = crypto.randomUUID();
   await hub.theme(clientId, "paseo-midnight");
-  const launch = await controlLaunch(config, join(project, "notes.md"), { host: "paseo" });
+  const launch = await whileRunning(() => controlLaunch(config, join(project, "notes.md"), { host: "paseo" }));
   const url = new URL(launch.url); url.searchParams.set("themeClient", clientId);
   const exchange = await fetch(url, { redirect: "manual" });
   const cookie = exchange.headers.getSetCookie().map(c => c.split(";")[0]).join("; ");
@@ -167,7 +231,7 @@ test("Paseo theme inheritance is cookie-scoped, live, and unavailable in other h
   expect((await get('api/preferences')).theme).toBe('paseo-ghostty');
   await hub.theme(clientId, null);
   expect((await get('api/bootstrap')).preferences.theme).toBe('paseo-ghostty');
-  const normal = await controlLaunch(config, join(project, 'notes.md'), { host: 'browser' });
+  const normal = await whileRunning(() => controlLaunch(config, join(project, 'notes.md'), { host: 'browser' }));
   const normalUrl = new URL(normal.url); normalUrl.searchParams.set('themeClient', clientId);
   const normalExchange = await fetch(normalUrl, { redirect: 'manual' });
   expect(normalExchange.headers.getSetCookie()).toHaveLength(0);
