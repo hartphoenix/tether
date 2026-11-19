@@ -88,7 +88,8 @@ try {
   const token = await readControlToken(daemon.config);
   const armed = await fetch(`${daemon.origin}/control/turn/wait`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ path, actor: 'reviewer', timeoutMs: 20 }) });
   assert(armed.ok);
-  await rail.getByRole('button', { name: /^Take the next turn:/ }).click();
+  // The watcher's wait has ended, so its button says it isn't listening; a press is still accepted.
+  await rail.getByRole('button', { name: /reviewer/ }).click();
   await attention(alpha!.id, false); await attention(gamma!.id, false);
   await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after Go' });
   await attention(alpha!.id, true);
@@ -107,12 +108,12 @@ try {
   const nextRequest = () => new Promise<Route>(resolve => { capture = resolve; });
   await page.route('**/api/turn', route => capture(route));
   const olderRequest = nextRequest();
-  await rail.getByRole('button', { name: 'Take the next turn: first', exact: true }).click();
+  await rail.getByRole('button', { name: /^first: / }).click();
   const older = await olderRequest;
   await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: beta!.id, body: 'Activity between Go presses' });
   await attention(beta!.id, true);
   const newerRequest = nextRequest();
-  await rail.getByRole('button', { name: 'Take the next turn: second', exact: true }).click();
+  await rail.getByRole('button', { name: /^second: / }).click();
   const newer = await newerRequest;
   await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after both Go presses' });
   await attention(alpha!.id, true);
@@ -120,7 +121,7 @@ try {
   await attention(beta!.id, false); await attention(alpha!.id, true);
   await older.fulfill({ json: { state: 'underway' } });
   // Wait for the older request's UI completion, not merely the already-cleared card.
-  await rail.getByRole('button', { name: 'first: taking its turn', exact: true }).waitFor();
+  await rail.getByRole('button', { name: 'first: Go underway', exact: true }).waitFor();
   await attention(beta!.id, false); await attention(alpha!.id, true);
   assert.deepEqual(errors, []);
   console.log(`PASS ${engineName}: load snapshot, agent status, live reply, human reply, seen heartbeat, Go clearing, reload, reversed Go responses, four-theme states`);
