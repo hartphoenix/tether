@@ -58,7 +58,8 @@ async function inject(root: string, script: string) {
   return path;
 }
 
-async function uncheckpointedWrite(root: string, source: string, sql: string) {
+/** Leave `sql` only in the WAL, as a writer that never closed its connection does. */
+async function uncheckpointedWrite(root: string, source: string, sql: string, { keepIndex = false } = {}) {
   const path = join(root, "wal-writer.ts");
   await writeFile(path, `import { Database } from "bun:sqlite";
 const database = new Database(process.argv[2]);
@@ -68,7 +69,7 @@ process.kill(process.pid, "SIGKILL");`);
   const result = Bun.spawnSync([process.execPath, path, join(source, "tether.sqlite"), sql]);
   expect(result.stderr.toString()).toBe("");
   expect(result.signalCode).toBe("SIGKILL");
-  await rm(join(source, "tether.sqlite-shm"));
+  if (!keepIndex) await rm(join(source, "tether.sqlite-shm"));
 }
 
 async function writeManifest(dir: string) {
@@ -372,6 +373,39 @@ test("live mode honors the startup lock and writes a verified v1 rollback backup
     expect(db.query("SELECT id FROM documents WHERE id='wal'").get()).toEqual({ id: "wal" });
   } finally { db.close(); }
   expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "not_old_store" });
+});
+
+test("live mode converts a stopped 0.1.5 store that keeps its WAL and index, carrying rows held only in the WAL", async () => {
+  // A 0.1.5 service stopped by `tether daemon stop` leaves both sidecars, with rows not yet in the main file.
+  const { root, source } = await fixture("v0.1.5");
+  await uncheckpointedWrite(root, source, `
+    INSERT INTO documents(id,path,added_at,opened_at) VALUES ('wal','/fixture/wal.md',1,9);
+    INSERT INTO annotation_events(document_id,seq,id,type,actor,created_at,payload_json)
+      VALUES ('wal',1,'wal-thread','comment','human','2026-01-01T00:00:00.000Z','{"type":"comment","id":"wal-thread"}');`,
+  { keepIndex: true });
+  expect((await lstat(join(source, "tether.sqlite-wal"))).size).toBeGreaterThan(0);
+  expect((await lstat(join(source, "tether.sqlite-shm"))).isFile()).toBe(true);
+  const mainOnly = join(root, "main-only.sqlite");
+  await writeFile(mainOnly, await readFile(join(source, "tether.sqlite")));
+  const withoutWal = new Database(mainOnly);
+  try { expect(withoutWal.query("SELECT id FROM documents WHERE id='wal'").get()).toBeNull(); }
+  finally { withoutWal.close(); }
+
+  const report = convert(root, "--config", source);
+  expect(report).toMatchObject({ exit: 0, ok: true, counts: {
+    "rows.documents": { before: 3, after: 3 }, "rows.annotation_events": { before: 6, after: 6 }, "threads.wal": { before: 1, after: 1 },
+  } });
+  expect(Object.entries(report.counts as Record<string, { before: unknown; after: unknown }>)
+    .filter(([, pair]) => pair.before !== pair.after)).toEqual([]);
+  expect(await readdir(source)).not.toContain("tether.sqlite-wal");
+  expect(await readdir(source)).not.toContain("tether.sqlite-shm");
+  for (const database of [join(report.backup, "tether.sqlite"), join(source, "tether.sqlite")]) {
+    const db = new Database(database, { readonly: true });
+    try {
+      expect(db.query("SELECT path FROM documents WHERE id='wal'").get()).toEqual({ path: "/fixture/wal.md" });
+      expect(db.query("SELECT id FROM annotation_events WHERE document_id='wal'").all()).toEqual([{ id: "wal-thread" }]);
+    } finally { db.close(); }
+  }
 });
 
 test("live schema refusal leaves an uncheckpointed store and its modes untouched", async () => {
