@@ -20,7 +20,7 @@ Keep the `TETHER_PROFILE=development` prefix on later CLI calls. It gives your d
 bun run check
 ```
 
-This runs unit and integration tests, TypeScript checking, and the browser build. The tests need temporary loopback ports. If you change editor geometry, also run `bun run check:geometry`. For reader connection or restart changes, run `bun run check:reader-views` for desktop Chromium and WebKit. After a change to how a document is opened, commented on, delivered by Go, replied to, resolved or saved, run `bun run check:loop`. `--config-dir` runs it against an existing configuration copy. Check native host behavior in the host you changed.
+This runs unit and integration tests, TypeScript checking, and the browser build. It also checks the documentation: links and heading anchors resolve, every page under `docs/` is in the documentation map, the README's install line matches the release build's, every command and flag a page names exists, and no removed feature is named. The tests need temporary loopback ports. If you change editor geometry, also run `bun run check:geometry`. For reader connection or restart changes, run `bun run check:reader-views` for desktop Chromium and WebKit. After a change to how a document is opened, commented on, delivered by Go, replied to, resolved or saved, run `bun run check:loop`. `--config-dir` runs it against an existing configuration copy. Check native host behavior in the host you changed.
 
 The [architecture guide](docs/contributing/architecture.md) explains the code boundaries; [package verification](docs/contributing/packages.md) covers installation and runtime checks. The GitHub workflow runs the full check plus package and installer checks on macOS.
 

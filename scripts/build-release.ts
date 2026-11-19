@@ -3,7 +3,7 @@ import { chmod, copyFile, cp, mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { buildWeb } from "../src/web/build";
 import { buildPaseoPlugin } from "./build-paseo-plugin";
-import { buildBootstrap } from "./build-bootstrap";
+import { BOOTSTRAP_ASSET, buildBootstrap } from "./build-bootstrap";
 import { version as packageVersion } from "../package.json";
 const version = process.argv[3] ?? packageVersion;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Expected a stable release version.");
@@ -75,5 +75,5 @@ const tar = Bun.spawn(["tar", "-czf", archive, "-C", destination, "."], { env: {
 if (await tar.exited !== 0) throw new Error("Release archiving failed.");
 const hash = new Bun.CryptoHasher("sha256").update(await Bun.file(archive).arrayBuffer()).digest("hex");
 await writeFile(`${archive}.sha256`, `${hash}  tether-darwin-${process.arch}.tar.gz\n`, { flag: "wx" });
-await buildBootstrap(version, join(dirname(destination), "install.sh"), [archive]);
+await buildBootstrap(version, join(dirname(destination), BOOTSTRAP_ASSET), [archive]);
 console.log(destination);

@@ -116,7 +116,7 @@ for (const spec of Object.values(commandSpecs)) {
   }
 }
 
-function commandPrefix(argv: string[]): { name: string; start: number } {
+export function commandPrefix(argv: string[]): { name: string; start: number } {
   const [first, second] = argv;
   if (["daemon", "cmux", "wave", "paseo", "document", "skills", "startup", "turn"].includes(first ?? "")) return { name: `${first}.${second ?? ""}`, start: 2 };
   if (first === "recents" && second === "add") return { name: "recents.add", start: 2 };
