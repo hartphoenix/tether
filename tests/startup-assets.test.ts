@@ -45,6 +45,8 @@ test.skipIf(process.platform !== "darwin")("enable embeds an app-owned job follo
   expect(plist).not.toContain("AssociatedBundleIdentifiers");
   expect(plist).not.toContain(f.root);
   expect(plist).not.toContain("KeepAlive");
+  // The service looks up Claude Code and Codex on the PATH setup ran with, not launchd's.
+  expect(plist).toContain(`<key>PATH</key><string>${process.env.PATH!.replaceAll("&", "&amp;")}</string>`);
   expect(await Bun.file(f.plist).exists()).toBe(false);
   // The login item starts the service only; the cmux shell hook stays an explicit step.
   expect(await Bun.file(cmuxHookPath(f.config)).exists()).toBe(false);
