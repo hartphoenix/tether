@@ -73,6 +73,7 @@ import { requireFolioFile } from "../recents/file-availability";
 import { RecentsRegistry, type ListFolioOptions, type FolioRetention } from "../recents/registry";
 import { RecentsService, type FolioSnapshot } from "../recents/service";
 import { moveToTrash, pickMarkdownFiles } from "../recents/actions";
+import { relinkCandidates } from "../recents/relink-candidates";
 import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, resolveConfig, writeDiscovery, type TetherConfig } from "./config";
 
 const LOOPBACK = "127.0.0.1";
@@ -679,6 +680,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       for (const record of records) { const reference = {documentId:record.id}; agentReads.forget(reference); privateStore.deleteConversation(reference); }
       await recents.refresh();
       return { cleared: records.map(record => record.path), documentIds:records.map(record => record.id) };
+    }
+    if (action === "candidates") {
+      if (!selected[0]) throw invalidRequest("A source document is required.");
+      const record = await folioRecord(selected[0]); requireLocalMachine(record.machine_id);
+      const candidates = await relinkCandidates({ path: record.path, body: privateStore.bodyRevisions.latest(record.id)?.body ?? null, registered: path => privateStore.documentForPath(path) !== null });
+      return { documentId: record.id, path: record.path, candidates };
     }
     if (action === "locate") {
       if (!selected[0]) throw invalidRequest("A source document is required.");

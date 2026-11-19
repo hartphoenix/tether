@@ -30,7 +30,9 @@ Right-click a document in Folio for these actions:
 * **Remove from Folio** appears for documents without a conversation and removes their entry.
 * **Delete conversation** permanently deletes the document's threads and leaves the Markdown file alone.
 * **Move file to Trash** moves the Markdown file to the macOS Trash and archives its Folio entry, so the conversation follows your archive retention setting.
-* **Locate file** appears when a document with a conversation has moved outside Tether; Folio shows its title in red. Choose the file's new location to reconnect the conversation.
+* **Locate file** appears when a document's file is gone from its saved location. Choose the file's new location to reconnect the conversation.
+
+When a document's file has been moved, renamed or deleted outside Tether, Folio marks its row with a file and question mark and shows its title in red. Click the row to see the Markdown files nearby that may be the same document, closest match first. A bar beside each shows how much of the text Tether last read it shares; a full bar means the same text. Click one to reconnect the document's conversation, views and agents to that file. Tether never reconnects a document by itself. When the document has a conversation, **Locate file** below the list lets you choose any file instead.
 
 Agents moving an active document should use `tether document move`, which carries the conversation with the file.
 

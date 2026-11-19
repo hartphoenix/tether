@@ -653,8 +653,8 @@ button.tether-badge { cursor: pointer; }
 }
 .tether-folio .file:hover { background: transparent; }
 .tether-folio .time { display: none; }
-.tether-folio .file.missing .file-path { visibility: visible; }
-.tether-folio .file.missing .name { transform: none; }
+.tether-folio .file.missing:not(.lost) .file-path { visibility: visible; }
+.tether-folio .file.missing:not(.lost) .name { transform: none; }
 .tether-folio .tab.active { color: var(--tether-text); background: var(--tether-selected); box-shadow: none; }
 .tether-folio .top { background: var(--tether-drawer-header-background); }
 /* The Go stack keeps its shared behavior; only its compact dot presentation differs. */

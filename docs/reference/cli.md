@@ -177,7 +177,7 @@ For local embedding, `tether folio --url` (also `tether recents --url`) returns 
 
 ## Folio and file operations
 
-Conversations have stable document IDs; local commands also accept canonical file paths. If you move a file outside Tether, reconnect its conversation through Folio's Locate action. Tether treats annotation footers already in a Markdown file as file content; it doesn't import their comments.
+Conversations have stable document IDs; local commands also accept canonical file paths. If you move a file outside Tether, Folio marks it; click its row and choose the file, or run `tether folio locate`. Tether treats annotation footers already in a Markdown file as file content; it doesn't import their comments.
 
 Use `folio list --view active --open-threads` to find active entries with open conversations. Omit `--view active` to include archived entries. Focused help lists directory and repository filters and sort options. Address documents by path, since positions in the recent list can change.
 

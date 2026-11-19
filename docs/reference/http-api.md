@@ -86,11 +86,13 @@ Request bodies name the document with `path` or `documentId`, and the caller wit
 | `/control/review/threads`, `operation`, `quote-candidates`, `edit`, `delete`, `reanchor`, `visual` | The matching CLI review commands |
 | `/control/document/save`, `create`, `move` | Body saves, creation and moves |
 | `/control/turn/*` | Go registration, assignment, takeover, waits and sends |
-| `/control/folio/*`, `/control/recents/*` | Folio entries and launch URLs |
+| `/control/folio/*`, `/control/recents/*` | Folio entries and launch URLs; `folio/candidates` lists a lost document's relink candidates and changes nothing, `folio/locate` relinks to `target` |
 | `/control/hosts/*`, `/control/launch` | Terminal-host integration and reader views |
 | `/control/recovery/views` | Reader view lookup after a restart |
 | `/control/chat`, `/control/updates/check`, `/control/session/revoke` | Paseo chat storage, updates and forgetting a reader view |
 | `/control/stop`, `/control/cancel`, `/control/activate`, `/control/delivery/redeem` | Daemon lifecycle and terminal-host delivery internals |
+
+`POST /control/folio/candidates` takes `documentId` or `path` and returns `{documentId, path, candidates: [{path, match, sameName}]}`, at most five, best first. `match` runs from 0 to 1 and is 1 only for text identical to the body Tether last read; it is null when Tether never read the body, and then only files with the same name are offered.
 
 `POST /control/recovery/views` accepts `{keys: [{id, kind}]}` with at most 100 entries, where `kind` is `document` or `folio`. It returns `{views: [{id, kind, url}]}` for known IDs without loading readers, issuing authority or navigating. Omitting `keys` returns the compatibility inventory, capped at 10,000 views.
 
