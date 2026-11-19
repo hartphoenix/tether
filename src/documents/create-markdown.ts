@@ -1,11 +1,11 @@
-import { link, open, realpath, unlink } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { link, open, unlink } from "node:fs/promises";
+import { dirname, extname, join, resolve } from "node:path";
 import { invalidRequest } from "../shared/control-input";
+import { resolveDestination } from "./safe-files";
 
 export async function creationPath(path: unknown): Promise<string> {
   if (typeof path !== "string" || ![".md", ".markdown"].includes(extname(path).toLowerCase())) throw invalidRequest("A new .md or .markdown path is required.");
-  const absolute = resolve(path);
-  return join(await realpath(dirname(absolute)), basename(absolute));
+  return resolveDestination(resolve(path));
 }
 
 /** Publish complete bytes without ever replacing an existing file or symlink. */
