@@ -36,7 +36,6 @@ function fixture(createAgent?: TurnHost["createAgent"]) {
         if (typeof input.running === "boolean") service.activity("owner", "host", lease.token, input.agentId as string, input.running, input.error ? { error: input.error as string } : {});
         return;
       }
-      if (input.action === "note") return service.note("owner", "host", lease.token, input.signalId as string, input.reason as string, input.wait as { agentWorking: true });
       return service.update("owner", "host", lease.token, input.signalId as string, input.action as any, input);
     }, events: async () => {},
   };

@@ -1162,15 +1162,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (typeof body.running === "boolean") hostTurns.activity("local", hostId, token, agentId, body.running, typeof body.error === "string" ? { error: body.error } : {});
         return { updated: true };
       }
-      if (body.action === "note") {
-        const wait = body.wait;
-        if (typeof body.reason !== "string" || body.reason.length > 400 || (wait !== undefined &&
-          (!wait || typeof wait !== "object" || Array.isArray(wait) || Object.keys(wait).some(key => key !== "agentWorking") || (wait as { agentWorking?: unknown }).agentWorking !== true))) {
-          throw invalidRequest("Invalid host wait explanation.");
-        }
-        hostTurns.note("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), body.reason, wait as { agentWorking: true } | undefined);
-        return { updated: true };
-      }
       if (body.action === "verify") {
         hostTurns.verify("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"));
         return { verified: true };
