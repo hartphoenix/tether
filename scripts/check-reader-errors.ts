@@ -23,6 +23,14 @@ const shows = async (page: Page, text: string, buttons: string[]) => {
 try {
   const grant = await daemon.service.open(path);
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  // The reader's event socket: passed through to the service, or answered with an error, or dropped.
+  // A route applies only to pages loaded after it.
+  let socketMode: "pass" | "unexpected" | "drop" = "pass";
+  await page.routeWebSocket("**/api/events", socket => {
+    if (socketMode === "pass") socket.connectToServer();
+    else if (socketMode === "unexpected") socket.send(JSON.stringify({ type: "error", status: 500, error: { code: "internal_error", message: "The operation failed unexpectedly.", details: { outcome: "not_applied", retrySafe: true } } }));
+    else socket.close();
+  });
   await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator(".ProseMirror").filter({ hasText: "The first draft." }).waitFor();
 
@@ -30,9 +38,8 @@ try {
   await rm(folder, { recursive: true });
   await shows(page, "isn't at its saved location", ["Retry", "Show in Folder"]);
   await shoot(page, "file-missing");
-  // The checkout recreates it: Retry opens the file again.
+  // The checkout recreates it: the service notices, and the reader shows the file again without being asked.
   await mkdir(folder); await writeFile(path, "# Plan\n\nThe checked-out draft.\n");
-  await notice(page).getByRole("button", { name: "Retry" }).click();
   await page.locator(".ProseMirror").filter({ hasText: "The checked-out draft." }).waitFor();
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
 
@@ -41,22 +48,29 @@ try {
   await shows(page, "doesn't have permission", ["Retry", "Show in Folder"]);
   await shoot(page, "file-permission");
   await chmod(path, 0o644);
-  // Checks again when the reader regains focus.
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  // The service notices the permission change too.
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
 
+  // Leaving and returning to the page closes the socket and opens a new one.
+  const reconnect = () => page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+
   // Tether answered with a failure it did not expect.
-  await page.route("**/api/changes", route => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal_error", message: "The operation failed unexpectedly.", details: { outcome: "not_applied", retrySafe: true } } }) }));
+  socketMode = "unexpected";
+  await reconnect();
   await shows(page, UNEXPECTED_MESSAGE, ["Reload"]);
   await shoot(page, "unexpected");
-  await page.unroute("**/api/changes");
 
   // Only an unanswered request reads as a lost connection, and it keeps retrying.
-  await page.route("**/api/changes", route => route.abort("connectionrefused"));
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  socketMode = "drop";
+  await page.route("**/api/events", route => route.abort("connectionrefused"));
+  await reconnect();
   await notice(page).filter({ hasText: CONNECTION_MESSAGE }).waitFor();
   await shoot(page, "connection");
-  await page.unroute("**/api/changes");
+  socketMode = "pass";
+  await page.unroute("**/api/events");
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent, undefined, { timeout: 10_000 });
 
   // A save that landed but whose answer was lost is verified, not reported as failed or as a lost connection.
@@ -120,6 +134,10 @@ try {
   await fresh.goto((await daemon.launchView(goneGrant.documentId)).url);
   await shows(fresh, "isn't at its saved location", ["Retry", "Show in Folder"]);
   await shoot(fresh, "file-missing-on-open");
+  // Retry opens it once it is back.
+  await writeFile(goneLater, "# Gone\n\nBack again.\n");
+  await notice(fresh).getByRole("button", { name: "Retry" }).click();
+  await fresh.locator(".ProseMirror").filter({ hasText: "Back again." }).waitFor();
   console.log("Reader errors: file missing, permission, unexpected, connection, unconfirmed save, failed Go and missing on open each show what happened.");
 } finally {
   await browser.close();

@@ -31,6 +31,8 @@ import { MAX_LABEL_LENGTH, TurnSignals } from "./turns";
 import { TurnStore } from "./turn-store";
 import { HostTurns, turnEventStream, type HostSignal } from "./host-turns";
 import { BodyAttribution } from "./body-attribution";
+import { ReaderEvents, type ReaderSocket } from "./reader-events";
+import { DocumentObserver, type ObserverOptions } from "../documents/observation";
 import { captureTurnAnnotations } from "./turn-annotations";
 import { UpdateService, writeUpdateState } from "./updates";
 import { listAgentSkillReviews, readAgentSkillReview, decideAgentSkillReview, decideTetherballOffer } from "../cli/agent-skills";
@@ -80,6 +82,10 @@ import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, r
 
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_TICKET_MS = 30_000;
+/** A request, or a reader socket, for a view that no longer exists. */
+const VIEW_GONE = { status: 401, error: { code: "session_expired", message: "This view no longer exists." } };
+/** Returned by a route that upgraded its request to a WebSocket, which then needs no response. */
+const UPGRADED = new Response(null, { status: 101 });
 
 export type Clock = () => number;
 /**
@@ -98,6 +104,8 @@ export type DaemonOptions = TurnRouteOptions & {
   accountCheck?: AccountCheck;
   connectionOwnerReader?: ConnectionOwnerReader;
   service?: DocumentService;
+  /** Timing for watching open documents' folders; tests shorten it. */
+  observer?: ObserverOptions;
   recents?: RecentsRegistry;
   hostAdapter?: HostAdapter;
   now?: Clock;
@@ -381,6 +389,31 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   });
   const stopBodyHost = hostTurns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
   const stopBodyWatcher = turns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
+  // Readers are told of changes; nothing in a reader polls. Only documents a reader shows are observed.
+  const observer = new DocumentObserver(service, options.observer);
+  const readerEvents = new ReaderEvents({
+    observe: documentId => observer.observe(documentId),
+    document: documentId => {
+      const observed = service.observed(documentId);
+      if (!observed) return undefined;
+      if ("error" in observed) throw observed.error;
+      const record = documentRecord(documentId), reference = { documentId };
+      return { path: record.path, bodyRevision: observed.bodyRevision, ledgerRevision: privateStore.conversationRevision(reference), acknowledgementRevision: privateStore.acknowledgementRevision(reference), identityRevision: privateStore.identities.revision() };
+    },
+    turns: documentId => ({ agents: allTurnAgents(documentId), identityRevision: privateStore.identities.revision() }),
+    preferences: async client => displayPreferences(await hostThemes.preferences(client, await preferences())),
+    failure: async cause => {
+      const response = controlError(cause, { read: true });
+      const body = await response.json() as { error: { code?: string; message: string; details?: unknown } };
+      return { status: response.status, error: body.error };
+    },
+    live: viewId => views.get(viewId) !== null,
+    gone: VIEW_GONE,
+  });
+  const stopReaderDocuments = service.onChange(documentId => readerEvents.documentChanged(documentId));
+  const stopReaderIdentities = privateStore.identities.onChange(() => { readerEvents.documentChanged(); readerEvents.turnsChanged(); });
+  const stopReaderHostTurns = hostTurns.subscribe(() => readerEvents.turnsChanged());
+  const stopReaderTurns = turns.subscribe(() => readerEvents.turnsChanged());
   const turnLifetime = new AbortController();
   let deliberateStop = false;
   const markDeliberateStop = async () => { await setDeliberateStop(config); deliberateStop = true; turns.close(true); };
@@ -389,7 +422,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const tickets = new Map<string, { documentId: string; expiresAt: number; target?: HostTarget; resumeId?: string }>();
   const recentsTickets = new Map<string, { expiresAt: number; target?: HostTarget }>();
   const recentsStreamClosers = new Set<() => void>();
-  const themeSubscribers = new Set<(value: AppPreferences) => void>();
+  const themeSubscribers = new Set<(value: AppPreferences) => void>([() => readerEvents.preferencesChanged()]);
   let scalePreview: { owner: string; uiScale: number } | undefined;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   const displayPreferences = (base: AppPreferences) => ({ ...base, committedUiScale: base.uiScale ?? 1, ...(scalePreview ? { uiScale: scalePreview.uiScale } : {}) });
@@ -682,7 +715,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (body.confirmed !== true) throw Object.assign(new Error("Confirm deleting the selected conversations."), { code: "confirmation_required" });
       if (action === "delete") return recents.delete(selected, target);
       const records = await Promise.all(selected.map(reference => folioRecord(reference)));
-      for (const record of records) { const reference = {documentId:record.id}; agentReads.forget(reference); privateStore.deleteConversation(reference); }
+      for (const record of records) { const reference = {documentId:record.id}; agentReads.forget(reference); await service.deleteConversation(reference); }
       await recents.refresh();
       return { cleared: records.map(record => record.path), documentIds:records.map(record => record.id) };
     }
@@ -809,7 +842,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /** A request's view, looked up by its ID. Without the account check its cookie must match the stored verifier. */
   function viewFrom(request: Request, id: string, kind: StoredView["kind"]): StoredView | Response {
     const view = views.get(id);
-    if (!view || view.kind !== kind) return error("session_expired", "This view no longer exists.", 401);
+    if (!view || view.kind !== kind) return error(VIEW_GONE.error.code, VIEW_GONE.error.message, VIEW_GONE.status);
     const cookie = cookieValue(request, kind === "document" ? "tether_session" : "tether_recents");
     if (!checkedLocal && !verifiesCookie(cookie, view.verifier)) return error("unauthorized", "A scoped browser view cookie is required.", 401);
     return view;
@@ -1501,27 +1534,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       // the Host check at the listener and the Origin check above refuse it. Neither refuses the reader itself.
       if (apiPath === "/agent-hosts" && request.method === "GET") return json({ hosts: await agentHosts.status(new URL(request.url).searchParams.has("fresh")), reload: reloadLine }, { headers: { "cache-control": "no-store" } });
       if (apiPath === "/agent-hosts" && request.method === "POST") return json(await agentHosts.connect(String((await requestJson(request)).host)));
-      if (apiPath === "/theme-events" && request.method === "GET") {
-        const id = themeClient(request, view.target);
-        const encoder = new TextEncoder();
-        let cleanup = () => {};
-        const stream = new ReadableStream({ start(controller) {
-          let closed = false, last = "";
-          const send = async (base: AppPreferences) => {
-            const value = JSON.stringify(displayPreferences(await hostThemes.preferences(id, base)));
-            if (closed || value === last) return;
-            last = value;
-            controller.enqueue(encoder.encode(`event: preferences\ndata: ${value}\n\n`));
-          };
-          const timer = setInterval(() => { if (!closed) controller.enqueue(encoder.encode(": heartbeat\n\n")); }, 20000);
-          cleanup = () => { if (closed) return; closed = true; clearInterval(timer); clearTimeout(expiry); themeSubscribers.delete(send); recentsStreamClosers.delete(cleanup); request.signal.removeEventListener("abort", cleanup); try { controller.close(); } catch {} };
-          controller.enqueue(encoder.encode("retry: 5000\n\n"));
-          const expiry = setTimeout(() => cleanup(), 2000);
-          themeSubscribers.add(send); recentsStreamClosers.add(cleanup); request.signal.addEventListener("abort", cleanup, { once: true });
-          void preferenceWrites.then(async () => send(await preferences()));
-        }, cancel() { cleanup(); } });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
-      }
       if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(view.target), embedded: view.target?.host === PASEO_HOST && view.target.surface === "panel", apiBase: "folio/api", settingsUrl: "folio/settings" });
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(documentId);
@@ -1607,13 +1619,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (body.type !== "comment" && body.type !== "reanchor") throw invalidRequest("Post a comment or a reanchor here.");
         return json(await appendReview(documentId, body, body.type));
       }
-      if (apiPath === "/changes" && request.method === "POST") {
-        const body = await requestJson(request);
-        if (typeof body.clientId !== "string" || !body.clientId) return error("invalid_client", "A clientId is required.", 400);
-        const revisions = await service.revisions(documentId);
-        const appearance = displayPreferences(await hostThemes.preferences(themeClient(request, view.target), await preferences()));
-        const appearanceRevision = new Bun.CryptoHasher("sha256").update(JSON.stringify(appearance)).digest("hex");
-        return json({ ...revisions, locationVersion: documentRecord(documentId).location_version, acknowledgementRevision: privateStore.acknowledgementRevision({ documentId }), appearanceRevision, identityRevision: privateStore.identities.revision(), ...(body.appearanceRevision === appearanceRevision ? {} : { preferences: appearance }) }, { headers: { "cache-control": "no-store" } });
+      if (apiPath === "/events" && request.method === "GET") {
+        // A WebSocket is not covered by CORS, so without this Origin check a page on another site could read
+        // the stream. It never refuses the reader, whose browser always sends its own origin on the upgrade.
+        if (request.headers.get("origin") !== daemon.origin) return error("origin_mismatch", "The reader's event stream must use the daemon origin.", 403);
+        const data: ReaderSocket = { viewId: view.id, documentId, themeClient: themeClient(request, view.target) };
+        if (bunServer.upgrade(request, { data })) return UPGRADED;
+        // A plain request lands here; the reader makes one to learn why its socket was refused.
+        return error("upgrade_required", "The reader's event stream is a WebSocket.", 426);
       }
       const agentResponse = await agentRequest(request, apiPath, documentRecord(documentId), view.target);
       if (agentResponse) return agentResponse;
@@ -1623,9 +1636,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (query.has('documentId') && query.get('documentId') !== documentId) return error('document_unauthorized', 'Use the document’s own reader or the Folio.', 403);
         return agentPrompt(query, documentId, view.target);
       }
-      if (apiPath === "/turn-events" && request.method === "GET") return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => {
-        const a = hostTurns.subscribe(fn), b = turns.subscribe(fn); return () => { a(); b(); };
-      }, () => ({ agents: allTurnAgents(documentId), identityRevision: privateStore.identities.revision() }), () => views.get(view.id) !== null, true);
       // Names, icons and colors for message authors and Go buttons; unknown IDs are registered on sight.
       if (apiPath === "/identities" && request.method === "GET") {
         const ids = [...new Set((new URL(request.url).searchParams.get("ids") ?? "").split(",").filter(Boolean))];
@@ -2148,21 +2158,28 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return error("not_found", "Not found.", 404);
   }
 
-  const requests = new Set<Promise<Response>>();
+  const requests = new Set<Promise<Response | undefined>>();
   async function quit(deliberate: boolean): Promise<void> {
     if (options.quit) return options.quit(deliberate);
     try { if (deliberate) await stopHostBridges(config); } finally { await daemon.stop(); }
   }
   let bunServer: ReturnType<typeof Bun.serve>;
   // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
-  try { bunServer = Bun.serve({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, fetch: async (request: Request, server) => {
+  try { bunServer = Bun.serve<ReaderSocket, never>({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, websocket: {
+    open: socket => readerEvents.open(socket),
+    close: socket => readerEvents.close(socket),
+    message: () => {},
+  }, fetch: async (request: Request, server) => {
     if (checkedLocal) {
       const peer = server?.requestIP(request) ?? null;
       if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
     }
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
     if (stopped || deliberateStop) return stoppingError();
-    const pending = requestHandler(request).then(secureReaderHtml).then(response => {
+    const pending = requestHandler(request).then(async response => {
+      // The socket answered the upgrade itself.
+      if (response === UPGRADED) return undefined;
+      response = await secureReaderHtml(response);
       response = new Response(response.body, { status: response.status, headers: response.headers });
       response.headers.set("referrer-policy", "no-referrer");
       const match = /^\/(s|r)\/([^/]+)\/(?:api\/(?:bootstrap|lease|changes|snapshot))?$/.exec(new URL(request.url).pathname);
@@ -2210,6 +2227,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       chatStore.close();
       stopping = (async () => {
       stopBodyHost(); stopBodyWatcher();
+      stopReaderDocuments(); stopReaderIdentities(); stopReaderHostTurns(); stopReaderTurns();
+      readerEvents.closeAll(); observer.close();
       await bodyAttribution.flush();
       privateStore.bodyRevisions.finishAll();
       await initialization;

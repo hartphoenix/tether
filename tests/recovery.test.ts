@@ -72,7 +72,7 @@ test('immediate archive invalidates a live view rather than resurrecting deleted
  const pending=(await daemon.launchView((await daemon.service.open(f.path)).documentId));
  await controlRequest(f.config,'/control/folio/settings',{retention:{mode:'immediate'},confirmed:true});
  await controlRequest(f.config,'/control/folio/archive',{paths:[f.path],confirmed:true});
- expect((await post(daemon,s.location,s.cookie,'api/changes',{clientId:'test'})).status).toBe(401);
+ expect((await post(daemon,s.location,s.cookie,'api/seen',{focused:true,visible:true})).status).toBe(401);
  expect((await fetch(pending.url,{redirect:'manual'})).status).toBe(401);
  const list=await controlRequest<any>(f.config,'/control/folio/list',{view:'all'});expect(list.files).toHaveLength(0);
  expect(await readFile(f.path,'utf8')).toContain('Original body');

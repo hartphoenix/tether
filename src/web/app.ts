@@ -11,8 +11,7 @@ import { pasteTextInput } from "./text-paste";
 import { changedThreadsSince, type ThreadActivity } from "./thread-attention";
 import { createSeenReporter } from "./document-seen";
 import { viewIsVisible } from "./view-activity";
-import { subscribeTurns } from "./turn-events";
-import { pollPreferences } from "./preferences-poll";
+import { readerEvents, type ReaderEvent } from "./reader-events";
 import { formatMachinePath, type FileMachine } from "../shared/machine-path";
 import { createSourceEditor } from './source-editor';
 import { diagramViewer, configureVisualAnnotations, setVisualThreads, revealVisualThread } from "./diagram-viewer";
@@ -53,7 +52,7 @@ import { createAgentMenu } from "./agent-menu";
 import type { Identity } from "../shared/agent-identity";
 import { createAnnotationUi, captureAnchor, captureRange, registerDocumentRevision, type AnnotationThread, type AnnotationUiController } from "./annotations-ui";
 import { answered, responseFailure, type ApiFailure } from "./api-error";
-import { describeError, errorFacts, type ErrorAction } from "../shared/errors";
+import { describeError, errorCategory, errorFacts, type ErrorAction } from "../shared/errors";
 import type { NoticeAction } from "./reader-notices";
 import { createChromeControls } from "./chrome-controls";
 import { createCanvas } from './canvas';
@@ -228,7 +227,6 @@ const chrome = createChromeControls({
 });
 let themePicker: ReturnType<typeof createThemePicker> | null = null;
 const changesInspector = createChangesInspector();
-let appearanceRevision = "";
 let updateMounted = false;
 let stopFind: (() => void) | undefined;
 let railResize: ReturnType<typeof createRailResize> | null = null;
@@ -310,7 +308,6 @@ const turnControls = createTurnControls({
   agentMenu: agentMenu.open,
   copyAssignment: (agent, additional) => agentMenu.copyAssignment({ agentId: agent?.agentId, additional }),
 });
-let stopTurns: (() => void) | undefined;
 const fileActions = createFileActions({
   path: () => currentPath,
   notice: message => chrome.setNotice(message),
@@ -615,6 +612,8 @@ async function persistDraft(strict = false): Promise<void> {
 function isUnconfirmedSaveFailure(failure: ApiFailure): boolean {
   return errorFacts(failure.status ?? 0, failure.details).outcome === "outcome_unknown";
 }
+/** How long a save whose answer was lost has to reach the service before the second look. */
+const SECOND_LOOK_MS = 1500;
 /** A save whose answer was lost, held until the file shows whether it landed. Saving waits meanwhile. */
 let unconfirmedSave: { markdown: string; body: string; baseRevision: string; locationVersion: number | null; failure: string; sawBase?: boolean } | null = null;
 async function confirmSave(): Promise<void> {
@@ -622,8 +621,13 @@ async function confirmSave(): Promise<void> {
   if (!attempted) return;
   const disk = await loadDocument();
   if (unconfirmedSave !== attempted) return;
-  // A save still queued on the service may land after the first look; look once more on the next poll.
-  if (disk.bodyRevision === attempted.baseRevision && !attempted.sawBase) { attempted.sawBase = true; return; }
+  // A save still on its way to the service may land after the first look. Look once more: when the file
+  // changes, or after a pause if it doesn't. Only then can the edit be called lost.
+  if (disk.bodyRevision === attempted.baseRevision && !attempted.sawBase) {
+    attempted.sawBase = true;
+    setTimeout(() => void confirmSave().catch(() => {}), SECOND_LOOK_MS);
+    return;
+  }
   unconfirmedSave = null;
   // The document now points at a different file: matching bytes there say nothing about this save.
   if ((disk.locationVersion ?? 0) !== attempted.locationVersion) { showConflict(); return; }
@@ -673,13 +677,15 @@ async function save(): Promise<boolean> {
     if (isUnconfirmedSaveFailure(failure)) {
       unconfirmedSave = { ...attempted, failure: failure.message };
       chrome.setNotice("Save not yet confirmed. Your edit is retained here.", 0);
-      // If Tether can't answer now, the next successful poll checks the file.
+      // If Tether can't answer now, the state it sends on reconnecting checks the file.
       await confirmSave().catch(() => {});
     } else if (failure.status === 409) showConflict();
     else chrome.setNotice(`Save failed: ${(error as Error).message}`, 0);
   } finally {
     saveInFlight = false;
     if (saveAgain) { saveAgain = false; if (succeeded) return await save(); }
+    // A change announced during the save was set aside until now.
+    void catchUp();
   }
   return succeeded;
 }
@@ -1025,25 +1031,32 @@ async function loadReviewAuthors(generation: number, path: string): Promise<void
   setReviewAuthors(view, spans);
 }
 let acknowledgementRevision = "";
-async function lease(generation = documentGeneration, path = currentPath, signal?: AbortSignal): Promise<void> {
+type DocumentState = Extract<ReaderEvent, { type: "document" }>;
+/** The latest document state the service sent. */
+let documentState: DocumentState | undefined;
+let documentWork: Promise<void> = Promise.resolve();
+/** Bring the reader up to the latest state the service sent. One at a time, and safe to repeat. */
+function catchUp(): Promise<void> {
+  const work = documentWork.then(() => documentState && applyDocumentState(documentState));
+  documentWork = work.catch(() => {});
+  return work;
+}
+async function applyDocumentState(state: DocumentState, generation = documentGeneration, path = currentPath): Promise<void> {
   try {
-    const result = await api<{ path?: string; bodyRevision: string | null; ledgerRevision: string | null; appearanceRevision: string; acknowledgementRevision?: string; identityRevision?: number; preferences?: SessionBootstrap["preferences"] }>("api/changes", {
-      method: "POST", body: JSON.stringify({ clientId, appearanceRevision }), signal,
-    });
-    identities.observe(result.identityRevision);
+    identities.observe(state.identityRevision);
     if (generation !== documentGeneration || path !== currentPath) return;
-    if (result.preferences) { themePicker?.update(result.preferences); applyAppearance(result.preferences); }
-    appearanceRevision = result.appearanceRevision;
-    if (result.path && result.path !== currentPath) {
-      currentPath = result.path;
-      path = result.path;
+    if (state.path && state.path !== currentPath) {
+      currentPath = state.path;
+      path = state.path;
       const view = getEditorView();
       document.title = view ? documentTabTitle(currentPath, view.state.doc) : filenameStem(currentPath);
     }
     if (disconnected) { disconnected = false; chrome.setNotice(""); }
+    // A failure the service reported earlier no longer applies.
+    chrome.clearNotice(errorNotice);
     if (!currentPath || saveInFlight) return;
     if (unconfirmedSave) { await confirmSave(); return; }
-    if (readOnly && result.bodyRevision && result.bodyRevision !== currentBodyRevision) {
+    if (readOnly && state.bodyRevision !== currentBodyRevision) {
       const disk = await loadDocument();
       if (generation !== documentGeneration || path !== currentPath || !crepe) return;
       const previous = diskBody, prepared = prepareMarkdown(disk.body);
@@ -1061,26 +1074,29 @@ async function lease(generation = documentGeneration, path = currentPath, signal
       } finally { switching = false; }
       return;
     }
-    if (result.ledgerRevision && (result.ledgerRevision !== currentLedgerRevision || result.acknowledgementRevision !== acknowledgementRevision)) {
+    if (state.ledgerRevision !== currentLedgerRevision || state.acknowledgementRevision !== acknowledgementRevision) {
       await refreshAnnotations(generation, path);
-      acknowledgementRevision = result.acknowledgementRevision ?? "";
+      acknowledgementRevision = state.acknowledgementRevision;
     }
-    if (result.bodyRevision && result.bodyRevision !== currentBodyRevision) await beginIncomingReview(generation, path);
+    if (state.bodyRevision !== currentBodyRevision) await beginIncomingReview(generation, path);
   } catch (error) {
-    if ((error as Error & { status?: number }).status === 422) {
-      readOnly = true;
-      editorRoot.toggleAttribute("data-readonly", true);
-      crepe?.setReadonly(true);
-      ledgerReadOnly = true;
-      if (sourceEditor) sourceEditor.setReadOnly(true);
-      fileActions.update(revealAvailable, true);
-      editorRoot.querySelector<HTMLElement>(".ProseMirror")?.setAttribute("contenteditable", "false");
-      chrome.setNotice(`Read-only: ${(error as Error).message}`, 0);
-      return;
-    }
-    disconnected = true;
-    throw error;
+    if (!enterReadOnly(error as ApiFailure)) throw error;
   }
+}
+/** A document whose review data can't be read opens read-only. True when the failure was that. */
+function enterReadOnly(error: ApiFailure): boolean {
+  if (error.status === 422) {
+    readOnly = true;
+    editorRoot.toggleAttribute("data-readonly", true);
+    crepe?.setReadonly(true);
+    ledgerReadOnly = true;
+    if (sourceEditor) sourceEditor.setReadOnly(true);
+    fileActions.update(revealAvailable, true);
+    editorRoot.querySelector<HTMLElement>(".ProseMirror")?.setAttribute("contenteditable", "false");
+    chrome.setNotice(`Read-only: ${error.message}`, 0);
+    return true;
+  }
+  return false;
 }
 let folioDrawer: ReturnType<typeof mountFolioDrawer> | undefined;
 async function start(signal: AbortSignal): Promise<void> {
@@ -1096,14 +1112,6 @@ async function start(signal: AbortSignal): Promise<void> {
   hostOpensWebLinks = bootstrap.capabilities?.hostOpensWebLinks === true;
   revealAvailable = bootstrap.capabilities?.revealFile === true;
   fileActions.update(revealAvailable, readOnly, bootstrap.directoryPicker === true);
-  // Host-owned turn status arrives without periodic Go requests.
-  stopTurns?.();
-  stopTurns = subscribeTurns('api/turn-events', (value: { agents: TurnAgent[]; identityRevision?: number }) => {
-    identities.want(value.agents.map(agent => agent.agentId));
-    identities.observe(value.identityRevision);
-    turnAgents = value.agents;
-    turnControls.update(value.agents);
-  });
   stopFind?.();
   stopFind = bootstrap.capabilities?.pageFind ? installReaderFind(getEditorView) : undefined;
   installDiagramTrace();
@@ -1283,28 +1291,56 @@ addEventListener("tether-host-state", () => { void reportSeen(); });
 /** A failure other than a lost connection stops the loop until the reader looks again. */
 let stoppedOnError = false, errorNotice = 0;
 const errorActions: Record<ErrorAction, NoticeAction> = {
-  retry: { label: "Retry", run: () => { if (viewIsVisible()) connection.refresh(); } },
+  // Reconnecting makes the service compare the file again.
+  retry: { label: "Retry", run: () => { if (viewIsVisible()) { connection.pause(); connection.wake(); } } },
   "show-in-folder": { label: "Show in Folder", run: () => { void api("api/file/reveal", { method: "POST" }).catch(error => chrome.setNotice(error.message, 0)); } },
   reload: { label: "Reload", run: () => location.reload() },
 };
-const connection = createReconnectLoop({
-  intervalMs: 1500,
-  run: async signal => {
-    if (!viewIsVisible()) return;
-    if (!initialized) await start(signal);
-    else await lease(documentGeneration, currentPath, signal);
+function showFailure(failure: ApiFailure): ReturnType<typeof describeError> {
+  const shown = describeError(failure);
+  // Before the first load the host's abilities are unknown; the service refuses a reveal it can't do.
+  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized).map(action => errorActions[action]);
+  errorNotice = chrome.setNotice(shown.detail ? `${shown.message} ${shown.detail}` : shown.message, 0, actions);
+  return shown;
+}
+async function receive(event: ReaderEvent): Promise<void> {
+  if (event.type === "document") {
+    documentState = event;
+    await catchUp();
     // Retry the latest editor state, not an obsolete failed draft request.
     await persistDraft();
     await reportSeen();
-    // Clear the error once it no longer applies, leaving any notice the recovery itself set.
-    chrome.clearNotice(errorNotice);
-    stoppedOnError = false;
+  } else if (event.type === "turns") {
+    const agents = event.agents as TurnAgent[];
+    identities.want(agents.map(agent => agent.agentId));
+    identities.observe(event.identityRevision);
+    turnAgents = agents;
+    turnControls.update(agents);
+  } else if (event.type === "preferences") {
+    const preferences = event.preferences as SessionBootstrap["preferences"];
+    themePicker?.update(preferences);
+    applyAppearance(preferences);
+  } else if (event.type === "error") {
+    const failure: ApiFailure = Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
+    // A view without access closes its socket and waits for the reader to look again.
+    if (errorCategory(failure) === "access") throw failure;
+    // Otherwise the service could not read the file. The socket stays open: the service says when it can again.
+    if (!enterReadOnly(failure)) showFailure(failure);
+  }
+}
+/** Loads the document once, then holds its event socket open; a closed socket reconnects with backoff. */
+const connection = createReconnectLoop({
+  run: async signal => {
+    if (!viewIsVisible()) return;
+    if (!initialized) await start(signal);
+    await readerEvents(apiPath("api/events"), signal, {
+      opened: () => { stoppedOnError = false; connection.connected(); },
+      receive,
+    });
   },
   onError: error => {
-    const failure = describeError(error as ApiFailure);
-    // Before the first load the host's abilities are unknown; the service refuses a reveal it can't do.
-    const actions = failure.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized).map(action => errorActions[action]);
-    errorNotice = chrome.setNotice(failure.detail ? `${failure.message} ${failure.detail}` : failure.message, 0, actions);
+    if (initialized) disconnected = true;
+    const failure = showFailure(error as ApiFailure);
     if (failure.category !== "connection") { stoppedOnError = true; connection.pause(); }
   },
 });

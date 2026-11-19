@@ -288,7 +288,7 @@ export class HostTurns {
 }
 
 /** Snapshots recover every durable state transition; event IDs are resume hints, not acknowledgements. */
-export function turnEventStream(signal: AbortSignal, subscribe: (fn: () => void) => () => void, snapshot: () => unknown, live: () => boolean = () => true, browser = false): Response {
+export function turnEventStream(signal: AbortSignal, subscribe: (fn: () => void) => () => void, snapshot: () => unknown): Response {
   let close = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -296,17 +296,12 @@ export function turnEventStream(signal: AbortSignal, subscribe: (fn: () => void)
       const encoder = new TextEncoder();
       const send = () => {
         if (closed) return;
-        if (!live()) return close();
         const value = snapshot() as { revision?: number };
         controller.enqueue(encoder.encode(`id: ${value.revision ?? 0}\nevent: turns\ndata: ${JSON.stringify(value)}\n\n`));
       };
       const off = subscribe(send);
-      const timer = setInterval(() => { if (!live()) close(); else if (!closed) controller.enqueue(encoder.encode(": heartbeat\n\n")); }, 15_000);
-      // HTTP/1 browser pools are shared by all reader panels. Release the slot
-      // periodically so six open panels cannot block Folio, saves or leases.
-      const expiry = browser ? setTimeout(() => close(), 2000) : undefined;
-      if (browser) controller.enqueue(encoder.encode("retry: 5000\n\n"));
-      close = () => { if (closed) return; closed = true; clearInterval(timer); clearTimeout(expiry); off(); signal.removeEventListener("abort", close); try { controller.close(); } catch {} };
+      const timer = setInterval(() => { if (!closed) controller.enqueue(encoder.encode(": heartbeat\n\n")); }, 15_000);
+      close = () => { if (closed) return; closed = true; clearInterval(timer); off(); signal.removeEventListener("abort", close); try { controller.close(); } catch {} };
       signal.addEventListener("abort", close, { once: true });
       if (signal.aborted) close(); else send();
     },

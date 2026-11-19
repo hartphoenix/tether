@@ -83,11 +83,10 @@ test("document and host identity fence registration, operation replay and concur
   db.close();
 });
 
-test("revoking a stream closes it and removing a claimed subscription blocks its final send check", async () => {
+test("a stream sends each change until its lifetime ends, and removing a claimed subscription blocks its final send check", async () => {
   const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db), lifetime = new AbortController();
   service.register(registration);
-  let live = true;
-  const stream = turnEventStream(lifetime.signal, fn => service.subscribe(fn), () => service.snapshot("local", "host-a"), () => live);
+  const stream = turnEventStream(lifetime.signal, fn => service.subscribe(fn), () => service.snapshot("local", "host-a"));
   const reader = stream.body!.getReader();
   expect(new TextDecoder().decode((await reader.read()).value)).toContain('"subscriptions"');
   const signal = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "stream-press"));
@@ -96,11 +95,12 @@ test("revoking a stream closes it and removing a claimed subscription blocks its
   await reader.read(); // Connection availability changed.
   service.update("local", "host-a", lease.token, signal.signalId, "claim");
   await reader.read();
-  live = false;
   service.unregister("doc-a", "paseo:agent-a");
-  expect((await reader.read()).done).toBe(true);
   expect(() => service.verify("local", "host-a", lease.token, signal.signalId)).toThrow("dispatchable");
-  lifetime.abort(); db.close();
+  lifetime.abort();
+  await reader.read(); // The removal's snapshot.
+  expect((await reader.read()).done).toBe(true);
+  db.close();
 });
 
 test("an expired host lease withdraws readiness without removing its registration", () => {

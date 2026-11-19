@@ -42,6 +42,8 @@ export function createReconnectLoop(options: {
   }
   return {
     wake() { if (disposed) return; paused = false; void tick(); },
+    /** A run that holds a connection open calls this once connected, so its next failure retries promptly. */
+    connected() { delay = options.retryMs ?? 500; },
     refresh() { if (disposed) return; paused = false; if (running) wakePending = true; else void tick(); },
     pause() { paused = true; clear(); controller?.abort(); },
     dispose() { disposed = true; clear(); controller?.abort(); },
