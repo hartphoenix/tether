@@ -396,7 +396,7 @@ try {
     const external = captureTurnAnnotations(store, { host: 'host', agent: a }, 'external-signal', '<tether-turn path="/tmp/doc.md" />');
     goText = external.text;
     external.dispatch('external-signal', { messageId: 'external-signal', activeTurnBehavior: 'steer' }); external.accepted('external-signal');
-    return { signalId: 'external-signal', cursor: '', sequence: 1, agentId: a, state: 'working' };
+    return { signalId: 'external-signal', agentId: a, state: 'underway' };
   });
   await page.evaluate(async ({ goSource, a }) => {
     const module = await import(URL.createObjectURL(new Blob([goSource], { type: 'text/javascript' })));

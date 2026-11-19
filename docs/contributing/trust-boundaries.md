@@ -45,7 +45,7 @@ A page from any website, open in the user's browser, can send requests to `127.0
 
 One state-changing route matters beyond the user's documents: the reader's connection panel installs Tether's plugin in an agent host on one click, which edits that host's configuration. The Host and Origin checks are what keep a page on another site from doing it. It is not an agent tool, for the reason under "Agents are the one exception".
 
-The cmux bridge, a helper Tether starts to type into cmux, runs a second `127.0.0.1` listener. No browser ever calls it. On macOS it applies the account check and the Host check, and refuses any request that carries an `Origin`, which every web page's request does. On other platforms it requires the control token.
+The cmux bridge, a helper Tether starts to type into cmux, runs a second `127.0.0.1` listener. No browser ever calls it. On macOS it applies the account check and the Host check, and refuses any request that carries an `Origin`, which every web page's request does. On other platforms it requires the control token. Text it types into a terminal is one line built from IDs, checked before typing: a typed newline would submit and a control character would act on the terminal. A message cmux or `codex queue` delivers without typing carries the Go's text as data, so it has no such check.
 
 ### Document content
 

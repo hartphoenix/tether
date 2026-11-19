@@ -15,7 +15,8 @@ export const mcpInstructions = [
   "When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when `never_reviewed`, read the content you need (`outline`, `context`, or `body`). A message or body cut short carries `truncated`; read the rest with `read`.",
   "reply, set_status and comment take `operation_id`: choose a unique one, and if the result is lost or uncertain, retry with the same ID and arguments. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
   "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the few words just before it as `prefix` or after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
-  "When you have handled the threads and any body change, acknowledge with the `cursor` of the last review_start page you handled. Reading never acknowledges.",
+  "A Go message ends with `<tether-turn ... />`. When `<tether-review>` precedes it, that is your review, as review_start returns it: work from it without calling review_start.",
+  "A reply acknowledges its own thread. For a body change and threads you didn't reply to, acknowledge with the `cursor` of the last review you handled, from review_start or a Go. Reading never acknowledges.",
   "Errors set `isError` and `error.code`; `error.details.outcome` says whether anything applied, and `error.details.retrySafe` whether repeating the identical call is harmless.",
 ].join("\n");
 export const mcpTools = operations.map(operation => ({

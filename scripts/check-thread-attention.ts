@@ -116,9 +116,9 @@ try {
   const newer = await newerRequest;
   await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after both Go presses' });
   await attention(alpha!.id, true);
-  await newer.fulfill({ json: { state: 'working' } });
+  await newer.fulfill({ json: { state: 'underway' } });
   await attention(beta!.id, false); await attention(alpha!.id, true);
-  await older.fulfill({ json: { state: 'working' } });
+  await older.fulfill({ json: { state: 'underway' } });
   // Wait for the older request's UI completion, not merely the already-cleared card.
   await rail.getByRole('button', { name: 'first: taking its turn', exact: true }).waitFor();
   await attention(beta!.id, false); await attention(alpha!.id, true);

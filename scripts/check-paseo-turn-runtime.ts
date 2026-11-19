@@ -134,7 +134,7 @@ try {
   // Explicitly start the isolated authority, then let the host restore its saved invitation.
   await Bun.sleep(200);
   const offline = (await controlRequest<any>(tetherConfig, "/control/turn/status", { path: paths[1] })).agents[0];
-  assert.equal(offline.state, "queued");
+  assert.equal(offline.state, "underway");
   assert.equal(offline.signalId, held.signalId, "Restart must retain the original unsent invitation");
   assert.match(offline.reason, /disconnected/);
   assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[1])), [], "Disconnected adapter must not dispatch the held invitation");
@@ -178,7 +178,7 @@ try {
     assert.equal(metadata.agent.status, "closed", "Restart must leave the provider closed until Go");
     assert.ok(!metadata.agent.archivedAt);
     if (index === 1) await controlRequest(tetherConfig, "/control/turn/register", {
-      path: paths[index], actor: "Transport fixture 1", agentId: `paseo:${agents[1]}`, hostId: first.hostId, behavior: "queue",
+      path: paths[index], actor: "Transport fixture 1", agentId: `paseo:${agents[1]}`, hostId: first.hostId,
     });
     const resumed = await controlRequest<any>(tetherConfig, "/control/turn/send", {
       path: paths[index], agentId: `paseo:${agents[index]}`, operationId: `runtime-resume-${index}`,

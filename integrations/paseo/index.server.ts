@@ -5,7 +5,7 @@ import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { ProcessPool } from "./server/process-pool";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
-import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, turnBehaviorRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(tetherSettings);
@@ -93,7 +93,6 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(agentMenuRpc, input => operate(input, ({ turns }) => turns.menu(input)));
   server.handle(turnStatusRpc, async () => { await loaded; return current?.turns.status() ?? { connected: false }; });
-  server.handle(turnBehaviorRpc, input => operate(input, ({ turns }) => turns.behavior(input.hostId, input.agentId, input.behavior)));
   server.handle(agentChatRpc, input => operate(input, ({ hub }) => hub.agentChat(input.documentId, input.roleId)));
   server.handle(ackRpc, input => operate(input, async ({ hub }) => ({ acknowledged: await hub.ack(input.ids) })));
   server.handle(openRpc, (input, context) => operate(input, async session => { attach(session, context); await session.hub.open(input.documentId ? `id:${input.documentId}` : input.path!, input.workspaceId, input.openThreads); return { queued: true }; }));

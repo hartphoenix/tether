@@ -54,11 +54,7 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
       backoff = Math.min(backoff * 2, 30_000);
     }
   })();
-  return { done, status: () => ({ connected: !!connected, stage, connections, ...(connected ? { hostId: connected.hostId } : {}) }), behavior: async (hostId: string, agentId: string, behavior: "steer" | "interrupt" | "queue") => {
-    if (!connected || connected.hostId !== hostId) throw new Error("Paseo turn adapter is reconnecting.");
-    await connected.transport.command({ action: "behavior", hostId, agentId: `paseo:${agentId}`, behavior });
-    return { updated: true };
-  }, menu: async (input: Record<string, unknown>) => {
+  return { done, status: () => ({ connected: !!connected, stage, connections, ...(connected ? { hostId: connected.hostId } : {}) }), menu: async (input: Record<string, unknown>) => {
     if (!connected) throw new Error("Paseo turn adapter is reconnecting.");
     return connected.transport.command({ action: "agent-menu", hostId: connected.hostId, input });
   }, documentMenu: async (input: Record<string, unknown>) => {

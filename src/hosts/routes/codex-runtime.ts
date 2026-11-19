@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DeliveryError, SAFE_TYPED_LINE } from "./local";
+import { DeliveryError, refusedText } from "./local";
 
 /**
  * Go for Codex sessions through `codex queue`, which adds a message to the thread's server-side
@@ -65,13 +65,18 @@ async function listUnixSockets(pid: number): Promise<string> {
 
 export async function queueCodexTurn(threadId: string, text: string, options: CodexQueueOptions = {}): Promise<void> {
   if (!THREAD.test(threadId)) throw new DeliveryError("Invalid Codex thread ID.", false);
-  if (!SAFE_TYPED_LINE.test(text)) throw new DeliveryError("Only a Tether turn line can be queued.", false);
   const source = options.env ?? process.env;
   const path = [source.PATH, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].filter(Boolean).join(":");
   const codex = options.codex ?? Bun.which("codex", { PATH: path });
   if (!codex) throw new DeliveryError("The codex executable was not found.", false);
   const env: Record<string, string> = { PATH: path, HOME: source.HOME ?? homedir(), CODEX_HOME: codexHome(source) };
-  const result = await (options.run ?? run)([codex, "queue", "--thread", threadId, "--message", text], env);
+  // The message is one argument to a process started without a shell: nothing is typed or interpreted.
+  let result: Awaited<ReturnType<NonNullable<CodexQueueOptions["run"]>>>;
+  try { result = await (options.run ?? run)([codex, "queue", "--thread", threadId, "--message", text], env); }
+  catch (cause) {
+    const refused = refusedText(cause, "codex queue");
+    throw refused ? new DeliveryError(refused, false, true) : cause;
+  }
   // A timed-out queue may already have stored the message; a failed exit stored nothing.
   if (result.timedOut) throw new DeliveryError("codex queue timed out.", true);
   if (result.exitCode !== 0) throw new DeliveryError(`codex queue failed: ${result.stderr.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 200)}`, false);

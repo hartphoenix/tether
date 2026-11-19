@@ -29,6 +29,8 @@ type PageState = {
 type Version = { body: string; parent?: string; baseline?: string | null };
 type Message = { id: string; seq: number; actor: string; body: string; edit?: { id: string; seq: number; actor: string } };
 const MESSAGE_BYTES = 4096;
+/** The agent's latest reply in a thread, which acknowledges that thread up to itself. Parameters: document, actor, snapshot. */
+const replied = (thread: string) => `COALESCE((SELECT MAX(r.seq) FROM annotation_events r WHERE r.document_id=? AND r.actor=? AND r.type='reply' AND r.seq<=? AND r.thread_id=${thread}), 0)`;
 /** Context around a change, in lines with text: the blank lines between them come along. */
 const CONTEXT_LINES = 1;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -191,9 +193,9 @@ export class AgentReads {
             return { ...row, body: edit.body, edit: { id: edit.id, seq: edit.seq, actor: edit.actor } };
         });
     }
-    /** A message as an agent reads it. A long one is cut; `read` mode event continues it from `offset`, in `event` when it was edited. */
-    private message(message: Message, withSequence: boolean) {
-        const body = fitText(message.body, MESSAGE_BYTES), cut = body.length < message.body.length;
+    /** A message as an agent reads it. A long one is cut, unless whole; `read` mode event continues it from `offset`, in `event` when it was edited. */
+    private message(message: Message, withSequence: boolean, whole = false) {
+        const body = whole ? message.body : fitText(message.body, MESSAGE_BYTES), cut = body.length < message.body.length;
         return { id: message.id, ...(withSequence ? { seq: message.seq } : {}), actor: message.actor, body,
             ...(message.edit ? { edited: true } : {}),
             ...(cut ? { truncated: true, offset: body.length, ...(message.edit ? { event: message.edit.id } : {}) } : {}) };
@@ -201,13 +203,17 @@ export class AgentReads {
     /**
      * The review: each thread with events the agent has not acknowledged, in the order those
      * events began. A resolved or deleted thread is one line. An open thread carries its passage
-     * once and its new messages, after the one message they follow.
+     * once and its new messages, after the one message they follow. A thread's events up to and
+     * including the agent's own latest reply in it are acknowledged by that reply. `whole` is the
+     * review a Go carries: every thread and every message uncut, on one page.
      */
     pending(path: DocumentReference, body: string, options: AgentPageOptions & {
         actor?: string;
         consumer?: string;
+        whole?: boolean;
     } = {}) {
-        const maxBytes = budget(options), limit = bound(options.limit, 50, 1, 200), actor = options.actor ?? "assistant", consumer = options.consumer ?? actor;
+        const whole = options.whole === true;
+        const maxBytes = whole ? Infinity : budget(options), limit = whole ? Infinity : bound(options.limit, 50, 1, 200), actor = options.actor ?? "assistant", consumer = options.consumer ?? actor;
         const doc = this.document(path), acknowledgement = this.store.acknowledgement(path, consumer) as {
             throughSeq: number;
             bodyRevision: string;
@@ -215,12 +221,13 @@ export class AgentReads {
         const state = this.state(path, body, "review", JSON.stringify([actor, consumer]), options, acknowledgement?.throughSeq ?? 0);
         const reviewState = !acknowledgement ? "never_reviewed" : acknowledgement.bodyRevision === state.revision ? "current" : "changed";
         const base = { bodyRevision: state.revision, reviewState, ...(reviewState === "changed" ? { acknowledgedBodyRevision: acknowledgement!.bodyRevision } : {}) };
-        const starts = this.store.db.query(`SELECT CASE WHEN type='comment' THEN id ELSE thread_id END AS thread, MIN(seq) AS seq FROM annotation_events
-      WHERE document_id=? AND seq>? AND seq<=? AND type!='ack' AND actor!=? GROUP BY thread ORDER BY seq`).all(doc.id, state.after, state.snapshot, actor) as Array<{ thread: string; seq: number }>;
+        const starts = this.store.db.query(`SELECT thread, MIN(seq) AS seq FROM (SELECT CASE WHEN e.type='comment' THEN e.id ELSE e.thread_id END AS thread, e.seq
+      FROM annotation_events e WHERE e.document_id=? AND e.seq>? AND e.seq<=? AND e.type!='ack' AND e.actor!=?) n
+      WHERE n.seq > ${replied("n.thread")} GROUP BY thread ORDER BY seq`).all(doc.id, state.after, state.snapshot, actor, doc.id, actor, state.snapshot) as Array<{ thread: string; seq: number }>;
         const threads: unknown[] = [];
         let available = maxBytes - bytes(base) - 300, index = state.shown;
         for (; index < starts.length && threads.length < limit; index++) {
-            let item: Record<string, unknown> = this.reviewThread(doc.id, starts[index]!.thread, state, actor, body);
+            let item: Record<string, unknown> = this.reviewThread(doc.id, starts[index]!.thread, state, actor, body, whole);
             if (bytes(item) + 1 > available) {
                 if (threads.length) break;
                 item = wholeItem(item, available - 1);
@@ -234,17 +241,19 @@ export class AgentReads {
         const continuation = index < starts.length ? this.continuation(path, { ...state, shown: index }) : null;
         return { ...base, threads, cursor, ...(continuation ? { continuation } : {}) };
     }
-    private reviewThread(documentId: string, threadId: string, state: PageState, actor: string, body: string): Record<string, unknown> {
+    private reviewThread(documentId: string, threadId: string, state: PageState, actor: string, body: string, whole: boolean): Record<string, unknown> {
         const summary = this.summary(documentId, threadId, state.snapshot, body);
         if (!summary) return { id: threadId, status: "deleted" };
         const deleted = this.store.db.query("SELECT 1 FROM annotation_events WHERE document_id=? AND target_id=? AND type='delete' AND seq<=?").get(documentId, threadId, state.snapshot);
         if (deleted || summary.status === "resolved") return { id: threadId, status: deleted ? "deleted" : "resolved", sequence: summary.sequence };
         const messages = this.messages(documentId, threadId, state.snapshot);
-        const isNew = (message: Message) => message.seq > state.after && message.actor !== actor || !!message.edit && message.edit.seq > state.after && message.edit.actor !== actor;
+        const reply = (this.store.db.query(`SELECT ${replied("?")} AS seq`).get(documentId, actor, state.snapshot, threadId) as { seq: number }).seq;
+        const after = Math.max(state.after, reply);
+        const isNew = (message: Message) => message.seq > after && message.actor !== actor || !!message.edit && message.edit.seq > after && message.edit.actor !== actor;
         const first = messages.findIndex(isNew), from = first < 0 ? Math.max(0, messages.length - 1) : Math.max(0, first - 1);
         return { id: threadId, status: "open", sequence: summary.sequence, selection: summary.selection,
             ...(summary.anchorKind ? { anchorKind: summary.anchorKind, visualRevision: summary.visualRevision, verification: summary.verification, retrieval: "visual" } : {}),
-            ...(from ? { earlier: from } : {}), messages: messages.slice(from).map(message => this.message(message, false)) };
+            ...(from ? { earlier: from } : {}), messages: messages.slice(from).map(message => this.message(message, false, whole)) };
     }
     private summary(documentId: string, id: string, snapshot: number, body: string | null) {
         const result = this.store.db.query(`SELECT c.id,substr(c.actor,1,128) AS actor,c.created_at AS createdAt,

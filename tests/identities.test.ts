@@ -171,7 +171,8 @@ test("legacy actor strings without an agent ID stay both ID and name", async () 
   const pending = await control("pending", { actor: "assistant" });
   expect(pending.threads).toEqual([expect.objectContaining({ messages: [expect.objectContaining({ actor: "human" })] })]);
   await control("reply", { actor: "assistant", threadId: pending.threads[0].id, body: "Legacy reply.", operationId: "legacy" });
-  expect((await control("pending", { actor: "assistant" })).threads).toHaveLength(1);
+  // The reply acknowledged its own thread.
+  expect((await control("pending", { actor: "assistant" })).threads).toHaveLength(0);
   expect(daemon.service.store.identities.resolve(["assistant"])[0]).toMatchObject({ id: "assistant", name: "assistant", kind: "agent" });
 });
 

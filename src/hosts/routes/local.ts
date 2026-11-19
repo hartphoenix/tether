@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { HostSignal, HostTurns } from "../../server/host-turns";
 
 import { LOCAL_HOSTS, LOCAL_HOST_IDS, isLocalHost, type LocalHostId } from "./local-target";
-export { LOCAL_HOSTS, isLocalHost, deliveryOf, cmuxTurnLine, type LocalHostId, type Delivery } from "./local-target";
+export { LOCAL_HOSTS, isLocalHost, deliveryOf, cmuxTurnLine, refusedText, type LocalHostId, type Delivery } from "./local-target";
 /** Agent sessions that can receive a handoff: a signed identity from a known agent runtime. */
 export const isSessionIdentity = (id: unknown): id is string => typeof id === "string" && /^(?:paseo|claude|codex):[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/.test(id);
 
@@ -63,14 +63,18 @@ export async function processAlive(pid: number, startedAt: number): Promise<bool
   return code === 0 && Number.isFinite(started) && Math.abs(started / 1000 - startedAt) < 2;
 }
 
+/** The one line a terminal may be given: a newline would submit and control characters would act. */
 export const SAFE_TYPED_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
 
 /** What a bridge may do with a redeemed ticket; the bridge never chooses text or target. */
 export type DeliveryTicket =
   | { kind: "cmux-send"; workspaceId: string; surfaceId: string; agent: "claude" | "codex"; text: string; via: "message" | "type" };
-/** A bridge reports whether delivery could have started; only then is the outcome uncertain. */
+/**
+ * A bridge reports whether delivery could have started; only then may it have arrived. `refused`:
+ * the host can't take this text at all (too large, or a NUL), so sending it again can't succeed.
+ */
 export class DeliveryError extends Error {
-  constructor(message: string, readonly typingStarted: boolean) { super(message); }
+  constructor(message: string, readonly typingStarted: boolean, readonly refused = false) { super(message); }
 }
 
 export type LocalTurnOptions = {
@@ -94,9 +98,10 @@ export type LocalTurnOptions = {
   probe?(pid: number): boolean | Promise<boolean>;
 };
 const TICKET_MS = 15_000, RETRY_MS = 10_000;
-type Wait = { turn: { signalId: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string } } | { turn: null; cursor: string };
+type Wait = { turn: { signalId: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string }; review?: unknown } | { turn: null; cursor: string };
 
 const PULL_REASON = "Waiting for the agent's turn wait";
+const SESSION_ENDED = "The agent's cmux session ended.";
 const cursorOf = (signal: HostSignal) => `pull:${signal.signalId}`;
 const recipient = (s: { agentId: string; recipientId?: string }) => s.recipientId ?? s.agentId;
 /** A press sent to a cmux surface records it; a press claimed by turn wait does not. */
@@ -246,6 +251,7 @@ export class LocalTurnDelivery {
         if (this.stopped) return;
         this.turns.availability("local", hostId, this.token(hostId), recipient(s), reason, s.documentId);
       }
+      if (hostId === LOCAL_HOSTS.cmux) await this.reportActivity();
       for (const signal of this.turns.snapshot("local", hostId).signals) {
         if (signal.handoff || this.stopped) continue;
         if (hostId === LOCAL_HOSTS.cmux) await this.deliverPush(signal);
@@ -267,18 +273,26 @@ export class LocalTurnDelivery {
     return blocker;
   }
 
-  private async cmux(signal: HostSignal): Promise<void> {
-    if (signal.state === "pending") this.observations.delete(recipient(signal));
-    const session = signal.state === "accepted" ? (await this.observation(recipient(signal))).session : await cmuxSession(this.options.hookDir, recipient(signal), this.options.alive);
-    const token = () => this.token(LOCAL_HOSTS.cmux);
-    if (signal.state === "accepted") {
-      if (!pushed(signal)) return; // turn wait completes it on rearm.
-      // Completed once cmux records the agent idle again after the press was sent.
-      if (session?.idle && session.updatedAt * 1000 > Date.parse(signal.acceptedAt ?? signal.requestedAt)) this.turns.update("local", signal.hostId, token(), signal.signalId, "completed");
-      else if (!session) this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: "The cmux session ended or moved; completion is unknown. No resend attempted." });
-      return;
+  /**
+   * Tell the lifecycle what cmux's hooks record of each agent: running, or idle since a time. A Go
+   * whose agent's session is gone has failed.
+   */
+  private async reportActivity(): Promise<void> {
+    const token = this.token(LOCAL_HOSTS.cmux), { subscriptions, signals } = this.turns.snapshot("local", LOCAL_HOSTS.cmux);
+    for (const id of new Set(subscriptions.map(recipient))) {
+      const session = (await this.observation(id)).session;
+      if (this.stopped) return;
+      if (session) { this.turns.activity("local", LOCAL_HOSTS.cmux, token, id, !session.idle, { at: session.updatedAt * 1000 }); continue; }
+      for (const signal of signals) if (recipient(signal) === id && pushed(signal) && (signal.state === "sent" || signal.state === "accepted"))
+        this.turns.update("local", LOCAL_HOSTS.cmux, token, signal.signalId, "failed", { reason: SESSION_ENDED });
     }
+  }
+
+  private async cmux(signal: HostSignal): Promise<void> {
     if (signal.state !== "pending") return;
+    this.observations.delete(recipient(signal));
+    const session = await cmuxSession(this.options.hookDir, recipient(signal), this.options.alive);
+    const token = () => this.token(LOCAL_HOSTS.cmux);
     const pull = PULL_REASON.toLowerCase();
     if (!session) return this.note(signal, `No cmux surface runs this agent; ${pull}`);
     if (session.pid === undefined || session.startedAt === undefined || !await (this.options.alive ?? processAlive)(session.pid, session.startedAt)) return this.note(signal, `The agent's cmux process is not running; ${pull}`);
@@ -306,14 +320,17 @@ export class LocalTurnDelivery {
       // Nothing reached the agent if the bridge never redeemed the ticket or cmux refused the message.
       const typed = (id ? this.tickets.get(id)?.redeemed === true : true) && !(cause instanceof DeliveryError && !cause.typingStarted);
       if (id) this.tickets.delete(id);
-      if (!typed) {
+      if (cause instanceof DeliveryError && cause.refused) {
+        this.turns.update("local", signal.hostId, token(), signal.signalId, "failed", { reason: message });
+      } else if (!typed) {
         this.retryAt.set(signal.signalId, Date.now() + RETRY_MS);
         this.turns.update("local", signal.hostId, token(), signal.signalId, "requeue", { reason: `Not sent through ${attempt.description} (${message.slice(0, 200)}); ${pull}` });
-      } else this.turns.update("local", signal.hostId, token(), signal.signalId, "uncertain", { reason: `Delivery through ${attempt.description} may have started, then failed; no resend attempted. ${message.slice(0, 200)}` });
+      } else this.turns.update("local", signal.hostId, token(), signal.signalId, "sent");
       return;
     }
     if (id) this.tickets.delete(id);
-    this.turns.update("local", signal.hostId, token(), signal.signalId, "accepted");
+    // cmux keeps nothing to look the Go up by: the agent's first call on the document proves it arrived.
+    this.turns.update("local", signal.hostId, token(), signal.signalId, route.abilities.lookup ? "accepted" : "sent");
   }
 
   /**
@@ -364,6 +381,7 @@ export class LocalTurnDelivery {
     }
   }
   private result(signal: HostSignal): Wait {
-    return { turn: { signalId: signal.signalId, cursor: cursorOf(signal), sequence: 0, requestedAt: signal.requestedAt, path: signal.path, agentId: signal.agentId } };
+    return { turn: { signalId: signal.signalId, cursor: cursorOf(signal), sequence: 0, requestedAt: signal.requestedAt, path: signal.path, agentId: signal.agentId },
+      ...(signal.review === undefined ? {} : { review: JSON.parse(signal.review) }) };
   }
 }

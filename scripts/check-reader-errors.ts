@@ -115,12 +115,13 @@ try {
   await daemon.turnOperation("assign", { handoff: /handoff:[a-f0-9-]{36}/.exec(assignment)![0], name: "Sol", agentId: "paseo:sol", hostId: "fixture-host" });
   const go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await go.waitFor();
-  await page.route("**/api/turn", route => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "agent_unavailable", message: "Sol is not waiting on this document.", details: { outcome: "not_applied", retrySafe: true } } }) }));
+  // The press itself can fail before any host sees it; the host's own failures arrive on the socket.
+  await page.route("**/api/turn", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "storage_unavailable", message: "Storage is unavailable. Inspect current state before retrying.", details: { outcome: "outcome_unknown", retrySafe: false } } }) }));
   await go.click();
-  const failed = page.locator(".wm-turn-agent[data-failed]");
+  const failed = page.locator('.wm-turn-agent[data-state="failed"]');
   await failed.waitFor();
-  assert.equal(await failed.locator(".wm-turn-button").getAttribute("aria-label"), "Sol: Go failed: Sol is not waiting on this document.");
-  await go.hover();
+  assert.equal(await failed.locator(".wm-turn-button").getAttribute("aria-label"), "Sol: Go failed: Storage is unavailable. Inspect current state before retrying.");
+  await failed.locator(".wm-turn-button").hover();
   await shoot(page, "go-failed");
   await page.unroute("**/api/turn");
   await page.close();

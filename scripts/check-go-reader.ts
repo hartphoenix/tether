@@ -46,29 +46,33 @@ try {
   assert.equal(takeover.split("\n\n").length, 2);
   await daemon.turnOperation("takeover", { handoff: /handoff:[a-f0-9-]{36}/.exec(takeover)![0], agentId: "paseo:replacement", hostId: "fixture-host" });
   await button.click();
-  await page.locator('.wm-turn-agent[data-state="queued"]').waitFor();
+  await page.locator('.wm-turn-agent[data-state="underway"]').waitFor();
   const signal = daemon.hostTurns.snapshot("local", "fixture-host").signals[0]!;
   assert.equal(signal.documentId, documentId); assert.equal(signal.agentId, "paseo:fixture");
   assert.equal(signal.recipientId, "paseo:replacement");
   await page.reload();
-  await page.locator('.wm-turn-agent[data-state="queued"]').waitFor({ state: "attached" });
+  await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
   const disconnectedLease = daemon.hostTurns.lease("local", "fixture-host", "reader-check");
   daemon.hostTurns.release("local", "fixture-host", disconnectedLease.token);
-  await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="queued"]') !== null);
-  assert.equal(daemon.hostTurns.agents(documentId)[0]?.reason, "The host turn adapter is disconnected");
-  const queuedButton = page.locator('.wm-turn-agent[data-state="queued"] .wm-turn-button');
+  // A Go waiting for its host stays underway while the host is away.
+  await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="underway"]') !== null);
+  const queuedButton = page.locator('.wm-turn-agent[data-state="underway"] .wm-turn-button');
   if (!await queuedButton.isVisible()) await page.locator("#comment").click();
   await queuedButton.press("ContextMenu");
   await page.getByRole("menuitem", { name: "Cancel queued turn", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.reload();
-  await page.locator('.wm-turn-agent[data-state="queued"]').waitFor({ state: "attached" });
+  await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
   assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals[0]?.signalId, signal.signalId);
   const lease = daemon.hostTurns.lease("local", "fixture-host", "reader-check");
   daemon.hostTurns.update("local", "fixture-host", lease.token, signal.signalId, "claim");
   daemon.hostTurns.update("local", "fixture-host", lease.token, signal.signalId, "accepted");
-  await page.locator('.wm-turn-agent[data-state="working"]').waitFor({ state: "attached" });
-  daemon.hostTurns.update("local", "fixture-host", lease.token, signal.signalId, "completed");
+  await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
+  // The host reports the agent running, then idle: the turn finished, and Go is ready again.
+  daemon.hostTurns.activity("local", "fixture-host", lease.token, "paseo:replacement", true);
+  await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
+  daemon.hostTurns.activity("local", "fixture-host", lease.token, "paseo:replacement", false);
+  assert.equal(daemon.hostTurns.signal(signal.signalId)?.state, "completed");
   await button.waitFor({ state: "attached" });
   if (!await button.isVisible()) await page.locator("#comment").click();
   await button.click({ button: "right" });
@@ -87,7 +91,7 @@ try {
   daemon.hostTurns.release("local", "fixture-host", lease.token);
   await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="unavailable"]').length === 2);
   const unavailable = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button').first();
-  assert.equal(await unavailable.getAttribute("aria-disabled"), "true");
+  assert.equal(await unavailable.getAttribute("aria-disabled"), "false", "a press is never refused");
   assert.match(await unavailable.getAttribute("aria-label") ?? "", /disconnected/);
   assert.equal(await unavailable.getAttribute("title"), null, "Go reasons use the shared caption, without native tooltips");
   if (!await unavailable.isVisible()) await page.locator("#comment").click();
@@ -96,12 +100,20 @@ try {
   await unavailable.press("ContextMenu");
   await page.locator('.wm-agent-menu .tether-menu-heading').filter({ hasText: 'The host turn adapter is disconnected' }).waitFor();
   await page.keyboard.press("Escape");
+  // Pressed while the host is away: kept for the host, which delivers it when it returns.
   await unavailable.dispatchEvent("click");
-  assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, signalCount);
-  daemon.hostTurns.lease("local", "fixture-host", "reader-check");
-  await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="ready"]').length === 2);
+  await page.locator('.wm-turn-agent[data-state="underway"]').waitFor({ state: "attached" });
+  const held = daemon.hostTurns.snapshot("local", "fixture-host").signals;
+  assert.equal(held.length, signalCount + 1);
+  const back = daemon.hostTurns.lease("local", "fixture-host", "reader-check");
+  daemon.hostTurns.update("local", "fixture-host", back.token, held[0]!.signalId, "claim");
+  daemon.hostTurns.update("local", "fixture-host", back.token, held[0]!.signalId, "failed", { reason: "Paseo didn't deliver the Go." });
+  // A failed Go and a finished one look different.
+  await page.locator('.wm-turn-agent[data-state="failed"]').waitFor({ state: "attached" });
+  assert.equal(await page.locator('.wm-turn-agent[data-state="failed"] .wm-turn-button').getAttribute("aria-label"), "Renamed role: Go failed: Paseo didn't deliver the Go.");
+  await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="ready"]').length === 1);
   assert(requests.some(path => path.endsWith("/api/events")), "Go status arrives on the reader's event socket");
   assert(!requests.some(path => path.endsWith("/api/turns")), "Go status must use events, not polling");
   assert.deepEqual(errors, []);
-  console.log("Go reader passed: empty-slot clipboard, role takeover clipboard, caption rename, replacement recipient, press, reload recovery, live completion, adapter disconnect/recovery and no Go polling.");
+  console.log("Go reader passed: empty-slot clipboard, role takeover clipboard, caption rename, replacement recipient, press, reload recovery, completion when the host reports idle, a press while the host is away, a failure that looks different from completion, and no Go polling.");
 } finally { await browser.close(); await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

@@ -142,7 +142,7 @@ try {
         assert(await rail.locator('.wm-annotation-rail-content').evaluate(node => parseFloat(getComputedStyle(node).paddingBottom) >= node.closest('aside')!.querySelector('.wm-turn-stack')!.getBoundingClientRect().height), 'List must still clear the Go stack in batch mode');
         await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
         await page.locator('.wm-turn-button:visible').first().click();
-        assert.equal(await page.locator('.wm-turn-agent[data-state="working"]').count(), 1);
+        assert.equal(await page.locator('.wm-turn-agent[data-state="underway"]').count(), 1);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-short-go.png`) });
         // The floating Comment window uses the same pointer-only hint.
         await page.setViewportSize({ width: 1440, height: 900 });

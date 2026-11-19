@@ -5,14 +5,20 @@ import { hasCompletedReceipt } from "../chat/receipts";
 
 // A persisted closed session is resumable through Paseo's timeline/send APIs.
 // Merely refreshing metadata must not start its provider process.
+const gone = (agent: AgentSnapshot | undefined) => !agent || !!agent.archivedAt;
 function unavailable(agent: AgentSnapshot | undefined): string | undefined {
-  if (!agent || agent.archivedAt) return "Paseo agent is missing or archived.";
-  if (agent.pendingPermissions?.length) return "Paseo agent is waiting for permission.";
-  if (!["idle", "running", "closed"].includes(agent.status)) return "Paseo agent is unavailable.";
+  if (gone(agent)) return "Paseo agent is missing or archived.";
+  if (agent!.pendingPermissions?.length) return "Paseo agent is waiting for permission.";
+  if (!["idle", "running", "closed"].includes(agent!.status)) return "Paseo agent is unavailable.";
 }
-function canDeliver(agent: AgentSnapshot, signal: HostSignal): boolean {
-  return !unavailable(agent) && (signal.behavior !== "queue" || ["idle", "closed"].includes(agent.status));
-}
+/** Every Go steers a running turn: Paseo's default, and the plugin cannot read the app's send setting. */
+export const sendOptions = (signal: HostSignal) => ({ messageId: signal.signalId, activeTurnBehavior: "steer" as const });
+export const PASEO_REASONS = {
+  unconfirmed: "Paseo didn't confirm the Go arrived.",
+  undelivered: "Paseo didn't deliver the Go.",
+  restore: "Paseo couldn't reopen the agent's conversation.",
+  turnFailed: "Paseo reported a failed turn. Review the agent conversation.",
+} as const;
 
 const delay = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
@@ -21,22 +27,25 @@ const delay = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   if (signal.aborted) done();
 });
 
-/** Bounded recipient-log recovery. Missing entries never authorize resending. */
-export async function findTurnInput(agent: TurnAgentHandle, signal: HostSignal): Promise<boolean> {
+/**
+ * Look a Go up in the recipient's log by its message ID: `absent` only when the whole range after
+ * the pre-send position was read; `unknown` when it could not be.
+ */
+export async function findTurnInput(agent: TurnAgentHandle, signal: HostSignal): Promise<"found" | "absent" | "unknown"> {
   const matches = (page: Awaited<ReturnType<TurnAgentHandle["timeline"]["refetch"]>>) => page.entries.some(({ item }) =>
     item.type === "user_message" && (item.clientMessageId === signal.signalId || item.messageId === signal.signalId || item.text?.includes(`signal-id="${signal.signalId}"`)));
   const latest = await agent.timeline.refetch({ direction: "tail", limit: 1, projection: "canonical" });
-  if (matches(latest)) return true;
+  if (matches(latest)) return "found";
   let position = signal.position as Position | undefined;
-  if (!position || typeof position.epoch !== "string" || !Number.isSafeInteger(position.seq) || position.epoch !== latest.epoch) return false;
+  if (!position || typeof position.epoch !== "string" || !Number.isSafeInteger(position.seq) || position.epoch !== latest.epoch) return "unknown";
   for (let page = 0; page < 8; page++) {
     const result = await agent.timeline.refetch({ direction: "after", cursor: position, limit: 128, projection: "canonical" });
-    if (result.epoch !== position.epoch) return false;
-    if (matches(result)) return true;
-    if (!result.hasNewer || !result.endCursor || result.endCursor.seq <= position.seq) break;
+    if (result.epoch !== position.epoch) return "unknown";
+    if (matches(result)) return "found";
+    if (!result.hasNewer || !result.endCursor || result.endCursor.seq <= position.seq) return "absent";
     position = result.endCursor;
   }
-  return false;
+  return "unknown";
 }
 
 /** A plugin-owned event consumer. No timer invokes a model or repeats a send. */
@@ -73,23 +82,42 @@ export class TurnDispatcher {
     this.lifetime.throwIfAborted();
     return this.transport.command({ hostId: this.host.hostId, token: this.token(), signalId: signal.signalId, action, ...input });
   }
-  private async accepted(agent: TurnAgentHandle, signal: HostSignal): Promise<boolean> {
-    try { if (await findTurnInput(agent, signal)) return true; } catch { /* A durable receipt is independent evidence. */ }
-    return hasCompletedReceipt(this.host.home, this.host.hostId, (signal.recipientId ?? signal.agentId).slice(6), {
+  /** The cheapest checks the plugin can make: the recipient's log, then Paseo's durable receipt. */
+  private async lookup(agent: TurnAgentHandle, signal: HostSignal): Promise<"found" | "absent" | "unknown"> {
+    let found: "found" | "absent" | "unknown" = "unknown";
+    try { found = await findTurnInput(agent, signal); } catch { /* A durable receipt is independent evidence. */ }
+    if (found === "found") return found;
+    const receipt = await hasCompletedReceipt(this.host.home, this.host.hostId, (signal.recipientId ?? signal.agentId).slice(6), {
       id: signal.signalId, messageId: signal.signalId, state: "dispatching", text: signal.text, prose: "", attachments: [], draftIds: [],
-      wire: JSON.stringify({ text: signal.text, options: { messageId: signal.signalId, activeTurnBehavior: signal.behavior === "queue" ? "steer" : signal.behavior } }),
-    });
+      wire: JSON.stringify({ text: signal.text, options: sendOptions(signal) }),
+    }).catch(() => false);
+    return receipt ? "found" : found;
   }
-  private async recover(agent: TurnAgentHandle, signal: HostSignal): Promise<boolean> {
+  /** A short wait for a lost answer to show up. */
+  private async recover(agent: TurnAgentHandle, signal: HostSignal): Promise<"found" | "absent" | "unknown" | "gone"> {
+    let result: "found" | "absent" | "unknown" = "unknown";
     for (const ms of this.recoveryDelays) {
       await delay(ms, this.lifetime);
-      if (!this.current(signal)) return false;
-      try { if (await this.accepted(agent, signal)) return true; } catch { /* Retry only the read. */ }
+      if (!this.current(signal)) return "gone";
+      result = await this.lookup(agent, signal);
+      if (result === "found") return result;
     }
-    return false;
+    return result;
+  }
+  /**
+   * Settle a send whose answer was lost. Found: it arrived. Proven absent: send it again once, with
+   * the same message ID, which Paseo also deduplicates. Not established: the Go failed, and pressing
+   * Go again is safe.
+   */
+  private async settle(agent: TurnAgentHandle, signal: HostSignal): Promise<void> {
+    const result = await this.recover(agent, signal);
+    if (result === "gone") return;
+    if (result === "found") await this.receipt(signal, "accepted");
+    else if (result === "absent" && !signal.resent) { await this.receipt(signal, "requeue"); this.wake(signal.recipientId ?? signal.agentId); }
+    else await this.receipt(signal, "failed", { reason: result === "absent" ? PASEO_REASONS.undelivered : PASEO_REASONS.unconfirmed });
   }
   private async reconcile(agentId: string): Promise<void> {
-    const signals = this.snapshot.signals.filter(s => (s.recipientId ?? s.agentId) === agentId).sort((a, b) => (a.state === "pending" ? 1 : 0) - (b.state === "pending" ? 1 : 0) || a.requestedAt.localeCompare(b.requestedAt));
+    const signals = this.snapshot.signals.filter(s => (s.recipientId ?? s.agentId) === agentId);
     const creation = signals.find(s => s.create);
     if (creation) {
       if (!this.host.createAgent) return;
@@ -104,68 +132,51 @@ export class TurnDispatcher {
     const agent = this.host.agent(agentId.slice(6));
     const initial = (await agent.refresh())?.agent;
     const reason = unavailable(initial);
-    await this.transport.command({ action: "availability", hostId: this.host.hostId, token: this.token(), agentId, ...(reason ? { reason } : {}) });
-    if (reason) return;
+    // The host's report of the agent: completion and busy are decided from it in Tether.
+    await this.transport.command({ action: "availability", hostId: this.host.hostId, token: this.token(), agentId, ...(reason ? { reason } : {}),
+      // A turn waiting on a permission prompt has not finished.
+      ...(initial && !initial.archivedAt ? { running: initial.status === "running" || !!initial.pendingPermissions?.length,
+        ...(initial.status !== "running" && initial.lastError ? { error: PASEO_REASONS.turnFailed } : {}) } : {}) });
+    if (reason) {
+      // A missing agent can't take any Go; one waiting on a permission prompt holds them.
+      if (gone(initial)) for (const signal of signals) if (this.current(signal)) await this.receipt(signal, "failed", { reason });
+      return;
+    }
     for (let signal of signals) {
       if (!this.current(signal)) continue;
+      if (signal.state === "dispatching") { await this.settle(agent, signal); continue; }
+      if (signal.state !== "pending") continue;
       let snapshot = (await agent.refresh())?.agent;
-      if (!snapshot || snapshot.archivedAt) {
-        if (signal.state !== "pending") await this.receipt(signal, "uncertain", { reason: "Paseo agent is missing or archived." });
+      if (!snapshot || unavailable(snapshot)) return;
+      let page;
+      try {
+        // This restores a closed provider only for a durable human invitation.
+        page = await agent.timeline.refetch({ direction: "tail", limit: 1, projection: "canonical" });
+      } catch {
+        if (this.current(signal)) await this.receipt(signal, "failed", { reason: PASEO_REASONS.restore });
         continue;
       }
-      if (snapshot.pendingPermissions?.length) continue;
-      if (signal.state === "pending") {
-        if (!canDeliver(snapshot, signal)) {
-          if (signal.behavior === "queue" && snapshot.status === "running") await this.transport.command({ hostId: this.host.hostId, token: this.token(), signalId: signal.signalId,
-            action: "note", reason: "Waiting for the agent's current turn", wait: { agentWorking: true } });
-          return;
-        }
-        let page;
-        try {
-          // This restores a closed provider only for a durable human invitation.
-          page = await agent.timeline.refetch({ direction: "tail", limit: 1, projection: "canonical" });
-        } catch {
-          if (this.current(signal)) await this.receipt(signal, "failed", { reason: "Paseo could not restore the agent conversation. No message was sent; retry Go." });
-          return;
-        }
-        if (!this.current(signal)) continue;
+      if (!this.current(signal)) continue;
+      // Restoring can reveal an archive or a permission prompt.
+      snapshot = (await agent.refresh())?.agent;
+      if (unavailable(snapshot)) { if (gone(snapshot)) await this.receipt(signal, "failed", { reason: unavailable(snapshot) }); return; }
+      signal = await this.receipt(signal, "claim", { position: page.endCursor ?? { epoch: page.epoch, seq: 0 } });
+      if (this.lifetime.aborted) return;
+      // Verify the lease immediately before crossing the host acceptance boundary.
+      // A competing adapter sees "dispatching" and can only reconcile.
+      try {
         snapshot = (await agent.refresh())?.agent;
-        if (!snapshot || !canDeliver(snapshot, signal)) return;
-        signal = await this.receipt(signal, "claim", { position: page.endCursor ?? { epoch: page.epoch, seq: 0 } });
-        if (this.lifetime.aborted) return;
-        // Verify the lease immediately before crossing the host acceptance boundary.
-        // A competing adapter sees "dispatching" and can only reconcile.
-        try {
-          snapshot = (await agent.refresh())?.agent;
-          if (!snapshot || !canDeliver(snapshot, signal)) {
-            await this.receipt(signal, "failed", { reason: unavailable(snapshot) ?? "Paseo agent became busy before delivery. No message was sent; retry Go." });
-            return;
-          }
-          await this.transport.command({ hostId: this.host.hostId, token: this.token(), signalId: signal.signalId, action: "verify" });
-          this.lifetime.throwIfAborted();
-          await agent.send(signal.text, { messageId: signal.signalId, activeTurnBehavior: signal.behavior === "queue" ? "steer" : signal.behavior });
-          signal = await this.receipt(signal, "accepted");
-        } catch {
-          const found = await this.recover(agent, signal);
-          if (!found) { await this.receipt(signal, "uncertain", { reason: "Host acceptance could not be established; no resend attempted." }); return; }
-          signal = await this.receipt(signal, "accepted");
-        }
-      } else if (signal.state === "dispatching" || signal.state === "uncertain") {
-        if (!await this.recover(agent, signal)) {
-          if (signal.state === "dispatching" && this.current(signal)) await this.receipt(signal, "uncertain", { reason: "Host acceptance remains uncertain; no resend attempted." });
-          return;
-        }
-        signal = await this.receipt(signal, "accepted");
-      }
-      if (signal.state === "accepted") {
-        snapshot = (await agent.refresh())?.agent;
-        // Acceptance is durable; timeline recovery is only for uncertain delivery.
+        const blocked = unavailable(snapshot);
+        if (blocked) { await this.receipt(signal, "failed", { reason: blocked }); continue; }
+        await this.transport.command({ hostId: this.host.hostId, token: this.token(), signalId: signal.signalId, action: "verify" });
+        this.lifetime.throwIfAborted();
+        await agent.send(signal.text, sendOptions(signal));
         // Paseo's direct send acknowledges startup or steering before returning.
-        if (snapshot?.status === "idle" && !snapshot.pendingPermissions?.length) {
-          await this.receipt(signal, snapshot.lastError ? "failed" : "completed", snapshot.lastError ? { reason: "Paseo reported a failed turn. Review the agent conversation." } : {});
-        }
+        await this.receipt(signal, "accepted");
+      } catch {
+        if (this.lifetime.aborted) return;
+        await this.settle(agent, signal);
       }
-      return; // The next authoritative snapshot releases the next document for this agent.
     }
   }
   async settled(): Promise<void> { await Promise.all([...this.active.values()]); }

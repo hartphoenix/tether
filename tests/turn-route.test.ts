@@ -26,11 +26,11 @@ async function fixture(id: string) {
     send: async ticket => { sends.push(local.redeem(ticket, "cmux-send")); if (failures) throw new DeliveryError("lost confirmation", true); },
     codexQueue: async (threadId, text) => { sends.push({ threadId, text }); if (failures) throw new DeliveryError("lost confirmation", true); },
   });
-  turns.register({ documentId: "doc", path: "/doc.md", machineId: "machine", agentId: "role", recipientId, hostId, owner: "local", behavior: "steer" });
+  turns.register({ documentId: "doc", path: "/doc.md", machineId: "machine", agentId: "role", recipientId, hostId, owner: "local" });
   const route: TurnRoute = id === "paseo" ? new PaseoRoute(turns) : local.route(recipientId, hostId, id === "codex-queue");
   const lease = () => turns.lease("local", hostId, "fake-plugin");
   return { turns, local, route, recipientId, hostId, sends, lease,
-    signal: () => turns.prepare("doc", "role", "press"),
+    signal: (review?: string) => turns.prepare("doc", "role", "press", review),
     setFailure: () => { failures = true; },
     setBusy: async () => { idle = false; await hook(); },
     setBlocker: (value: "draft" | "dialog") => { blocker = value; },
@@ -69,26 +69,27 @@ for (const id of ids) {
         const result = await f.local.pull({ documentId: "doc", roleId: "role", recipientId: f.recipientId, timeoutMs: 0 });
         expect(result.turn?.signalId).toBe(signal.signalId);
       } else {
-        expect(first.state).toBe("accepted");
+        // cmux keeps nothing to look a Go up by: it is sent, and the agent's first call proves arrival.
+        expect(first.state).toBe("sent");
         expect(f.sends).toHaveLength(1);
         const sent = f.sends[0]!;
         if (id === "codex-queue") expect(sent).toMatchObject({ threadId: "agent" });
         else expect(sent).toMatchObject({ via: id === "cmux-type" ? "type" : "message" });
       }
-      expect((await f.route.deliver(signal)).state).toBe("accepted");
+      expect((await f.route.deliver(signal)).state).toBe(id === "paseo" || id === "pull" ? "accepted" : "sent");
       expect(f.sends).toHaveLength(id === "paseo" || id === "pull" ? 0 : 1);
     } finally { await f.close(); }
   });
 }
 
 for (const id of ["cmux-claude", "codex-queue", "cmux-type"]) {
-  test(`${id} preserves uncertain delivery without resending`, async () => {
+  test(`${id} treats a lost answer as sent, never resending`, async () => {
     const f = await fixture(id);
     try {
       f.setFailure();
       const signal = f.turns.enqueue(f.signal());
-      expect((await f.route.deliver(signal)).state).toBe("uncertain");
-      expect((await f.route.deliver(signal)).state).toBe("uncertain");
+      expect((await f.route.deliver(signal)).state).toBe("sent");
+      expect((await f.route.deliver(signal)).state).toBe("sent");
       expect(f.sends).toHaveLength(1);
     } finally { await f.close(); }
   });
@@ -109,18 +110,41 @@ for (const id of ["cmux-claude", "codex-queue", "cmux-type"]) {
   });
 }
 
-test("Paseo reads plugin uncertainty without sending or reclaiming", async () => {
+test("Paseo reads the plugin's claim without sending or reclaiming", async () => {
   const f = await fixture("paseo");
   try {
     const signal = (await f.route.deliver(f.signal())).signal;
     const token = f.lease().token;
     f.turns.availability("local", f.hostId, token, f.recipientId, "permission needed");
     f.turns.update("local", f.hostId, token, signal.signalId, "claim");
-    f.turns.update("local", f.hostId, token, signal.signalId, "uncertain");
-    expect((await f.route.deliver(signal)).state).toBe("uncertain");
+    expect((await f.route.deliver(signal)).state).toBe("claimed");
     expect(f.sends).toHaveLength(0);
   } finally { await f.close(); }
 });
+
+test("each route declares whether it can look a Go up and whether it carries the review", async () => {
+  const declared: Record<string, unknown> = {};
+  for (const id of ids) { const f = await fixture(id); try { declared[id] = f.route.abilities; } finally { await f.close(); } }
+  expect(declared).toEqual({
+    paseo: { lookup: true, carries: true }, pull: { lookup: true, carries: true },
+    "cmux-claude": { lookup: false, carries: true }, "codex-queue": { lookup: false, carries: true },
+    "cmux-type": { lookup: false, carries: false },
+  });
+});
+
+const review = JSON.stringify({ threads: [{ id: "a-1", messages: [{ actor: "human", body: "Line one\n- a list item\n`code` <b> \"quoted\" 'single' $(x)\u0007" }] }] });
+for (const id of ["cmux-claude", "codex-queue", "cmux-type"]) {
+  test(`${id} sends ${id === "cmux-type" ? "only the ID-built line, since typed text can't carry the review" : "the Go with its review, byte for byte"}`, async () => {
+    const f = await fixture(id);
+    try {
+      const signal = f.turns.enqueue(f.signal(review));
+      expect(signal.text).toContain("<tether-review>");
+      await f.route.deliver(signal);
+      const sent = f.sends[0] as { text: string };
+      expect(sent.text).toBe(id === "cmux-type" ? `tether-turn: take your next turn on document id:doc signal ${signal.signalId}` : signal.text);
+    } finally { await f.close(); }
+  });
+}
 
 for (const id of ["cmux-claude", "codex-queue", "cmux-type"]) {
   test(`${id} keeps draft blockers specific to typed delivery`, async () => {
@@ -128,7 +152,7 @@ for (const id of ["cmux-claude", "codex-queue", "cmux-type"]) {
     try {
       f.setBlocker("draft");
       const receipt = await f.route.deliver(f.turns.enqueue(f.signal()));
-      expect(receipt.state).toBe(id === "cmux-type" ? "pending" : "accepted");
+      expect(receipt.state).toBe(id === "cmux-type" ? "pending" : "sent");
       expect(f.sends).toHaveLength(id === "cmux-type" ? 0 : 1);
     } finally { await f.close(); }
   });

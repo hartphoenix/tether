@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { createAgentMenu, openAgentMenu } from "../src/web/agent-menu";
-import { createTurnControls, turnWaitStatus } from "../src/web/turn-button";
+import { createTurnControls, turnStatus } from "../src/web/turn-button";
 
-test("queued wait text uses observed blockers and stays neutral without them", () => {
-  const queued = { agentId: "codex:sol", state: "queued" as const };
-  expect(turnWaitStatus(queued)).toBe("Waiting for the agent to be ready.");
-  expect(turnWaitStatus({ ...queued, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. Text is in the agent's input; send or clear it.");
-  expect(turnWaitStatus({ ...queued, wait: { input: "dialog" } })).toBe("Agent's window is waiting for your response.");
+test("a Go underway says what holds it when the host says, and otherwise only that it is underway", () => {
+  const underway = { agentId: "codex:sol", state: "underway" as const };
+  expect(turnStatus(underway)).toBe("Go underway");
+  expect(turnStatus({ ...underway, reason: "Held until the cmux agent is idle" })).toBe("Held until the cmux agent is idle");
+  expect(turnStatus({ ...underway, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. Text is in the agent's input; send or clear it.");
+  expect(turnStatus({ ...underway, wait: { input: "dialog" } })).toBe("Agent's window is waiting for your response.");
+  expect(turnStatus({ agentId: "codex:sol", state: "busy" })).toBe("busy");
+  expect(turnStatus({ agentId: "codex:sol", state: "failed", reason: "Paseo didn't deliver the Go." })).toBe("Go failed: Paseo didn't deliver the Go.");
+  expect(turnStatus({ agentId: "codex:sol", state: "ready" })).toBe("");
 });
 
 test("empty Go copies assignment; context menu offers rename and takeover without sending a turn", async () => {
@@ -54,16 +58,18 @@ test("empty Go copies assignment; context menu offers rename and takeover withou
     expect(added).toBe(true);
     expect(copiedId).toBeUndefined();
     expect(copies).toBe(3);
-    for (const state of ['working', 'queued', 'unavailable'] as const) {
+    // A press is never refused: every state sends it to the host.
+    for (const state of ['busy', 'underway', 'failed', 'unavailable'] as const) {
       controls.update([{ agentId: 'paseo:a', state }]);
       expect(button.disabled).toBe(false);
-      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.getAttribute('aria-disabled')).toBe('false');
       button.click();
+      await Promise.resolve();
       button.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
       expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
       document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     }
-    expect(presses).toBe(0);
+    expect(presses).toBe(4);
   } finally {
     keys.forEach((key, index) => {
       const descriptor = previous[index];
@@ -84,7 +90,7 @@ test('compact dots open menus immediately, double-click sends once, and names st
     const identity = (id: string) => ({ id, name, kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
     const controls = createTurnControls({
       compact: true, identity, notice() {},
-      request: async agentId => { sends++; return { agentId, signalId: 'signal', sequence: 1, cursor: '', state: 'working' }; },
+      request: async agentId => { sends++; return { agentId, signalId: 'signal', state: 'underway' }; },
       agentMenu: (_id, x, y) => openAgentMenu({ x, y, rename() {}, notice() {} }),
     });
     const other = createTurnControls({ identity, notice() {}, request: async () => { throw Error('Unexpected send'); } });
@@ -104,15 +110,16 @@ test('compact dots open menus immediately, double-click sends once, and names st
     expect(sends).toBe(1);
     expect(document.querySelector('[role="menu"]')).toBeNull();
     await Promise.resolve();
+    // A second Go while the first is underway is sent too: a press is never refused.
     button.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, detail: 2 }));
-    expect(sends).toBe(1);
+    expect(sends).toBe(2);
   } finally {
     keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
     dom.window.close();
   }
 });
 
-test('a queued Go button offers cancellation in its context menu', async () => {
+test('a Go not yet delivered offers cancellation in its context menu', async () => {
   const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
   const keys = ['window', 'document', 'Event', 'innerWidth', 'innerHeight', 'requestAnimationFrame'] as const;
   const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
@@ -123,14 +130,14 @@ test('a queued Go button offers cancellation in its context menu', async () => {
     const menu = createAgentMenu({
       identity, hasGo: () => true, saveName: async () => {}, prompt: async () => '', notice() {},
       go: {
-        send: async () => { sends++; }, ready: () => false, queuedSignal: () => 'queued-signal',
-        status: () => ({ agentId: 'codex:sol', state: 'queued', wait: { agentWorking: true, input: 'draft' } }),
+        send: async () => { sends++; }, queuedSignal: () => 'queued-signal',
+        status: () => ({ agentId: 'codex:sol', state: 'underway', wait: { agentWorking: true, input: 'draft' } }),
         cancel: async (_id, signalId) => { cancelled = signalId; },
       },
     });
     const controls = createTurnControls({ identity, notice() {}, request: async () => { sends++; throw Error('Unexpected send'); }, agentMenu: menu.open });
     document.body.append(controls.root);
-    controls.update([{ agentId: 'codex:sol', state: 'queued', delivery: 'cmux', signalId: 'queued-signal', wait: { agentWorking: true, input: 'draft' } }]);
+    controls.update([{ agentId: 'codex:sol', state: 'underway', delivery: 'cmux', signalId: 'queued-signal', cancellable: true, wait: { agentWorking: true, input: 'draft' } }]);
     const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
     expect(button.disabled).toBe(false);
     expect(button.getAttribute('aria-label')).toContain("Text is in the agent's input");
@@ -162,7 +169,7 @@ test('unavailable Go explains its reason on focus and in the menu in reader and 
     const identity = (id: string) => ({ id, name: 'Sol', kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
     for (const compact of [false, true]) {
       const menu = createAgentMenu({ identity, hasGo: () => true, saveName: async () => {}, prompt: async () => '', notice() {},
-        go: { send: async () => { sends++; }, ready: () => false, status: () => agent } });
+        go: { send: async () => { sends++; }, status: () => agent } });
       const controls = createTurnControls({ compact, identity, agentMenu: menu.open, notice() {}, request: async () => { sends++; throw Error('Unexpected send'); } });
       document.body.append(controls.root); controls.update([agent]);
       const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
@@ -171,7 +178,7 @@ test('unavailable Go explains its reason on focus and in the menu in reader and 
       expect(document.querySelector('.wm-turn-hint:not([hidden])')?.textContent).toContain(agent.reason);
       button.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
       expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain(agent.reason);
-      expect(document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Go"]')?.disabled).toBe(true);
+      expect(document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Go"]')?.disabled).toBe(false);
       document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       controls.root.remove();
     }
@@ -193,7 +200,7 @@ test("a failed Go says why on its button until the next press", async () => {
     const identity = (id: string) => ({ id, name: 'Sol', kind: 'agent' as const, icon: 'flame', colorSlot: 1 });
     const controls = createTurnControls({ identity, notice: message => notices.push(message), request: async agentId => {
       if (fail) throw Object.assign(new Error('The host turn adapter is disconnected'), { status: 503 });
-      return { agentId, signalId: 'signal', sequence: 1, cursor: '', state: 'working' };
+      return { agentId, signalId: 'signal', state: 'underway' };
     } });
     document.body.append(controls.root);
     const ready = { agentId: 'paseo:sol', state: 'ready' as const };
@@ -201,7 +208,7 @@ test("a failed Go says why on its button until the next press", async () => {
     await controls.send('paseo:sol');
     const item = controls.root.querySelector<HTMLElement>('.wm-turn-agent:not([hidden])')!;
     const button = item.querySelector('button')!;
-    expect(item.hasAttribute('data-failed')).toBe(true);
+    expect(item.dataset.state).toBe('failed');
     expect(button.getAttribute('aria-label')).toBe('Sol: Go failed: The host turn adapter is disconnected');
     // A routine status update does not erase the reason.
     controls.update([ready]);
@@ -209,8 +216,14 @@ test("a failed Go says why on its button until the next press", async () => {
     expect(notices).toEqual([]);
     fail = false;
     await controls.send('paseo:sol');
-    expect(item.hasAttribute('data-failed')).toBe(false);
-    expect(item.dataset.state).toBe('working');
+    expect(item.dataset.state).toBe('underway');
+    // The host's failure is shown the same way; a finished Go looks ready.
+    controls.update([{ ...ready, state: 'failed', reason: "The agent went idle without opening the document.", signalId: 'signal' }]);
+    expect(item.dataset.state).toBe('failed');
+    expect(item.querySelector('.wm-turn-caption')!.textContent).toBe("Sol · Go failed: The agent went idle without opening the document.");
+    controls.update([{ ...ready, signalId: 'next' }]);
+    expect(item.dataset.state).toBe('ready');
+    expect(item.querySelector('.wm-turn-caption')!.textContent).toBe('Sol');
   } finally {
     keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete (globalThis as any)[key]; });
     dom.window.close();

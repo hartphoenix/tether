@@ -103,6 +103,8 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
   await mutate("resolve", ["resolve", path, thread, ...agent, "--operation-id", "s1"], "/control/review/resolve", { path, threadId: thread, ...signature, operationId: "s1" });
   await mutate("reopen", ["reopen", path, thread, ...agent, "--operation-id", "s2"], "/control/review/reopen", { path, threadId: thread, ...signature, operationId: "s2" });
 
+  // The agent's reply acknowledged the thread; the human's next message makes it new again.
+  await http("/control/review/reply", { path, threadId: thread, actor: "hart", agentId: "hart", body: "One more", operationId: "h2" });
   const pending = await read("pending", ["pending", path, ...agent, "--limit", "10", "--max-bytes", "8192"], "/control/review/pending", { path, ...signature, limit: 10, maxBytes: 8192 });
   expect(pending.threads).toEqual([expect.objectContaining({ id: thread, status: "open" })]);
   await read("thread", ["thread", path, thread], "/control/review/thread", { path, threadId: thread });

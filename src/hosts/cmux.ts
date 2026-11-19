@@ -2,6 +2,7 @@ import { isViewPath } from "../shared/view-path";
 import { versionAtLeast } from "./version";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryLookup, recoveryRoute, recoveryScript, type RecoveryView, type RecoverySurface, type RecoveryReport } from "./recovery";
 import { diagnosticText } from "../shared/diagnostics";
+import { refusedText } from "./routes/local-target";
 import { createBrowserHost, type BrowserHostAdapter } from "./browser";
 import type { HostAdapter, HostTarget, OpenLocalFileRequest, OpenViewRequest } from "./host-adapter";
 import { PROTOCOL_VERSION, SERVICE_ID, type HostCapabilities } from "../shared/contracts";
@@ -26,6 +27,7 @@ export type CmuxErrorCode =
   | "socket_unauthorized"
   | "invalid_response"
   | "invalid_target"
+  | "message_refused"
   | "target_missing"
   | "placement_anchor_missing"
   | "ambiguous_review_pane"
@@ -438,7 +440,6 @@ export class CmuxHostAdapter implements HostAdapter {
   async sendAgentMessage(target: { workspaceId: string; surfaceId: string }, text: string): Promise<{ id: string }> {
     if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
     if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
-    if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be sent.");
     const message = await this.runJson(["rpc", "agent.message.send", JSON.stringify({ target: target.surfaceId, body: text, from: "Tether" })], target);
     const id = typeof message.id === "string" ? message.id : "";
     const surface = typeof message.recipient_surface_id === "string" ? message.recipient_surface_id.toLowerCase() : "";
@@ -882,6 +883,8 @@ export class CmuxHostAdapter implements HostAdapter {
     }
     try { result = await this.run([this.cmuxPath, ...args], environment); }
     catch (error) {
+      const refused = refusedText(error, "cmux");
+      if (refused) throw new CmuxHostError("message_refused", refused);
       throw new CmuxHostError("cmux_not_detected", "The cmux executable could not be started.", error instanceof Error ? error.message : String(error));
     }
     if (result.exitCode !== 0) this.throwCommandFailure(result);
@@ -897,7 +900,7 @@ export class CmuxHostAdapter implements HostAdapter {
 export const createCmuxHost = (options: CmuxHostOptions = {}): CmuxHostAdapter => new CmuxHostAdapter(options);
 
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-/** Shell-inert: no quoting, expansion, redirection, globbing, escapes or control characters. */
+/** Typed into a terminal, so inert there: no newline, quoting, expansion, redirection, globbing, escapes or control characters. */
 const SAFE_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
 
 /**

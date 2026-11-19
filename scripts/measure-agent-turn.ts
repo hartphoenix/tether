@@ -4,8 +4,10 @@ import { join, resolve } from "node:path";
 // Bytes an agent receives over one whole review turn, through the MCP tools and through the CLI.
 // Run it with a checkout root to measure that code: `bun scripts/measure-agent-turn.ts <root>`.
 // The fixture follows the agent-cost report's case: resolved threads with history, one new human
-// reply, a body edited in two distant places, and one agent reply. MCP bytes are the JSON-RPC
-// `result` as delivered; CLI bytes are the printed envelope.
+// reply, a body edited in two distant places, and one agent reply. The turn starts with a Go press;
+// the Go message counts as received, in both encodings, since a host delivers it. MCP bytes are the
+// JSON-RPC `result` as delivered; CLI bytes are the printed envelope. A second case presses Go on a
+// document with one comment and counts the calls the agent makes before its reply.
 const root = resolve(process.argv[2] ?? ".");
 const { runCli } = await import(join(root, "src/cli/main.ts"));
 const { createDaemon } = await import(join(root, "src/server/server.ts"));
@@ -19,6 +21,19 @@ const agentId = "paseo:measure", actor = "Measure reviewer";
 const human = ["--actor", "human", "--agent-id", "human"], agent = ["--actor", actor, "--agent-id", agentId];
 
 type Turn = { calls: string[]; bytes: number; textBytes: number; results: unknown[] };
+
+/** Register the agent on a test host and press Go as the human; return the message the agent receives. */
+async function pressGo(daemon: any, path: string, operationId: string): Promise<{ text: string; review?: any }> {
+  const { documentId, machineId } = await daemon.service.open(path);
+  if (!daemon.hostTurns.subscriptions().some((s: any) => s.documentId === documentId)) {
+    daemon.hostTurns.lease("local", "measure-host", "measure");
+    daemon.hostTurns.register({ documentId, machineId, path, agentId, recipientId: agentId, hostId: "measure-host", owner: "local", behavior: "steer" });
+  }
+  await daemon.turnOperation("send", { documentId, agentId, operationId }, true);
+  const signal = daemon.hostTurns.snapshot("local", "measure-host").signals.find((s: any) => s.operationId === operationId);
+  const carried = /<tether-review>([\s\S]*)<\/tether-review>/.exec(signal.text)?.[1];
+  return { text: signal.text, ...(carried ? { review: JSON.parse(carried) } : {}) };
+}
 
 async function run(encoding: "mcp" | "cli") {
   const dir = await mkdtemp("/tmp/tether-turn-measure-");
@@ -58,6 +73,10 @@ async function run(encoding: "mcp" | "cli") {
       turn.bytes += Buffer.byteLength(JSON.stringify(delivered) + "\n");
       turn.textBytes += Buffer.byteLength(JSON.stringify(data));
     };
+    // The Go message, as the agent's session receives it: text, not a call.
+    const go = await pressGo(daemon, path, `go-${encoding}`);
+    turn.calls.push("(Go message)"); turn.results.push(go.text);
+    turn.bytes += Buffer.byteLength(go.text); turn.textBytes += Buffer.byteLength(go.text);
     if (encoding === "mcp") {
       const call = async (name: string, args: Record<string, unknown>) => {
         const response = await fetch(`${daemon.origin}/mcp?callerAgentId=measure`, { method: "POST", headers: { "content-type": "application/json" },
@@ -68,7 +87,7 @@ async function run(encoding: "mcp" | "cli") {
         count(name, result, data);
         return data;
       };
-      const review = await call("review_start", { doc: path, actor });
+      const review = go.review ?? await call("review_start", { doc: path, actor });
       // Today's instructions: make each `next` call before acknowledging.
       const queue = [...(review.next ?? [])];
       while (queue.length) { const next = queue.shift(); queue.push(...((await call(next.tool, next.arguments)).next ?? [])); }
@@ -77,7 +96,7 @@ async function run(encoding: "mcp" | "cli") {
       await call("acknowledge", { doc: path, actor, cursor: review.cursor });
     } else {
       const call = async (args: string[], body?: string) => { const response = await cli(args, body); count(args[0] === "document" ? `document ${args[1]}` : args[0]!, response, response.data); return response.data; };
-      const review = await call(["pending", path, ...agent]);
+      const review = go.review ?? await call(["pending", path, ...agent]);
       // Today's index carries no message text: read each thread with a new message once.
       if (review.events) for (const id of new Set<string>(review.events.filter((event: any) => ["comment", "reply", "edit"].includes(event.type)).map((event: any) => event.threadId))) await call(["thread", path, id]);
       await call(["document", "diff", path, "--from-revision", review.acknowledgedBodyRevision]);
@@ -86,6 +105,31 @@ async function run(encoding: "mcp" | "cli") {
     }
     if ((await cli(["pending", path, ...agent])).data[seen.data.events ? "events" : "threads"].length) throw new Error("The turn left work unacknowledged.");
     return { encoding, calls: turn.calls, bytes: turn.bytes, dataBytes: turn.textBytes, checks: checks(turn.results, threads.slice(0, 3)) };
+  } finally { await daemon.stop(); await rm(dir, { recursive: true, force: true }); }
+}
+
+/** A Go on a document with one comment: the calls the agent makes before it can reply, and whether the reply leaves the thread new. */
+async function oneComment() {
+  const dir = await mkdtemp("/tmp/tether-turn-measure-");
+  const config = resolveConfig({ profile: "turn-measure", configDir: join(dir, "config"), runtimeDir: join(dir, "runtime") });
+  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 });
+  await daemon.ready;
+  const path = join(dir, "doc.md"), input = join(dir, "input.txt");
+  const cli = async (args: string[], body?: string) => {
+    if (body !== undefined) await writeFile(input, body);
+    const result = await runCli(body === undefined ? args : [...args, "--body-file", input], { config, env: {} });
+    if (!result.response.ok) throw new Error(JSON.stringify(result.response));
+    return result.response;
+  };
+  try {
+    await writeFile(path, original);
+    const thread = (await cli(["comment", path, ...human, "--quote", "Passage 7 is quoted here.", "--operation-id", "only"], "Is paragraph 7 still right?")).data.mutation.appliedEventId;
+    const go = await pressGo(daemon, path, "go-one");
+    const before: string[] = [];
+    if (!go.review?.threads?.some((t: any) => t.id === thread && t.messages?.some((m: any) => m.body === "Is paragraph 7 still right?"))) { await cli(["pending", path, ...agent]); before.push("pending"); }
+    await cli(["reply", path, thread, ...agent, "--operation-id", "only-reply"], "Yes; it still holds.");
+    const after = await cli(["pending", path, ...agent]);
+    return { goBytes: Buffer.byteLength(go.text), callsBeforeReply: before, threadNewAfterReply: after.data.threads?.some((t: any) => t.id === thread) ?? null };
   } finally { await daemon.stop(); await rm(dir, { recursive: true, force: true }); }
 }
 
@@ -103,4 +147,4 @@ function checks(results: unknown[], resolved: string[]) {
   };
 }
 
-console.log(JSON.stringify({ root, turns: [await run("mcp"), await run("cli")] }, null, 2));
+console.log(JSON.stringify({ root, turns: [await run("mcp"), await run("cli")], oneCommentGo: await oneComment() }, null, 2));

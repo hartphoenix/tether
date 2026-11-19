@@ -244,7 +244,7 @@ export function createAgentMenu(options: {
   hasGo: (agentId: string, documentId?: string) => boolean;
   /** A role with a durable Go registration; turn-wait watchers without one cannot be taken over. */
   saveName: (id: string, name: string, documentId?: string) => Promise<void>;
-  go?: { send(id: string, documentId?: string): Promise<void>; ready(id: string, documentId?: string): boolean; queuedSignal?: (id: string, documentId?: string) => string | undefined; status?: (id: string, documentId?: string) => TurnAgent | undefined; cancel?: (id: string, signalId: string, documentId?: string) => Promise<void>; doubleClickHint?: boolean };
+  go?: { send(id: string, documentId?: string): Promise<void>; queuedSignal?: (id: string, documentId?: string) => string | undefined; status?: (id: string, documentId?: string) => TurnAgent | undefined; cancel?: (id: string, signalId: string, documentId?: string) => Promise<void>; doubleClickHint?: boolean };
   remove?: (id: string, documentId?: string) => Promise<void>;
   prompt: (request: AgentPromptRequest) => Promise<string>;
   reach?: { list(documentId?: string): Promise<AgentChoices>; send(input: { documentId?: string; agentId?: string; create?: boolean; operationId: string }): Promise<void> };
@@ -264,7 +264,7 @@ export function createAgentMenu(options: {
       const manageDocument = documentContext && context === 'document';
       const queuedSignal = options.go?.queuedSignal?.(id, documentId);
       openAgentMenu({ x, y,
-        go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), ...(queuedSignal && options.go.cancel ? { cancel: () => options.go!.cancel!(id, queuedSignal, documentId) } : {}), identity, disabled: !options.go.ready(id, documentId), doubleClickHint: options.go.doubleClickHint,
+        go: documentContext && options.go && options.hasGo(id, documentId) ? { send: () => options.go!.send(id, documentId), ...(queuedSignal && options.go.cancel ? { cancel: () => options.go!.cancel!(id, queuedSignal, documentId) } : {}), identity, doubleClickHint: options.go.doubleClickHint,
           status: turnStatus(options.go.status?.(id, documentId) ?? { agentId: id, state: 'ready' }) } : undefined,
         rename: () => openAgentRename({ x, y, name: identity.name, save: name => options.saveName(id, name, documentId) }),
         remove: manageDocument && options.remove && options.hasGo(id, documentId) ? () => options.remove!(id, documentId) : undefined,

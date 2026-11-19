@@ -88,12 +88,13 @@ test("CLI registration, reader events, idempotent sends and adapter receipts use
     expect(await cancelled.json()).toEqual({ cancelled: true, signalId: readerHeld.signalId });
     expect((await call("status", { path })).agents[0].state).toBe("ready");
     const sent = await call("send", { path, agentId: "paseo:agent", operationId: "human-operation" });
-    expect(sent).toMatchObject({ agentId: "paseo:agent", state: "queued" });
+    expect(sent).toMatchObject({ agentId: "paseo:agent", state: "underway" });
     expect((await call("send", { path, agentId: "paseo:agent", operationId: "human-operation" })).signalId).toBe(sent.signalId);
     await call("adapter", { action: "claim", hostId: "host", token: lease.token, signalId: sent.signalId, position: { epoch: "session", seq: 0 } });
     await daemon.stop();
     daemon = createDaemon({ config, startupGraceMs: 600_000 }); await daemon.ready;
-    expect((await call("status", { path })).agents[0].state).toBe("unavailable");
+    // Claimed before the restart, its answer unknown: still underway, never «unknown».
+    expect((await call("status", { path })).agents[0].state).toBe("underway");
     const restored = await call("adapter", { action: "lease", hostId: "host", instance: "worker" });
     await call("adapter", { action: "accepted", hostId: "host", token: restored.token, signalId: sent.signalId });
     await call("adapter", { action: "completed", hostId: "host", token: restored.token, signalId: sent.signalId });

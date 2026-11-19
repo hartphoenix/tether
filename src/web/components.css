@@ -589,19 +589,40 @@ button.tether-badge { cursor: pointer; }
 .wm-annotation-rail .wm-turn-button:focus-visible { outline-color: var(--wm-agent-color); }
 .wm-turn-agent[data-state="none"] .wm-turn-button { cursor: default; opacity: .45; box-shadow: none; color: var(--wm-annotation-muted); background: transparent; border: calc(1.5px * var(--wm-ui-scale, 1)) dashed var(--wm-annotation-muted); }
 .wm-turn-agent[data-state="none"] .wm-turn-button:not(:disabled) { cursor: pointer; opacity: .7; }
-/* Working: the agent is taking its turn; a slow ring turns around the button. */
-.wm-turn-agent[data-state="working"] .wm-turn-button { cursor: progress; opacity: .7; }
-.wm-turn-agent[data-state="queued"] .wm-turn-button { cursor: wait; opacity: .65; }
-.wm-turn-agent[data-state="unavailable"] .wm-turn-button { cursor: not-allowed; opacity: .4; }
-/* Failed: the last press did not reach the agent; the reason is in the button's label and caption. */
-.wm-turn-agent[data-failed][data-state] .wm-turn-button { box-shadow: 0 0 0 calc(2px * var(--wm-ui-scale, 1)) var(--tether-error); }
-.wm-turn-agent[data-state="working"] .wm-turn-button::after {
+/* Every state stays pressable: a press is never refused. Shape tells the states apart. */
+/* Underway: a Go is in flight, from the press until the host reports the turn finished; a ring turns. */
+.wm-turn-agent[data-state="underway"] .wm-turn-button { opacity: .75; }
+.wm-turn-agent[data-state="underway"] .wm-turn-button::after {
   content: "";
   position: absolute;
   inset: calc(-5px * var(--wm-ui-scale, 1));
   border: calc(2px * var(--wm-ui-scale, 1)) dashed var(--wm-agent-color);
   border-radius: 50%;
   animation: wm-turn-working 6s linear infinite;
+}
+/* Busy: the agent is running a turn of its own; a still, dotted ring. */
+.wm-turn-agent[data-state="busy"] .wm-turn-button::after {
+  content: "";
+  position: absolute;
+  inset: calc(-5px * var(--wm-ui-scale, 1));
+  border: calc(2px * var(--wm-ui-scale, 1)) dotted color-mix(in srgb, var(--wm-agent-color) 70%, transparent);
+  border-radius: 50%;
+}
+.wm-turn-agent[data-state="unavailable"] .wm-turn-button { opacity: .4; }
+/* Failed: the last Go failed; a red ring and mark. The reason is in the button's label and caption. */
+.wm-turn-agent[data-state="failed"] .wm-turn-button { box-shadow: 0 0 0 calc(2px * var(--wm-ui-scale, 1)) var(--tether-error); }
+.wm-turn-agent[data-state="failed"] .wm-turn-button::before {
+  content: "!";
+  position: absolute;
+  top: calc(-4px * var(--wm-ui-scale, 1));
+  right: calc(-4px * var(--wm-ui-scale, 1));
+  width: calc(15px * var(--wm-ui-scale, 1));
+  height: calc(15px * var(--wm-ui-scale, 1));
+  border-radius: 50%;
+  background: var(--tether-error);
+  color: var(--tether-bg);
+  font: 700 calc(11px * var(--wm-ui-scale, 1)) / calc(15px * var(--wm-ui-scale, 1)) var(--tether-ui-font, system-ui);
+  text-align: center;
 }
 @keyframes wm-turn-working { to { rotate: 1turn; } }
 .wm-turn-agent.is-sent .wm-turn-button { animation: wm-turn-sent 600ms ease-out; }
@@ -615,7 +636,7 @@ button.tether-badge { cursor: pointer; }
   .wm-turn-button { transition: none; }
   .wm-turn-button:not(:disabled):not([aria-disabled="true"]):hover, .wm-turn-button:not(:disabled):not([aria-disabled="true"]):active { transform: none; }
   .wm-turn-agent.is-sent .wm-turn-button,
-  .wm-turn-agent[data-state="working"] .wm-turn-button::after { animation: none; }
+  .wm-turn-agent[data-state="underway"] .wm-turn-button::after { animation: none; }
 }
 
 .wm-turn-agent[data-state="ready"] .tether-go { border-color: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, var(--wm-agent-color) 55%, transparent), 0 0 14px color-mix(in srgb, var(--wm-agent-color) 30%, transparent); }
@@ -668,10 +689,12 @@ button.tether-badge { cursor: pointer; }
 .folio-agents .wm-turn-button .tether-icon { width: 0; height: 0; opacity: 0; }
 .folio-agents .wm-turn-agent:is(:hover, :focus-within) .wm-turn-button { width: calc(26px * var(--wm-ui-scale)); height: calc(26px * var(--wm-ui-scale)); background: var(--tether-bg); border: 1px solid var(--tether-card-line); }
 .folio-agents .wm-turn-agent:is(:hover, :focus-within) .wm-turn-button .tether-icon { width: calc(14px * var(--wm-ui-scale)); height: calc(14px * var(--wm-ui-scale)); opacity: 1; }
-.folio-agents .wm-turn-agent[data-state="working"]:not(:hover):not(:focus-within) .wm-turn-button::after { display: none; }
+.folio-agents .wm-turn-agent:is([data-state="underway"], [data-state="busy"]):not(:hover):not(:focus-within) .wm-turn-button::after,
+.folio-agents .wm-turn-agent[data-state="failed"]:not(:hover):not(:focus-within) .wm-turn-button::before { display: none; }
 @media (prefers-reduced-motion: reduce) { .folio-agents .wm-turn-button { transition: none; } }
 
 .folio-agents .wm-turn-agent:not(:hover):not(:focus-within) .wm-turn-button { box-shadow: none; }
+.folio-agents .wm-turn-agent[data-state="failed"]:not(:hover):not(:focus-within) .wm-turn-button { box-shadow: 0 0 0 calc(1.5px * var(--wm-ui-scale)) var(--tether-error); }
 
 /* The annotations composer pill owns its icon and count, not neighboring host pills. */
 /* Both composer contributions remain transparent in idle, hover and open states. */

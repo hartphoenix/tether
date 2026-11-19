@@ -33,7 +33,7 @@ let threads: AnnotationThread[] = [];
 const identities = (id: string) => id === 'human' ? undefined : { id, name: id === 'agent' ? 'Builder' : id === 'second' ? 'Editor' : 'Reviewer', kind: 'agent' as const, icon: id === 'agent' ? 'flame' : id === 'second' ? 'cake-slice' : 'chess-rook', colorSlot: id === 'agent' ? 1 : id === 'second' ? 2 : 3 };
 const turns = createTurnControls({
   identity: identities, notice: message => { throw new Error(message); },
-  request: async agentId => ({ agentId, cursor: '', sequence: 1, signalId: 'fixture', state: 'working' }),
+  request: async agentId => ({ agentId, signalId: 'fixture', state: 'underway' }),
   agentMenu: () => { (window as any).menuOpened = true; },
 });
 const update = () => annotations.setState({ threads });
