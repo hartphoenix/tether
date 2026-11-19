@@ -248,7 +248,7 @@ const stateMessage = (name: string, check: Exclude<Check, { ok: true }>) =>
   check.state === "could_not_check" ? `${name}: could not check. ${check.reason}` : `${name}: ${check.reason} Run tether setup to fix it.`;
 const partName: Record<string, string> = {
   claude_plugin_files: "Claude Code plugin files", codex_plugin_files: "Codex plugin files", claude_plugin: "Claude Code",
-  claude_permission: "Claude Code permission", codex_plugin: "Codex", paseo_plugin: "Paseo", login_item: "Starting at login",
+  claude_permission: "Claude Code permission", codex_plugin: "Codex", paseo_plugin: "Paseo", login_item: "Starting at login", guide: "Guide",
 };
 
 /** Runs the operation. Each part is independent: one that fails does not stop the others. */

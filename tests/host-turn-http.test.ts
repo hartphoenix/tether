@@ -102,3 +102,17 @@ test("CLI registration, reader events, idempotent sends and adapter receipts use
     expect((await runCli(["turn", "send", path, "--agent-id", "paseo:agent", "--operation-id", "agent-send"], { config, env: { PASEO_AGENT_ID: "agent" } })).exitCode).not.toBe(0);
   } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("turn register without a Paseo server ID explains how to register from other hosts", async () => {
+  const directory = await mkdtemp("/tmp/tether-register-http-");
+  const config = resolveConfig({ profile: "register-test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const paseo = join(directory, "paseo");
+  try {
+    const result = await runCli(["turn", "register", join(directory, "review.md"), "--actor", "Builder"], { config, env: { PASEO_HOME: paseo } });
+    expect(result.response).toMatchObject({ ok: false, error: {
+      code: "paseo_session_required",
+      message: `Only a Paseo session can do this, and Paseo's server ID isn't at ${join(paseo, "server-id")}. Other agents get a Go button from tether recents add, or by running turn wait.`,
+      details: { outcome: "not_applied", retrySafe: true },
+    } });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

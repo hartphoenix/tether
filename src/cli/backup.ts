@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile, lstat, chmod } from "node:fs/promi
 import { dirname, join, resolve, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { acquireStartupLock, type TetherConfig } from "../server/config";
-import { statusDaemon } from "../server/lifecycle";
+import { ControlRequestError, statusDaemon } from "../server/lifecycle";
 import { STORE_FORMAT } from "../storage/schema";
 import { StoreNeedsConversionError } from "../storage/conversion";
 
@@ -22,7 +22,7 @@ export async function backupState(config: TetherConfig, output: string, alreadyL
   if (!relative(config.configDir, directory).startsWith("..")) throw new Error("Put backups outside the live configuration directory.");
   const lock = alreadyLocked ? null : await acquireStartupLock(config);
   try {
-    if ((await statusDaemon(config)).running) throw new Error("Quit Tether before backup: tether daemon stop");
+    if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Quit Tether before backup: tether daemon stop", 409);
     const databasePath = join(config.configDir, "tether.sqlite");
     if (!(await lstat(databasePath)).isFile()) throw new Error("No private database to back up.");
     const db = new Database(databasePath, { readonly: true });
@@ -61,7 +61,11 @@ export async function backupState(config: TetherConfig, output: string, alreadyL
 /** Restore into a new directory only. Live state and Markdown are never replaced. */
 export async function restoreState(source: string, destination: string): Promise<{ directory: string; files: number }> {
   const directory = resolve(destination);
-  const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8")) as Manifest;
+  const raw = await readFile(join(source, "manifest.json"), "utf8").catch(cause => {
+    if (cause.code !== "ENOENT") throw cause;
+    throw new ControlRequestError("invalid_backup", "This folder isn't a Tether backup: it has no manifest.json.", 400);
+  });
+  const manifest = JSON.parse(raw) as Manifest;
   if ((manifest.format as string) === "tether-backup-v1") throw new StoreNeedsConversionError({ backup: resolve(source) });
   if (manifest.format !== BACKUP_FORMAT || !manifest.files || typeof manifest.files !== "object" || Array.isArray(manifest.files) || !manifest.files["tether.sqlite"]) throw new Error("Invalid backup manifest.");
   const files: Array<[string, Buffer]> = [];
@@ -79,7 +83,10 @@ export async function restoreState(source: string, destination: string): Promise
     if (check.integrity_check !== "ok") throw new Error("Backup database integrity check failed.");
     if (storeFormat(snapshot) !== STORE_FORMAT) throw new Error("Invalid backup database format.");
   } finally { snapshot.close(); }
-  await mkdir(directory, { mode: 0o700 });
+  await mkdir(directory, { mode: 0o700 }).catch(cause => {
+    if (cause.code !== "EEXIST") throw cause;
+    throw new ControlRequestError("destination_exists", "The restore directory already exists. Restore into a new directory.", 409);
+  });
   for (const [name, data] of files) {
     await mkdir(dirname(join(directory, name)), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, name), data, { flag: "wx", mode: 0o600 });

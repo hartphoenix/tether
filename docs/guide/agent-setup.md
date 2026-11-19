@@ -31,7 +31,7 @@ Agents in Paseo, cmux or a plain terminal all use the plugin. Claude agents in P
 
 ## Check the connection
 
-`tether doctor` compares what setup installs with what's there and changes nothing. The plug in the reader's Threads panel shows the same comparison for Claude Code and Codex: connected, with when the host last reached Tether; set up and waiting for a new session; or what differs. Doctor's `report` lists each difference, then when each agent host last reached Tether:
+`tether doctor` compares what setup installs with what's there and changes nothing. The plug in the reader's Threads panel shows the same comparison for Claude Code and Codex: connected, with when the host last reached Tether; set up and waiting for a new session; or what differs. Doctor's `report` lists each difference, then when each agent host found on PATH last reached Tether:
 
 - `Everything Tether installs is in place.`
 - `Claude Code: The Tether plugin is turned off. Run tether setup to fix it.`

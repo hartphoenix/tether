@@ -38,7 +38,9 @@ test("ordinary help is focused and invalid arguments cause no body read", async 
   expect((await runCli(["document", "--help"])).response).toHaveProperty("data.commands");
   let reads = 0;
   for (const args of [["reply", "--help", "--unexpected"], ["--compact", "--help"], ["pending", "file", "--compact", "--actor", "assistant"]]) {
-    expect((await runCli(args, { readBody: async () => { reads++; return ""; } })).exitCode).toBe(2);
+    expect(await runCli(args, { readBody: async () => { reads++; return ""; } })).toMatchObject({
+      exitCode: 2, response: { ok: false, error: { code: "usage", details: { outcome: "not_applied", retrySafe: true } } },
+    });
   }
   expect(reads).toBe(0);
 });

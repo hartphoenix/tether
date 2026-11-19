@@ -10,6 +10,8 @@ Start with `tether --help` to find a command group, then use focused help such a
 
 `tether open FILE --open-threads` opens the document with its threads drawer expanded. Without `--open-threads`, opening preserves the reader's usual drawer behavior. The flag also works with a document ID (`id:UUID`).
 
+`tether recent 1`, `2` or `3` opens the first, second or third most recently opened document in the Folio's active list, skipping missing files.
+
 ## Review comments
 
 `pending` is the review: each thread with events you have not acknowledged, in the order those events began. Your reply in a thread acknowledges it, up to and including the reply. An open thread carries its passage once and its new messages, after the one message they follow; `earlier` counts the older messages, which `thread` returns. A resolved or deleted thread is one line: `{id, status, sequence}`. Read nearby text or an outline only when a message needs it, before reading the full document.
@@ -43,7 +45,7 @@ Start a thread on a passage with `comment`. The quote is rendered text, without 
 tether comment /path/to/doc.md --actor "Go button review" --quote "the limit" --suffix " is 20 MB" --body-file /tmp/comment.txt --operation-id UNIQUE_ID
 ```
 
-If the quote is still ambiguous, the error lists candidates, each with a suggested `prefix` and `suffix`.
+If the quote is still ambiguous, the error lists candidates, each with up to 120 characters before and after it as `prefix` and `suffix`. Either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`.
 
 If you retry an annotation change, keep the same operation ID and identical inputs. Look up its receipt with `tether operation <file> --operation-id <id>`. A missing receipt means `outcome_unknown`; the change may still have happened. A replayed receipt's `appliedSequence` is historical; refresh the thread before another guarded write.
 
@@ -59,7 +61,7 @@ Each describes the latest anchor. For the whole of a long selection, read the pa
 
 ### Agent identity
 
-Review, turn and save commands sign their work with an agent ID, which never changes. The CLI takes it from `--agent-id`, then `PASEO_AGENT_ID` (as `paseo:ID`), then `CLAUDE_CODE_SESSION_ID` (as `claude:ID`). Without any of these, the daemon issues an ID at the first command and returns it as `agent: {id, name, issued: true, next}`; pass it with `--agent-id` on every later command. An issued ID whose command failed is discarded.
+Review, turn and save commands sign their work with an agent ID, which never changes. The CLI takes it from `--agent-id`, then `PASEO_AGENT_ID` (as `paseo:ID`), then `CLAUDE_CODE_SESSION_ID` (as `claude:ID`), then `CODEX_THREAD_ID` (as `codex:ID`). Without any of these, the daemon issues an ID at the first command and returns it as `agent: {id, name, issued: true, next}`; pass it with `--agent-id` on every later command. An issued ID whose command failed is discarded.
 
 `--actor` sets the agent's display name, such as the role it's working in. Names are unique, ignoring case, among agents seen in the last 24 hours; a name another such agent holds is refused with `agent_name_taken`. The human can rename an agent in the reader by right-clicking its name. After that, the agent's `--actor` no longer changes its name, and results include `agent: {id, name, next}` with the name the reader shows. `--actor human` signs as the human reader.
 
@@ -221,13 +223,15 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 
 ## Workspace recovery and startup
 
-- `tether resume --inspect`: inspect existing cmux panes, without starting a stopped daemon or navigating.
+- `tether daemon stop`: quit the service, and return once it has exited, so the next command can run at once. Agents waiting with `turn wait` stop waiting.
+- `tether resume --inspect`: from a cmux terminal, inspect existing cmux panes, without starting a stopped daemon or navigating.
 - `tether resume`: start the service, attach cmux, and inspect existing Tether panes. Shared shells recover independently; this command does not reload mounted readers or legacy error pages.
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
 - `tether startup enable`: start Tether at login for the current packaged installation. Setup does this too. It doesn't touch the cmux shell hook; `tether cmux setup` does. Safe to repeat.
 - `tether startup disable`: remove the login job and the shell hook. Running processes keep running; `tether daemon stop` stops them.
 - `tether cmux setup [--no-shell]`: explicitly provision automatic attachment for a source checkout or packaged installation without starting or registering a service; managed shell files are preserved and reported.
 - `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which starts or reuses an available profile and never reverses a deliberate quit.
+- `tether wave uninstall`: remove the Wave Terminal widgets and bridge that earlier releases installed. Tether no longer supports Wave Terminal.
 
 See [recovery](../guide/recovery.md) for limits and host constraints.
 

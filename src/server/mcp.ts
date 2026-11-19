@@ -1,5 +1,5 @@
 import { recipientInstruction } from "../shared/agent-identity";
-import { operations, operationArguments, checkOperationArguments, mcpCommand } from "../shared/operations";
+import { operations, operationArguments, checkOperationArguments, folioEntryResult, mcpCommand } from "../shared/operations";
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
 import { withErrorFacts } from "../shared/errors";
@@ -58,7 +58,7 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
     const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, expectedThreadSequence: undefined, operationId: `resolve:${createHash("sha256").update(body.operationId).digest("hex")}` });
     return { ...result, status };
   }
-  return result;
+  return name === "folio_add" ? folioEntryResult(result) : result;
 }
 
 /** Stateless JSON Streamable HTTP; all document behavior lives behind dispatch.

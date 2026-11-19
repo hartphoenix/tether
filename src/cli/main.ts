@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file
 import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
 import { pendingAgentSkillReviews, listAgentSkillReviews, readAgentSkillReview, mergeAgentSkill, installSelectedAgentSkills } from "./agent-skills";
+import { errorFacts, type ErrorFacts } from "../shared/errors";
 import { diagnosticText, errorDetails, operationError } from "../shared/diagnostics";
 import { commandResult } from "./results";
 import { realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { usageText, commandSpecs, CliUsageError, parseCommand, requiredFlag, opt
 import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
 import { resolveConfig, type TetherConfig } from "../server/config";
-import { cancelLaunch, controlRecentsLaunch, controlRequest, ControlRequestError, ensureDaemon, statusDaemon, stopDaemon } from "../server/lifecycle";
+import { cancelLaunch, controlRecentsLaunch, controlRequest, ControlRequestError, ensureDaemon, statusDaemon, stopDaemon, waitUntilStopped } from "../server/lifecycle";
 import { createBrowserHost } from "../hosts/browser";
 import { createCmuxHost, CmuxHostAdapter, CmuxHostError, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "../hosts/cmux";
 import { cmuxBridgeStatus, startCmuxBridge, stopCmuxBridge, type CmuxBridgeStatus } from "../hosts/cmux-bridge";
@@ -54,6 +55,8 @@ export function agentSignature(agentId: string | undefined, env: Record<string, 
   const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim();
   if (paseo) return { agentId: `paseo:${paseo}` };
   if (claude) return { agentId: `claude:${claude}` };
+  const codex = env.CODEX_THREAD_ID?.trim();
+  if (codex) return { agentId: `codex:${codex}` };
   return { issueAgentId: true };
 }
 
@@ -67,7 +70,12 @@ function handoffSession(signature: AgentSignature, env: Record<string, string | 
 /** The local Paseo daemon's ID, which scopes Go registrations to this host. */
 async function paseoHostId(env: Record<string, string | undefined> = process.env): Promise<string> {
   const raw = env.PASEO_HOME ?? join(homedir(), ".paseo");
-  return (await readFile(join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id"), "utf8")).trim();
+  const path = join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id");
+  try { return (await readFile(path, "utf8")).trim(); }
+  catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    throw new ControlRequestError("paseo_session_required", `Only a Paseo session can do this, and Paseo's server ID isn't at ${path}. Other agents get a Go button from tether recents add, or by running turn wait.`, 400);
+  }
 }
 
 function createPaseoHost(config: TetherConfig): PaseoHostAdapter {
@@ -117,7 +125,7 @@ function success<T>(command: string, data: T): ProtocolResponse<T> {
   return { protocol: 1, ok: true, command, data: commandResult(command, data) as T };
 }
 
-function failure(command: string, cause: unknown, code = "command_failed"): ProtocolResponse<never> {
+function failure(command: string, cause: unknown, code: string, facts: ErrorFacts): ProtocolResponse<never> {
   const details = errorDetails(cause);
   const message = diagnosticText(cause instanceof Error ? cause.message : String(cause));
   const evidence = details.diagnostic as Record<string, unknown> | undefined;
@@ -126,7 +134,7 @@ function failure(command: string, cause: unknown, code = "command_failed"): Prot
     protocol: 1,
     ok: false,
     command,
-    error: { code, message, ...(Object.keys(details).length ? { details } : {}) },
+    error: { code, message, details: { ...details, ...facts } },
   };
 }
 
@@ -233,6 +241,7 @@ function requireCurrentPaseoPlugin(env: Record<string, string | undefined>): voi
 
 export async function runCli(argv = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<{ response: ProtocolResponse; exitCode: number }> {
   let command = commandName(argv);
+  let replayable = false;
   const completed: Array<{ step: string; path?: string }> = [];
   try {
     if (argv.length === 1 && argv[0] === "--help") {
@@ -244,14 +253,14 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     const parsed = parseCommand(argv);
     command = parsed.spec.name;
+    replayable = parsed.flags.has("--operation-id");
     if (parsed.help) return { response: success("help", { command, usage: parsed.spec.usage, ...(command === "setup" ? { agentSetup: agentSetupGuidance } : {}) }), exitCode: 0 };
     const config = dependencies.config ?? resolveConfig();
     const signature = agentSignature(optionalFlag(parsed, "--agent-id"), dependencies.env);
     // The adding agent's own session, so the daemon can give it a Go button; humans send nothing.
-    // Codex is recognized here only, so an outside-Paseo Codex session hears why it got no button.
     const caller = async (): Promise<{ agentId?: string; hostId?: string }> => {
       const env = dependencies.env ?? process.env;
-      if (!("agentId" in signature)) return env.CODEX_THREAD_ID?.trim() ? { agentId: `codex:${env.CODEX_THREAD_ID.trim()}`, hostId: sessionHost(env) } : {};
+      if (!("agentId" in signature)) return {};
       const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : sessionHost(env);
       return { agentId: signature.agentId, ...(hostId ? { hostId } : {}) };
     };
@@ -273,7 +282,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "resume") {
       const inspect = parsed.flags.has("--inspect");
-      const host = await launchHost(dependencies, "cmux");
+      const cmux = dependencies.cmuxHost ?? createCmuxHost();
+      if (!await cmux.detect()) throw new ControlRequestError("cmux_required", "tether resume recovers cmux panes. Run it from a cmux terminal.", 400);
+      const host = await launchHost({ ...dependencies, host: dependencies.host ?? cmux }, "cmux");
       if (!host.recoverViews) throw new Error("This host does not support in-place recovery.");
       // Verify service availability before inspecting the host; inspection never starts it.
       await requestControl(config, "/control/recovery/views", { keys: [] }, { start: !inspect });
@@ -291,7 +302,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "restore") return { response: success(command, await restoreState(requiredFlag(parsed, "--source"), requiredFlag(parsed, "--directory"))), exitCode: 0 };
     if (command === "uninstall") {
       if (!process.env.TETHER_INSTALL_ROOT) throw new Error("This command removes a managed installation, not a source checkout.");
-      if ((await statusDaemon(config)).running) throw new Error("Save your work and quit Tether before uninstalling: tether daemon stop");
+      if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before uninstalling: tether daemon stop", 409);
       const startup = await disableStartup(config);
       if (!startup.unloaded) throw new Error("The login startup job could not be unloaded; installation was preserved. Retry: tether startup disable");
       const root = dirname(dirname(runtimeRoot()));
@@ -322,7 +333,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           : await new UpdateService({ config, root: runtimeRoot() }).status(true);
         return { response: success(command, checked), exitCode: 0 };
       }
-      if ((await statusDaemon(config)).running) throw new Error("Save your work and quit Tether before updating: tether daemon stop");
+      if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before updating: tether daemon stop", 409);
       const output = resolve(config.configDir, "..", `backup-before-update-${Date.now()}`);
       const backup = await backupState(config, output);
       completed.push({ step: "backup_created", path: backup.directory });
@@ -338,7 +349,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
         agentSkillReviews: await pendingAgentSkillReviews(config),
         configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, bundle,
-        report: [...bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."], ...bundle.notFound, ...bundle.hosts.map(item => item.message)],
+        report: [...bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."], ...bundle.notFound, ...bundle.hosts.filter(item => item.state !== "not_found").map(item => item.message)],
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };
     }
@@ -356,7 +367,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const release = await readFile(resolve(runtimeRoot(), "release.json"), "utf8").then(JSON.parse).catch(() => null);
       const trusted = Boolean(process.env.TETHER_INSTALL_ROOT) && await Promise.all(["update-root.json", "update-trust.json"].map(name => readFile(resolve(runtimeRoot(), name), "utf8").then(JSON.parse))).then(() => true, () => false);
       const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? "Signed update channel configured. Run tether update --check to verify current service availability." : "This source checkout or local package has no configured signed update channel." };
-      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport(outcomes), defaultProfile, hostPreference: selectedHost, agents, updates,
+      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...agents.filter(item => item.installed).map(item => ({ part: "agent_skill", state: "changed" as const, message: `Copied the ${item.skill} skill to ${dirname(item.path)}.` }))]), defaultProfile, hostPreference: selectedHost, agents, updates,
         next: reloadLine }), exitCode: 0 };
     }
     if (argv[0] === "open" || argv[0] === "recent") {
@@ -517,7 +528,11 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (argv[0] === "daemon" && argv[1] === "status") return { response: success(command, await statusDaemon(config)), exitCode: 0 };
     if (argv[0] === "daemon" && argv[1] === "stop") {
-      return { response: success(command, await stopDaemon(config, { deliberate: true })), exitCode: 0 };
+      const result = await stopDaemon(config, { deliberate: true });
+      if (result.stopping && !await waitUntilStopped(config)) {
+        throw new ControlRequestError("daemon_still_stopping", "Tether is still stopping. Check with tether daemon status.", 503, { outcome: "applied", retrySafe: true });
+      }
+      return { response: success(command, { running: false, stopping: false }), exitCode: 0 };
     }
     if (argv[0] === "cmux" && argv[1] === "status" && argv.length === 2) {
       const cmux = dependencies.cmuxHost ?? createCmuxHost();
@@ -669,7 +684,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "doctor" && coded === "default_profile_invalid") {
       return { response: success(command, { defaultProfile: { path: (cause as Error & { path: string }).path, error: (cause as Error).message } }), exitCode: 0 };
     }
-    const uncertain = cause && typeof cause === "object" && (cause as { details?: { outcome?: string } }).details?.outcome === "outcome_unknown";
+    const failureCause = cause && typeof cause === "object" ? cause as { status?: unknown; details?: { outcome?: unknown } } : undefined;
+    const status = usageError ? 400 : typeof failureCause?.status === "number" ? failureCause.status : 500;
+    const uncertain = failureCause?.details?.outcome === "outcome_unknown";
     let reported = completed.length ? operationError(cause, { outcome: uncertain ? "outcome_unknown" : "partially_applied", completed }) : cause;
     if (["turn.takeover", "turn.assign", "turn.resume"].includes(command)) reported = operationError(reported, {
       instructions: [code === "daemon_unreachable" || code === "transport_unavailable"
@@ -677,7 +694,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         : uncertain ? "The result is unconfirmed. Retry the identical handoff command; its receipt verifies the receiver without repeating assignment. For an explicit takeover, inspect turn status before retrying."
         : "Stop and report this result. For a stale, used or expired handoff, copy a fresh prompt; never change the expected recipient to force takeover. For an unavailable host, restore the Tether plugin connection and retry the same command."],
     });
-    return { response: failure(command, reported, code), exitCode: usageError ? 2 : 1 };
+    const details = reported && typeof reported === "object" ? (reported as { details?: unknown }).details : undefined;
+    const facts = errorFacts(status, details, { replayable });
+    return { response: failure(command, reported, code, facts), exitCode: usageError ? 2 : 1 };
   }
 }
 

@@ -61,13 +61,27 @@ test("new agents choose a free icon and receive the next color; occupied icons a
   expect(store.identities.availableIcons(now + ACTIVE_AGENT_MS + 1)).toContain("flame");
 });
 
-test("the CLI signs with --agent-id, then Paseo's ID, then Claude Code's, else asks the daemon to issue one", () => {
-  const env = { PASEO_AGENT_ID: "p1", CLAUDE_CODE_SESSION_ID: "c1" };
+test("the CLI signs with --agent-id, then Paseo's ID, then Claude Code's, then Codex's, else asks the daemon to issue one", () => {
+  const env = { PASEO_AGENT_ID: "p1", CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "x1" };
   expect(agentSignature("given", env)).toEqual({ agentId: "given" });
   expect(agentSignature(undefined, env)).toEqual({ agentId: "paseo:p1" });
-  expect(agentSignature(undefined, { CLAUDE_CODE_SESSION_ID: "c1" })).toEqual({ agentId: "claude:c1" });
-  expect(agentSignature(undefined, { CODEX_THREAD_ID: "x1" })).toEqual({ issueAgentId: true });
+  expect(agentSignature(undefined, { CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "x1" })).toEqual({ agentId: "claude:c1" });
+  expect(agentSignature(undefined, { CODEX_THREAD_ID: " x1 " })).toEqual({ agentId: "codex:x1" });
   expect(agentSignature(undefined, { PASEO_AGENT_ID: " ", CLAUDE_CODE_SESSION_ID: "" })).toEqual({ issueAgentId: true });
+});
+
+test("Codex signs reviews and registers for Go with one session identity", async () => {
+  const { cli, path, daemon } = await fixture();
+  const env = { CODEX_THREAD_ID: "reviewer" };
+  const pending = await cli(["pending", path, "--actor", "Codex reviewer"], env);
+  expect(pending.ok).toBe(true);
+  const added = await cli(["recents", "add", path], env);
+  expect(added).toMatchObject({ ok: true, data: { go: {
+    registered: true, identity: { id: "codex:reviewer", name: "Codex reviewer" },
+  } } });
+  const id = added.data.go.identity.id;
+  // A known session doesn't need an issued ID in the pending response.
+  expect(daemon.service.store.observation(path, id, pending.data.cursor).consumer).toBe(id);
 });
 
 test("icons go least recently used to agents without one; an exhausted pool reuses the oldest with a new color", () => {

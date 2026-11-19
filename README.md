@@ -28,11 +28,11 @@ Start a new Claude Code or Codex session to use Tether's tools. A session that w
 
 An agent can run the same line for you. Its own session started before the plugin existed, so you'll still need a new session. Its harness may also ask before the installer changes the agent's settings, or refuse. If any part fails, run `tether setup` in a terminal; it repairs whatever `tether doctor` reports missing.
 
-**To uninstall**, quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the `tether` command, the plugins and the permission rule it added, Tether's plugin registration in Paseo and the login item. Your documents, comments and Tether's private data stay.
+**To uninstall**, quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the `tether` command, Tether's plugin from Claude Code and Codex and the permission rule it added, Tether's plugin registration in Paseo and the login item. Your documents and comments stay, and so do Tether's own folders with its private data.
 
 ### Opening documents
 
-Resume with `tether`, or use the **Open Tether.command** launcher at the path printed by the installer. To open a particular document:
+Resume with `tether`, or use the **Open Tether.command** launcher in the folder the installer names after "Installed Tether:". To open a particular document:
 
 ```sh
 tether open /path/to/doc.md

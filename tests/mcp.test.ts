@@ -235,3 +235,13 @@ test("diagram targets survive MCP and CLI reads with whole-message paging", asyn
   expect((await runCli(["document", "context", doc, id], { config })).response).toMatchObject({ ok: true, data: { retrieval: "visual", targets, region } });
   expect((await runCli(["thread", doc, id], { config })).response).toMatchObject({ ok: true, data: { thread: { anchorKind: "mermaid", retrieval: "visual" } } });
 });
+
+test("folio_add returns only the added paths without host synchronization details", async () => {
+  const { doc, call } = await fixture();
+  const { data, isError } = await call("folio_add", { paths: [doc] });
+  expect(isError).toBeUndefined();
+  for (const key of ["entries", "hostSynchronized", "hostSyncStatus", "hostSequence"]) {
+    expect(data).not.toHaveProperty(key);
+  }
+  expect(data.added).toEqual([{ path: doc }]);
+});
