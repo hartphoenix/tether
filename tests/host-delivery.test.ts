@@ -27,7 +27,7 @@ async function fixture() {
   const queued: { threadId: string; text: string }[] = [];
   let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
   let blocker: "draft" | "dialog" | undefined;
-  let observations = 0, identityChecks = 0, queueChecks = 0, capability = 0;
+  let observations = 0, identityChecks = 0, queueChecks = 0, livenessChecks = 0, capability = 0;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
   const redeem = async (ticket: string, kind: string) => {
     const response = await fetch(`${daemon.origin}/control/delivery/redeem`, { method: "POST", headers: { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" }, body: JSON.stringify({ ticket, kind }) });
@@ -36,7 +36,7 @@ async function fixture() {
   };
   const daemon = createDaemon({ config, startupGraceMs: 600_000, cmuxHookDir: hooks, localTurns: {
     pollMs: 20, sendReady: async () => bridge, alive: async pid => { identityChecks++; return alive && pid === 4242; },
-    probe: async pid => alive && pid === 4242,
+    probe: async pid => { livenessChecks++; return alive && pid === 4242; },
     capabilityKey: async () => String(capability),
     inputBlocker: async () => { observations++; return blocker; },
     send: async ticket => {
@@ -58,7 +58,7 @@ async function fixture() {
     cmuxCodex: (thread: string) => (args: string[]) => run(args, { CODEX_THREAD_ID: thread, CMUX_WORKSPACE_ID: "workspace:1", CMUX_SURFACE_ID: "surface:2" }),
   };
   /** cmux's own hook record for a Claude session. */
-  const hook = (sessionId: string, lifecycle: string | null, updatedAt = Date.now() / 1000) => writeFile(join(hooks, "claude-hook-sessions.json"), JSON.stringify(lifecycle === null ? { sessions: {} } : {
+  const hook = (sessionId: string, lifecycle: string | null, updatedAt = Date.now() / 1000, destination = join(hooks, "claude-hook-sessions.json")) => writeFile(destination, JSON.stringify(lifecycle === null ? { sessions: {} } : {
     activeSessionsBySurface: { [SURFACE]: { sessionId } },
     sessions: { [sessionId]: { sessionId, surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt, pid: 4242, pidStartSeconds: 1_700_000_000 } },
   }));
@@ -78,6 +78,7 @@ async function fixture() {
     setInputBlocker: (value?: "draft" | "dialog") => { blocker = value; },
     observations: () => observations,
     checks: () => ({ identityChecks, queueChecks }),
+    livenessChecks: () => livenessChecks,
     setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
@@ -583,17 +584,21 @@ test("a refreshed dead hook cannot hide the live Codex replacement on the same c
 test("readiness shares observations across documents, uses no idle identity/queue probes, and watches atomic hook replacement", async () => {
   const f = await fixture();
   try {
-    await f.hook("idle-agent", "idle");
     await f.agents.cmux("idle-agent")(["recents", "add", f.path]);
     const r = await f.reader(CMUX);
-    await until(async () => (await r.turns())[0]?.state === "ready");
-    await Bun.sleep(100); // Let registration and its hook event settle before sampling steady idle.
-    const before = f.checks(); await Bun.sleep(160);
-    expect(f.checks()).toEqual(before);
+    // Arm the watcher before publishing the first hook, then wait for it to observe the hook.
+    await until(async () => (await r.turns())[0]?.reason?.startsWith("No cmux surface") === true);
     const hook = join(f.directory, "cmuxterm", "claude-hook-sessions.json");
+    const temporary = join(f.directory, "claude-hook-sessions.json.next");
+    await f.hook("idle-agent", "idle", undefined, temporary);
+    await rename(temporary, hook);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    const before = f.checks(), probes = f.livenessChecks();
+    // Observe idle polling before checking that it did no expensive identity or queue work.
+    await until(() => f.livenessChecks() >= probes + 8);
+    expect(f.checks()).toEqual(before);
     const next = JSON.parse(await Bun.file(hook).text());
     next.activeSessionsBySurface[SURFACE].sessionId = "replacement";
-    const temporary = hook + ".next";
     await writeFile(temporary, JSON.stringify(next)); await rename(temporary, hook);
     await until(async () => (await r.turns())[0]?.state === "unavailable");
     await r.press("claude:idle-agent"); await Bun.sleep(100);

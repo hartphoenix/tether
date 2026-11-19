@@ -155,20 +155,18 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       console.log(`PASS ${name}: startup/reconnect session recovery, reader/session capability gates, Go/signature menus, four themes, daemon → hub → panel openAgent, execution-time takeover`);
     } finally {
       hub.stop();
-      try {
-        for (const context of browser.contexts()) await context.close();
-      } finally { await browser.close(); }
+      await browser.close();
     }
   } finally {
     try { await daemon.stop(); } finally { await rm(directory, { recursive: true, force: true }); }
   }
 }
 
-const engine = process.argv[2];
+const engine = process.argv.find(arg => arg.startsWith('--engine='))?.slice(9);
 if (engine === undefined) {
   // Under Bun, Playwright can stall closing the second browser launched in one process.
   for (const name of Object.keys(engines)) {
-    const child = Bun.spawn([process.execPath, import.meta.path, name], { stdout: 'inherit', stderr: 'inherit' });
+    const child = Bun.spawn([process.execPath, import.meta.path, `--engine=${name}`], { stdout: 'inherit', stderr: 'inherit' });
     assert.equal(await child.exited, 0, `Paseo agent chat check failed in ${name}`);
   }
 } else {
