@@ -228,12 +228,19 @@ test("tether setup asks nothing, opens nothing, reports what it did and register
   try {
     let opened = 0;
     const host = { id: "browser" as const, detect: async () => true, capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: false }), openView: async () => { opened++; throw new Error("Setup must not open a view"); }, openExternal: async () => { opened++; } };
-    const result = await runCli(["setup"], { config: f.config, host, harnessSetup: f.options });
+    const skills = join(f.home, "skills");
+    const args = ["setup", "--agent-directory", skills, "--skills", "tetherball"];
+    const result = await runCli(args, { config: f.config, host, harnessSetup: f.options });
     expect(result.exitCode).toBe(0);
     if (!result.response.ok) throw new Error("setup failed");
     const data = result.response.data as { path: string; report: string[]; next: string; defaultProfile: string };
     expect(opened).toBe(0);
+    expect(data.report).toContain("Done:");
+    expect(data.report).toContain(`  Copied the tether-review skill to ${join(skills, "tether-review")}.`);
+    expect(data.report).toContain(`  Copied the tetherball skill to ${join(skills, "tetherball")}.`);
     expect(data.report).toContain("  Installed the Tether plugin in Claude Code.");
+    const repeated = await runCli(args, { config: f.config, host, harnessSetup: f.options });
+    expect(repeated.response).toMatchObject({ ok: true, data: { report: ["Nothing needed changing."] } });
     expect(data.next).toContain("start a new one");
     expect(data.defaultProfile).toBe("bundle");
     // Agents reach the running service's port.
@@ -243,6 +250,27 @@ test("tether setup asks nothing, opens nothing, reports what it did and register
     const doctor = await runCli(["doctor"], { config: f.config, harnessSetup: f.options });
     expect(doctor.response.ok && (doctor.response.data as { report: string[] }).report[0]).toBe("Everything Tether installs is in place.");
   } finally { await daemon.stop(); }
+});
+
+test("doctor labels a missing guide", async () => {
+  const { runCli } = await import("../src/cli/main");
+  const f = await fakeHome();
+  const result = await runCli(["doctor"], { config: f.config, harnessSetup: f.options });
+  if (!result.response.ok) throw new Error(JSON.stringify(result.response.error));
+  const { report } = result.response.data as { report: string[] };
+  expect(report.some(line => line.startsWith("Guide: "))).toBe(true);
+  expect(report.some(line => line.includes("undefined"))).toBe(false);
+});
+
+test("doctor reports a missing host without reporting its last contact", async () => {
+  const { runCli } = await import("../src/cli/main");
+  const f = await fakeHome();
+  const harnessSetup = { ...f.options, which: (name: string) => name === "claude" ? null : name };
+  const result = await runCli(["doctor"], { config: f.config, harnessSetup });
+  if (!result.response.ok) throw new Error(JSON.stringify(result.response.error));
+  const { report } = result.response.data as { report: string[] };
+  expect(report).toContain("Claude Code wasn't found on PATH, so it was skipped.");
+  expect(report).not.toContain("Claude Code hasn't reached Tether yet.");
 });
 
 test("uninstall removes what it can reach when one host is missing from PATH, and keeps that host's receipt", async () => {

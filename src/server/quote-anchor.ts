@@ -72,19 +72,19 @@ export function anchorForQuote(body: string, quote: string, revision: string, op
   if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request" });
   const projection = markdownProjection(body);
   let start = projection.indexOf(quote);
-  if (start < 0) throw Object.assign(new Error("The quote is not in the current document."), { code: "quote_not_found" });
+  if (start < 0) throw Object.assign(new Error("The quote is not in the current document."), { code: "quote_not_found", status: 409 });
   let selected = -1;
   while (start >= 0) {
     if ((!options.candidateId || candidateId(revision, quote, start) === options.candidateId)
       && matchesContext(projection, quote, start, options)) {
-      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Supply prefix or suffix, or read quote-candidates."), { code: "quote_ambiguous", details: quoteCandidates(body, quote, options) });
+      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Supply prefix or suffix, or read quote-candidates."), { code: "quote_ambiguous", status: 409, details: quoteCandidates(body, quote, options) });
       selected = start;
     }
     start = projection.indexOf(quote, start + 1);
   }
   if (selected < 0) {
     if (options.candidateId) throw Object.assign(new Error("The quote candidate is unavailable. Read candidates again."), { code: "quote_candidate_stale", status: 409 });
-    throw Object.assign(new Error("The quote with its context is not in the current document."), { code: "quote_not_found", details: quoteCandidates(body, quote) });
+    throw Object.assign(new Error("The quote with its context is not in the current document."), { code: "quote_not_found", status: 409, details: quoteCandidates(body, quote) });
   }
   return createAnchor(projection, selected, selected + quote.length, revision as `sha256:${string}`);
 }

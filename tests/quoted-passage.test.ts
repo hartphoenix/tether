@@ -127,7 +127,7 @@ test('CLI comments resolve repeats in one call and preserve replay, candidate ID
       if (!result.response.ok) throw new Error(JSON.stringify(result.response));
       return result.response.data as any;
     };
-    const comment = (operation: string, extra: string[] = []) => ['comment', path, '--actor', 'hart', '--agent-id', 'hart', '--quote', 'shared phrase', '--body-file', '-', '--operation-id', operation, ...extra];
+    const comment = (operation: string, extra: string[] = [], quote = 'shared phrase') => ['comment', path, '--actor', 'hart', '--agent-id', 'hart', '--quote', quote, '--body-file', '-', '--operation-id', operation, ...extra];
     for (const [index, context] of [['--prefix', 'Other two words '], ['--suffix', ' after sunset.']].entries()) {
       const args = comment(`context-${index}`, context);
       const result = await call(args);
@@ -138,7 +138,16 @@ test('CLI comments resolve repeats in one call and preserve replay, candidate ID
     const mismatch = await runCli(comment('context-0', ['--prefix', 'First two words ']), { config, readBody: async () => 'A note' });
     expect(mismatch.response).toMatchObject({ ok: false, error: { code: 'conflict' } });
     const ambiguous = await runCli(comment('ambiguous'), { config, readBody: async () => 'A note' });
-    expect(ambiguous.response).toMatchObject({ ok: false, error: { code: 'quote_ambiguous', details: { candidates: [{ prefix: expect.any(String), suffix: expect.any(String) }, { prefix: expect.any(String), suffix: expect.any(String) }] } } });
+    expect(ambiguous.response).toMatchObject({ ok: false, error: { code: 'quote_ambiguous', details: { outcome: 'not_applied', retrySafe: true, candidates: [{ prefix: expect.any(String), suffix: expect.any(String) }, { prefix: expect.any(String), suffix: expect.any(String) }] } } });
+    for (const [operation, args] of [
+      ['missing-quote', comment('missing-quote', [], 'missing phrase')],
+      ['missing-context', comment('missing-context', ['--prefix', 'missing context'])],
+    ] as const) {
+      const { response } = await runCli(args, { config, readBody: async () => 'A note' });
+      expect(response, operation).toMatchObject({ ok: false, error: {
+        code: 'quote_not_found', details: { outcome: 'not_applied', retrySafe: true },
+      } });
+    }
     const candidates = await call(['quote-candidates', path, '--quote', 'shared phrase']);
     await call(comment('candidate', ['--candidate-id', candidates.candidates[0].candidateId, '--expected-body-revision', candidates.bodyRevision]));
     const stale = await runCli(comment('stale', ['--prefix', 'Other two words ', '--expected-body-revision', bodyRevision('old')]), { config, readBody: async () => 'A note' });

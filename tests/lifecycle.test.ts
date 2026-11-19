@@ -23,7 +23,7 @@ async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs 
 }
 
 function cleanEnvironment(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const names = ["PATH", "TMPDIR", "LANG", "LC_ALL"];
+  const names = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"];
   const base = Object.fromEntries(names.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
   return { ...base, ...overrides };
 }
@@ -226,11 +226,30 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
   const status = await command(["mdreview", "daemon", "status"], env);
   expect(JSON.parse(status.stdout)).toMatchObject({ protocol: 1, ok: true, command: "daemon.status", data: { running: true, instanceId: discovery!.instanceId } });
   const stopped = await command(["mdreview", "daemon", "stop"], env);
-  expect(JSON.parse(stopped.stdout)).toMatchObject({ protocol: 1, ok: true, command: "daemon.stop", data: { stopping: true } });
+  const backup = await command(["mdreview", "backup", "--output", join(directory, "backup")], env);
+  expect(backup.exitCode, backup.stdout + backup.stderr).toBe(0);
+  expect(JSON.parse(stopped.stdout)).toMatchObject({ protocol: 1, ok: true, command: "daemon.stop", data: { running: false, stopping: false } });
   await waitUntil(() => !alive(discovery!.pid));
   daemonPids.delete(discovery!.pid);
   expect(await discoverDaemon(config)).toBeNull();
 }, 30_000);
+
+test("an immediate backup succeeds after a stop whose shutdown takes time", async () => {
+  const directory = await mkdtemp("/tmp/tether-slow-stop-");
+  directories.push(directory);
+  const config = resolveConfig({ profile: "slow-stop", configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
+  const daemon = createDaemon({ config, quit: async () => {
+    await Bun.sleep(750);
+    await daemon.stop();
+  } });
+  try {
+    await daemon.ready;
+    const stopped = await runCli(["daemon", "stop"], { config });
+    const backup = await runCli(["backup", "--output", join(directory, "backup")], { config });
+    expect(backup.exitCode, JSON.stringify(backup.response)).toBe(0);
+    expect(stopped.response).toMatchObject({ ok: true, data: { running: false, stopping: false } });
+  } finally { await daemon.stop(); }
+});
 
 test("a real idle daemon stays resident until explicitly stopped", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-idle-process-"));

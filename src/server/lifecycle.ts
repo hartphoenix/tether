@@ -226,6 +226,20 @@ export async function statusDaemon(config = resolveConfig()): Promise<DaemonStat
   }
 }
 
+export async function waitUntilStopped(config: TetherConfig, timeoutMs = 10_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if (!(await statusDaemon(config)).running) return true;
+    } catch (cause) {
+      if (!(cause instanceof ControlRequestError) || cause.code !== "daemon_unreachable") throw cause;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining > 0) await Bun.sleep(Math.min(100, remaining));
+  }
+  return false;
+}
+
 /** `deliberate` marks a user-requested stop, so waiting agents exit instead of reconnecting; restarts omit it. */
 export async function stopDaemon(config = resolveConfig(), options: { deliberate?: boolean } = {}): Promise<{ running: boolean; stopping: boolean }> {
   const { stopHostBridges } = await import("./stop-hosts");
@@ -338,7 +352,7 @@ export async function controlRequest<T>(config: TetherConfig, pathname: string, 
 }
 
 /** `expiresAt` comes only with a ticket, where views need a cookie (Linux). */
-export async function controlLaunch(config: TetherConfig, path: string, target?: HostTarget, resumeId?: string): Promise<{ url: string; expiresAt?: number; path: string }> {
+export async function controlLaunch(config: TetherConfig, path: string, target?: HostTarget, resumeId?: string): Promise<{ url: string; ticket?: string; expiresAt?: number; path: string }> {
   return controlRequest(config, "/control/launch", { path, ...(target ? { target } : {}), ...(resumeId ? { resumeId } : {}) });
 }
 

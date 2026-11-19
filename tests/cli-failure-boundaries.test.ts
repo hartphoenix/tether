@@ -13,7 +13,7 @@ async function isolated(script: string): Promise<any> {
     const modulePath = path => ${JSON.stringify(repository)} + "/" + path;
     try { ${script} } finally { await fs.rm(root, {recursive:true, force:true}); }
   `;
-  const child = Bun.spawn([process.execPath, "-e", prelude], { env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, "-e", prelude], { env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect(code, err).toBe(0);
   return JSON.parse(out);
@@ -119,4 +119,32 @@ test("fallible startup maintenance finishes before discovery is published", asyn
     console.log(JSON.stringify({published,code}));
   `);
   expect(result).toEqual({ published: false, code: "EIO" });
+});
+
+test("backup, uninstall and update refuse to run while the service is running", async () => {
+  const results = await isolated(`
+    const startup = await import(modulePath("src/cli/startup.ts"));
+    mock.module(modulePath("src/cli/startup.ts"), () => ({
+      ...startup, disableStartup: async () => { throw new Error("Must refuse before disabling startup"); },
+    }));
+    const { runCli } = await import(modulePath("src/cli/main.ts"));
+    const { resolveConfig } = await import(modulePath("src/server/config.ts"));
+    const { createDaemon } = await import(modulePath("src/server/server.ts"));
+    const config = resolveConfig({ profile: "maintenance", runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
+    const daemon = createDaemon({ config, web: () => new Response("test") });
+    try {
+      await daemon.ready;
+      process.env.TETHER_INSTALL_ROOT = join(root, "release");
+      const results = [];
+      for (const args of [["backup", "--output", join(root, "backup")], ["uninstall", "--confirm"], ["update"]]) {
+        results.push(await runCli(args, { config }));
+      }
+      console.log(JSON.stringify(results));
+    } finally { await daemon.stop(); }
+  `);
+  for (const result of results) {
+    expect(result).toMatchObject({ exitCode: 1, response: { ok: false, error: {
+      code: "service_running", details: { outcome: "not_applied", retrySafe: true },
+    } } });
+  }
 });

@@ -38,9 +38,20 @@ test("recovery inventory retains view identity without registration or new autho
 test("inspection of a stopped service creates no database or daemon", async () => {
   const f = await fixture();
   const host = { id: "cmux" as const, detect: async () => true, capabilities: () => ({} as any), openView: async () => {}, openExternal: async () => {}, recoverViews: async () => { throw new Error("must not run"); } };
-  const result = await runCli(["resume", "--inspect"], { config: f.config, host });
+  const cmuxHost = Object.assign(createCmuxHost({ env: {} }), { detect: host.detect });
+  const result = await runCli(["resume", "--inspect"], { config: f.config, host, cmuxHost });
   expect(result.response).toMatchObject({ ok: false, error: { code: "daemon_unavailable" } });
   expect(await Bun.file(join(f.config.configDir, "tether.sqlite")).exists()).toBe(false);
+  expect(await Bun.file(f.config.discoveryPath).exists()).toBe(false);
+});
+
+test("resume inspection outside cmux explains the requirement without starting Tether", async () => {
+  const f = await fixture();
+  const result = await runCli(["resume", "--inspect"], { config: f.config, cmuxHost: createCmuxHost({ env: {} }) });
+  expect(result.response).toMatchObject({ ok: false, error: {
+    code: "cmux_required", message: "tether resume recovers cmux panes. Run it from a cmux terminal.",
+    details: { outcome: "not_applied", retrySafe: true },
+  } });
   expect(await Bun.file(f.config.discoveryPath).exists()).toBe(false);
 });
 
