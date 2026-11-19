@@ -3,7 +3,7 @@
  * Each of the four conditions is checked and reported separately, so a run against an older build shows which fail.
  *   1. With a document open and idle, the service reads the file no more than once.
  *   2. An outside edit appears in the reader.
- *   3. While idle, the reader makes no request and opens no connection.
+ *   3. While idle, the reader makes no request and opens no connection, other than its 60-second update check.
  *   4. An edit made while the reader's socket is down appears once it reconnects.
  */
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -42,7 +42,8 @@ try {
   let socketDown = false;
   await page.routeWebSocket("**/api/events", socket => { if (socketDown) socket.close(); else socket.connectToServer(); });
   const traffic: string[] = [];
-  page.on("request", request => traffic.push(`${request.method()} ${new URL(request.url()).pathname.replace(/^\/s\/[^/]+\//, "")}`));
+  // Tether's own update check (every 60 s) is not about the document; it stays a timer, as the Folio's does.
+  page.on("request", request => { if (!request.url().includes("/api/updates")) traffic.push(`${request.method()} ${new URL(request.url()).pathname.replace(/^\/s\/[^/]+\//, "")}`); });
   page.on("websocket", socket => traffic.push(`socket ${new URL(socket.url()).pathname.replace(/^\/s\/[^/]+\//, "")}`));
   await page.goto((await daemon.launchView(grant.documentId)).url);
   await shows(page, "The first draft.", 30_000);
