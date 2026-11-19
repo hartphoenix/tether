@@ -83,7 +83,7 @@ Request bodies name the document with `path` or `documentId`, and the caller wit
 
 | Routes | Serve |
 | --- | --- |
-| `/control/review/threads`, `operation`, `quote-candidates`, `edit`, `delete`, `reanchor`, `visual` | The matching CLI review commands |
+| `/control/review/threads`, `operation`, `quote-candidates`, `edit`, `delete`, `visual` | The matching CLI review commands |
 | `/control/document/save`, `create`, `move` | Body saves, creation and moves |
 | `/control/turn/*` | Go registration, assignment, takeover, waits and sends |
 | `/control/folio/*`, `/control/recents/*` | Folio entries and launch URLs; `folio/candidates` lists a lost document's relink candidates and changes nothing, `folio/locate` relinks to `target` |

@@ -139,8 +139,12 @@ export type AgentSkillReview = {
   current: string; proposed: string; candidate: string | null; revision: string; sourceRevision: string; mergePrompt: string;
 };
 
+function skillReviewNotFound() {
+  return Object.assign(new Error("This skill no longer needs review. Refresh the list."), { code: "skill_review_not_found", status: 404 });
+}
+
 async function reviewFor(entry: Installation, config: TetherConfig): Promise<AgentSkillReview> {
-  if (!entry.proposal) throw new Error("This skill no longer needs review. Refresh the list.");
+  if (!entry.proposal) throw skillReviewNotFound();
   const current = await regularFile(entry.path), proposed = await regularFile(entry.proposal);
   const id = hash(entry.path);
   // A new proposal has its own candidate, so a merge for an earlier release cannot be approved by accident.
@@ -165,7 +169,7 @@ export async function listAgentSkillReviews(config: TetherConfig): Promise<Array
 
 export async function readAgentSkillReview(config: TetherConfig, id: unknown): Promise<AgentSkillReview> {
   const entry = (await registry(config)).find(entry => hash(entry.path) === id && entry.proposal);
-  if (!entry) throw new Error("This skill no longer needs review. Refresh the list.");
+  if (!entry) throw skillReviewNotFound();
   return reviewFor(entry, config);
 }
 
@@ -175,7 +179,7 @@ export async function decideAgentSkillReview(config: TetherConfig, input: { id?:
   await withPathLock(registryPath(config), async () => {
     const entries = await registry(config);
     const entry = entries.find(entry => hash(entry.path) === input.id && entry.proposal);
-    if (!entry) throw new Error("This skill no longer needs review. Refresh the list.");
+    if (!entry) throw skillReviewNotFound();
     const review = await reviewFor(entry, config);
     if (input.revision !== (input.merged === undefined ? review.revision : review.sourceRevision)) throw new Error("The skill or proposal changed. Refresh the comparison before approving.");
     const content = input.action === "merge" ? (input.merged ?? review.candidate) : review.proposed;

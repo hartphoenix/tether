@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { STORE_FORMAT, createSchema } from "./schema";
 import { resolveConfig, type TetherConfig } from "../server/config";
-import { StoreNeedsConversionError } from "./conversion";
+import { isPreRebuildStore, StoreNeedsConversionError } from "./conversion";
 import { dirname, join } from "node:path";
 import {
   appendAnnotationEvent,
@@ -102,8 +102,7 @@ export class PrivateStore {
   /** Create a new store, open one in the current format, or refuse anything else. */
   private open(config?: TetherConfig): void {
     const format = (this.db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
-    const tables = (this.db.query("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table'").get() as { count: number }).count;
-    if (format === 0 && tables > 0) throw new StoreNeedsConversionError({ config: config ?? resolveConfig({ configDir: dirname(this.path) }) });
+    if (isPreRebuildStore(this.db)) throw new StoreNeedsConversionError({ config: config ?? resolveConfig({ configDir: dirname(this.path) }) });
     if (format !== 0 && format !== STORE_FORMAT) throw Object.assign(new Error(`This Tether data has an unsupported format (${format}).`), { code: "store_format_unsupported", status: 409 });
     this.db.exec("PRAGMA foreign_keys = ON");
     if (this.path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");

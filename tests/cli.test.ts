@@ -43,6 +43,7 @@ test.each([
   ["update --check", "source_checkout"],
   ["open example.md --host cmux", "cmux_required"],
   ["uninstall --confirm", "source_checkout"],
+  ["skills read nope", "skill_review_not_found"],
 ])("source CLI refuses %s before applying any change", async (command, code) => {
   const directory = await mkdtemp(join("/tmp", "tether-cli-refusal-"));
   directories.push(directory);

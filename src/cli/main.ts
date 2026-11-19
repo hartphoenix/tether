@@ -23,11 +23,12 @@ import { removeWaveWidgets, uninstallWave, type WaveCleanupOptions } from "../ho
 import { bundleDoctor, bundleReport, reconcileBundle, removeBundle, reloadLine, type BundleOptions, type BundleOutcome } from "./bundle";
 import { agentSetupGuidance, hostPreference, readHostPreference, releaseNotesDocument, saveHostPreference, welcomeGuide, type HostPreference } from "./setup";
 import { backupState, restoreState } from "./backup";
-import { installVerifiedRelease } from "../releases/verified-update";
+import { installVerifiedRelease, readUpdateTrust } from "../releases/verified-update";
 import { UpdateService, writeUpdateState } from "../server/updates";
 import { discoverHosts } from "./host-discovery";
 import { removeManagedPaseo } from "./paseo-setup";
 import { runtimeRoot } from "../runtime-paths";
+import { needsConversion, StoreNeedsConversionError } from "../storage/conversion";
 import type { RecoveryView } from "../hosts/recovery";
 import { cmuxStartupStatus, setupCmux, enableStartup, disableStartup, refreshCmuxHook, startupStatus } from "./startup";
 
@@ -334,22 +335,31 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         return { response: success(command, checked), exitCode: 0 };
       }
       if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before updating: tether daemon stop", 409);
+      const root = runtimeRoot();
+      await readUpdateTrust(root);
       const output = resolve(config.configDir, "..", `backup-before-update-${Date.now()}`);
       const backup = await backupState(config, output);
       completed.push({ step: "backup_created", path: backup.directory });
       const version = optionalFlag(parsed, "--version");
-      const log = await installVerifiedRelease(runtimeRoot(), config, version);
+      const log = await installVerifiedRelease(root, config, version);
       return { response: success(command, { backup, message: log, next: "Run tether to start the updated release." }), exitCode: 0 };
     }
     const bundleOptions = (port?: number): BundleOptions => ({ ...dependencies.harnessSetup, ...(port ? { port } : {}),
       skip: (dependencies.env ?? process.env).TETHER_SETUP_SKIP?.split(",").filter(Boolean) ?? dependencies.harnessSetup?.skip });
     if (command === "doctor") {
+      const conversion = needsConversion(config) ? new StoreNeedsConversionError({ config }) : undefined;
       const daemon = await statusDaemon(config);
       const bundle = await bundleDoctor(config, bundleOptions(daemon.origin ? Number(new URL(daemon.origin).port) : undefined));
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
         agentSkillReviews: await pendingAgentSkillReviews(config),
         configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, bundle,
-        report: [...bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."], ...bundle.notFound, ...bundle.hosts.filter(item => item.state !== "not_found").map(item => item.message)],
+        ...(conversion ? { storeNeedsConversion: true } : {}),
+        report: [
+          ...(conversion ? [conversion.message] : []),
+          ...(bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."]),
+          ...bundle.notFound,
+          ...bundle.hosts.filter(item => item.state !== "not_found").map(item => item.message),
+        ],
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };
     }
@@ -500,6 +510,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "turn.send" && ((dependencies.env ?? process.env).PASEO_AGENT_ID || (dependencies.env ?? process.env).CLAUDE_CODE_SESSION_ID || (dependencies.env ?? process.env).CODEX_THREAD_ID)) usage("Agent sessions may register or inspect turns; sends require the human's CLI.");
     if (["turn.register", "turn.unregister", "turn.status", "turn.send", "turn.cancel", "turn.takeover", "turn.assign", "turn.resume"].includes(command)) {
+      if (command === "turn.register" && !("agentId" in signature)) {
+        throw new ControlRequestError("paseo_session_required", "Only a Paseo session can register this way. Any other process registers on its first turn wait.", 400);
+      }
       const reference = parsed.positionals[0]!;
       const handoff = reference.startsWith("handoff:");
       if (["turn.assign", "turn.resume"].includes(command) && !handoff) usage("Use the handoff reference from a copied Go prompt.");

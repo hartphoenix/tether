@@ -32,14 +32,22 @@ function baseUrl(value: unknown): string {
   return url.href;
 }
 
+export async function readUpdateTrust(root: string): Promise<{ metadataUrl?: string; targetsUrl?: string }> {
+  try { return JSON.parse(await readFile(join(root, "update-trust.json"), "utf8")); }
+  catch {
+    throw Object.assign(
+      new UpdateCheckError("unavailable", "This installation has no update trust root. Install a publisher-authenticated release before updating."),
+      { code: "update_unavailable", status: 409 },
+    );
+  }
+}
+
 /** Uses the installed trust root, never a key supplied by downloaded metadata.
  * TUF owns signature, expiry, rollback, hash/length, and root-rotation checks. */
 export async function withVerifiedRelease<T>(root: string, action: (release: VerifiedRelease | null, download: () => Promise<string>) => Promise<T>, architecture: string = process.arch): Promise<T> {
   const installation = dirname(dirname(root));
   if (await realpath(join(installation, "current")).catch(() => undefined) !== await realpath(root)) throw new UpdateCheckError("unavailable", "Run the current installed Tether release to update.");
-  let trust: { metadataUrl?: string; targetsUrl?: string };
-  try { trust = JSON.parse(await readFile(join(root, "update-trust.json"), "utf8")); }
-  catch { throw new UpdateCheckError("unavailable", "This installation has no update trust root. Install a publisher-authenticated release before updating."); }
+  const trust = await readUpdateTrust(root);
   const metadataUrl = baseUrl(trust.metadataUrl), targetsUrl = baseUrl(trust.targetsUrl);
   const cache = join(installation, "update-metadata");
   await mkdir(cache, { recursive: true, mode: 0o700 }); await chmod(cache, 0o700);

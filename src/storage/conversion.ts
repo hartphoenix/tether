@@ -1,3 +1,5 @@
+import { Database } from "bun:sqlite";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { profileCommandPrefix, type TetherConfig } from "../server/config";
 import { runtimeRoot } from "../runtime-paths";
@@ -26,4 +28,17 @@ export class StoreNeedsConversionError extends Error {
       : `This backup comes from an earlier version of Tether. Convert it, then restore the converted copy:\n${conversionCommand(target)}`);
     this.name = "StoreNeedsConversionError";
   }
+}
+
+export function isPreRebuildStore(db: Database): boolean {
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
+  return user_version === 0 && db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() !== null;
+}
+
+export function needsConversion(config: TetherConfig): boolean {
+  const path = join(config.configDir, "tether.sqlite");
+  if (!statSync(path, { throwIfNoEntry: false })) return false;
+  const db = new Database(path, { readonly: true });
+  try { return isPreRebuildStore(db); }
+  finally { db.close(); }
 }

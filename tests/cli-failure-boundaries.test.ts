@@ -63,6 +63,33 @@ test("uninstall reports the first removed launcher if removing the second fails"
   expect(result.result).toMatchObject({ exitCode: 1, response: { command: "uninstall", error: { code: "EACCES", details: { outcome: "partially_applied", completed: [{ step: "command_removed" }] } } } });
 });
 
+test("a managed installation without update trust refuses before creating a backup", async () => {
+  const result = await isolated(`
+    const release = join(root, "releases", "local");
+    await fs.mkdir(release, { recursive: true });
+    await fs.symlink(release, join(root, "current"));
+    process.env.TETHER_INSTALL_ROOT = release;
+    const { runCli } = await import(modulePath("src/cli/main.ts"));
+    const { resolveConfig } = await import(modulePath("src/server/config.ts"));
+    const { PrivateStore } = await import(modulePath("src/storage/private-store.ts"));
+    const configBase = join(root, "state");
+    const config = resolveConfig({ profile: "maintenance", configDir: join(configBase, "config"), runtimeDir: join(root, "runtime") });
+    await fs.mkdir(config.configDir, { recursive: true, mode: 0o700 });
+    const store = new PrivateStore(join(config.configDir, "tether.sqlite"));
+    store.close();
+    const stopped = await runCli(["daemon", "stop"], { config });
+    const update = await runCli(["update"], { config });
+    const backups = (await fs.readdir(configBase)).filter(name => name.startsWith("backup-before-update-"));
+    console.log(JSON.stringify({ stopped, update, backups }));
+  `);
+  expect(result.stopped.exitCode).toBe(0);
+  expect(result.update).toMatchObject({ exitCode: 1, response: { error: {
+    code: "update_unavailable",
+    details: { outcome: "not_applied", retrySafe: true },
+  } } });
+  expect(result.backups).toEqual([]);
+});
+
 test("failed updater preserves its backup, exit code, and safe bounded subprocess evidence", async () => {
   const result = await isolated(`
     const {signedRepository}=await import(modulePath("tests/fixtures/signed-repository.ts"));

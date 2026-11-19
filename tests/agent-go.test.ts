@@ -23,10 +23,10 @@ test("an agent's recents add registers its Go button once, named after the docum
   const f = await fixture();
   try {
     f.lease();
-    const path = await f.doc("plan", "Garden plan");
+    const path = await f.doc("plan", "getting started with **tether**");
     const added = await f.cli(["recents", "add", path]);
     expect(added.ok).toBe(true);
-    expect(added.data.go).toMatchObject({ registered: true, changed: true, identity: { id: "paseo:writer", name: "Garden plan" } });
+    expect(added.data.go).toMatchObject({ registered: true, changed: true, identity: { id: "paseo:writer", name: "getting started with tether" } });
     expect(added.data.go.identity.icon).toBeTruthy();
     expect(added.data.go.recipientId).toBe("paseo:writer");
     expect(added.data.go.instructions).toContain('Pass agent_id "paseo:writer" on every Tether tool call.');
@@ -34,6 +34,21 @@ test("an agent's recents add registers its Go button once, named after the docum
     const again = await f.cli(["recents", "add", path]);
     expect(again.data.go).toMatchObject({ registered: true, changed: false, identity: added.data.go.identity });
     expect(f.subscriptions()).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+test("turn register refuses before contacting the daemon when there is no agent session", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.directory, "server-id"), "host");
+    const path = await f.doc("unregistered");
+    const result = await runCli(["turn", "register", path, "--actor", "X"], { config: f.config, env: { PASEO_HOME: f.directory } });
+    expect(result).toMatchObject({ exitCode: 1, response: { error: {
+      code: "paseo_session_required",
+      message: "Only a Paseo session can register this way. Any other process registers on its first turn wait.",
+      details: { outcome: "not_applied" },
+    } } });
+    expect(f.subscriptions()).toHaveLength(0);
   } finally { await f.close(); }
 });
 
