@@ -49,7 +49,8 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
     if (value !== undefined) env[name] = value;
   }
   env.PATH = overrides.PATH ?? searchPath();
-  env.TETHER_PROFILE = profile;
+  // Without a profile, bare `tether` resolves the recorded default.
+  if (profile) env.TETHER_PROFILE = profile;
   for (const name of routingNames) if (routing[name] !== undefined) env[name] = routing[name];
   // Only the plugin's own calls carry its version; agent sessions Paseo opens never inherit it.
   env[PASEO_PLUGIN_ENV] = PASEO_PLUGIN_VERSION;

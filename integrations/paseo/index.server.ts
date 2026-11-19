@@ -115,7 +115,8 @@ export default function contribute(server: PluginServerContext) {
   const stopTurnHooks = turnHooks.map(name => server.on(name, event => current?.turns.wake(event.agent.id)));
   server.before("agent.session_open", ({ request }) => ({ ...request, env: { ...request.env,
     ...(request.workspaceId ? { TETHER_PASEO_WORKSPACE_ID: request.workspaceId } : {}),
-    ...(current ? { TETHER_PROFILE: request.env.TETHER_PROFILE ?? current.connection.profile,
+    // An empty profile setting leaves agents on the recorded default, as bare `tether` resolves it.
+    ...(current ? { ...(current.connection.profile && request.env.TETHER_PROFILE === undefined ? { TETHER_PROFILE: current.connection.profile } : {}),
       ...(current.turns.status().hostId ? { TETHER_PASEO_HOST_ID: current.turns.status().hostId! } : {}) } : {}),
   } }));
   return async () => { disposed = true; const stopping = clear(); initialized(); unsubscribe(); for (const stop of stopTurnHooks) stop(); await stopping; };

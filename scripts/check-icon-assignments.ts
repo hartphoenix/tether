@@ -264,13 +264,13 @@ try {
       // Chat navigation does not provide a Go delivery adapter; its menu remains accessible.
       const unavailableGo = reader.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
       await unavailableGo.waitFor();
-      assert.equal(await unavailableGo.getAttribute('aria-disabled'), 'true');
-      // Playwright's locator.click treats aria-disabled as physically disabled, including right clicks.
+      // A press is never refused, even for an unavailable agent.
+      assert.equal(await unavailableGo.getAttribute('aria-disabled'), 'false');
       // Use the actual pointer so the unavailable control's native context menu path is exercised.
       await unavailableGo.hover();
       const goBox = await unavailableGo.boundingBox(); assert.ok(goBox);
       await reader.mouse.click(goBox.x + goBox.width / 2, goBox.y + goBox.height / 2, { button: 'right' });
-      assert.equal(await reader.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
+      assert.equal(await reader.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), false);
       const chat = reader.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
       await chat.waitFor();
       assert.equal(await chat.locator('svg.lucide-message-circle-text').count(), 1);

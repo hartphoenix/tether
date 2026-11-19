@@ -67,12 +67,12 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
         const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/api/agent-chat'));
         // A chat navigator is independent of a turn adapter. Unavailable Go still exposes its menu.
         await go.waitFor();
-        assert.equal(await go.getAttribute('aria-disabled'), 'true');
-        // The physical control remains focusable; aria-disabled blocks Go, not its context menu.
+        // A press is never refused, even for an unavailable agent; its context menu stays reachable too.
+        assert.equal(await go.getAttribute('aria-disabled'), 'false');
         await go.hover();
         const box = await go.boundingBox(); assert.ok(box);
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
-        assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
+        assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), false);
         assert.equal((await (await response).json()).available, available);
         if (available) await chat.waitFor(); else assert.equal(await chat.count(), 0);
       };
@@ -117,8 +117,8 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
         await openMenu(true);
         assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Go', 'Go to agent chat', 'Add another agent', 'Rename agent…', 'Remove agent', 'Copy role takeover prompt']);
         assert.equal(await chat.locator('svg.lucide-message-circle-text').count(), 1);
-        assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
-        await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Go to agent chat');
+        assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), false);
+        await page.keyboard.press('Home'); assert.equal(await page.locator(':focus').textContent(), 'Go');
         if (screenshots && name === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-agent-menu.png`) });
         await page.keyboard.press('Escape');
       }

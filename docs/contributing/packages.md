@@ -48,7 +48,7 @@ See Apple's [helper migration requirements](https://developer.apple.com/document
 
 `check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, the first installation's setup report, a repeated setup that changes nothing, doctor, legacy widget cleanup and uninstall. It verifies that uninstall preserves private data and unrelated widgets. It sets `TETHER_SETUP_SKIP=login_item,paseo_plugin`, as `check-release.ts`, `check-verified-update.ts` and `rehearse-update.ts` do, because a login item and Paseo's plugin list live outside the fake home; `tests/bundle.test.ts` covers those parts' rules with stand-in hosts.
 
-[The macOS CI workflow](../../.github/workflows/check.yml) runs `bun run check`, builds a candidate, then runs `check-release.ts` and `check-install.ts`. It also installs the Paseo plugin's dependencies and checks its types. The standalone startup, native service, Paseo package and update-rehearsal checks require separate runs.
+[The macOS CI workflow](../../.github/workflows/check.yml) runs `bun run check`, builds a candidate, then runs `check-release.ts` and `check-install.ts`. It installs the Paseo plugin's dependencies first, since `bun run check` also checks the plugin's types. The standalone startup, native service, Paseo package and update-rehearsal checks require separate runs.
 
 ### Native service registration
 

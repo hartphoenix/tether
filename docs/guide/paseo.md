@@ -68,7 +68,7 @@ Open **Settings → Plugins → Tether → ⋯ → Settings**. The screen shows 
 
 - **Header button** shows or hides the workspace Tether button.
 - **Open documents in custom Tether panels** is on by default. If a Paseo update breaks panels, turn it off to open readers as browser tabs.
-- **Tether command** and **Profile** choose the `tether` executable and profile the plugin uses. By default, the plugin finds `tether` on your PATH or in `~/.local/bin` and uses the `preview` profile. Chat annotations are stored in that profile, so reload Paseo after changing it.
+- **Tether command** and **Profile** choose the `tether` executable and profile the plugin uses. By default, the plugin finds `tether` on your PATH or in `~/.local/bin` and uses the profile Tether was set up with. Chat annotations are stored in that profile, so reload Paseo after changing it.
 
 ## Compatibility
 
