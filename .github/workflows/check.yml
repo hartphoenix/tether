@@ -9,7 +9,7 @@ permissions:
 jobs:
   check:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +21,7 @@ jobs:
       - run: bun node_modules/playwright/cli.js install chromium
       - run: npm ci --prefix integrations/paseo
       - run: bun run check
+      - run: bun run check:loop
       - run: bun scripts/build-release.ts "$RUNNER_TEMP/tether-candidate/app"
       - run: bun scripts/check-release.ts "$RUNNER_TEMP/tether-candidate/app"
       - run: bun scripts/check-install.ts "$RUNNER_TEMP/tether-candidate/tether-darwin-$(uname -m | sed 's/x86_64/x64/').tar.gz"

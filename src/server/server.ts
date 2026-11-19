@@ -73,7 +73,7 @@ import { DocumentService, DocumentConflictError, DocumentNotFoundError, Document
 import { chooseImportDirectory, chooseMoveDirectory } from "./directory-picker";
 import { requireFolioFile } from "../recents/file-availability";
 import { RecentsRegistry, type ListFolioOptions, type FolioRetention } from "../recents/registry";
-import { RecentsService, type FolioSnapshot } from "../recents/service";
+import { RecentsService } from "../recents/service";
 import { moveToTrash, pickMarkdownFiles } from "../recents/actions";
 import { relinkCandidates } from "../recents/relink-candidates";
 import { ensureControlToken, prepareConfig, readControlToken, removeDiscovery, resolveConfig, writeDiscovery, type TetherConfig } from "./config";
@@ -400,7 +400,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   // Launch tickets exist only without the account check, where they set a view's cookie.
   const tickets = new Map<string, { documentId: string; expiresAt: number; target?: HostTarget; resumeId?: string }>();
   const recentsTickets = new Map<string, { expiresAt: number; target?: HostTarget }>();
-  const recentsStreamClosers = new Set<() => void>();
   const themeSubscribers = new Set<(value: AppPreferences) => void>([() => readerEvents.preferencesChanged()]);
   let scalePreview: { owner: string; uiScale: number } | undefined;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -536,75 +535,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const expiresAt = now() + ticketMs;
     recentsTickets.set(ticket, { expiresAt, target });
     return { ticket, expiresAt, url: `${daemon.origin}/recents/launch?ticket=${encodeURIComponent(ticket)}` };
-  }
-
-  function recentsEventStream(request: Request, clientId?: string): Response {
-    const encoder = new TextEncoder();
-    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
-    let closed = false;
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      unsubscribe();
-      themeSubscribers.delete(sendTheme);
-      if (heartbeat) clearInterval(heartbeat);
-      heartbeat = undefined;
-      clearTimeout(expiry);
-      request.signal.removeEventListener("abort", cleanup);
-      recentsStreamClosers.delete(cleanup);
-      try { controller?.close(); } catch { /* the stream may already be cancelled or errored */ }
-    };
-    const send = (value: string) => {
-      if (closed || !controller) return;
-      try { controller.enqueue(encoder.encode(value)); }
-      catch { cleanup(); }
-    };
-    let lastTheme = "";
-    const sendTheme = async (base: AppPreferences) => {
-      const value = displayPreferences(await hostThemes.preferences(clientId, base));
-      const theme = JSON.stringify({ ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 });
-      if (theme === lastTheme) return;
-      lastTheme = theme;
-      send(`event: theme\ndata: ${theme}\n\n`);
-    };
-    const sendSnapshot = (snapshot: FolioSnapshot) => {
-      send(`id: ${snapshot.sequence}\nevent: snapshot\ndata: ${JSON.stringify({ ...snapshot, instanceId, ...listenerNotice() })}\n\n`);
-    };
-    const stream = new ReadableStream<Uint8Array>({
-      start(value) {
-        controller = value;
-        unsubscribe = recents.subscribeFolio(sendSnapshot);
-        themeSubscribers.add(sendTheme);
-        // Serialize the initial theme with saves so a reconnect cannot send
-        // stale colors after a newer committed theme.
-        preferenceWrites = preferenceWrites.then(async () => {
-          if (!closed) sendTheme(await preferences());
-        }).catch(() => {});
-        recentsStreamClosers.add(cleanup);
-        request.signal.addEventListener("abort", cleanup, { once: true });
-        // Legacy readers can still reconnect after an upgrade. Bound their
-        // streams so they cannot reserve every browser connection indefinitely.
-        send("retry: 5000\n\n");
-        expiry = setTimeout(cleanup, 2000);
-        heartbeat = setInterval(() => send(": keepalive\n\n"), 20_000);
-        void recents.folioSnapshot({ view: "all" }).then(sendSnapshot).catch((cause) => {
-          if (!closed) {
-            try { controller?.error(cause); } catch { /* already closed */ }
-          }
-          cleanup();
-        });
-        if (request.signal.aborted) cleanup();
-      },
-      cancel() { cleanup(); },
-    });
-    return new Response(stream, { headers: {
-      "cache-control": "no-store",
-      "content-type": "text/event-stream; charset=utf-8",
-      connection: "keep-alive",
-    } });
   }
 
   /**
@@ -1860,7 +1790,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           ...listenerNotice(),
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
       }
-      if (request.method === "GET" && suffix === "/api/events") return recentsEventStream(request, themeClient(request, session.target));
       if (request.method === "POST" && suffix === "/api/filters") {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         try {
@@ -2201,7 +2130,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       settleReady(); // Release requests waiting for startup before draining them.
       if (timer) clearInterval(timer);
       timer = undefined;
-      for (const close of [...recentsStreamClosers]) close();
       clearTimeout(previewTimer);
       pullQueue.close();
       turnLifetime.abort();
@@ -2219,7 +2147,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       await Promise.allSettled([...requests]);
       tickets.clear();
       recentsTickets.clear();
-      for (const close of [...recentsStreamClosers]) close();
       await Bun.sleep(0); // Flush closed event streams before dropping keep-alive sockets.
       await bunServer.stop(true);
       if (!options.service) privateStore.close();

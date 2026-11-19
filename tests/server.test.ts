@@ -242,31 +242,6 @@ test("shutdown drains in-flight requests before closing the document store", asy
   expect(closed).toBe(true);
 });
 
-function sseSnapshots<T = RecentsSnapshot>(response: Response, eventName = "snapshot") {
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffered = "";
-  return {
-    async next(): Promise<T> {
-      while (true) {
-        const boundary = buffered.indexOf("\n\n");
-        if (boundary >= 0) {
-          const block = buffered.slice(0, boundary);
-          buffered = buffered.slice(boundary + 2);
-          const data = block.split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
-          if (data && block.split("\n").includes(`event: ${eventName}`)) return JSON.parse(data) as T;
-          continue;
-        }
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error("SSE stream ended before a snapshot arrived.");
-        buffered += decoder.decode(chunk.value, { stream: true });
-      }
-    },
-    cancel: () => reader.cancel(),
-    reader,
-  };
-}
-
 describe("browser launch authorization", () => {
   test("serves and authorizes every Recents context-menu action", async () => {
     const file = await fixture();
@@ -516,7 +491,7 @@ describe("browser launch authorization", () => {
 
   });
 
-  test("authenticates revisioned Recents snapshots and event streams", async () => {
+  test("authenticates revisioned Recents snapshots", async () => {
     const file = await fixture();
     const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000, web: () => new Response("web") });
     daemons.push(daemon);
@@ -524,49 +499,9 @@ describe("browser launch authorization", () => {
     const session = await exchangeRecents(daemon, file.config);
 
     expect((await fetch(recentsUrl(daemon, session.location, "api/snapshot"), { headers: { cookie: "tether_recents=wrong" } })).status).toBe(401);
-    expect((await fetch(recentsUrl(daemon, session.location, "api/events"), { headers: { cookie: "tether_recents=wrong" } })).status).toBe(401);
+    expect((await fetch(recentsUrl(daemon, session.location, "api/events"), { headers: { cookie: session.cookie } })).status).toBe(404);
     const snapshot = await (await fetch(recentsUrl(daemon, session.location, "api/snapshot"), { headers: { cookie: session.cookie } })).json() as RecentsSnapshot;
     expect(snapshot).toMatchObject({ sequence: expect.any(Number), files: [], retention: { mode: "forever" } });
-  });
-
-  test("pushes committed Recents changes to every session and closes streams on cancel and stop", async () => {
-    const file = await fixture();
-    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000, web: () => new Response("web") });
-    daemons.push(daemon);
-    await daemon.ready;
-    const firstSession = await exchangeRecents(daemon, file.config);
-    const secondSession = await exchangeRecents(daemon, file.config);
-    const firstResponse = await fetch(recentsUrl(daemon, firstSession.location, "api/events"), { headers: { cookie: firstSession.cookie } });
-    const secondResponse = await fetch(recentsUrl(daemon, secondSession.location, "api/events"), { headers: { cookie: secondSession.cookie } });
-    expect(firstResponse.headers.get("content-type")).toContain("text/event-stream");
-    const firstEvents = sseSnapshots(firstResponse);
-    const secondEvents = sseSnapshots(secondResponse);
-    const firstInitial = await firstEvents.next();
-    const secondInitial = await secondEvents.next();
-    expect(firstInitial.files).toEqual([]);
-    expect(secondInitial.sequence).toBeGreaterThan(firstInitial.sequence);
-
-    const added = await controlRecentsAdd(file.config, file.path);
-    expect(added).toMatchObject({ path: file.path, recentCount: 1, hostSynchronized: false });
-    const [firstAdded, secondAdded] = await Promise.all([firstEvents.next(), secondEvents.next()]);
-    expect(firstAdded.sequence).toBe(secondAdded.sequence);
-    expect(firstAdded.files.map((entry) => entry.path)).toEqual([file.path]);
-
-    await firstEvents.cancel();
-    await exchange(daemon, file.other);
-    const opened = await secondEvents.next();
-    expect(opened.files.map((entry) => entry.path)).toEqual([file.other, file.path]);
-
-    const removed = await fetch(recentsUrl(daemon, secondSession.location, "api/action"), {
-      method: "POST",
-      headers: { cookie: secondSession.cookie, origin: daemon.origin, "content-type": "application/json" },
-      body: JSON.stringify({ path: file.path, action: "remove" }),
-    });
-    expect(removed.status).toBe(200);
-    expect((await secondEvents.next()).files.filter((entry: any) => entry.view === "active").map((entry) => entry.path)).toEqual([file.other]);
-
-    await Promise.race([daemon.stop(), Bun.sleep(1_000).then(() => { throw new Error("daemon stop waited on an SSE stream"); })]);
-    await expect(secondEvents.reader.read()).resolves.toMatchObject({ done: true });
   });
 
   test("publishes a control add before reporting host synchronization failure", async () => {
@@ -583,13 +518,11 @@ describe("browser launch authorization", () => {
     daemons.push(daemon);
     await daemon.ready;
     const session = await exchangeRecents(daemon, file.config);
-    const response = await fetch(recentsUrl(daemon, session.location, "api/events"), { headers: { cookie: session.cookie } });
-    const events = sseSnapshots(response);
-    await events.next();
-
     expect(await controlRecentsAdd(file.config, file.path, { host: "browser" })).toMatchObject({ hostSynchronized: false });
-    expect((await events.next()).files.map((entry) => entry.path)).toEqual([file.path]);
-    await events.cancel();
+    const response = await fetch(recentsUrl(daemon, session.location, "api/snapshot"), { headers: { cookie: session.cookie } });
+    expect(response.status).toBe(200);
+    const snapshot = await response.json() as RecentsSnapshot;
+    expect(snapshot.files.map((entry) => entry.path)).toEqual([file.path]);
   });
 
   test("uses expiring single-use tickets and distinct path-scoped cookie sessions", async () => {
@@ -1014,36 +947,6 @@ test("Folio protects conversation history, locates stale records and reports mix
   expect((await missing.json() as any).error.code).toBe("folio_file_missing");
 });
 
-
-test("Folio theme events follow committed saves and reconnect with the current palette", async () => {
-  const { tetherDesign } = await import("../src/shared/themes");
-  const { folioTheme } = await import("../src/web/folio-page");
-  const file = await fixture();
-  const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
-  daemons.push(daemon); await daemon.ready;
-  const reader = await exchange(daemon, file.path);
-  const folio = await exchangeRecents(daemon, file.config);
-  const connect = async () => sseSnapshots<ReturnType<typeof folioTheme>>(
-    await fetch(recentsUrl(daemon, folio.location, "api/events"), { headers: { cookie: folio.cookie } }), "theme");
-  const put = (body: unknown) => sessionFetch(daemon, reader.location, reader.cookie, "api/preferences", {
-    method: "PUT", headers: { origin: daemon.origin }, body: JSON.stringify(body),
-  });
-  const events = await connect();
-  expect(await events.next()).toMatchObject(folioTheme());
-  expect((await put({ theme: "tether" })).status).toBe(200);
-  expect(await events.next()).toMatchObject(folioTheme({ theme: "tether" }));
-  const theme = { ...tetherDesign(true), id: "custom-live", name: "Live" };
-  expect((await put({ theme: theme.id, saveTheme: theme })).status).toBe(200);
-  expect(await events.next()).toMatchObject(folioTheme({ design: theme }));
-  const edited = { ...theme, colors: { ...theme.colors, background: "#123456" } };
-  expect((await put({ saveTheme: edited })).status).toBe(200);
-  expect(await events.next()).toMatchObject(folioTheme({ design: edited }));
-  expect((await put({ saveTheme: { ...theme, metrics: { bodySize: 500 } } })).status).toBe(400);
-  await events.cancel();
-  const reconnected = await connect();
-  expect(await reconnected.next()).toMatchObject(folioTheme({ design: edited }));
-  await reconnected.cancel();
-});
 
 test("reader and Folio skill reviews require scoped access and same-origin decisions", async () => {
   const { installAgentSkill, updateAgentSkills, readAgentSkillReview, listAgentSkillReviews } = await import("../src/cli/agent-skills");

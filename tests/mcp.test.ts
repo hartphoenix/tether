@@ -47,7 +47,10 @@ test("stateless MCP negotiates all client revisions and exposes only eight tools
 });
 test("review loop returns identities, resolves, acknowledges and rejects foreign Origins", async () => {
   const { doc, rpc, call } = await fixture();
-  const comment = (await call("comment", { doc, actor: "hart", quote: "unique passage", text: "Question" })).data;
+  const { value } = await rpc("tools/call", { name: "comment", arguments: { doc, actor: "hart", quote: "unique passage", text: "Question" } });
+  expect(Object.keys(value.result).sort()).toEqual(["content"]);
+  expect(value.result.content).toEqual([{ type: "text", text: expect.any(String) }]);
+  const comment = JSON.parse(value.result.content[0].text);
   expect(comment.selection.status).toBe("located");
   expect(comment.selection.projectionStart).toBeNumber();
   const id = comment.mutation.appliedEventId;
@@ -66,9 +69,14 @@ test("review loop returns identities, resolves, acknowledges and rejects foreign
   expect((await call("thread", { doc, id })).data.messages).toHaveLength(2);
 });
 test("repeated quotes use context", async () => {
-  const { doc, call } = await fixture();
-  const ambiguous = await call("comment", { doc, actor: "hart", quote: "Repeat", text: "Which?" });
-  expect(ambiguous.data.error.code).toBe("quote_ambiguous"); expect(ambiguous.data.error.details.candidates[0].prefix).toBeString();
+  const { doc, rpc, call } = await fixture();
+  const { value } = await rpc("tools/call", { name: "comment", arguments: { doc, actor: "hart", quote: "Repeat", text: "Which?" } });
+  expect(Object.keys(value.result).sort()).toEqual(["content", "isError"]);
+  expect(value.result.isError).toBe(true);
+  expect(value.result.content).toEqual([{ type: "text", text: expect.any(String) }]);
+  const ambiguous = JSON.parse(value.result.content[0].text);
+  expect(ambiguous.error.code).toBe("quote_ambiguous");
+  expect(ambiguous.error.details.candidates[0].prefix).toBeString();
   expect((await call("comment", { doc, actor: "hart", quote: "Repeat", suffix: " there.", text: "Here" })).isError).toBeUndefined();
 });
 test("oversized messages are whole objects with event offsets, and pages can be followed", async () => {

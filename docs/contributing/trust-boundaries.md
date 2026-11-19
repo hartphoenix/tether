@@ -73,7 +73,7 @@ These checks do not justify remembering a file's or folder's identity, meaning i
 
 ## What Tether changes outside its own folders
 
-Installing Tether is the user's consent to every change below. The README lists them with the install line. Tether asks no further question for any of them, and a contributor does not add one.
+Installing Tether is the user's consent to every change below. The README lists them before the install line. Tether asks no further question for any of them, and a contributor does not add one.
 
 * A plugin in each agent host found: Claude Code and Codex. It carries the review tools and both skills.
 * One rule in Claude Code's settings, which lets those tools run without asking.
