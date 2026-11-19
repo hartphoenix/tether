@@ -2,12 +2,10 @@ import { openReader } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { JSDOM } from "jsdom";
 import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { cmuxSession, DeliveryError, processAlive, SAFE_TYPED_LINE } from "../src/hosts/routes/local";
-import { createAgentMenu } from "../src/web/agent-menu";
 
 const WORKSPACE = "11111111-1111-4111-8111-111111111111", SURFACE = "22222222-2222-4222-8222-222222222222";
 const CMUX = { host: "cmux", version: "0.64.22", workspace: "workspace:1", surface: "surface:2" };
@@ -429,26 +427,6 @@ test("cmux hook records resolve only the session that currently runs the surface
     expect(await cmuxSession(directory, "codex:b")).toMatchObject({ idle: true });
     expect(await cmuxSession(directory, "paseo:b")).toBeUndefined();
   } finally { await rm(directory, { recursive: true, force: true }); }
-});
-
-test("agent menu withholds takeover for a turn-wait watcher without a role, with a reason", () => {
-  const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
-  const keys = ["document", "Event", "innerWidth", "innerHeight"] as const;
-  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: (dom.window as any)[key] });
-  try {
-    const menu = createAgentMenu({
-      identity: id => ({ id, name: id, kind: "agent", icon: "flame", colorSlot: 1 }),
-      hasGo: () => true, hasRole: id => id === "role",
-      saveName: async () => {}, prompt: async () => "", notice: () => {},
-    });
-    const takeover = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === "Copy role takeover prompt")!;
-    menu.open("watcher", 0, 0, "doc");
-    expect(takeover().disabled).toBe(true);
-    expect(takeover().title).toContain("turn wait");
-    menu.open("role", 0, 0, "doc");
-    expect(takeover().disabled).toBe(false);
-  } finally { keys.forEach((key, index) => previous[index] ? Object.defineProperty(globalThis, key, previous[index]!) : delete (globalThis as any)[key]); }
 });
 
 test("hostile filenames never reach the agent: the sent line is built from IDs and is shell-inert", async () => {

@@ -27,9 +27,7 @@ import { withErrorFacts } from "../shared/errors";
 import { isPaseoThemeMode, preferencesFrom, storedPreferencesFrom, updatePreferences, type PaseoThemeMode } from "../shared/themes";
 import { runtimeRoot } from "../runtime-paths";
 import { releaseNotesDocument, seedReleaseNotes, seedWelcome } from "../onboarding";
-import { MAX_LABEL_LENGTH, TurnSignals } from "./turns";
-import { TurnStore } from "./turn-store";
-import { HostTurns, turnEventStream, type HostSignal } from "./host-turns";
+import { HostTurns, MAX_LABEL_LENGTH, turnEventStream, type HostSignal } from "./host-turns";
 import { BodyAttribution } from "./body-attribution";
 import { ReaderEvents, type ReaderSocket } from "./reader-events";
 import { DocumentObserver, type ObserverOptions } from "../documents/observation";
@@ -67,7 +65,7 @@ import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
-import { isLocalHost, isSessionIdentity } from "../hosts/routes/local";
+import { LOCAL_HOSTS, isLocalHost, isSessionIdentity } from "../hosts/routes/local";
 import { checkAccounts, type AccountCheck } from "./account-check";
 import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
 import { readerHost, readerPlacement, nativeFileTarget } from "../hosts/reader-policy";
@@ -352,18 +350,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   } }), hostAdapter);
   recents.subscribeFolio(() => pullQueue.folioChanged());
   const instanceId = crypto.randomUUID();
-  const delivery = options.hostAdapter?.turnDelivery ?? paseoHost.turnDelivery;
-  const turnStore = new TurnStore(privateStore.db);
-  const turns = new TurnSignals(instanceId, now, {
-    pathOf: documentId => privateStore.documentById(documentId)?.path ?? "",
-    delivery, store: turnStore,
-    capture: (agentId, signalId, event) => captureTurnAnnotations(chatStore, delivery?.chatScope(agentId), signalId, event),
-    acknowledgeAnnotations: (agentId, signalId) => {
-      const scope = delivery?.chatScope(agentId);
-      if (!scope) throw invalidRequest("Cannot identify the annotation chat scope.");
-      chatStore.operate({ ...scope, operation: { kind: "accepted", id: signalId, messageId: signalId } });
-    },
-  });
   const hostTurns = new HostTurns(privateStore.db, now);
   const turnRoutes = registerTurnRoutes(hostTurns, config, options, signal =>
     captureTurnAnnotations(chatStore, { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) }, signal.signalId, signal.text).text);
@@ -375,20 +361,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const hosted = hostTurns.subscriptions();
     return documents.flatMap(document => {
       const subscriptions = hosted.filter(s => s.documentId === document.id);
-      const hostedIds = new Set(subscriptions.map(s => s.agentId));
-      const active = [
-        ...subscriptions.flatMap(s => {
-          const signal = s.signalId && hostTurns.signal(s.signalId);
-          return signal && signal.state === "accepted" ? [{ agentId: s.agentId, signalId: signal.signalId }] : [];
-        }),
-        ...turns.agents(document.id).filter(a => !hostedIds.has(a.agentId) && a.state === "working" && a.signalId)
-          .map(a => ({ agentId: a.agentId, signalId: a.signalId! })),
-      ].sort((a, b) => a.agentId.localeCompare(b.agentId));
-      return subscriptions.length || active.length ? [{ documentId: document.id, turns: active }] : [];
+      const active = subscriptions.flatMap(s => {
+        const signal = s.signalId && hostTurns.signal(s.signalId);
+        return signal && signal.state === "accepted" ? [{ agentId: s.agentId, signalId: signal.signalId }] : [];
+      }).sort((a, b) => a.agentId.localeCompare(b.agentId));
+      return subscriptions.length ? [{ documentId: document.id, turns: active }] : [];
     });
   });
   const stopBodyHost = hostTurns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
-  const stopBodyWatcher = turns.subscribe(() => { void bodyAttribution.sync().then(() => recents.refresh()).catch(() => {}); });
   // Readers are told of changes; nothing in a reader polls. Only documents a reader shows are observed.
   const observer = new DocumentObserver(service, options.observer);
   const readerEvents = new ReaderEvents({
@@ -413,10 +393,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const stopReaderDocuments = service.onChange(documentId => readerEvents.documentChanged(documentId));
   const stopReaderIdentities = privateStore.identities.onChange(() => { readerEvents.documentChanged(); readerEvents.turnsChanged(); });
   const stopReaderHostTurns = hostTurns.subscribe(() => readerEvents.turnsChanged());
-  const stopReaderTurns = turns.subscribe(() => readerEvents.turnsChanged());
   const turnLifetime = new AbortController();
   let deliberateStop = false;
-  const markDeliberateStop = async () => { await setDeliberateStop(config); deliberateStop = true; turns.close(true); };
+  const markDeliberateStop = async () => { await setDeliberateStop(config); deliberateStop = true; turnLifetime.abort(); };
   const stoppingError = () => deliberateStop ? error("service_stopped", "Tether was stopped.", 503) : error("service_stopping", "Tether is restarting.", 503);
   // Launch tickets exist only without the account check, where they set a view's cookie.
   const tickets = new Map<string, { documentId: string; expiresAt: number; target?: HostTarget; resumeId?: string }>();
@@ -637,7 +616,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const additional = query.get("add") === "1";
     if (additional && roleId) throw invalidRequest("Choose either takeover or adding another agent.");
     const subscription = roleId ? hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === roleId) : undefined;
-    if (roleId && !subscription) throw invalidRequest("This agent waits through turn wait without a Go role. Have it join through a copied Go prompt; then its role can be taken over.");
+    if (roleId && !subscription) throw invalidRequest("This agent is not registered on the document.");
     if (!roleId && !additional && allTurnAgents(documentId).length) throw invalidRequest("This document already has an assigned agent.");
     const handoff = turnHandoffs.create({ documentId, kind: subscription ? "takeover" : "assign", ...(additional ? { additional: true } : {}),
       ...(subscription ? { roleId: subscription.agentId, expectedRecipient: subscription.recipientId ?? subscription.agentId } : {}) });
@@ -959,10 +938,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(value)) throw invalidRequest(`A valid ${name} is required.`);
     return value;
   };
-  const allTurnAgents = (documentId: string) => {
-    const hosted = hostTurns.agents(documentId), ids = new Set(hosted.map(agent => agent.agentId));
-    return [...hosted, ...turns.agents(documentId).filter(agent => !ids.has(agent.agentId))];
-  };
+  const allTurnAgents = (documentId: string) => hostTurns.agents(documentId);
   const agentChatReceiver = (documentId: string, roleId: string, hostId?: string) => {
     const subscription = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === roleId && s.owner === "local");
     const receiver = privateStore.identities.receiver(roleId);
@@ -1226,7 +1202,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (body.label !== undefined && (typeof body.label !== "string" || body.label.length > MAX_LABEL_LENGTH)) throw invalidRequest("Invalid turn label.");
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId, recipientId, hostId, owner: "local",
             label: body.label as string | undefined, behavior: "steer" });
-          turns.unregister(grant.documentId, agentId);
           await bodyAttribution.sync();
           return { registration: hostTurns.agents(grant.documentId!).find(s => s.agentId === agentId), identity: privateStore.identities.resolve([agentId], now())[0] };
         });
@@ -1326,15 +1301,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   /** A Go press from the reader or an authorized CLI. */
   async function pressGo(documentId: string, agentId: string, operationId: string): Promise<{ signalId: string; agentId: string; [key: string]: unknown }> {
-    if (hostTurns.agents(documentId).some(s => s.agentId === agentId)) {
-      const signal = await hostPress(documentId, agentId, operationId);
-      return { signalId: signal.signalId, agentId, ...hostTurns.agents(documentId).find(s => s.agentId === agentId) };
-    }
-    const press = turns.request(documentId, agentId);
-    const name = () => privateStore.identities.resolve([agentId], now())[0]!.name;
-    if (press === "unavailable") throw Object.assign(new Error(turns.agents(documentId).find(agent => agent.agentId === agentId)?.reason ?? `${name()} is not waiting on this document.`), { code: "agent_unavailable", status: 409 });
-    if (press === "working") throw Object.assign(new Error(`${name()} is still taking its turn.`), { code: "agent_working", status: 409 });
-    return press;
+    const signal = await hostPress(documentId, agentId, operationId);
+    return { signalId: signal.signalId, agentId, ...hostTurns.agents(documentId).find(s => s.agentId === agentId) };
   }
 
   function cancelGo(documentId: string, agentId: string, signalId: string) {
@@ -1454,7 +1422,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const imageAssets = new ImageAssets();
 
   async function unregisterAgent(documentId: string, agentId: string) {
-    const removed = hostTurns.unregister(documentId, agentId, "local") || turns.unregister(documentId, agentId);
+    const removed = hostTurns.unregister(documentId, agentId, "local");
     await bodyAttribution.sync();
     return { removed };
   }
@@ -2087,10 +2055,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             // Turns Tether delivers itself are accepted when turn wait returns them.
             const pulled = hostTurns.signal(body.signalId);
             const { documentId } = await controlDocument(body);
-            if (pulled && isLocalHost(pulled.hostId)) return json({ received: pulled.agentId === agentId && pulled.documentId === documentId && ["accepted", "completed"].includes(pulled.state) });
-            return json({ received: turns.received(documentId, agentId, body.signalId) });
+            return json({ received: !!pulled && isLocalHost(pulled.hostId) && pulled.agentId === agentId && pulled.documentId === documentId && ["accepted", "completed"].includes(pulled.state) });
           }
-          if (pathname === "/control/turn/register" && (typeof body.agentId !== "string" || !delivery.supports(body.agentId))) throw invalidRequest("This host cannot deliver turns. Use turn wait instead.");
+          if (pathname === "/control/turn/register") throw invalidRequest("This host cannot deliver turns. Use turn wait instead.");
           const timeoutMs = Math.min(Math.max(Number(body.timeoutMs ?? 0), 0), 25_000);
           if (!Number.isFinite(timeoutMs) || (body.after !== undefined && typeof body.after !== "string")) throw invalidRequest("Invalid turn wait.");
           if (typeof body.actor !== "string" || !body.actor.trim() || body.actor.length > 200) throw invalidRequest("A turn wait needs --actor.");
@@ -2110,16 +2077,21 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           }) as { documentId: string; agent?: unknown };
           const documentId = signedPath.documentId;
           if (isHumanId(agentId)) throw invalidRequest("The human reader cannot register an agent turn.");
-          // A role Tether delivers itself (local push or pull) waits on its durable registration.
-          if (pathname === "/control/turn/wait" && session && hostTurns.subscriptions().some(s => s.documentId === documentId && s.agentId === agentId && (s.recipientId ?? s.agentId) === session && isLocalHost(s.hostId))) {
-            const waited = await localTurns.pull({ documentId, roleId: agentId, recipientId: session, after: body.after as string | undefined, timeoutMs, abort: AbortSignal.any([request.signal, turnLifetime.signal]) });
+          // Every wait pulls a durable registration. A session waits as its role's receiver; a process
+          // with no agent session (another runtime) waits as itself, registered on first wait.
+          const recipientId = session ?? agentId;
+          const registered = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
+          if (!registered) {
+            const record = documentRecord(documentId), label = (body.label as string | undefined)?.trim() || undefined;
+            hostTurns.register({ documentId, machineId: record.machine_id, path: record.path, agentId, recipientId, hostId: LOCAL_HOSTS.terminal, owner: "local", behavior: "steer", ...(label ? { label } : {}) });
             await bodyAttribution.sync();
-            return json(signedPath.agent ? { ...waited, agent: signedPath.agent } : waited);
+          } else if ((registered.recipientId ?? registered.agentId) !== recipientId || !isLocalHost(registered.hostId)) {
+            throw Object.assign(new Error("This agent receives Go through its host, not turn wait."), { code: "agent_role_changed", status: 409 });
           }
-          if (pathname === "/control/turn/register") return json({ registration: await turns.register(documentId, agentId, (body.label as string | undefined)?.trim() || undefined), ...(signedPath.agent ? { agent: signedPath.agent } : {}) });
-          const waited = await turns.wait(documentId, agentId, (body.label as string | undefined)?.trim() || undefined, body.after as string | undefined, timeoutMs, request.signal);
+          const waited = await localTurns.pull({ documentId, roleId: agentId, recipientId, after: body.after as string | undefined, timeoutMs, abort: AbortSignal.any([request.signal, turnLifetime.signal]) });
           await bodyAttribution.sync();
-          return json(signedPath.agent ? { ...waited, agent: signedPath.agent } : waited);
+          const result = deliberateStop && !waited.turn ? { turn: null, stopped: true } : waited;
+          return json(signedPath.agent ? { ...result, agent: signedPath.agent } : result);
         }
         if (request.method === "POST" && (pathname.startsWith("/control/document/") || pathname.startsWith("/control/review/"))) {
           const body = await requestJson(request, false);
@@ -2223,12 +2195,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       clearTimeout(previewTimer);
       pullQueue.close();
       turnLifetime.abort();
-      turns.close();
       localTurns.stop();
       chatStore.close();
       stopping = (async () => {
-      stopBodyHost(); stopBodyWatcher();
-      stopReaderDocuments(); stopReaderIdentities(); stopReaderHostTurns(); stopReaderTurns();
+      stopBodyHost();
+      stopReaderDocuments(); stopReaderIdentities(); stopReaderHostTurns();
       readerEvents.closeAll(); observer.close();
       await bodyAttribution.flush();
       privateStore.bodyRevisions.finishAll();

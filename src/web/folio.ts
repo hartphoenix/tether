@@ -695,7 +695,6 @@ export function mountFolio(
       send: async input => { await jsonPost("agent-reach", input); },
     },
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
-    hasRole: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id && agent.delivery !== undefined),
     saveName: async (id, name, documentId) => {
       await jsonPost("identities/rename", { id, name, documentId });
       await revalidate();

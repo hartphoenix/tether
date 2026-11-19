@@ -156,7 +156,6 @@ export function createSchema(db: Database): void {
     CREATE TABLE host_turn_behaviors (id TEXT PRIMARY KEY, behavior TEXT NOT NULL);
     CREATE TABLE host_turn_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
     INSERT INTO host_turn_meta VALUES (1, 0);
-    CREATE TABLE turn_signals (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
     CREATE TABLE turn_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, payload TEXT NOT NULL);
 
     -- Reader views, under IDs the client mints.

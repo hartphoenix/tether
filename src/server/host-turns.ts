@@ -1,8 +1,9 @@
 import type { Database } from "bun:sqlite";
-import { deliveryOf, isLocalHost } from "../hosts/routes/local";
+import { LOCAL_HOSTS, deliveryOf, isLocalHost } from "../hosts/routes/local";
 
 import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
+export const MAX_LABEL_LENGTH = 60;
 type Lease = { instance: string; token: string; until: number };
 const fail = (message: string, status = 409) => Object.assign(new Error(message), { code: "turn_conflict", status });
 const key = (documentId: string, agentId: string) => JSON.stringify([documentId, agentId]);
@@ -27,11 +28,14 @@ export class HostTurns {
     this.revision++;
     for (const listener of this.listeners) listener();
   }
-  /** Registrations whose participant a host delivers to. The endpoint and the path each have one home. */
+  /**
+   * Every registration, with the host that delivers to its participant. The endpoint and the path each
+   * have one home. A participant with no host endpoint (a converted `turn wait` watcher) is pulled.
+   */
   subscriptions(): HostSubscription[] {
     return (this.db.query(`SELECT r.document_id, r.participant_id, r.label, r.invitation_id, r.availability,
-        e.receiver_id, e.host_id, e.owner, d.path, d.machine_id
-      FROM registrations r JOIN endpoints e ON e.participant_id=r.participant_id AND e.host_id IS NOT NULL
+        e.receiver_id, COALESCE(e.host_id, '${LOCAL_HOSTS.terminal}') AS host_id, COALESCE(e.owner, 'local') AS owner, d.path, d.machine_id
+      FROM registrations r LEFT JOIN endpoints e ON e.participant_id=r.participant_id
       JOIN documents d ON d.id=r.document_id ORDER BY r.rowid`).all() as Array<Record<string, string | null>>).map(row => {
       const subscription: HostSubscription = { documentId: row.document_id!, path: row.path!, machineId: row.machine_id!, agentId: row.participant_id!,
         recipientId: row.receiver_id ?? row.participant_id!, hostId: row.host_id!, owner: row.owner!, behavior: "steer" };
