@@ -4,7 +4,7 @@ import { resolveAnchor } from "../core/annotation-ledger";
 import { markdownProjection, markdownProjectionDetails } from "../server/quote-anchor";
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { bodyRevision, validateAnnotationEvent, type AnnotationAnchor, type AnnotationEvent, type DerivedThread, type PendingAnnotation, type ReviewEvent, type Revision, validateAnnotationLedger } from "../core/index";
 import type { DocumentSnapshot, SerializableAnnotationState } from "../shared/contracts";
 import { PrivateStore, PrivateStoreConflictError, type MutationReceipt, type DocumentReference, type PrivateDocumentRow } from "../storage/index";
@@ -15,7 +15,7 @@ import { DocumentMoves } from "./document-move";
 import { importPackageItems, type PackageImportResult } from "./package-import";
 import { AgentReads, type AgentPageOptions } from "./agent-reads";
 import type { ImageUpload } from "./image-upload";
-import { LocalFileAccess, FileAccessError, type FileAccess, type FileLocation } from "./file-access";
+import { LocalFileAccess, FileAccessError, linkCandidates, type FileAccess, type FileLocation } from "./file-access";
 import { INPUT_LIMITS, invalidRequest } from "../shared/control-input";
 
 /** A document as one operation found it: its ID and the location its one record held. Never kept between operations. */
@@ -534,14 +534,7 @@ export class DocumentService {
     return importPackageItems(validated, directory, this.store, this.now);
   }
   async resolveWikilink(currentPath: string, rawTarget: string, format: "wikilink" | "markdown" = "wikilink"): Promise<string> {
-    const current = await realpath(resolve(currentPath)); const target = rawTarget.trim();
-    const withoutAlias = format === "wikilink" && target.includes("|") ? target.slice(0, target.indexOf("|")) : target;
-    const withoutFragment = format === "markdown"
-      ? decodeURIComponent(withoutAlias.split(/[?#]/, 1)[0])
-      : withoutAlias.split("#", 1)[0];
-    if (!withoutFragment) throw new DocumentNotFoundError("A wikilink target is required.");
-    const roots = withoutFragment.startsWith("/") ? [withoutFragment] : [resolve(dirname(current), withoutFragment)];
-    const candidates = roots.flatMap((candidate) => format === "markdown" || isMarkdown(candidate) ? [candidate] : [candidate, `${candidate}.md`, `${candidate}.markdown`]);
+    const candidates = linkCandidates(await realpath(resolve(currentPath)), rawTarget, format);
     for (const candidate of candidates) try { if ((await stat(candidate)).isFile()) return await realpath(candidate); } catch {}
     throw new DocumentNotFoundError("Wikilink target does not exist.");
   }
