@@ -191,8 +191,12 @@ let overflowMenu: ReturnType<typeof createMenu> | null = null;
 let headingMenuCleanup: (() => void) | null = null;
 let currentPath = "";
 let currentBodyRevision = "";
-/** The locator generation of the file this reader's text came from. A save names it, so after a relink an edit never lands in the newly chosen file. */
-let currentLocationVersion = 0;
+/**
+ * The locator generation of the file this reader's text came from. A save names it, so after a relink an edit
+ * never lands in the newly chosen file. Null while a recovered draft of unknown provenance awaits review: only
+ * reloading the file, which adopts its generation, ends that.
+ */
+let currentLocationVersion: number | null = 0;
 let currentLedgerRevision = "";
 let currentFrontmatter = "";
 let savedEditorMarkdown = "";
@@ -606,7 +610,7 @@ function isUnconfirmedSaveFailure(failure: ApiFailure): boolean {
   return errorFacts(failure.status ?? 0, failure.details).outcome === "outcome_unknown";
 }
 /** A save whose answer was lost, held until the file shows whether it landed. Saving waits meanwhile. */
-let unconfirmedSave: { markdown: string; body: string; baseRevision: string; locationVersion: number; failure: string } | null = null;
+let unconfirmedSave: { markdown: string; body: string; baseRevision: string; locationVersion: number | null; failure: string } | null = null;
 async function confirmSave(): Promise<void> {
   const attempted = unconfirmedSave;
   if (!attempted) return;
@@ -1118,8 +1122,8 @@ async function start(signal: AbortSignal): Promise<void> {
       const prepared = prepareMarkdown(recovery.body);
       currentFrontmatter = prepared.frontmatter;
       currentBodyRevision = recovery.baseRevision;
-      // A save of the recovered text names the file it was written against.
-      currentLocationVersion = recovery.locationVersion ?? currentLocationVersion;
+      // The recovered text keeps the generation it was written against, unknown included, in every save and draft.
+      currentLocationVersion = recovery.locationVersion;
       if (recovery.conflicted) showConflict(RECOVERED_DRAFT_CONFLICT_MESSAGE);
       crepe.editor.action(replaceAll(prepared.editorMarkdown));
       if (!recovery.conflicted) chrome.setNotice(RECOVERED_DRAFT_NOTICE);

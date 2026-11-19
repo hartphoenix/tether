@@ -50,7 +50,7 @@ try {
     await page.goto(launch.url);
     await interactive(page);
     await page.keyboard.press(saveKey);
-    return { now, original: path, page };
+    return { now, original: path, page, url: launch.url };
   }
 
   for (const generation of ["recorded", "unknown"] as const) {
@@ -60,10 +60,18 @@ try {
       return copy;
     });
     await relinked.page.getByText(RECOVERED_DRAFT_CONFLICT_MESSAGE).waitFor();
-    await Bun.sleep(1000);
+    await Bun.sleep(1500); // The reader persists its draft meanwhile; that must keep the draft's provenance.
+    await relinked.page.close();
+    // Reopened again, the draft is still held; nothing written before the relink reaches the new file.
+    const again = await browser.newPage();
+    await again.goto(relinked.url);
+    await interactive(again);
+    await again.getByText(RECOVERED_DRAFT_CONFLICT_MESSAGE).waitFor();
+    await again.keyboard.press(saveKey);
+    await Bun.sleep(1500);
     assert.equal(await readFile(relinked.now, "utf8"), saved, `A ${generation}-generation draft reached the newly chosen file`);
     assert.equal(await readFile(relinked.original, "utf8"), saved);
-    await relinked.page.close();
+    await again.close();
   }
 
   const moved = await reopenAfter("move", "recorded", async path => {

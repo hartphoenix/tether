@@ -1541,8 +1541,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (apiPath === "/draft" && request.method === "POST") {
         const body = await requestJson(request);
-        if (typeof body.body !== "string" || body.body.length > 8_000_000 || typeof body.baseRevision !== "string" || !Number.isSafeInteger(body.locationVersion)) return error("invalid_request", "Invalid draft.", 400);
-        views.saveDraft(view.id, { body: body.body, baseRevision: body.baseRevision, locationVersion: body.locationVersion as number, scroll: typeof body.scroll === "number" && Number.isFinite(body.scroll) ? Math.max(0, body.scroll) : 0, updatedAt: now() });
+        if (typeof body.body !== "string" || body.body.length > 8_000_000 || typeof body.baseRevision !== "string" || (body.locationVersion !== null && !Number.isSafeInteger(body.locationVersion))) return error("invalid_request", "Invalid draft.", 400);
+        // Null keeps a recovered draft's unknown provenance until its reader reloads the file.
+        views.saveDraft(view.id, { body: body.body, baseRevision: body.baseRevision, locationVersion: body.locationVersion as number | null, scroll: typeof body.scroll === "number" && Number.isFinite(body.scroll) ? Math.max(0, body.scroll) : 0, updatedAt: now() });
         return json({ saved: true });
       }
       if (apiPath === "/draft" && request.method === "DELETE") { views.clearDraft(view.id); return json({ cleared: true }); }
