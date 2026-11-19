@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, symlink } from "node:fs/promise
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { enableStartup, disableStartup } from "../src/cli/startup";
-import { resolveConfig } from "../src/server/config";
+import { readDiscovery, resolveConfig } from "../src/server/config";
 import { discoverDaemon } from "../src/server/lifecycle";
 
 if (!process.argv[2]) throw new Error("Usage: bun scripts/check-startup.ts <candidate/app>");
@@ -54,8 +54,10 @@ try {
   await launch();
   const second = login();
   if (await second.exited !== 0 || (await discoverDaemon(config))?.pid !== child!.pid) throw new Error("A second login start did not reuse the running daemon.");
+  // Logout: launchd sends SIGTERM. A clean stop removes the discovery record and exits 1, the status for a stop
+  // nobody requested, which a KeepAlive service restarts on (560fca6; install-headless.ts).
   child!.kill("SIGTERM"); await child!.exited;
-  if (child!.exitCode !== 0 || await discoverDaemon(config)) throw new Error("Logout (SIGTERM) did not stop the daemon cleanly.");
+  if (child!.signalCode || child!.exitCode !== 1 || await readDiscovery(config)) throw new Error(`Logout (SIGTERM) did not stop the daemon cleanly: exit ${child!.exitCode}, signal ${child!.signalCode}.`);
   await launch();
   child!.kill("SIGKILL"); await child!.exited;
   await launch();
