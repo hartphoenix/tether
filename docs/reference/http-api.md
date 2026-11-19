@@ -132,6 +132,11 @@ A thread is `unreceived` when the human wrote its root comment, nobody has repli
 - `GET api/turn-prompt` returns `{prompt, host}`: an assignment prompt for an empty Go slot, or with `?agentId=ROLE_ID` a takeover prompt for that role. `?add=1` returns a prompt that adds another agent. `host` is `paseo`, `cmux`, `browser` or `unknown`. Each prompt is one sentence and a command with a handoff reference that expires after seven days.
 - In a local Paseo reader, `GET api/agent-chat?roleId=…` reports `{available}`, and `POST api/agent-chat` with `{roleId}` asks the Paseo plugin to open that role's agent chat.
 
+### Agent hosts
+
+- `GET api/agent-hosts` returns `{hosts, reload}`: doctor's `bundle.hosts` (see the [CLI reference](cli.md#setup-and-doctor)) and the line that says a session already open needs a new one. The service reuses its comparison for 30 seconds; `?fresh` compares again.
+- `POST api/agent-hosts` with `{host: "claude" | "codex"}` runs `tether setup` for that host alone and returns `{hosts, failed}`. It is refused unless the host's state is `available`, so it never turns back on a plugin or rule the user turned off. It needs the daemon's origin, as every state-changing route does.
+
 ### Annotations
 
 `POST api/annotations` also accepts `type: reanchor`, with `threadId`, `anchor`, `expectedBodyRevision`, `expectedThreadSequence` and `operationId`. It keeps the original comment and derives the current anchor from later events. Creating or replacing a visual anchor also requires `evidenceData` (a base64 PNG) and `currentVisualRevision`. A stale body, thread sequence or image revision refuses the change; operation receipts make retries safe.

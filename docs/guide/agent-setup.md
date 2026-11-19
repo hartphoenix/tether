@@ -25,11 +25,13 @@ Setup reports what it changed and what failed. A part that fails doesn't stop th
 
 Updates rewrite only Tether's own files: the plugin's files, its skills and the port. They never add a plugin to an agent host you didn't set up, turn on a plugin you turned off, or put back a permission rule you removed. Only `tether setup`, run on purpose, does those.
 
+If you installed Tether before it set up agent hosts, or installed Claude Code or Codex later, the reader offers the connection: the plug in the Threads panel's header carries a dot, and its panel has a **Connect** button for that host. Connect does what `tether setup` does for that one host and nothing else. It never repairs a host Tether was already installed into; `tether setup` does that.
+
 Agents in Paseo, cmux or a plain terminal all use the plugin. Claude agents in Paseo sign their replies with their Paseo identity; other agents receive an ID from Tether on their first call.
 
 ## Check the connection
 
-`tether doctor` compares what setup installs with what's there and changes nothing. Its `report` lists each difference, then when each agent host last reached Tether:
+`tether doctor` compares what setup installs with what's there and changes nothing. The plug in the reader's Threads panel shows the same comparison for Claude Code and Codex: connected, with when the host last reached Tether; set up and waiting for a new session; or what differs. Doctor's `report` lists each difference, then when each agent host last reached Tether:
 
 - `Everything Tether installs is in place.`
 - `Claude Code: The Tether plugin is turned off. Run tether setup to fix it.`

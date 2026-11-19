@@ -208,7 +208,7 @@ test("the service records when each agent host reaches it, and doctor reports it
   let clock = new Date("2026-11-18T12:00:00Z");
   const record = hostContactRecorder(f.config, () => clock);
   const initialize = (query: string) => handleMcp(new Request(`http://127.0.0.1/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) }), async () => ({}), "test", record);
-  expect((await f.doctor()).connections.map(item => item.message)).toEqual(["Claude Code hasn't reached Tether yet.", "Codex hasn't reached Tether yet."]);
+  expect((await f.doctor()).hosts.map(item => item.message)).toEqual(["Claude Code hasn't reached Tether yet.", "Codex hasn't reached Tether yet."]);
   await initialize("?host=claude&callerAgentId=");
   await initialize("?host=elsewhere");
   clock = new Date("2026-11-18T12:00:30Z"); await initialize("?host=claude");
@@ -217,7 +217,7 @@ test("the service records when each agent host reaches it, and doctor reports it
   clock = new Date("2026-11-18T12:05:00Z"); await initialize("?host=codex"); await initialize("?host=claude");
   await Bun.sleep(50);
   expect(await readHostContacts(f.config)).toEqual({ claude: "2026-11-18T12:05:00.000Z", codex: "2026-11-18T12:05:00.000Z" });
-  expect((await f.doctor()).connections[0]).toEqual({ host: "claude", lastReached: "2026-11-18T12:05:00.000Z", message: "Claude Code last reached Tether at 2026-11-18T12:05:00.000Z." });
+  expect((await f.doctor()).hosts[0]).toMatchObject({ host: "claude", lastReached: "2026-11-18T12:05:00.000Z", message: "Claude Code last reached Tether at 2026-11-18T12:05:00.000Z." });
 });
 
 test("tether setup asks nothing, opens nothing, reports what it did and registers the guide", async () => {

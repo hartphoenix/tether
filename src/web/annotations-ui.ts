@@ -73,6 +73,8 @@ export interface ReplyDraft {
 
 export interface AnnotationUiOptions {
   visualDrawer?: boolean;
+  /** The connection panel's control, before the file actions. */
+  hostControl?: HTMLElement;
   fileControl?: HTMLElement;
   /** Anchored at the drawer's bottom-right corner; the scroll content reserves room for it. */
   turnControl?: HTMLElement;
@@ -619,7 +621,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     },
     createVisualDrawer(drawerRoot, onOpenChange, onVisibleThreadsChange) {
       const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
-        editorRoot: undefined, getEditorView: undefined, fileControl: undefined, turnControl: undefined,
+        editorRoot: undefined, getEditorView: undefined, hostControl: undefined, fileControl: undefined, turnControl: undefined,
         onVisibleThreadsChange, onPendingCountChange: undefined,
         onSelectThread: undefined, onRailOpenChange: onOpenChange });
       visualDrawers.add(drawer);
@@ -1387,6 +1389,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     batch.addEventListener("click", () => setBatchResolving(!batchResolving));
     const controls = createElement("div", "wm-annotation-rail-controls");
     controls.append(filter, batch);
+    if (options.hostControl) controls.append(options.hostControl);
     if (options.fileControl) controls.append(options.fileControl);
     const hide = createElement("button", "wm-rail-button wm-hide-threads");
     hide.type = "button";
