@@ -15,32 +15,34 @@ import { readPaseoHostId } from '../integrations/paseo/server/turn-sdk';
 import { acceptBatch, lendAgentOpener, lendOpener, runOrHold, sourceKey } from '../integrations/paseo/client/state';
 import { openAgentChat } from '../integrations/paseo/client/agent-chat';
 
-const directory = await mkdtemp('/tmp/tether-agent-chat-');
-const config = resolveConfig({ profile: 'test', runtimeDir: join(directory, 'runtime'), configDir: join(directory, 'config') });
-const daemon = createDaemon({ config, web: await createWebBundleResponder(), startupGraceMs: 600_000 });
-const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
-const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-agent-chat', name: 'Chat review plum', colors: { ...builtInDesign('tether')!.colors, primary: '#713a82', annotation: '#a84667', selected: '#dec6eb', background: '#f7f1fa' } };
-const cli = async (args: string[], agent = 'original', host = 'host', routing?: Record<string, string>) => {
-  const result = await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: host, ...routing },
-    // In-process CLI dependency: production receives these explicit variables via its runner.
-    ...(routing ? { host: new PaseoHostAdapter({ env: routing, enqueue: intent => controlRequest(config, '/control/hosts/paseo/enqueue', intent) }) } : {}),
-  });
-  assert.equal(result.exitCode, 0, JSON.stringify(result.response));
-  return (result.response as any).data;
-};
-try {
-  await daemon.ready;
-  if (screenshots) await mkdir(screenshots, { recursive: true });
-  for (const [name, engine] of Object.entries({ chromium, webkit })) {
-    const browser = await engine.launch();
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const engines = { chromium, webkit };
+
+async function checkBrowser(name: keyof typeof engines): Promise<void> {
+  const directory = await mkdtemp('/tmp/tether-agent-chat-');
+  const config = resolveConfig({ profile: 'test', runtimeDir: join(directory, 'runtime'), configDir: join(directory, 'config') });
+  const daemon = createDaemon({ config, web: await createWebBundleResponder(), startupGraceMs: 600_000 });
+  const screenshots = process.env.TETHER_PASEO_SCREENSHOTS;
+  const custom: CustomTheme = { ...builtInDesign('tether')!, id: 'custom-agent-chat', name: 'Chat review plum', colors: { ...builtInDesign('tether')!.colors, primary: '#713a82', annotation: '#a84667', selected: '#dec6eb', background: '#f7f1fa' } };
+  const cli = async (args: string[], agent = 'original', host = 'host', routing?: Record<string, string>) => {
+    const result = await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: host, ...routing },
+      // In-process CLI dependency: production receives these explicit variables via its runner.
+      ...(routing ? { host: new PaseoHostAdapter({ env: routing, enqueue: intent => controlRequest(config, '/control/hosts/paseo/enqueue', intent) }) } : {}),
+    });
+    assert.equal(result.exitCode, 0, JSON.stringify(result.response));
+    return (result.response as any).data;
+  };
+  try {
+    await daemon.ready;
+    if (screenshots) await mkdir(screenshots, { recursive: true });
     const connection = { generation: name, tetherPath: '', profile: 'test' };
     const host = `host-${name}`;
     const home = join(directory, name);
     await mkdir(home); await writeFile(join(home, 'server-id'), host);
     let connectedHost: string | undefined;
     const hub = new Hub({ connection, agentChatHost: () => connectedHost, readerHost: () => readPaseoHostId(home), waitSeconds: 0, run: (args, routing) => cli(args, 'original', host, routing) });
+    const browser = await engines[name].launch();
     try {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const path = join(directory, `${name}.md`), roleId = `paseo:${name}`;
       await writeFile(path, '# Agent chat\n\nA passage for review.\n');
       await cli(['turn', 'register', path, '--actor', `Builder ${name}`], name, host);
@@ -151,6 +153,23 @@ try {
       assert.equal(await chat.count(), 0);
       assert.deepEqual(errors, []);
       console.log(`PASS ${name}: startup/reconnect session recovery, reader/session capability gates, Go/signature menus, four themes, daemon → hub → panel openAgent, execution-time takeover`);
-    } finally { hub.stop(); await browser.close(); }
+    } finally {
+      hub.stop();
+      await browser.close();
+    }
+  } finally {
+    try { await daemon.stop(); } finally { await rm(directory, { recursive: true, force: true }); }
   }
-} finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
+}
+
+const engine = process.argv.find(arg => arg.startsWith('--engine='))?.slice(9);
+if (engine === undefined) {
+  // Under Bun, Playwright can stall closing the second browser launched in one process.
+  for (const name of Object.keys(engines)) {
+    const child = Bun.spawn([process.execPath, import.meta.path, `--engine=${name}`], { stdout: 'inherit', stderr: 'inherit' });
+    assert.equal(await child.exited, 0, `Paseo agent chat check failed in ${name}`);
+  }
+} else {
+  assert(engine === 'chromium' || engine === 'webkit', `Unknown browser engine: ${engine}`);
+  await checkBrowser(engine);
+}

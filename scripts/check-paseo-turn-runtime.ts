@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, copyFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, copyFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { controlRequest, discoverDaemon, ensureDaemon } from "../src/server/lifecycle";
@@ -9,20 +9,12 @@ import { buildPaseoPlugin } from "./build-paseo-plugin";
 // Uses a disposable Paseo daemon and deterministic provider; no model is called.
 const cli = process.argv[2] ?? "/Applications/Paseo.app/Contents/Resources/bin/paseo";
 const scratch = await mkdtemp("/tmp/tether-go-runtime-");
+console.log(`Isolated runtime scratch: ${scratch}`);
 const home = join(scratch, "paseo"), plugin = join(scratch, "plugin");
-await mkdir(home, { recursive: true });
-await mkdir(join(scratch, "user"));
 const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", TMPDIR: "/tmp", HOME: join(scratch, "user"), PASEO_HOME: home,
   TETHER_PROFILE: "go-runtime", TETHER_CONFIG_DIR: join(scratch, "tether-config"), TETHER_RUNTIME_DIR: join(scratch, "tether-runtime"),
   TETHER_SUPPRESS_BROWSER: "1" };
-await writeFile(join(home, "config.json"), JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: true }));
-await mkdir(join(home, "plugin-settings/tether"), { recursive: true });
-await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", buttons: true, readerPanels: true } }));
-await buildPaseoPlugin(plugin, "0.0.0");
 const provider = join(scratch, "provider");
-await mkdir(provider);
-await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.11.2" } }));
-await copyFile(resolve("scripts/fixtures/turn-provider.ts"), join(provider, "index.server.ts"));
 const tetherConfig = resolveConfig({ profile: "go-runtime", configDir: env.TETHER_CONFIG_DIR, runtimeDir: env.TETHER_RUNTIME_DIR });
 async function run(executable: string, args: string[], extra = {}) {
   const child = Bun.spawn([executable, ...args], { env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
@@ -37,7 +29,7 @@ const host = (...args: string[]) => run(cli, [...args, "--home", home]);
 const probe = join(scratch, "probe.cjs");
 // The real plugin uses process.argv[1] to resolve these same host-installed modules.
 const resources = resolve(cli, "../..");
-await writeFile(probe, `
+const probeSource = `
 const { pathToFileURL } = require("node:url");
 (async () => {
   const { connectToDaemon } = await import(pathToFileURL(${JSON.stringify(join(resources, "app.asar/node_modules/@getpaseo/cli/dist/utils/client.js"))}).href);
@@ -74,12 +66,30 @@ const { pathToFileURL } = require("node:url");
     throw Error("Plugin did not establish its host-owned turn connection: "+JSON.stringify(last));
   } finally { await client.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });
-`);
+`;
 const inspect = (minimum = 1, mode = "status", agent = "", timeoutMs = 10_000) => run(join(resources, "../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper"),
   [join(resources, "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"), "node-script", probe, String(minimum), mode, agent, String(timeoutMs)],
   { ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" });
-try {
-  const version = (await run(cli, ["--version"])).trim();
+async function stopTether(): Promise<void> {
+  await run(resolve("tether"), ["daemon", "stop"]);
+  for (let attempt = 0; attempt < 100 && await readDiscovery(tetherConfig); attempt++) await Bun.sleep(50);
+  assert.equal(await readDiscovery(tetherConfig), null, "Deliberate quit must finish stopping");
+}
+
+let startAttempted = false;
+async function checkRuntime(): Promise<string> {
+  await mkdir(home, { recursive: true });
+  await mkdir(join(scratch, "user"));
+  await writeFile(join(home, "config.json"), JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: true }));
+  await mkdir(join(home, "plugin-settings/tether"), { recursive: true });
+  await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", buttons: true, readerPanels: true } }));
+  await buildPaseoPlugin(plugin, "0.0.0");
+  await mkdir(provider);
+  await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.11.2" } }));
+  await copyFile(resolve("scripts/fixtures/turn-provider.ts"), join(provider, "index.server.ts"));
+  await writeFile(probe, probeSource);
+  const version = (await host("--version")).trim();
+  startAttempted = true;
   await host("daemon", "start", "--timeout", "30");
   await host("plugin", "install", plugin, "--json");
   await host("plugin", "install", provider, "--json");
@@ -115,7 +125,11 @@ try {
   assert.ok(inputs[0].text.includes(signal.signalId));
   assert.equal(inputs[0].clientMessageId ?? inputs[0].messageId, signal.signalId);
   assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[1])), []);
-  assert.equal(await hasCompletedReceipt(home, first.hostId, agents[0]!, { id: signal.signalId, messageId: signal.signalId, text: signal.text, prose: "", state: "dispatching", attachments: [], draftIds: [], wire: JSON.stringify({ text: signal.text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } }) }), true);
+  const text = inputs[0].text;
+  assert.equal(await hasCompletedReceipt(home, first.hostId, agents[0]!, {
+    id: signal.signalId, messageId: signal.signalId, text, prose: "", state: "dispatching", attachments: [], draftIds: [],
+    wire: JSON.stringify({ text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } }),
+  }), true);
   await controlRequest(tetherConfig, "/control/turn/takeover", { path: paths[0], roleId: `paseo:${agents[0]}`, expectedRecipient: `paseo:${agents[0]}`, agentId: `paseo:${agents[2]}`, hostId: first.hostId });
   const replacement = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}`, operationId: "runtime-takeover" });
   let replacementReady = false;
@@ -154,9 +168,7 @@ try {
   await controlRequest(tetherConfig, "/control/stop", { deliberate: false }, { start: false });
   assert.equal(JSON.parse(await inspect(beforeRestart.connections + 1)).hostId, first.hostId);
   const beforeQuit = JSON.parse(await inspect());
-  await run(resolve("tether"), ["daemon", "stop"]);
-  for (let attempt = 0; attempt < 100 && await readDiscovery(tetherConfig); attempt++) await Bun.sleep(50);
-  assert.equal(await readDiscovery(tetherConfig), null, "Deliberate quit must finish stopping");
+  await stopTether();
   const stoppedAt = performance.now();
   while (performance.now() - stoppedAt < 60_000) {
     assert.equal(await discoverDaemon(tetherConfig), null, "Background Paseo reconnect must not undo deliberate quit");
@@ -223,8 +235,28 @@ try {
   assert.equal(messages.length, 1); assert.match(messages[0].text, /turn assign/);
   assert.equal(messages[0].clientMessageId ?? messages[0].messageId, invitation.signalId);
   assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: creatorPath })).agents.length, 1, "Delivery does not register the created agent");
-  console.log(`Paseo ${version}: plugin startup without app, SDK bootstrap, plugin reload, Tether reconnect and host restart with closed-session steer/queue resume, creator auto-registration, selected-agent delivery, recipient signal IDs, durable receipts, held invitation recovery, completion, duplicate suppression and new workspace agent handoffs passed; zero model calls. Evidence: ${scratch}`);
-} finally {
-  await host("daemon", "stop").catch(() => {});
-  await run(resolve("tether"), ["daemon", "stop"]).catch(() => {});
+  return version;
+}
+
+try {
+  let version: string | undefined;
+  try { version = await checkRuntime(); }
+  finally {
+    if (startAttempted) {
+      const failures: unknown[] = [];
+      await host("daemon", "stop").catch(cause => failures.push(cause));
+      await stopTether().catch(cause => failures.push(cause));
+      if (failures.length) {
+        const cleanup = new AggregateError(failures, "Failed to stop the isolated runtime");
+        if (version !== undefined) throw cleanup;
+        console.error(cleanup);
+      }
+    }
+  }
+  await rm(scratch, { recursive: true, force: true });
+  console.log(`Paseo ${version}: plugin startup without app, SDK bootstrap, plugin reload, Tether reconnect and host restart with closed-session Go delivery, creator auto-registration, selected-agent delivery, recipient signal IDs, durable receipts, held invitation recovery, completion, duplicate suppression and new workspace agent handoffs passed; zero model calls.`);
+  console.log(`Removed isolated runtime scratch: ${scratch}`);
+} catch (error) {
+  console.error(`Retained isolated runtime scratch after failure: ${scratch}`);
+  throw error;
 }
