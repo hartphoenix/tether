@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { defaultProfilePath } from "../src/server/config";
 import { Hub, type PaseoLookup } from "../integrations/paseo/server/hub";
 import { createTetherRunner, TetherError } from "../integrations/paseo/server/tether-cli";
 import { readPaseoHostId } from "../integrations/paseo/server/turn-sdk";
@@ -257,6 +258,23 @@ describe("plugin hub", () => {
 });
 
 describe("tether runner", () => {
+  test("an empty profile sets no TETHER_PROFILE, so Tether resolves its recorded default", async () => {
+    const home = await mkdtemp("/tmp/tether-paseo-default-profile-");
+    try {
+      const recorded = defaultProfilePath(home, {});
+      await mkdir(dirname(recorded), { recursive: true });
+      await writeFile(recorded, JSON.stringify({ profile: "h2-recorded" }));
+      // Tether's own resolution, run as the plugin runs Tether.
+      const binary = join(home, "tether");
+      const config = resolve(import.meta.dir, "../src/server/config.ts");
+      await writeFile(binary, `#!/bin/sh\nexec '${process.execPath}' -e 'const { resolveConfig } = await import(${JSON.stringify(config)}); console.log(JSON.stringify({ protocol: 1, ok: true, data: { profile: resolveConfig().profile, env: process.env.TETHER_PROFILE ?? null } }))'\n`);
+      await chmod(binary, 0o755);
+      const run = (profile: string) => createTetherRunner({ binary: () => binary, profile: () => profile, env: { HOME: home } })(["status"]);
+      expect(await run("")).toEqual({ profile: "h2-recorded", env: null });
+      expect(await run("named")).toEqual({ profile: "named", env: "named" });
+    } finally { await rm(home, { recursive: true, force: true }); }
+  });
+
   test("returns envelope data, raises coded errors, and strips inherited launch context", async () => {
     const root = await mkdtemp("/tmp/tether-paseo-runner-");
     try {

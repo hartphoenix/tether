@@ -7,3 +7,6 @@ export function linkFragment(target: string, format: 'markdown' | 'wikilink' = '
   try { return '#' + encodeURIComponent(decodeURIComponent(fragment)); }
   catch { return '#' + encodeURIComponent(fragment); }
 }
+
+/** Every fragment `linkFragment` produces, `#tether-threads` among them, and nothing else: `encodeURIComponent` output. */
+export const LINK_FRAGMENT = /^#(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2})+$/;

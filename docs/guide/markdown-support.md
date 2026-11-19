@@ -35,6 +35,7 @@ Because `$` starts inline math, write a literal dollar sign as `\$`, as in `\$20
 - `[Section](#section)` links to a heading in the same document.
 - `[Section](other.md#section)` links to a heading in another document.
 - `[[other.md|Label]]` is a wikilink to another document.
+- `[[other.md#Section heading]]` links to a heading in another document by its text.
 
 Paths are relative to the file containing the link. Heading anchors follow GitHub's rules, so changing a heading's text changes its anchor.
 
