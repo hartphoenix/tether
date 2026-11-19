@@ -71,15 +71,16 @@ export class DraftPersistence {
 export type RecoveredDraft = DraftPayload & { conflicted: boolean };
 
 /**
- * A draft is held for review when the file changed since its base, or when the document now points at a
- * different file (a relink changed the locator generation). A move keeps the generation, so its draft recovers.
+ * A draft is held for review when the file changed since its base, or when the document may now point at a
+ * different file: its generation differs (a relink), or is unknown (a draft carried from before the rebuild).
+ * A move keeps the generation, so its draft recovers.
  */
 export function recoverDraft(
   document: { body: string; bodyRevision: string; locationVersion?: number },
   draft?: DraftPayload | null,
 ): RecoveredDraft | null {
   if (!draft || draft.body === document.body) return null;
-  const relinked = draft.locationVersion != null && draft.locationVersion !== document.locationVersion;
+  const relinked = draft.locationVersion !== document.locationVersion;
   return {
     body: draft.body,
     baseRevision: draft.baseRevision,
