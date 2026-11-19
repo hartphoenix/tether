@@ -11,7 +11,7 @@
   "scripts": {
     "test": "bun scripts/test-desktop.ts",
     "icons:pick": "bun scripts/icon-picker/server.ts",
-    "check": "bun run test && bunx tsc --noEmit && bun run check:reader && bun run build:web",
+    "check": "bun run test && bunx tsc --noEmit && bunx tsc --noEmit -p integrations/paseo && bun run check:reader && bun run build:web",
     "check:folio": "bun scripts/check-folio-module.ts && bun scripts/check-folio-drawer.ts",
     "check:topbar": "bun scripts/check-top-bar.ts",
     "check:icons": "bun scripts/check-icon-assignments.ts",

@@ -20,7 +20,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun node_modules/playwright/cli.js install chromium
       - run: npm ci --prefix integrations/paseo
-      - run: npm run typecheck --prefix integrations/paseo
       - run: bun run check
       - run: bun scripts/build-release.ts "$RUNNER_TEMP/tether-candidate/app"
       - run: bun scripts/check-release.ts "$RUNNER_TEMP/tether-candidate/app"

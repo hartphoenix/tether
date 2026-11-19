@@ -376,7 +376,8 @@ try {
   });
   await unavailableDot.click();
   await page.locator('.wm-agent-menu .tether-menu-heading').filter({ hasText: reason }).waitFor();
-  assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), true);
+  // A press is never refused, even for an unavailable agent: the host delivers it when it can.
+  assert.equal(await page.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), false);
   await page.keyboard.press('Escape');
   await drawer.getByRole('button', { name: 'Hide Folio' }).click();
   assert.equal(await page.locator('#toggle-folio').getAttribute('aria-expanded'), 'false');
