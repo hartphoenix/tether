@@ -108,7 +108,7 @@ test("turn register without a Paseo server ID explains how to register from othe
   const config = resolveConfig({ profile: "register-test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const paseo = join(directory, "paseo");
   try {
-    const result = await runCli(["turn", "register", join(directory, "review.md"), "--actor", "Builder"], { config, env: { PASEO_HOME: paseo } });
+    const result = await runCli(["turn", "register", join(directory, "review.md"), "--actor", "Builder"], { config, env: { PASEO_HOME: paseo, PASEO_AGENT_ID: "agent" } });
     expect(result.response).toMatchObject({ ok: false, error: {
       code: "paseo_session_required",
       message: `Only a Paseo session can do this, and Paseo's server ID isn't at ${join(paseo, "server-id")}. Other agents get a Go button from tether recents add, or by running turn wait.`,

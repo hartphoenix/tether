@@ -15,6 +15,7 @@ Start with `tether --help` to find a command group, then use focused help such a
 ## Review comments
 
 `pending` is the review: each thread with events you have not acknowledged, in the order those events began. Your reply in a thread acknowledges it, up to and including the reply. An open thread carries its passage once and its new messages, after the one message they follow; `earlier` counts the older messages, which `thread` returns. A resolved or deleted thread is one line: `{id, status, sequence}`. Read nearby text or an outline only when a message needs it, before reading the full document.
+
 Document and review commands accept either a Markdown path or `id:UUID` for an existing document, including the ID in a Go turn message. `document move` and `document create` require paths.
 
 ```sh
@@ -252,9 +253,9 @@ The Tether plugin for Paseo uses these commands. Paseo can't be driven from outs
 - `tether paseo agent-chat <document-id> <role-id> --host-id <id>`: resolve a role to its current Paseo `agentId` and `hostId` immediately before navigation; refuse registrations on another host. This command does not navigate or send a turn.
 - `tether paseo ack <intent-id>...`: remove intents the plugin has handled. An unacknowledged intent expires after 30 seconds.
 - `tether paseo turn-connection`: the service's address for the plugin's Go connection, and on Linux the path of the control token it reads.
+- `tether paseo theme <client-id> <theme-id|unknown>`: report the mounted desktop client’s palette for optional theme inheritance. The client ID is a persistent UUID, not an authorization token; unknown palettes preserve the last inherited theme.
 
 `paseo turn-connection` and `folio --url --host paseo` answer only the plugin version this Tether ships with, which its runner names in `TETHER_PASEO_PLUGIN`. An older plugin gets a `usage` error: «Reload the Tether plugin in Paseo; it is older than this Tether.»
-- `tether paseo theme <client-id> <theme-id|unknown>`: report the mounted desktop client’s palette for optional theme inheritance. The client ID is a persistent UUID, not an authorization token; unknown palettes preserve the last inherited theme.
 
 A plugin announces `agent-chat` support with `--agent-chat-host`, only while a mounted panel supplies `navigation.openAgent`. The daemon queues that kind only for an announced host, and filters it out of every poll without the matching announcement, including concurrent older plugins. Capability leases expire after the wait plus 30 seconds. Chat intents carry `roleId` and `documentId`, never a resolved session or browser URL. The plugin's `tether.pump` additionally requires `agentChat: true` before delivering that kind to a client. The client resolves the role through `tether.agent-chat`, then calls `openAgent`; acknowledgement follows successful navigation.
 

@@ -49,6 +49,7 @@ import { AgentReads, selection } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
 import { AnnotationLedgerError, type CommentEvent } from "../core/index";
+import { markdownTitle } from "../core/markdown-title";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
 import { folioHtml, folioTheme } from "../web/folio-page";
@@ -936,7 +937,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return await withControlDocument(reference, async grant => {
         const roleId = privateStore.identities.signingId(recipientId);
         let title = basename(grant.path, extname(grant.path));
-        if (!privateStore.identities.find(roleId)) title = /^#\s+(.+)$/m.exec((await service.read(grant.documentId)).body)?.[1]?.trim() || title;
+        if (!privateStore.identities.find(roleId)) title = markdownTitle((await service.read(grant.documentId)).body) || title;
         const changed = privateStore.db.transaction((): boolean => {
           if (allTurnAgents(grant.documentId).some(agent => agent.agentId === roleId)) { privateStore.identities.touch(roleId, now()); return false; }
           if (privateStore.identities.find(roleId)) privateStore.identities.touch(roleId, now());
@@ -987,7 +988,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       let title = basename(grant.path, extname(grant.path));
       if (operation === "assign" && !handoff.receipt && !body.name && existingId && !privateStore.identities.find(existingId)) {
         const doc = await service.read(grant.documentId);
-        title = /^#\s+(.+)$/m.exec(doc.body)?.[1]?.trim() || title;
+        title = markdownTitle(doc.body) || title;
       }
       const receipt = privateStore.db.transaction(() => {
         // Re-read after awaits: concurrent invocations may have completed this handoff.

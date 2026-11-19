@@ -18,7 +18,7 @@ jobs:
         with:
           bun-version: 1.3.9
       - run: bun install --frozen-lockfile
-      - run: bun node_modules/playwright/cli.js install chromium
+      - run: bun node_modules/playwright/cli.js install chromium webkit
       - run: npm ci --prefix integrations/paseo
       - run: bun run check
       - run: bun run check:loop

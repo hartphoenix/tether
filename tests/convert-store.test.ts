@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { compareCounts } from "../scripts/convert-store";
 import { acquireStartupLock, resolveConfig } from "../src/server/config";
 import { startDaemon } from "../src/server/server";
+import { StoreNeedsConversionError } from "../src/storage/conversion";
 import { STORE_FORMAT } from "../src/storage/schema";
 
 const roots: string[] = [];
@@ -32,8 +33,8 @@ function profileEnv(root: string, configDir = join(root, "config")) {
     TETHER_RUNTIME_DIR: join(root, "runtime") };
 }
 
-function run(root: string, entry: string, ...args: string[]) {
-  const result = Bun.spawnSync([process.execPath, entry, ...args], { cwd: checkout, env: profileEnv(root) });
+function run(root: string, configDir: string, entry: string, ...args: string[]) {
+  const result = Bun.spawnSync([process.execPath, entry, ...args], { cwd: checkout, env: profileEnv(root, configDir) });
   return { exit: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
@@ -253,6 +254,44 @@ test("converts 0.1.5, minting local identity and importing only new recents", as
     ]);
     expect(db.query("SELECT id FROM file_machines").all()).toEqual([{ id: row.value }]);
   } finally { db.close(); }
+});
+
+test("doctor reports the conversion command first for a 0.1.5 store and leaves its bytes unchanged", async () => {
+  const { root, source, output } = await fixture("v0.1.5");
+  const database = join(source, "tether.sqlite");
+  const bytes = await readFile(database);
+  const legacy = run(root, source, "src/cli/main.ts", "doctor");
+  const config = resolveConfig({ profile: "convert-test", configDir: source, runtimeDir: join(root, "runtime") });
+  expect(legacy.exit, legacy.stderr).toBe(0);
+  const data = JSON.parse(legacy.stdout).data;
+  expect(data.storeNeedsConversion).toBe(true);
+  expect(data.report[0]).toBe(new StoreNeedsConversionError({ config }).message);
+  expect(await readFile(database)).toEqual(bytes);
+
+  expect(convert(root, "--backup", source, "--output", output).exit).toBe(0);
+  const current = run(root, output, "src/cli/main.ts", "doctor");
+  expect(current.exit, current.stderr).toBe(0);
+  expect(JSON.parse(current.stdout).data).not.toHaveProperty("storeNeedsConversion");
+});
+
+test("doctor sees a legacy schema in the WAL without changing the database or WAL bytes", async () => {
+  const root = await realpath(await mkdtemp("/tmp/tether-convert-test-"));
+  roots.push(root);
+  const configDir = join(root, "config");
+  await mkdir(configDir);
+  await mkdir(join(root, "home"));
+  const schema = await readFile(join(import.meta.dir, "fixtures/stores/v0.1.5.sql"), "utf8");
+  // The schema exists only in the uncheckpointed WAL, with no shared-memory index.
+  await uncheckpointedWrite(root, configDir, schema);
+  const database = join(configDir, "tether.sqlite"), wal = database + "-wal";
+  expect(await readdir(configDir)).not.toContain("tether.sqlite-shm");
+  const [databaseBytes, walBytes] = await Promise.all([readFile(database), readFile(wal)]);
+
+  const doctor = run(root, configDir, "src/cli/main.ts", "doctor");
+  expect(doctor.exit, doctor.stderr).toBe(0);
+  expect(JSON.parse(doctor.stdout).data.storeNeedsConversion).toBe(true);
+  expect(await readFile(database)).toEqual(databaseBytes);
+  expect(await readFile(wal)).toEqual(walBytes);
 });
 
 test("reports all unknown schema names before creating an output or partial directory", async () => {
@@ -530,7 +569,7 @@ test("the rebuilt CLI restores the conversion and the daemon serves the old Foli
   const { root, source, output, path } = await fixture();
   expect(convert(root, "--backup", source, "--output", output).exit).toBe(0);
   const configDir = join(root, "restored");
-  const restore = run(root, "src/cli/public.ts", "restore", "--source", output, "--directory", configDir);
+  const restore = run(root, configDir, "src/cli/public.ts", "restore", "--source", output, "--directory", configDir);
   expect(restore.exit).toBe(0);
   const config = resolveConfig({ profile: "convert-test", configDir, runtimeDir: join(root, "runtime") });
   const daemon = await startDaemon({ config, keepAlive: true, web: () => new Response("reader") });
