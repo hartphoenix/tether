@@ -136,6 +136,7 @@ function openRequest(value: unknown): OpenViewRequest {
   const view = isViewPath(destination.pathname, body.kind) && (body.kind === "document"
     ? !destination.search
     : destination.searchParams.size === 1 && destination.searchParams.get("instance") === discovery.instanceId);
+  // A fragment must be linkFragment's output, so no space, slash or control character reaches cmux's navigate argument.
   if (destination.origin !== discovery.origin || (!ticket && !view) ||
     (destination.hash && !LINK_FRAGMENT.test(destination.hash)) || destination.username || destination.password) {
     throw new BridgeServiceError("invalid_request", "Only a current Tether launch URL of the requested kind may be opened.", 400);
