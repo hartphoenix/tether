@@ -18,7 +18,7 @@ export type RelinkSearch = {
   home?: string;
 };
 
-const LIMITS = { results: 5, depth: 6, entries: 5_000, reads: 300, bytes: 2 * 1024 * 1024, threshold: 0.3 };
+const LIMITS = { results: 5, depth: 6, entries: 5_000, reads: 300, bytes: 2 * 1024 * 1024, totalBytes: 32 * 1024 * 1024, threshold: 0.3 };
 const markdown = (name: string) => [".md", ".markdown"].includes(extname(name).toLowerCase());
 const skipped = (name: string) => name.startsWith(".") || name === "node_modules";
 
@@ -68,14 +68,15 @@ function closeness(a: string, b: string): number {
 
 /**
  * Markdown files near a lost document's saved path, most likely first. It searches the saved folder
- * (or its nearest surviving ancestor), then the enclosing repository, or else the folder above,
- * never wider than the home folder, within fixed bounds. It reads files; it changes nothing.
+ * (or its nearest surviving ancestor) and, inside the home folder, the enclosing repository or else
+ * the folder above, never the home folder itself. Outside home it searches only the surviving folder.
+ * All within fixed bounds. It reads files; it changes nothing.
  */
 export async function relinkCandidates(search: RelinkSearch): Promise<RelinkCandidate[]> {
   const home = search.home ?? homedir(), wanted = basename(search.path).toLowerCase();
   const nearest = await nearestDirectory(search.path);
   let root = (await repositoryRoot(nearest)) ?? dirname(nearest);
-  if (within(home, root)) root = nearest;
+  if (within(home, root) || !within(nearest, home)) root = nearest;
 
   const files = new Set<string>();
   let entries = 0;
@@ -98,17 +99,20 @@ export async function relinkCandidates(search: RelinkSearch): Promise<RelinkCand
 
   const known = search.body, knownLines = known === null ? new Set<string>() : lines(known);
   const found: Array<RelinkCandidate & { near: number }> = [];
-  let reads = 0;
+  let reads = 0, readBytes = 0;
   for (const path of files) {
     const sameName = basename(path).toLowerCase() === wanted;
     let match: number | null = null;
     if (known !== null) {
-      if (reads >= LIMITS.reads) { if (!sameName) continue; }
+      if (reads >= LIMITS.reads || readBytes >= LIMITS.totalBytes) { if (!sameName) continue; }
       else {
         reads++;
         const info = await stat(path).catch(() => null);
         if (!info || info.size > LIMITS.bytes) { if (!sameName) continue; }
-        else match = similarity(known, knownLines, await readFile(path, "utf8").catch(() => ""));
+        else {
+          readBytes += info.size;
+          match = similarity(known, knownLines, await readFile(path, "utf8").catch(() => ""));
+        }
       }
     }
     if (!sameName && (match ?? 0) < LIMITS.threshold) continue;
