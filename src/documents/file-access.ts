@@ -26,6 +26,22 @@ export interface FileAccess {
 export class FileAccessError extends Error {
   constructor(readonly code: string, message: string, readonly status = 503, readonly details?: unknown) { super(message); this.name = "FileAccessError"; }
 }
+
+export function linkCandidates(fromPath: string, rawTarget: string, format: "wikilink" | "markdown"): string[] {
+  const target = rawTarget.trim();
+  const withoutAlias = format === "wikilink" ? target.split("|", 1)[0]! : target;
+  let path: string;
+  try {
+    path = format === "markdown" ? decodeURIComponent(withoutAlias.split(/[?#]/, 1)[0]!) : withoutAlias.split("#", 1)[0]!;
+  } catch {
+    throw new FileAccessError("invalid_request", "Invalid document link.", 400);
+  }
+  if (!path || path.includes("\0") || /^[a-z][a-z\d+.-]*:/i.test(path)) throw new FileAccessError("invalid_request", "Expected a file link.", 400);
+  const candidate = resolve(dirname(fromPath), path);
+  if (format === "markdown" || [".md", ".markdown"].includes(extname(candidate).toLowerCase())) return [candidate];
+  return [`${candidate}.md`, `${candidate}.markdown`, candidate];
+}
+
 /** Filesystem operations only. Each call checks the file it opens within that call; writes to one path run one at a time. */
 export class LocalFileAccess implements FileAccess {
   private readonly queue = new RealPathMutationQueue();
@@ -102,14 +118,7 @@ export class LocalFileAccess implements FileAccess {
     return readReferencedImage(location.path, body.source, source);
   }
   async resolveLink(location: FileLocation, rawTarget: string, format: "wikilink" | "markdown"): Promise<FileInspection> {
-    const target = rawTarget.trim(), withoutAlias = format === "wikilink" ? target.split("|", 1)[0]! : target;
-    let path: string;
-    try { path = format === "markdown" ? decodeURIComponent(withoutAlias.split(/[?#]/, 1)[0]!) : withoutAlias.split("#", 1)[0]!; }
-    catch { throw new FileAccessError("invalid_request", "Invalid document link.", 400); }
-    if (!path || path.includes("\0") || /^[a-z][a-z\d+.-]*:/i.test(path)) throw new FileAccessError("invalid_request", "Expected a file link.", 400);
-    const candidate = resolve(dirname(location.path), path);
-    const candidates = format === "markdown" || [".md", ".markdown"].includes(extname(candidate).toLowerCase()) ? [candidate] : [`${candidate}.md`, `${candidate}.markdown`, candidate];
-    for (const value of candidates) {
+    for (const value of linkCandidates(location.path, rawTarget, format)) {
       try { return await this.inspect(value); }
       catch (error) { if (!["file_missing", "invalid_document_type"].includes((error as FileAccessError).code)) throw error; }
     }
