@@ -36,6 +36,8 @@ Every operation on a document runs in that document's queue, moves and relinks i
 
 The reader's routes, the control routes (the CLI) and the MCP tools are encodings of one set of document operations in the service; an operation has no second implementation. A reader view is a stored row: its ID, its document's ID and its presentation state. On macOS the view's URL is all a reader needs; the account check identifies the caller. Without an account check (Linux) a view also needs its cookie, set when a one-use launch ticket is redeemed, and control routes need the control token. Host capabilities stay in process memory. When a host can't place a view, the adapter returns an explicit result.
 
+Run `bun run check:lifecycle` to check reader authorization, reconnection and draft recovery in Chromium and WebKit.
+
 ## Agent and host boundaries
 
 Agents start from pending state, fetch individual threads, and read bounded context, outlines or diffs, with the full body available when they need it. Changes must preserve the pagination, operation receipts and stale-write checks described in [protocol details](../reference/protocol.md), and changes to public contracts need compatible versioning.

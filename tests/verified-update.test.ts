@@ -1,7 +1,20 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { DelegatedRole } from "@tufjs/models/dist/role";
 import { discoverVerifiedRelease, withVerifiedRelease } from "../src/releases/verified-update";
 import { signedRepository } from "./fixtures/signed-repository";
+
+test("TUF delegated paths match the configured release glob", () => {
+  const role = new DelegatedRole({
+    name: "releases",
+    keyIDs: ["test-key"],
+    threshold: 1,
+    terminating: false,
+    paths: ["releases/*"],
+  });
+  expect(role.isDelegatedPath("releases/a.json")).toBe(true);
+  expect(role.isDelegatedPath("other/a.json")).toBe(false);
+});
 
 test("Bun verifies signed metadata and archives, persists rollback state, and follows root rotation", async () => {
   const f = await signedRepository();

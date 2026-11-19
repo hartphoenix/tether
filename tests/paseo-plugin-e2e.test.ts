@@ -19,6 +19,7 @@ const profile = "paseo-e2e";
 const pending = new Set<Promise<unknown>>();
 let closing = false;
 const savedWorkspace = process.env.TETHER_PASEO_WORKSPACE_ID;
+const savedPaseoHome = process.env.PASEO_HOME;
 
 async function whileRunning<T>(operation: () => Promise<T>): Promise<T> {
   if (closing) throw new Error("Paseo test fixture is closing.");
@@ -73,6 +74,10 @@ beforeAll(() => whileRunning(async () => {
   root = await realpath(await mkdtemp("/tmp/tether-paseo-e2e-"));
   const dirs = { TETHER_RUNTIME_DIR: join(root, "runtime"), TETHER_CONFIG_DIR: join(root, "config") };
   if (closing) return;
+  const paseoHome = join(root, "paseo-home");
+  await mkdir(paseoHome);
+  await writeFile(join(paseoHome, "server-id"), `tether-e2e-${crypto.randomUUID().replaceAll("-", "")}\n`);
+  process.env.PASEO_HOME = paseoHome;
   config = resolveConfig({ profile, runtimeDir: dirs.TETHER_RUNTIME_DIR, configDir: dirs.TETHER_CONFIG_DIR });
   daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("test") });
   await daemon.ready;
@@ -120,6 +125,8 @@ afterAll(async () => {
     } finally {
       if (savedWorkspace === undefined) delete process.env.TETHER_PASEO_WORKSPACE_ID;
       else process.env.TETHER_PASEO_WORKSPACE_ID = savedWorkspace;
+      if (savedPaseoHome === undefined) delete process.env.PASEO_HOME;
+      else process.env.PASEO_HOME = savedPaseoHome;
       if (root) await rm(root, { recursive: true, force: true });
     }
   }

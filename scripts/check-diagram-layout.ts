@@ -97,7 +97,10 @@ try {
     const design = builtInDesign(theme) ?? custom;
     await page.waitForFunction(background => document.documentElement.style.getPropertyValue('--wm-color-background') === background, design.colors.background);
     await page.evaluate(() => document.fonts.ready);
-    await page.addScriptTag({ content: captureScript });
+    const captureUrl = new URL('/__check/diagram-capture.js', page.url()).href;
+    // script-src forbids inline scripts (src/server/csp.ts, 19da6e2); the check serves its capture script from the page's origin.
+    await page.route(captureUrl, route => route.fulfill({ contentType: 'application/javascript', body: captureScript }));
+    await page.addScriptTag({ url: captureUrl });
     const canvasSvg = page.locator('.milkdown-code-block .wm-pele svg');
     const horizontal = () => page.waitForFunction(() => {
       const a = document.querySelector('.milkdown-code-block .pele-node[data-id="A"]')?.getBoundingClientRect();
