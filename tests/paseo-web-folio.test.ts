@@ -282,13 +282,13 @@ test("only local view launches and same-origin session navigations are accepted"
   const remote = mount({ launch: async () => ({ url: "https://example.com/r/view-a/" }) });
   await tick();
   expect(remote.states.at(-1)).toBe("failed");
-  for (const url of [`${origin}/wrong`, `${origin}/recents/launch`, `${origin}/r/view-a/?extra=y`,
+  for (const url of [`${origin}/wrong`, `${origin}/r/view-a/?extra=y`,
     `${origin}/r/view-a/?themeClient=invalid`, `${origin}/r/view-a/?themeClient=`,
     `${origin}/r/view-a/?embedded=0`, `${origin}/r/view-a/?embedded=1&embedded=1`,
     `${origin}/r/view-a/?themeClient=${crypto.randomUUID()}&themeClient=${crypto.randomUUID()}`]) {
     const invalid = mount({ launch: async () => ({ url }) });
     await tick();
-    expect(invalid.states.at(-1)).toBe("refused");
+    expect(invalid.states.at(-1)).toBe("failed");
   }
   expect(guests).toHaveLength(0);
   for (const url of ["http://127.0.0.1:9999/r/other/", `${origin}/recents/launch?ticket=x`, `${origin}/r/view/?ticket=x`]) {
@@ -397,17 +397,17 @@ test("a saved reader session survives a failed navigation without automatic reau
 });
 
 test("reader and Folio launches are not interchangeable", async () => {
-  for (const [kind, url, state] of [
-    ["reader", `${origin}/r/view-x/`, "refused"],
-    ["reader", `${origin}/s/view-x/?surface=tab`, "refused"],
-    ["reader", `${origin}/s/view-x/?other=1`, "refused"],
-    ["folio", `${origin}/s/view-x/`, "refused"],
-    ["folio", `${origin}/r/view-x/?surface=panel`, "refused"],
-    ["folio", `${origin}/r/view-x/#plan`, "failed"],
+  for (const [kind, url] of [
+    ["reader", `${origin}/r/view-x/`],
+    ["reader", `${origin}/s/view-x/?surface=tab`],
+    ["reader", `${origin}/s/view-x/?other=1`],
+    ["folio", `${origin}/s/view-x/`],
+    ["folio", `${origin}/r/view-x/?surface=panel`],
+    ["folio", `${origin}/r/view-x/#plan`],
   ] as const) {
     const view = mount({ kind, cacheKey: `${kind}:${url}`, launch: async () => ({ url }) });
     await tick();
-    expect(view.states.at(-1)).toBe(state);
+    expect(view.states.at(-1)).toBe("failed");
     view.dispose();
   }
   const reader = mount({ kind: "reader", cacheKey: "reader-c", launch: async () => ({ url: `${origin}/s/view-x/` }) });
@@ -513,6 +513,7 @@ test("a ticket URL is refused by the reader panel's and the Folio's launch check
     ["reader", `${origin}/s/view-a/?ticket=one-use`],
     ["folio", `${origin}/recents/launch?ticket=one-use`],
     ["folio", `${origin}/recents/launch?ticket=one-use&embedded=1`],
+    ["folio", `${origin}/recents/launch`],
     ["folio", `${origin}/r/view-a/?ticket=one-use`],
   ] as const) {
     expect(() => themedLaunch(url)).toThrow(RefusedLaunch);

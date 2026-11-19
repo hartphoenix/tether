@@ -4,7 +4,7 @@ import { nativePasteScript } from "./native-paste";
 import { getState, subscribeState } from "./state";
 import { paseoThemeWriter, setPaseoTheme, subscribePaseoThemeWriter } from "./paseo-theme";
 import type { FolioView } from "../shared/contracts";
-import { RefusedLaunch } from "./theme-sync";
+import { RefusedLaunch, refuseTicketLaunch } from "./theme-sync";
 
 // Experimental desktop adapter: Paseo has no public embedded-browser component.
 // Keep DOM access here, without adding DOM/Electron dependencies to the plugin.
@@ -26,7 +26,7 @@ type BrowserRegistration = { browserId: string; workspaceId: string; webContents
 declare const window: { paseoDesktop?: { browser?: { registerAttachedBrowser?: (input: BrowserRegistration) => unknown } } } | undefined;
 
 type Container = { appendChild(guest: Guest): unknown };
-/** "refused": the plugin's URL check refused the launch, so the view says why and does not retry. */
+/** "refused": Tether sent a ticket launch, so the view says why and does not retry. */
 export type FolioViewState = "loading" | "ready" | "failed" | "refused";
 /** Begins each panel's refusal text. */
 export const refusedLaunchText = "Tether in Paseo needs a current Tether on macOS";
@@ -91,17 +91,18 @@ function sessionUrl(value: string, origin: string, kind: ViewKind): string {
 
 function launchUrl(value: string, kind: ViewKind): URL {
   const url = localUrl(value, kind);
+  refuseTicketLaunch(url);
   const themeClient = url.searchParams.get("themeClient");
   const surfaces = url.searchParams.getAll("surface");
   const allowed = kind === "reader" ? ["themeClient", "surface"] : ["themeClient", "embedded", "instance"];
   const embedded = url.searchParams.getAll("embedded");
-  // A launch is the view itself; a ticket URL is refused.
+  // A launch is the view itself.
   if (!isSessionPath(url.pathname, kind)
     || url.searchParams.getAll("themeClient").length > 1
     || (themeClient !== null && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(themeClient))
     || surfaces.length > 1 || surfaces.some(surface => surface !== "panel")
     || embedded.length > 1 || embedded.some(value => value !== "1")
-    || [...url.searchParams.keys()].some(key => !allowed.includes(key))) throw new RefusedLaunch();
+    || [...url.searchParams.keys()].some(key => !allowed.includes(key))) throw new Error("Invalid Tether launch");
   return url;
 }
 
