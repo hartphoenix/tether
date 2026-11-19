@@ -1,21 +1,54 @@
 import type { Database } from "bun:sqlite";
-import { deliveryOf, isLocalHost } from "../hosts/routes/local";
+import { LOCAL_HOSTS, deliveryOf, isLocalHost } from "../hosts/routes/local";
+import { settled, type HostSubscription, type HostSignal, type ReachInventory } from "../../integrations/paseo/shared/turns";
+export type { HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
 
-import type { TurnBehavior, HostSubscription, HostSignal, ReachInventory } from "../../integrations/paseo/shared/turns";
-export type { TurnBehavior, HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
+export const MAX_LABEL_LENGTH = 60;
+/**
+ * How long a Go a host took but cannot look up waits for the agent's first call on the document,
+ * when the host never reports the agent idle. Proposed in evidence/F1.md; the value is Hart's.
+ */
+export const UNCONFIRMED_GO_LIMIT_MS = 2 * 60 * 60_000;
+/** What the reader shows for one agent on a document. `underway` is the working name of a Go in flight. */
+export type AgentState = "ready" | "busy" | "underway" | "failed" | "unavailable";
+export const GO_REASONS = {
+  idleWithoutCall: "The agent went idle without opening the document.",
+  limit: `The agent didn't open the document within ${UNCONFIRMED_GO_LIMIT_MS / 3_600_000} hours.`,
+  replaced: "Replaced by a later Go.",
+} as const;
 type Lease = { instance: string; token: string; until: number };
+type Activity = { running: boolean };
 const fail = (message: string, status = 409) => Object.assign(new Error(message), { code: "turn_conflict", status });
 const key = (documentId: string, agentId: string) => JSON.stringify([documentId, agentId]);
 const recipient = (subscription: Pick<HostSubscription, "agentId" | "recipientId">) => subscription.recipientId ?? subscription.agentId;
+const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/** The marker that ends every Go message; Paseo shows it as a document chip. */
+const goMarker = (path: string, documentId: string, signalId: string) => `<tether-turn path="${xml(path)}" document-id="${xml(documentId)}" signal-id="${signalId}" />`;
+/** A review carried in a Go: JSON with `<` escaped, so the block's end tag never occurs inside it. */
+const goReview = (review: string) => `<tether-review>${review.replaceAll("<", "\\u003c")}</tether-review>`;
+/** The review a Go's message carries, parsed; the message is its one copy. */
+export const carriedReview = (text: string): unknown => {
+  const block = /<tether-review>([^]*)<\/tether-review>/.exec(text)?.[1];
+  return block === undefined ? undefined : JSON.parse(block);
+};
+/** Rows of unsettled invitations; settled ones stay for receipts and are never read in bulk. */
+const UNSETTLED = `json_extract(payload, '$.state') IN ('pending', 'dispatching', 'sent', 'accepted')`;
 
-/** Durable human invitations. A claimed send is never implicitly replayed. */
+/**
+ * Durable Go invitations: one lifecycle for every host. A press is never refused. A send is
+ * repeated only by an adapter that proved the earlier one did not arrive.
+ */
 export class HostTurns {
   private listeners = new Set<() => void>();
   private leases = new Map<string, Lease>();
   private revision: number;
   private inventories = new Map<string, ReachInventory>();
+  /** Whether each host reports its recipient running a turn: a live fact, never stored. */
+  private activities = new Map<string, Activity>();
+  private limitTimer?: ReturnType<typeof setTimeout>;
   constructor(private db: Database, private now = Date.now) {
     this.revision = (db.query("SELECT revision FROM host_turn_meta").get() as { revision: number }).revision;
+    this.schedule();
   }
   connected(owner: string, hostId: string): boolean {
     const lease = this.leases.get(key(owner, hostId));
@@ -25,25 +58,29 @@ export class HostTurns {
   private changed(): void {
     this.db.query("UPDATE host_turn_meta SET revision=revision+1").run();
     this.revision++;
+    this.schedule();
     for (const listener of this.listeners) listener();
   }
-  /** Registrations whose participant a host delivers to. The endpoint and the path each have one home. */
+  close(): void { clearTimeout(this.limitTimer); }
+  /**
+   * Every registration, with the host that delivers to its participant. The endpoint and the path each
+   * have one home. A participant with no host endpoint (a converted `turn wait` watcher) is pulled.
+   */
   subscriptions(): HostSubscription[] {
     return (this.db.query(`SELECT r.document_id, r.participant_id, r.label, r.invitation_id, r.availability,
-        e.receiver_id, e.host_id, e.owner, d.path, d.machine_id
-      FROM registrations r JOIN endpoints e ON e.participant_id=r.participant_id AND e.host_id IS NOT NULL
+        e.receiver_id, COALESCE(e.host_id, '${LOCAL_HOSTS.terminal}') AS host_id, COALESCE(e.owner, 'local') AS owner, d.path, d.machine_id
+      FROM registrations r LEFT JOIN endpoints e ON e.participant_id=r.participant_id
       JOIN documents d ON d.id=r.document_id ORDER BY r.rowid`).all() as Array<Record<string, string | null>>).map(row => {
       const subscription: HostSubscription = { documentId: row.document_id!, path: row.path!, machineId: row.machine_id!, agentId: row.participant_id!,
-        recipientId: row.receiver_id ?? row.participant_id!, hostId: row.host_id!, owner: row.owner!, behavior: "steer" };
+        recipientId: row.receiver_id ?? row.participant_id!, hostId: row.host_id!, owner: row.owner! };
       if (row.label) subscription.label = row.label;
       if (row.invitation_id) subscription.signalId = row.invitation_id;
       if (row.availability) subscription.availability = row.availability;
-      subscription.behavior = this.preference(subscription) ?? "steer";
       return subscription;
     });
   }
-  private preference(s: Pick<HostSubscription, "owner" | "hostId" | "agentId" | "recipientId">): TurnBehavior | undefined {
-    return (this.db.query("SELECT behavior FROM host_turn_behaviors WHERE id=?").get(JSON.stringify([s.owner, s.hostId, recipient(s)])) as { behavior: TurnBehavior } | null)?.behavior;
+  private registration(documentId: string, agentId: string): HostSubscription | undefined {
+    return this.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
   }
   /** Store a registration and its participant's endpoint. */
   private put(s: HostSubscription): void {
@@ -65,6 +102,14 @@ export class HostTurns {
     this.db.query("INSERT INTO host_turn_signals VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload")
       .run(signal.signalId, signal.operationId, JSON.stringify(signal));
   }
+  /** End an unsettled invitation; a pending one, never sent, is cancelled rather than failed. */
+  private retire(signal: HostSignal, reason: string): void {
+    if (settled(signal.state)) return;
+    signal.state = signal.state === "pending" ? "cancelled" : "failed";
+    signal.reason = reason;
+    delete signal.wait;
+    this.saveSignal(signal);
+  }
   inventory(owner: string, hostId: string): ReachInventory | undefined {
     return this.connected(owner, hostId) ? this.inventories.get(key(owner, hostId)) : undefined;
   }
@@ -72,18 +117,24 @@ export class HostTurns {
     this.checkLease(owner, hostId, token);
     this.inventories.set(key(owner, hostId), inventory);
   }
-  private invitations(): HostSignal[] {
-    return (this.db.query("SELECT payload FROM host_turn_signals").all() as { payload: string }[])
-      .map(row => JSON.parse(row.payload) as HostSignal).filter(s => s.handoff && !["completed", "failed"].includes(s.state));
+  /** Every unsettled invitation. */
+  private unsettled(): HostSignal[] {
+    return (this.db.query(`SELECT payload FROM host_turn_signals WHERE ${UNSETTLED}`).all() as { payload: string }[])
+      .map(row => JSON.parse(row.payload) as HostSignal);
   }
-  invite(input: Omit<HostSignal, "signalId" | "requestedAt" | "state" | "behavior" | "handoff">): HostSignal {
+  /** Invitations of one registration, oldest first. */
+  private invitationsOf(documentId: string, agentId: string): HostSignal[] {
+    return this.unsettled().filter(s => !s.handoff && s.documentId === documentId && s.agentId === agentId)
+      .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  }
+  invite(input: Omit<HostSignal, "signalId" | "requestedAt" | "state" | "handoff">): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(input.operationId) as { payload: string } | null;
     if (prior) {
       const existing = JSON.parse(prior.payload) as HostSignal;
       if (!existing.handoff || existing.documentId !== input.documentId || existing.agentId !== input.agentId || existing.hostId !== input.hostId) throw fail("Operation ID was already used for another invitation.");
       return existing;
     }
-    const signal: HostSignal = { ...input, handoff: true, signalId: crypto.randomUUID(), requestedAt: new Date(this.now()).toISOString(), state: "pending", behavior: this.preference(input) ?? "steer" };
+    const signal: HostSignal = { ...input, handoff: true, signalId: crypto.randomUUID(), requestedAt: new Date(this.now()).toISOString(), state: "pending" };
     this.saveSignal(signal); this.changed(); return signal;
   }
   created(owner: string, hostId: string, token: string, signalId: string, agentId: string): HostSignal {
@@ -95,12 +146,12 @@ export class HostTurns {
     this.saveSignal(signal); this.changed(); return signal;
   }
   register(input: HostSubscription): HostSubscription {
-    const existing = this.subscriptions().find(s => s.documentId === input.documentId && s.agentId === input.agentId);
+    const existing = this.registration(input.documentId, input.agentId);
     // One endpoint per participant: while it has registrations, a new one must use the same host and receiver.
     const current = existing ?? this.subscriptions().find(s => s.agentId === input.agentId);
     if (current && (current.hostId !== input.hostId || current.owner !== input.owner)) throw fail("The agent is registered to a different host connection.");
     if (current && recipient(current) !== recipient(input)) throw fail("Use role takeover to change the receiving session.");
-    const subscription = { ...input, availability: existing?.availability ?? (isLocalHost(input.hostId) ? "Checking agent delivery" : undefined), behavior: this.preference(input) ?? input.behavior, signalId: existing?.signalId };
+    const subscription = { ...input, availability: existing?.availability ?? (isLocalHost(input.hostId) ? "Checking agent delivery" : undefined), signalId: existing?.signalId };
     this.put(subscription);
     this.changed();
     return subscription;
@@ -117,60 +168,49 @@ export class HostTurns {
     this.db.transaction(() => {
       for (const s of subscriptions) {
         if (recipient(s) === recipientId && s.hostId === hostId) continue;
-        const signal = s.signalId && this.signal(s.signalId);
-        if (signal && !["completed", "failed"].includes(signal.state)) {
-          signal.state = "failed";
-          signal.reason = "Role taken over; invitation retired without replay. The previous session may already have received it.";
-          this.saveSignal(signal);
-        }
+        for (const signal of this.invitationsOf(s.documentId, s.agentId)) this.retire(signal, "Role taken over; invitation retired without replay. The previous session may already have received it.");
         this.put({ ...s, recipientId, hostId, signalId: undefined, availability: undefined });
       }
     })();
     this.changed();
   }
   unregister(documentId: string, agentId: string, owner?: string): boolean {
-    const subscription = this.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
+    const subscription = this.registration(documentId, agentId);
     if (!subscription) return false;
     if (owner && owner !== "local" && subscription.owner !== owner) throw fail("This registration belongs to a different connection.", 403);
-    const signal = subscription.signalId && this.signal(subscription.signalId);
-    if (signal && !["completed", "failed"].includes(signal.state)) {
-      signal.state = "failed"; signal.reason = "Registration removed; delivery may already have been accepted.";
-      this.saveSignal(signal);
-    }
+    for (const signal of this.invitationsOf(documentId, agentId)) this.retire(signal, "Registration removed; delivery may already have been accepted.");
     this.db.query("DELETE FROM registrations WHERE document_id=? AND participant_id=?").run(documentId, agentId);
     this.changed();
     return true;
   }
-  private requestContext(documentId: string, agentId: string, operationId: string): { existing: HostSignal } | { subscription: HostSubscription } {
+  /**
+   * Build an invitation for a press; publishing it is a separate durable step. `review` is what the
+   * Go carries: the agent's review as review_start returns it.
+   */
+  prepare(documentId: string, agentId: string, operationId: string, review?: string): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
       if (signal.documentId !== documentId || signal.agentId !== agentId) throw fail("Operation ID was already used for a different turn.");
-      return { existing: signal };
+      return signal;
     }
-    const subscription = this.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
+    const subscription = this.registration(documentId, agentId);
     if (!subscription) throw fail("This agent is not registered on the document.");
-    const previous = subscription.signalId && this.signal(subscription.signalId);
-    if (previous && !["completed", "failed"].includes(previous.state)) throw fail("The previous turn still needs completion or delivery review.");
-    return { subscription };
-  }
-  /** Build an invitation; publishing it remains a separate durable operation. */
-  prepare(documentId: string, agentId: string, operationId: string): HostSignal {
-    const context = this.requestContext(documentId, agentId, operationId);
-    if ("existing" in context) return context.existing;
-    const { subscription } = context;
     const signalId = crypto.randomUUID();
-    const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    const signal: HostSignal = { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
-      text: `<tether-turn path="${xml(subscription.path)}" document-id="${xml(documentId)}" signal-id="${signalId}" />` };
-    return signal;
+    const marker = goMarker(subscription.path, documentId, signalId);
+    return { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
+      text: review === undefined ? marker : `${goReview(review)}\n\n${marker}` };
   }
-  /** Publish a prepared invitation once; routes never overwrite a claimed receipt. */
+  /**
+   * Publish a prepared invitation once. A press is never refused: an earlier press of the same
+   * registration that no adapter has claimed yet is replaced, since this one carries all it would.
+   */
   enqueue(signal: HostSignal, capture?: (s: HostSignal) => string): HostSignal {
-    const context = this.requestContext(signal.documentId, signal.agentId, signal.operationId);
-    if ("existing" in context) return context.existing;
-    const { subscription } = context;
+    const existing = this.signal(signal.signalId) ?? (this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(signal.operationId) as { payload: string } | null)?.payload;
+    if (existing) return typeof existing === "string" ? JSON.parse(existing) : existing;
+    if (!this.registration(signal.documentId, signal.agentId)) throw fail("This agent is not registered on the document.");
     this.db.transaction(() => {
+      for (const earlier of this.invitationsOf(signal.documentId, signal.agentId)) if (earlier.state === "pending") this.retire(earlier, GO_REASONS.replaced);
       if (capture) signal.text = capture(signal);
       this.saveSignal(signal);
       this.db.query("UPDATE registrations SET invitation_id=? WHERE document_id=? AND participant_id=?").run(signal.signalId, signal.documentId, signal.agentId);
@@ -178,33 +218,32 @@ export class HostTurns {
     this.changed();
     return signal;
   }
-  /** A reader may withdraw a held press, but never one whose delivery has begun. */
+  /** A reader may withdraw a press no adapter has claimed. */
   cancel(documentId: string, agentId: string, signalId: string): HostSignal {
-    const subscription = this.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
-    if (!subscription || subscription.signalId !== signalId) throw fail("This queued turn is no longer current.");
     const signal = this.signal(signalId);
-    if (signal?.state === "failed" && signal.reason === "Cancelled by the reader before delivery.") return signal;
-    if (!signal || signal.state !== "pending") throw fail("This turn has already started delivery and cannot be cancelled.");
-    signal.state = "failed";
-    signal.reason = "Cancelled by the reader before delivery.";
+    if (!signal || signal.handoff || signal.documentId !== documentId || signal.agentId !== agentId) throw fail("This queued turn is no longer current.");
+    if (signal.state === "cancelled") return signal;
+    if (signal.state !== "pending") throw fail("This turn has already started delivery and cannot be cancelled.");
+    signal.state = "cancelled";
+    delete signal.wait;
     this.saveSignal(signal);
     this.changed();
     return signal;
   }
+  /** The reader's view of each agent on a document, from its latest Go and its host's live reports. */
   agents(documentId: string) {
     return this.subscriptions().filter(s => s.documentId === documentId).map(s => {
       const signal = s.signalId ? this.signal(s.signalId) : undefined;
-      // A held/accepted local press keeps its delivery status; reachability gates the next press.
-      const activeLocal = isLocalHost(s.hostId) && signal && !["completed", "failed"].includes(signal.state);
-      const availability = !this.connected(s.owner, s.hostId) ? "The host turn adapter is disconnected"
-        : activeLocal ? undefined : s.availability;
-      // A durable unsent invitation stays queued through transport loss. It is not ready for a new press.
-      const queuedOffline = signal?.state === "pending" && !this.connected(s.owner, s.hostId);
-      const state = queuedOffline ? "queued" : availability ? "unavailable" : !signal || signal.state === "completed" || signal.state === "failed" ? "ready" : signal.state === "pending" ? "queued"
-        : signal.state === "accepted" ? "working" : "unavailable";
-      return { agentId: s.agentId, delivery: deliveryOf(s.hostId), label: s.label, behavior: signal && !["completed", "failed"].includes(signal.state) ? signal.behavior : s.behavior, state, signalId: signal?.signalId, acceptedAt: signal?.acceptedAt,
-        ...(state === "queued" && signal?.wait ? { wait: signal.wait } : {}),
-        reason: availability ?? (state === "ready" ? undefined : signal?.reason ?? (signal?.state === "dispatching" ? "Confirming host acceptance" : undefined)) };
+      const underway = !!signal && !settled(signal.state);
+      const unavailable = !this.connected(s.owner, s.hostId) ? "The host turn adapter is disconnected" : s.availability;
+      const busy = this.activities.get(this.activityKey(s.owner, s.hostId, recipient(s)))?.running === true;
+      const state: AgentState = underway ? "underway" : unavailable ? "unavailable" : signal?.state === "failed" ? "failed" : busy ? "busy" : "ready";
+      // A Go underway says what holds it: first the host's own unavailability, since nothing moves until it returns.
+      const reason = state === "unavailable" ? unavailable : state === "underway" ? unavailable ?? signal!.reason : state === "failed" ? signal!.reason : undefined;
+      return { agentId: s.agentId, delivery: deliveryOf(s.hostId), ...(s.label ? { label: s.label } : {}), state,
+        ...(reason ? { reason } : {}), ...(signal ? { signalId: signal.signalId } : {}),
+        ...(signal?.state === "pending" ? { cancellable: true } : {}),
+        ...(underway && !unavailable && signal!.wait ? { wait: signal!.wait } : {}) };
     });
   }
   lease(owner: string, hostId: string, instance: string): { token: string; until: number } {
@@ -223,44 +262,106 @@ export class HostTurns {
     const lease = this.leases.get(key(owner, hostId));
     if (!lease || lease.token !== token || lease.until <= this.now()) throw fail("The host lease expired.");
   }
+  /** Whether an invitation still belongs to a live registration and its receiver (or is a handoff). */
+  private current(signal: HostSignal): boolean {
+    if (signal.handoff) return true;
+    const registration = this.registration(signal.documentId, signal.agentId);
+    return !!registration && recipient(registration) === recipient(signal) && registration.hostId === signal.hostId;
+  }
   verify(owner: string, hostId: string, token: string, signalId: string): void {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
-    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "dispatching" || (!signal.handoff && !this.subscriptions().some(s => s.signalId === signalId))) throw fail("Signal is no longer dispatchable.");
+    if (!signal || signal.owner !== owner || signal.hostId !== hostId || signal.state !== "dispatching" || !this.current(signal)) throw fail("Signal is no longer dispatchable.");
   }
   snapshot(owner: string, hostId: string) {
     const subscriptions = this.subscriptions().filter(s => s.owner === owner && s.hostId === hostId);
-    return { revision: this.revision, subscriptions, signals: [...this.invitations().filter(s => s.owner === owner && s.hostId === hostId), ...subscriptions.flatMap(s => {
-      const signal = s.signalId && this.signal(s.signalId);
-      return signal && !["completed", "failed"].includes(signal.state) ? [signal] : [];
-    })] };
+    const live = new Set(subscriptions.map(s => key(s.documentId, s.agentId)));
+    return { revision: this.revision, subscriptions, signals: this.unsettled().filter(s => s.owner === owner && s.hostId === hostId && (s.handoff || live.has(key(s.documentId, s.agentId))))
+      .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)) };
   }
-  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "requeue" | "accepted" | "completed" | "failed" | "uncertain", input: { position?: unknown; reason?: string } = {}): HostSignal {
+  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "requeue" | "sent" | "accepted" | "completed" | "failed", input: { position?: unknown; reason?: string } = {}): HostSignal {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
     if (!signal || signal.owner !== owner || signal.hostId !== hostId) throw fail("Signal does not belong to this host connection.", 403);
-    const current = this.subscriptions().find(s => s.documentId === signal.documentId && s.agentId === signal.agentId);
-    if (!signal.handoff && current?.signalId !== signalId) throw fail("Signal is no longer current.");
+    if (!this.current(signal)) throw fail("Signal is no longer current.");
+    const at = new Date(this.now()).toISOString();
     if (action === "claim") {
       if (signal.state !== "pending") throw fail("Signal was already claimed; inspect acceptance instead of sending again.");
-      // Different documents must not dispatch concurrent turns to the same agent.
-      if (this.snapshot(owner, hostId).signals.some(s => s.signalId !== signalId && recipient(s) === recipient(signal) && s.state !== "pending")) throw fail("Another document has an active delivery to this agent.");
       signal.state = "dispatching"; signal.position = input.position; delete signal.wait;
     } else if (action === "requeue") {
-      // Only for a send known not to have reached the agent: it may be delivered again.
+      // Only for a send proven not to have reached the agent: it may be sent again.
       if (signal.state !== "dispatching") throw fail("Only an unsent claim can be requeued.");
       signal.state = "pending"; delete signal.position; delete signal.wait; signal.reason = input.reason?.slice(0, 400);
+      signal.resent = (signal.resent ?? 0) + 1;
+    } else if (action === "sent") {
+      // The host took it; only the agent's first call on the document will prove it arrived.
+      if (signal.state === "accepted" || signal.state === "sent") return signal;
+      if (signal.state !== "dispatching") throw fail("Signal is not being sent.");
+      signal.state = "sent"; signal.sentAt = at; delete signal.reason;
     } else if (action === "accepted") {
-      if (!["dispatching", "uncertain", "accepted"].includes(signal.state)) throw fail("Signal is not awaiting acceptance.");
-      signal.state = "accepted"; signal.acceptedAt ??= new Date(this.now()).toISOString(); delete signal.reason;
+      if (!["dispatching", "sent", "accepted"].includes(signal.state)) throw fail("Signal is not awaiting acceptance.");
+      signal.state = "accepted"; signal.sentAt ??= at; signal.acceptedAt ??= at; delete signal.reason;
     } else if (action === "completed") {
       if (signal.state !== "accepted" && signal.state !== "completed") throw fail("Completion requires confirmed acceptance.");
       signal.state = "completed"; delete signal.reason;
     } else {
-      if (signal.state === "completed" || signal.state === "failed") return signal;
-      signal.state = action; signal.reason = input.reason?.slice(0, 400) ?? "The host could not establish the turn outcome.";
+      if (settled(signal.state)) return signal;
+      signal.state = "failed"; signal.reason = input.reason?.slice(0, 400) ?? "The host could not deliver this Go.";
     }
     this.saveSignal(signal); this.changed(); return signal;
+  }
+  /**
+   * The agent made a call on the document: any Go of its registration there that was sent but not
+   * yet proven to arrive has arrived. The cheapest check, available on every host.
+   */
+  arrived(documentId: string, agentId: string): void {
+    const proven = this.invitationsOf(documentId, agentId).filter(s => s.state === "dispatching" || s.state === "sent");
+    if (!proven.length) return;
+    const at = new Date(this.now()).toISOString();
+    for (const signal of proven) { signal.state = "accepted"; signal.sentAt ??= at; signal.acceptedAt = at; delete signal.reason; this.saveSignal(signal); }
+    this.changed();
+  }
+  private activityKey(owner: string, hostId: string, recipientId: string): string { return JSON.stringify([owner, hostId, recipientId]); }
+  /**
+   * A host reports whether a recipient is running a turn. Idle at `at` (default now) ends each Go
+   * it had accepted before then, and fails each it took but never saw the agent act on.
+   * `error` is the host's report that the turn itself failed.
+   */
+  activity(owner: string, hostId: string, token: string, recipientId: string, running: boolean, input: { at?: number; error?: string } = {}): void {
+    this.checkLease(owner, hostId, token);
+    const id = this.activityKey(owner, hostId, recipientId), was = this.activities.get(id)?.running;
+    this.activities.set(id, { running });
+    let changed = was !== running;
+    if (!running) {
+      const at = input.at ?? this.now();
+      for (const signal of this.unsettled()) {
+        if (signal.handoff || signal.owner !== owner || signal.hostId !== hostId || recipient(signal) !== recipientId || !this.current(signal)) continue;
+        if (signal.state === "accepted" && Date.parse(signal.acceptedAt!) <= at) {
+          if (input.error) { signal.state = "failed"; signal.reason = input.error.slice(0, 400); } else { signal.state = "completed"; delete signal.reason; }
+        } else if (signal.state === "sent" && Date.parse(signal.sentAt!) < at) {
+          signal.state = "failed"; signal.reason = GO_REASONS.idleWithoutCall;
+        } else continue;
+        this.saveSignal(signal); changed = true;
+      }
+    }
+    if (changed) this.changed();
+  }
+  /** Fail each Go a host took but cannot look up, once the agent has not acted on it within the limit. */
+  expire(): void {
+    let changed = false;
+    for (const signal of this.unsettled()) {
+      if (signal.state !== "sent" || Date.parse(signal.sentAt!) + UNCONFIRMED_GO_LIMIT_MS > this.now()) continue;
+      signal.state = "failed"; signal.reason = GO_REASONS.limit; this.saveSignal(signal); changed = true;
+    }
+    if (changed) this.changed();
+  }
+  private schedule(): void {
+    clearTimeout(this.limitTimer);
+    const sent = this.db.query(`SELECT MIN(json_extract(payload, '$.sentAt')) AS at FROM host_turn_signals WHERE json_extract(payload, '$.state') = 'sent'`).get() as { at: string | null };
+    const due = sent.at ? Date.parse(sent.at) + UNCONFIRMED_GO_LIMIT_MS : Infinity;
+    if (!Number.isFinite(due)) return;
+    this.limitTimer = setTimeout(() => this.expire(), Math.max(0, due - this.now()) + 10);
+    this.limitTimer.unref?.();
   }
   /** Explain a pending press without changing its state. */
   note(owner: string, hostId: string, token: string, signalId: string, reason: string, wait?: HostSignal["wait"]): void {
@@ -279,10 +380,6 @@ export class HostTurns {
       this.db.query("UPDATE registrations SET availability=? WHERE document_id=? AND participant_id=?").run(reason ?? null, s.documentId, s.agentId);
       this.changed();
     }
-  }
-  behavior(owner: string, hostId: string, agentId: string, behavior: TurnBehavior): void {
-    this.db.query("INSERT INTO host_turn_behaviors VALUES(?,?) ON CONFLICT(id) DO UPDATE SET behavior=excluded.behavior").run(JSON.stringify([owner, hostId, agentId]), behavior);
-    this.changed();
   }
   revoke(owner: string): void { for (const id of this.leases.keys()) if (JSON.parse(id)[0] === owner) this.leases.delete(id); this.changed(); }
 }

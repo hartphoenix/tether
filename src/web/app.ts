@@ -263,8 +263,7 @@ let turnAgents: readonly TurnAgent[] = [];
 const agentMenu = createAgentMenu({
   go: {
     send: id => turnControls.send(id),
-    ready: id => turnAgents.some(agent => agent.agentId === id && agent.state === 'ready'),
-    queuedSignal: id => turnAgents.find(agent => agent.agentId === id && agent.state === 'queued' && agent.delivery)?.signalId,
+    queuedSignal: id => turnAgents.find(agent => agent.agentId === id && agent.cancellable)?.signalId,
     status: id => turnAgents.find(agent => agent.agentId === id),
     cancel: async (id, signalId) => { await api('api/turn-cancel', { method: 'POST', body: JSON.stringify({ agentId: id, signalId }) }); },
   },
@@ -275,7 +274,6 @@ const agentMenu = createAgentMenu({
     send: async input => { await api('api/agent-reach', { method: 'POST', body: JSON.stringify(input) }); },
   },
   hasGo: id => turnAgents.some(agent => agent.agentId === id),
-  hasRole: id => turnAgents.some(agent => agent.agentId === id && agent.delivery !== undefined),
   chat: {
     available: async roleId => (await api<{ available: boolean }>(`api/agent-chat?${new URLSearchParams({ roleId })}`)).available,
     open: async roleId => { await api('api/agent-chat', { method: 'POST', body: JSON.stringify({ roleId }) }); },
@@ -297,7 +295,7 @@ const turnControls = createTurnControls({
   request: async agentId => {
     const sequence = annotationState.maxSequence ?? 0, generation = documentGeneration;
     const result = await api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) });
-    if (generation === documentGeneration && result.state !== 'unavailable') {
+    if (generation === documentGeneration) {
       attentionSequence = Math.max(attentionSequence, sequence);
       applyAnnotationState(annotationState);
     }

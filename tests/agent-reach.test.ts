@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { agentChoices } from '../src/server/agent-reach';
 import { HostTurns } from '../src/server/host-turns';
 
-const registration = { documentId: 'doc', path: '/doc.md', machineId: 'machine', agentId: 'role', recipientId: 'paseo:a', hostId: 'host', owner: 'local', behavior: 'steer' as const };
+const registration = { documentId: 'doc', path: '/doc.md', machineId: 'machine', agentId: 'role', recipientId: 'paseo:a', hostId: 'host', owner: 'local' };
 test('receiver deduplication preserves document, profile, workspace, project, host order', () => {
   const choices = agentChoices({ documentId: 'doc', documentAgents: [{ agentId: 'role' }],
     registrations: [registration, { ...registration, documentId: 'other', agentId: 'other-role', recipientId: 'paseo:b' }], names: new Map([['role', 'Builder']]), hostId: 'host', workspaceId: 'ws',
@@ -16,12 +16,10 @@ test('receiver deduplication preserves document, profile, workspace, project, ho
   expect(outside.groups).toHaveLength(1);
   expect(outside.groups[0]!.agents[0]!.disabled).toBe(true);
 });
-test('handoffs persist without registration, inherit composer behavior and share dispatch fencing', () => {
+test('handoffs persist without registration and are never refused', () => {
   const db = goDatabase([["doc", "/doc.md", "machine"], ["other", "/other.md", "machine"], ["new-doc", "/new.md", "machine"]]); let turns = new HostTurns(db);
-  turns.behavior('local', 'host', 'paseo:a', 'queue');
   const input = { ...registration, operationId: 'op', text: 'handoff' };
   const signal = turns.invite(input);
-  expect(signal.behavior).toBe('queue');
   expect(turns.subscriptions()).toEqual([]);
   turns = new HostTurns(db);
   expect(turns.invite(input).signalId).toBe(signal.signalId);
@@ -29,8 +27,9 @@ test('handoffs persist without registration, inherit composer behavior and share
   const lease = turns.lease('local', 'host', 'instance');
   turns.update('local', 'host', lease.token, signal.signalId, 'claim');
   turns.verify('local', 'host', lease.token, signal.signalId);
+  // A second invitation to the same agent while the first is being sent is claimed too: the host decides.
   const second = turns.invite({ ...input, operationId: 'second' });
-  expect(() => turns.update('local', 'host', lease.token, second.signalId, 'claim')).toThrow('active delivery');
+  expect(turns.update('local', 'host', lease.token, second.signalId, 'claim').state).toBe('dispatching');
   turns.update('local', 'host', lease.token, signal.signalId, 'accepted');
   turns.update('local', 'host', lease.token, signal.signalId, 'completed');
   expect(turns.agents('doc')).toEqual([]);

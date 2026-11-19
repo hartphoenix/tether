@@ -5,7 +5,7 @@ import { TurnDispatcher, findTurnInput } from "../integrations/paseo/server/turn
 import type { TurnAgentHandle, TimelinePage, TurnHost } from "../integrations/paseo/server/turn-sdk";
 import type { TurnTransport } from "../integrations/paseo/server/turn-transport";
 
-function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgent?: TurnHost["createAgent"]) {
+function fixture(createAgent?: TurnHost["createAgent"]) {
   const db = goDatabase([["doc", "/document.md", "file-machine"], ["other-doc", "/other.md", "file-machine"], ["new-doc", "/new.md", "machine"]]), service = new HostTurns(db), lifetime = new AbortController();
   const entries: TimelinePage["entries"] = [];
   let status = "idle", permissions: unknown[] = [], lost = false, log = true;
@@ -25,16 +25,17 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
         startCursor: { epoch: "session-one", seq: selected[0]?.seq ?? 0 }, hasOlder: false, hasNewer: entries.some(e => e.seq > last) };
     } },
   };
-  service.register({ documentId: "doc", path: "/document.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: "paseo:agent", behavior });
-  // The mid-turn behavior is the agent's setting, not part of a registration.
-  if (behavior !== "steer") service.behavior("owner", "host", "paseo:agent", behavior);
+  service.register({ documentId: "doc", path: "/document.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: "paseo:agent" });
   const lease = service.lease("owner", "host", "instance");
   const transport: TurnTransport = {
     command: async input => {
       if (input.action === "created") return service.created("owner", "host", lease.token, input.signalId as string, input.agentId as string);
       if (input.action === "verify") return service.verify("owner", "host", lease.token, input.signalId as string);
-      if (input.action === "availability") return service.availability("owner", "host", lease.token, input.agentId as string, input.reason as string | undefined);
-      if (input.action === "note") return service.note("owner", "host", lease.token, input.signalId as string, input.reason as string, input.wait as { agentWorking: true });
+      if (input.action === "availability") {
+        service.availability("owner", "host", lease.token, input.agentId as string, input.reason as string | undefined);
+        if (typeof input.running === "boolean") service.activity("owner", "host", lease.token, input.agentId as string, input.running, input.error ? { error: input.error as string } : {});
+        return;
+      }
       return service.update("owner", "host", lease.token, input.signalId as string, input.action as any, input);
     }, events: async () => {},
   };
@@ -54,18 +55,18 @@ function fixture(behavior: "queue" | "steer" | "interrupt" = "steer", createAgen
   };
 }
 
-test("a reader can cancel only the current queued signal before delivery is claimed", () => {
+test("a reader can cancel a press before delivery is claimed, and only then", () => {
   const db = goDatabase([["doc", "/document.md", "file-machine"], ["other-doc", "/other.md", "file-machine"], ["new-doc", "/new.md", "machine"]]), turns = new HostTurns(db);
   try {
     turns.lease("local", "host", "worker");
-    turns.register({ documentId: "doc", path: "/document.md", machineId: "machine", hostId: "host", owner: "local", agentId: "codex:agent", behavior: "steer" });
+    turns.register({ documentId: "doc", path: "/document.md", machineId: "machine", hostId: "host", owner: "local", agentId: "codex:agent" });
     const first = turns.enqueue(turns.prepare("doc", "codex:agent", "first"));
-    expect(turns.agents("doc")[0]?.state).toBe("queued");
-    expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("failed");
-    expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("failed");
+    expect(turns.agents("doc")[0]).toMatchObject({ state: "underway", cancellable: true });
+    expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("cancelled");
+    expect(turns.cancel("doc", "codex:agent", first.signalId).state).toBe("cancelled");
     expect(turns.agents("doc")[0]).toMatchObject({ state: "ready" });
     const second = turns.enqueue(turns.prepare("doc", "codex:agent", "second"));
-    expect(() => turns.cancel("doc", "codex:agent", first.signalId)).toThrow("no longer current");
+    expect(() => turns.cancel("other-doc", "codex:agent", second.signalId)).toThrow("no longer current");
     const lease = turns.lease("local", "host", "worker");
     turns.update("local", "host", lease.token, second.signalId, "claim");
     expect(() => turns.cancel("doc", "codex:agent", second.signalId)).toThrow("already started delivery");
@@ -103,7 +104,7 @@ test("event replay, stale lifecycle notifications and idle reconnects cause no d
     f.set({ status: "idle" }); await f.settle();
     expect(f.service.signal(signal.signalId)?.state).toBe("completed");
     f.press("next"); await f.settle(); f.dispatcher.wake("paseo:agent"); await f.settle();
-    expect(f.sends).toHaveLength(2); expect(f.service.agents("doc")[0]!.state).toBe("working");
+    expect(f.sends).toHaveLength(2); expect(f.service.agents("doc")[0]!.state).toBe("underway");
   } finally { f.close(); }
 });
 for (const lost of [false, true]) {
@@ -120,7 +121,7 @@ for (const lost of [false, true]) {
       };
       // Replayed durable acceptance must survive loss of the original timeline.
       f.dispatcher.update(f.service.snapshot("owner", "host")); await f.settle();
-      expect(f.service.agents("doc")[0]?.state).toBe("working");
+      expect(f.service.agents("doc")[0]?.state).toBe("underway");
       f.set({ status: "idle", permissions: [{}] }); await f.settle();
       expect(f.service.signal(signal.signalId)?.state).toBe("accepted");
       f.set({ permissions: [] }); await f.settle();
@@ -131,55 +132,54 @@ for (const lost of [false, true]) {
       f.set({ lost: false });
       f.press("next"); await f.settle();
       expect(f.sends).toHaveLength(2);
-      expect(f.service.agents("doc")[0]?.state).toBe("working");
+      expect(f.service.agents("doc")[0]?.state).toBe("underway");
     } finally { f.close(); }
   });
 }
 
-test("busy agents preserve steer, interrupt and queue; permissions stay visible", async () => {
-  for (const behavior of ["steer", "interrupt", "queue"] as const) {
-    const f = fixture(behavior);
-    try {
-      f.set({ status: "running" }); f.press(); await f.settle();
-      expect(f.sends).toHaveLength(behavior === "queue" ? 0 : 1);
-      if (behavior === "queue") {
-        expect(f.service.agents("doc")[0]).toMatchObject({ state: "queued", wait: { agentWorking: true } });
-        f.set({ status: "idle" }); await f.settle();
-      }
-      expect(f.sends[0]!.options.activeTurnBehavior).toBe(behavior === "queue" ? "steer" : behavior);
-      f.set({ permissions: [{}] }); await f.settle();
-      expect(f.service.agents("doc")[0]!.reason).toContain("permission");
-      f.set({ status: "idle", permissions: [] }); await f.settle();
-      expect(f.service.agents("doc")[0]!.state).toBe("ready");
-    } finally { f.close(); }
-  }
+test("a press while the agent is running is delivered at once and steers its turn; permissions stay visible", async () => {
+  const f = fixture();
+  try {
+    f.set({ status: "running" }); await f.settle();
+    expect(f.service.agents("doc")[0]!.state).toBe("busy");
+    const signal = f.press(); await f.settle();
+    expect(f.sends).toHaveLength(1);
+    expect(f.sends[0]!.options).toEqual({ messageId: signal.signalId, activeTurnBehavior: "steer" });
+    expect(f.service.agents("doc")[0]!.state).toBe("underway");
+    f.set({ permissions: [{}] }); await f.settle();
+    expect(f.service.agents("doc")[0]!.state).toBe("underway");
+    f.set({ status: "idle", permissions: [] }); await f.settle();
+    expect(f.service.agents("doc")[0]!.state).toBe("ready");
+  } finally { f.close(); }
 });
-test("lost send response recovers from the input log; absence alone never resends", async () => {
+test("a lost answer is settled by lookup: found is accepted; proven absent is sent once more with the same message ID, then fails", async () => {
   const f = fixture();
   try {
     f.set({ lost: true }); const first = f.press(); await f.settle();
     expect(f.service.signal(first.signalId)?.state).toBe("accepted"); expect(f.sends).toHaveLength(1);
     f.set({ status: "idle" }); await f.settle();
+    // Not in the log: proven absent, so it is sent again, byte for byte; Paseo would also deduplicate it.
     f.set({ log: false }); const second = f.press("second"); await f.settle();
-    expect(f.service.signal(second.signalId)?.state).toBe("uncertain");
-    f.dispatcher.update(f.service.snapshot("owner", "host")); await f.settle();
-    expect(f.sends).toHaveLength(2);
-    f.entries.push({ seq: f.entries.length + 1, item: { type: "user_message", text: second.text, clientMessageId: second.signalId } });
-    f.entries.push({ seq: f.entries.length + 1, item: { type: "user_message", text: "A later input" } });
-    f.set({ status: "idle" }); await f.settle();
-    expect(f.service.signal(second.signalId)?.state).toBe("completed"); expect(f.sends).toHaveLength(2);
+    expect(f.sends.slice(1).map(s => s.options.messageId)).toEqual([second.signalId, second.signalId]);
+    expect(f.sends[1]!.text).toBe(f.sends[2]!.text);
+    expect(f.service.signal(second.signalId)).toMatchObject({ state: "failed", reason: "Paseo didn't deliver the Go.", resent: 1 });
+    expect(f.service.agents("doc")[0]).toMatchObject({ state: "failed", reason: "Paseo didn't deliver the Go." });
+    // The resend arrived after all: logged, it is accepted.
+    f.set({ log: true }); const third = f.press("third"); await f.settle();
+    expect(f.service.signal(third.signalId)?.state).toBe("accepted");
   } finally { f.close(); }
 });
-test("idle after timeline replacement cannot confirm or resend an uncertain delivery", async () => {
+test("a lost answer that the log can't settle fails after the short wait, without a resend", async () => {
   const f = fixture();
   try {
     f.set({ lost: true, log: false });
+    const refetch = f.handle.timeline.refetch;
+    f.handle.send = async (text, options) => { f.sends.push({ text, options }); f.handle.timeline.refetch = async () => { throw new Error("log unreachable"); }; throw new Error("Response lost"); };
     const signal = f.press(); await f.settle();
-    expect(f.service.signal(signal.signalId)?.state).toBe("uncertain");
-    f.handle.timeline.refetch = async () => ({ entries: [], epoch: "replacement", endCursor: null, startCursor: null, hasOlder: false, hasNewer: false });
-    f.set({ status: "idle" }); await f.settle();
+    expect(f.service.signal(signal.signalId)).toMatchObject({ state: "failed", reason: "Paseo didn't confirm the Go arrived." });
+    expect(f.sends).toHaveLength(1);
+    f.handle.timeline.refetch = refetch;
     f.dispatcher.update(f.service.snapshot("owner", "host")); await f.settle();
-    expect(f.service.signal(signal.signalId)?.state).toBe("uncertain");
     expect(f.sends).toHaveLength(1);
   } finally { f.close(); }
 });
@@ -190,21 +190,23 @@ test("recipient search crosses later inputs within its bounded pre-send range", 
     const signal = f.press(); signal.position = { epoch: "session-one", seq: 0 };
     f.entries.push({ seq: 1, item: { type: "user_message", clientMessageId: signal.signalId } });
     for (let i = 2; i < 300; i++) f.entries.push({ seq: i, item: { type: "assistant_message", text: "later" } });
-    expect(await findTurnInput(f.handle, signal)).toBe(true);
+    expect(await findTurnInput(f.handle, signal)).toBe("found");
     signal.position = { epoch: "different-session", seq: 0 };
-    expect(await findTurnInput(f.handle, signal)).toBe(false);
+    expect(await findTurnInput(f.handle, signal)).toBe("unknown");
+    signal.position = { epoch: "session-one", seq: 1 };
+    signal.signalId = "never-sent";
+    expect(await findTurnInput(f.handle, signal)).toBe("absent");
     await f.settle();
   } finally { f.close(); }
 });
-test("queued invitations on another document proceed after the first completes", async () => {
-  const f = fixture("queue");
+test("one agent's presses on two documents both reach it, whatever it is doing", async () => {
+  const f = fixture();
   try {
-    f.service.register({ documentId: "other-doc", path: "/other.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: "paseo:agent", behavior: "queue" });
+    f.service.register({ documentId: "other-doc", path: "/other.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: "paseo:agent" });
     f.press();
     f.service.enqueue(f.service.prepare("other-doc", "paseo:agent", "other"));
-    await f.settle(); expect(f.sends).toHaveLength(1);
-    f.set({ status: "idle" }); await f.settle();
-    expect(f.sends).toHaveLength(2); expect(f.sends[1]!.text).toContain('path="/other.md"');
+    await f.settle(); expect(f.sends).toHaveLength(2);
+    expect(f.sends[1]!.text).toContain('path="/other.md"');
   } finally { f.close(); }
 });
 
@@ -223,9 +225,9 @@ test("a registration removed after claim cannot cross the host send boundary", a
   } finally { f.close(); }
 });
 
-for (const behavior of ["steer", "interrupt", "queue"] as const) {
-  test(`closed sessions resume only on Go (${behavior})`, async () => {
-    const f = fixture(behavior);
+{
+  test("closed sessions resume only on Go", async () => {
+    const f = fixture();
     try {
       const refetch = f.handle.timeline.refetch;
       let restores = 0;
@@ -254,8 +256,10 @@ test("closed archived and permission-blocked sessions never restore", async () =
       let reads = 0;
       f.handle.refresh = async () => ({ agent: { status: "closed", ...blocked } });
       f.handle.timeline.refetch = async () => { reads++; throw Error("must not restore"); };
-      f.press(); await f.settle();
-      expect(f.service.agents("doc")[0]?.state).toBe("unavailable");
+      const signal = f.press(); await f.settle();
+      // A missing agent fails the Go with its reason; a permission prompt holds it.
+      expect(f.service.agents("doc")[0]).toMatchObject(blocked.archivedAt ? { state: "unavailable", reason: "Paseo agent is missing or archived." } : { state: "underway", signalId: signal.signalId });
+      if (blocked.archivedAt) expect(f.service.signal(signal.signalId)).toMatchObject({ state: "failed", reason: "Paseo agent is missing or archived." });
       expect(reads).toBe(0); expect(f.sends).toHaveLength(0);
     } finally { f.close(); }
   }
@@ -269,15 +273,15 @@ test("restoration failure is visible and does not retry in the background", asyn
     f.handle.timeline.refetch = async () => { attempts++; throw Error("provider unavailable"); };
     const signal = f.press(); await f.settle();
     expect(f.service.signal(signal.signalId)?.state).toBe("failed");
-    expect(f.service.signal(signal.signalId)?.reason).toContain("could not restore");
+    expect(f.service.signal(signal.signalId)?.reason).toBe("Paseo couldn't reopen the agent's conversation.");
     f.dispatcher.wake("paseo:agent"); await f.settle();
     expect(attempts).toBe(1); expect(f.sends).toHaveLength(0);
   } finally { f.close(); }
 });
 
-test("restoration rechecks archive, permissions and queue status before claiming", async () => {
-  for (const state of [{ status: "idle", archivedAt: "2026-01-01" }, { status: "idle", pendingPermissions: [{}] }, { status: "running" }]) {
-    const f = fixture("queue");
+test("restoration rechecks archive and permissions before claiming", async () => {
+  for (const state of [{ status: "idle", archivedAt: "2026-01-01" }, { status: "idle", pendingPermissions: [{}] }]) {
+    const f = fixture();
     try {
       f.set({ status: "closed" });
       const refetch = f.handle.timeline.refetch;
@@ -287,23 +291,23 @@ test("restoration rechecks archive, permissions and queue status before claiming
       };
       const signal = f.press(); await f.settle();
       expect(f.sends).toHaveLength(0);
-      expect(f.service.signal(signal.signalId)?.state).toBe("pending");
+      expect(f.service.signal(signal.signalId)?.state).toBe("archivedAt" in state ? "failed" : "pending");
     } finally { f.close(); }
   }
 });
 
-test("a closed session with an uncertain send recovers evidence without resending", async () => {
+test("a send an earlier adapter left in flight is found in the log, without a resend; the closed agent's turn is over", async () => {
   const f = fixture();
   try {
-    f.set({ lost: true, log: false }); const signal = f.press(); await f.settle();
-    expect(f.service.signal(signal.signalId)?.state).toBe("uncertain");
     f.set({ status: "closed" }); await f.settle();
-    expect(f.sends).toHaveLength(1);
-    expect(f.service.signal(signal.signalId)?.state).toBe("uncertain");
+    f.dispatcher.stop();
+    const signal = f.press();
+    const lease = f.service.lease("owner", "host", "instance");
+    f.service.update("owner", "host", lease.token, signal.signalId, "claim", { position: { epoch: "session-one", seq: 0 } });
     f.entries.push({ seq: 1, item: { type: "user_message", clientMessageId: signal.signalId } });
-    f.set({ status: "idle" }); await f.settle();
+    f.dispatcher.update(f.service.snapshot("owner", "host")); await f.settle();
     expect(f.service.signal(signal.signalId)?.state).toBe("completed");
-    expect(f.sends).toHaveLength(1);
+    expect(f.sends).toHaveLength(0);
   } finally { f.close(); }
 });
 
@@ -323,14 +327,12 @@ test("archival after claim is rechecked before sending", async () => {
   } finally { f.close(); }
 });
 
-test('handoffs use the existing queue/steer send path without registering their document', async () => {
+test('handoffs use the same steering send path without registering their document', async () => {
   const f = fixture();
   try {
-    f.service.behavior('owner', 'host', 'paseo:agent', 'queue');
     f.set({ status: 'running' }); await f.settle();
     const signal = f.service.invite({ documentId: 'new-doc', path: '/new.md', machineId: 'machine', hostId: 'host', owner: 'owner', agentId: 'paseo:agent', operationId: 'handoff', text: 'Run turn assign handoff' });
-    await f.settle(); expect(f.sends).toHaveLength(0);
-    f.set({ status: 'idle' }); await f.settle();
+    await f.settle();
     expect(f.sends).toHaveLength(1);
     expect(f.sends[0]!.text).toBe('Run turn assign handoff');
     expect(f.sends[0]!.options.activeTurnBehavior).toBe('steer');
@@ -344,7 +346,7 @@ test('handoffs use the existing queue/steer send path without registering their 
 
 test('new agent creation precedes its first handoff send and does not replay on updates', async () => {
   const creations: string[][] = [];
-  const f = fixture('steer', async (workspace, template, operation) => { creations.push([workspace, template!, operation]); return 'paseo:created'; });
+  const f = fixture(async (workspace, template, operation) => { creations.push([workspace, template!, operation]); return 'paseo:created'; });
   try {
     const signal = f.service.invite({ documentId: 'new-doc', path: '/new.md', machineId: 'machine', hostId: 'host', owner: 'owner', agentId: 'paseo:new', operationId: 'create', text: 'First handoff', create: { workspaceId: 'workspace', templateId: 'paseo:agent' } });
     await f.settle();

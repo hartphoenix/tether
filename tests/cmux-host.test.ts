@@ -896,6 +896,8 @@ test("reads cmux's prompt state and pastes one submitted Tether line without --f
     ["cmux", "paste", "--workspace", ids.workspace, "--surface", ids.source, "--submit", "--", line],
     ["cmux", "rpc", "surface.input_state", JSON.stringify({ workspace_id: ids.workspace, surface_id: ids.source })],
   ]);
+  // Typed text reaches a terminal, where a newline submits and control characters act: the typing
+  // route cannot carry a Go's comments, so it declares that it cannot and types only this line.
   for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "-flag", "a; b"]) await expect(host.typeLine(target, text)).rejects.toMatchObject({ code: "invalid_target" });
   expect(calls).toHaveLength(3);
 });
@@ -930,7 +932,22 @@ test("typing is allowed only for an idle agent at an empty prompt with nothing o
   }
 });
 
-test("sends one Tether line as a cmux agent message, refusing anything shell- or terminal-meaningful", async () => {
+test("a Go the system can't hand to cmux (a NUL, or too large) is refused with its reason, never cut or sent short", async () => {
+  let refuse: string | undefined;
+  const host = await detected(async command => {
+    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
+    if (command.includes("identify")) return ok(identity);
+    if (refuse) throw Object.assign(new Error("spawn refused"), { code: refuse });
+    return ok({});
+  });
+  const target = { workspaceId: ids.workspace, surfaceId: ids.source };
+  refuse = "E2BIG";
+  await expect(host.sendAgentMessage(target, "x")).rejects.toMatchObject({ code: "message_refused", message: "The Go is too large for cmux to take." });
+  refuse = "ERR_INVALID_ARG_VALUE";
+  await expect(host.sendAgentMessage(target, "x")).rejects.toMatchObject({ code: "message_refused", message: "The Go holds a character cmux can't take." });
+});
+
+test("a cmux agent message carries the whole Go as its JSON body, byte for byte, typing nothing", async () => {
   const calls: string[][] = [];
   let reply: Record<string, unknown> = {};
   const host = await detected(async command => {
@@ -947,9 +964,12 @@ test("sends one Tether line as a cmux agent message, refusing anything shell- or
   const line = `tether-turn: take your next turn on document id:${ids.workspace} signal ${ids.source}`;
   expect(await host.sendAgentMessage(target, line)).toEqual({ id: messageId });
   expect(calls).toEqual([["cmux", "rpc", "agent.message.send", JSON.stringify({ target: ids.source, body: line, from: "Tether" })]]);
-  for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "<tether-turn path=\"/x\" />", "-flag", "a; b"]) await expect(host.sendAgentMessage(target, text)).rejects.toMatchObject({ code: "invalid_target" });
+  const go = `<tether-review>{"threads":[{"body":"Line one\nsecond \"quoted\" 'single' \`code\` \\u003cb>"}]}</tether-review>\n- a leading dash line\n$(id); a\x07 b\n\n<tether-turn path="/x" document-id="d" signal-id="s" />`;
+  expect(await host.sendAgentMessage(target, go)).toEqual({ id: messageId });
+  expect(JSON.parse(calls[1]![3]!).body).toBe(go);
+  // Only the target is checked: a message is not typed anywhere.
   await expect(host.sendAgentMessage({ workspaceId: "w", surfaceId: ids.source }, "x")).rejects.toMatchObject({ code: "invalid_target" });
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
   // A message queued for a surface without an agent is withdrawn rather than left to arrive later.
   calls.length = 0;
   reply = { id: messageId, state: "queued", recipient_surface_id: ids.source, recipient_has_agent: false };

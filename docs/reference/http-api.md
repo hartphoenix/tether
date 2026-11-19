@@ -52,17 +52,17 @@ An `initialize` request:
 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
 ```
 
-`instructions` tells agents how to page, retry, quote and acknowledge. Each tool has a one-line description and a `readOnlyHint` annotation:
+`instructions` tells agents how to page, retry, quote and acknowledge, and how to read a Go message. Each tool has a one-line description and a `readOnlyHint` annotation:
 
 | Tool | Read-only | Does | `/control/*` route |
 | --- | --- | --- | --- |
 | `review_start` | yes | Returns each thread with new activity, `reviewState` and a `cursor`, as the CLI's `pending` | `/control/review/pending` |
 | `thread` | yes | Returns one thread's whole history: status, sequence, selection and messages | `/control/review/thread` |
-| `reply` | no | Replies in a thread, resolving it when `resolve` is true | `/control/review/reply` |
+| `reply` | no | Replies in a thread, resolving it when `resolve` is true; the reply acknowledges the thread up to itself | `/control/review/reply` |
 | `set_status` | no | Resolves or reopens a thread | `/control/review/resolve`, `/control/review/reopen` |
 | `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats | `/control/review/comment` |
 | `read` | yes | Reads the body, outline, a thread's context, a diff or one event | `/control/document/read`, `/control/document/outline`, `/control/document/context`, `/control/document/diff`, `/control/review/event` |
-| `acknowledge` | no | Records that the review up to a cursor was handled | `/control/review/acknowledge` |
+| `acknowledge` | no | Records that the review up to a cursor was handled: a body change, and threads not replied to | `/control/review/acknowledge` |
 | `folio_add` | no | Adds Markdown files to Folio | `/control/folio/add` |
 
 No tool sends a turn: only the human can press Go.
@@ -136,9 +136,9 @@ A thread is `unreceived` when the human wrote its root comment, nobody has repli
 
 ### Go
 
-- `POST api/turn` with `{agentId, operationId}` presses an agent's Go button. It returns `{signalId, agentId, state, reason?}`, plus `cursor` and `sequence` for watcher delivery. Repeating an operation ID returns the original signal; using it for a different agent is refused.
-- `POST api/turn-cancel` cancels a queued press before the host claims it.
-- `GET api/turns` returns each agent's state, busy-agent behavior, reason, signal ID and acceptance time. The reader's events carry the same snapshots.
+- `POST api/turn` with `{agentId, operationId}` presses an agent's Go button, in any state. It returns `{signalId, agentId, state, reason?}`. Repeating an operation ID returns the original signal; using it for a different agent is refused.
+- `POST api/turn-cancel` cancels a press before a host takes it.
+- `GET api/turns` returns each agent's `state` (`ready`, `busy`, `underway`, `failed` or `unavailable`, as in the [CLI reference](cli.md#turn-signals)), `reason`, `wait`, `cancellable` and the latest signal ID. The reader's events carry the same snapshots.
 - `GET api/turn-prompt` returns `{prompt, host}`: an assignment prompt for an empty Go slot, or with `?agentId=ROLE_ID` a takeover prompt for that role. `?add=1` returns a prompt that adds another agent. `host` is `paseo`, `cmux`, `browser` or `unknown`. Each prompt is one sentence and a command with a handoff reference that expires after seven days.
 - In a local Paseo reader, `GET api/agent-chat?roleId=…` reports `{available}`, and `POST api/agent-chat` with `{roleId}` asks the Paseo plugin to open that role's agent chat.
 

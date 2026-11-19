@@ -677,8 +677,7 @@ export function mountFolio(
   const agentMenu = createAgentMenu({
     go: {
       send: async (id, documentId) => { await agentControls.get(documentId!)?.send(id); },
-      ready: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id && agent.state === 'ready'),
-      queuedSignal: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id && agent.state === 'queued' && agent.delivery)?.signalId,
+      queuedSignal: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id && agent.cancellable)?.signalId,
       status: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id) as TurnAgent | undefined,
       cancel: async (id, signalId, documentId) => { await jsonPost('turn-cancel', { agentId: id, signalId, documentId }); await revalidate(); },
       doubleClickHint: true,
@@ -695,7 +694,6 @@ export function mountFolio(
       send: async input => { await jsonPost("agent-reach", input); },
     },
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
-    hasRole: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id && agent.delivery !== undefined),
     saveName: async (id, name, documentId) => {
       await jsonPost("identities/rename", { id, name, documentId });
       await revalidate();

@@ -2,7 +2,6 @@ import type { HostCapabilities } from "../shared/contracts";
 import type { HostAdapter, HostTarget, OpenViewRequest, OpenViewResult } from "./host-adapter";
 import type { PullIntentInput, PullOrigin } from "./pull-queue";
 import { createBrowserHost } from "./browser";
-import { PaseoTurnDelivery } from "./paseo-turns";
 
 export const PASEO_HOST = "paseo";
 
@@ -28,14 +27,12 @@ export function paseoLaunchTarget(env: NodeJS.ProcessEnv = process.env): HostTar
  * moves the user's focus unasked.
  */
 export class PaseoHostAdapter implements HostAdapter {
-  readonly turnDelivery: PaseoTurnDelivery;
   readonly id = "paseo" as const;
   private readonly env: NodeJS.ProcessEnv;
   private readonly fallback: HostAdapter;
 
   constructor(private readonly options: PaseoHostOptions) {
     this.env = options.env ?? process.env;
-    this.turnDelivery = new PaseoTurnDelivery({ env: this.env });
     this.fallback = options.fallback ?? createBrowserHost();
   }
 

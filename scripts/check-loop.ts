@@ -149,19 +149,22 @@ try {
   await ready.waitFor({ state: "attached" });
   if (!await ready.isVisible()) await railToggle.click();
   await ready.click();
-  await page.locator('.wm-turn-agent[data-state="queued"]').waitFor({ state: "attached" });
+  const underway = page.locator('.wm-turn-agent[data-state="underway"]');
+  await underway.waitFor({ state: "attached" });
   const [signal] = runningDaemon.hostTurns.snapshot("local", hostId).signals;
   assert(signal, "Go did not deliver a signal to the test host");
   assert.equal(signal.documentId, grant.documentId);
   assert.equal(signal.recipientId, agentId);
   runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "claim");
   runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "accepted");
-  await page.locator('.wm-turn-agent[data-state="working"]').waitFor({ state: "attached" });
+  runningDaemon.hostTurns.activity("local", hostId, lease.token, agentId, true);
 
-  // Step 4. Read as the assigned agent, then reply through MCP and the public CLI.
-  const turnReview = await tool("review_start", { doc: path, actor, agent_id: agentId });
+  // Step 4. The Go carries the review: the agent replies from it, through MCP and the public CLI, with no call first.
+  const carried = /<tether-review>([\s\S]*)<\/tether-review>/.exec(signal.text)?.[1];
+  assert(carried, "The Go did not carry the review");
+  const turnReview = JSON.parse(carried) as ToolResults["review_start"];
   assert(turnReview.threads.some(({ id, messages }) =>
-    id === threadId && messages?.[0]?.body === "Loop comment"), "The Go agent did not receive the comment");
+    id === threadId && messages?.[0]?.body === "Loop comment"), "The Go did not carry the comment");
   await tool("reply", {
     doc: path, actor, agent_id: agentId, id: threadId, text: "Reply through the tools", operation_id: crypto.randomUUID(),
   });
@@ -211,8 +214,10 @@ try {
   const addedLines = diff.diff.split("\n").filter(line => line.startsWith("+"));
   assert.deepEqual(addedLines, [`+${editedLine}`], "The diff did not show the single edited line");
 
-  // Finish the Go turn.
-  runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "completed");
+  // The Go stays underway through the agent's turn; it ends when the test host reports the agent idle.
+  assert.equal(await underway.count(), 1, "The Go left underway before the host reported the turn finished");
+  runningDaemon.hostTurns.activity("local", hostId, lease.token, agentId, false);
+  assert.equal(runningDaemon.hostTurns.signal(signal.signalId)?.state, "completed");
   await ready.waitFor({ state: "attached" });
 
   /** Wait until a file holds a line, as a save reaches disk. */
@@ -275,4 +280,4 @@ try {
   }
 }
 
-console.log("Loop check passed: open, comment, Go, replies through tools and CLI, reader update, resolve, edit and diff, a CLI save, a move the view follows, and archives from the reader and the CLI.");
+console.log("Loop check passed: open, comment, Go carrying the comment, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, edit and diff, a CLI save, a move the view follows, and archives from the reader and the CLI.");

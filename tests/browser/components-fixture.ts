@@ -43,7 +43,7 @@ Object.assign(window, {
       const state = { sends: 0, actions: 0 };
       const identity = { id: 'agent', name: 'Agent', kind: 'agent' as const, icon: 'flame', colorSlot: 1 };
       const controls = createTurnControls({ compact: true, identity: () => identity, notice() {},
-        request: async agentId => { state.sends++; return { agentId, signalId: 'signal', sequence: 1, cursor: '', state: 'working' }; },
+        request: async agentId => { state.sends++; return { agentId, signalId: 'signal', state: 'underway' }; },
         agentMenu: (_id, x, y) => openAgentMenu({ x, y, go: { identity, send: async () => { state.actions++; } },
           rename() { state.actions++; }, async add() { state.actions++; }, notice() {} }),
       });

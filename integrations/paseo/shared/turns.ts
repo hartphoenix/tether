@@ -1,20 +1,29 @@
-export type TurnBehavior = "steer" | "interrupt" | "queue";
 export type HostSubscription = {
   documentId: string; path: string; machineId: string; agentId: string; hostId: string;
-  owner: string; availability?: string; label?: string; behavior: TurnBehavior; signalId?: string;
+  owner: string; availability?: string; label?: string; signalId?: string;
   /** Host session receiving this role's invitations; absent in legacy registrations. */
   recipientId?: string;
 };
+/**
+ * One Go press. `pending` until an adapter claims it; `dispatching` while it sends; `sent` when the
+ * host took it but the adapter cannot look it up, so only the agent's first call on the document
+ * proves arrival; `accepted` once arrival is proven. It ends `completed` when the host reports the
+ * turn finished, `failed` with a reason, or `cancelled` before delivery.
+ */
+export type InvitationState = "pending" | "dispatching" | "sent" | "accepted" | "completed" | "failed" | "cancelled";
 export type HostSignal = HostSubscription & {
   signalId: string; operationId: string; requestedAt: string; text: string;
-  state: "pending" | "dispatching" | "accepted" | "completed" | "failed" | "uncertain";
-  acceptedAt?: string; reason?: string; position?: unknown;
+  state: InvitationState;
+  sentAt?: string; acceptedAt?: string; reason?: string; position?: unknown;
+  /** Sends made after a check proved an earlier one did not arrive. */
+  resent?: number;
   /** Optional observed blockers for a pending press. Hosts may omit this. */
   wait?: { agentWorking?: boolean; input?: "draft" | "dialog" };
   /** A handoff sends a prompt without granting a Go registration. */
   handoff?: boolean;
   create?: { workspaceId: string; templateId?: string };
 };
+export const settled = (state: InvitationState) => state === "completed" || state === "failed" || state === "cancelled";
 
 export type ReachAgent = { id: string; name: string; workspaceId?: string; projectId?: string; canCreate?: boolean };
 export type ReachInventory = { agents: ReachAgent[]; workspaces: { id: string; projectId: string }[] };

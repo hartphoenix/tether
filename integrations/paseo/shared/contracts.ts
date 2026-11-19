@@ -132,7 +132,6 @@ export const themeRpc = defineRpc({
   output: z.object({ updated: z.boolean() }),
 });
 
-export const turnBehaviorRpc = defineRpc({ name: "tether.turn-behavior", input: z.object({ generation: z.string(), hostId: z.string(), agentId: z.string(), behavior: z.enum(["steer", "interrupt", "queue"]) }), output: z.object({ updated: z.boolean() }) });
 
 export const turnStatusRpc = defineRpc({ name: "tether.turn-status", input: z.object({}), output: z.object({ connected: z.boolean(), stage: z.string().optional(), connections: z.number().optional(), hostId: z.string().optional() }) });
 

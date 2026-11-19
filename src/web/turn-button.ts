@@ -3,31 +3,39 @@ import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
 
-export type TurnAgent = { agentId: string; /** How Go reaches a durable role; absent for a turn-wait watcher without one. */ delivery?: 'paseo' | 'cmux' | 'pull'; label?: string; state: 'ready' | 'working' | 'queued' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; acceptedAt?: string; behavior?: 'steer' | 'interrupt' | 'queue' };
-export type TurnPress = { signalId: string; cursor: string; sequence: number; agentId: string; state?: TurnAgent['state']; reason?: string };
+/**
+ * One agent on a document. `busy`: its host reports it running a turn, and no Go of this
+ * document is in flight. `underway`: the latest Go is in flight, from the press until the host
+ * reports the turn finished; it does not mean the work is done. `failed`: the latest Go failed,
+ * with `reason`. A press is accepted in every state.
+ */
+export type TurnAgent = { agentId: string; /** How Go reaches the agent. */ delivery?: 'paseo' | 'cmux' | 'pull'; label?: string; state: 'ready' | 'busy' | 'underway' | 'failed' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; cancellable?: boolean };
+export type TurnPress = { signalId: string; agentId: string; state?: TurnAgent['state']; reason?: string };
 
-export function turnWaitStatus(agent: TurnAgent): string {
-  if (agent.state !== 'queued') return '';
+/** Why a Go in flight has not reached the agent yet, when its host says. */
+function turnWaitStatus(agent: TurnAgent): string {
   const parts = [];
   if (agent.wait?.agentWorking) parts.push('The agent is working.');
   if (agent.wait?.input === 'draft') parts.push("Text is in the agent's input; send or clear it.");
   if (agent.wait?.input === 'dialog') parts.push("Agent's window is waiting for your response.");
-  return parts.join(' ') || 'Waiting for the agent to be ready.';
+  return parts.join(' ');
 }
 
-/** The same delivery explanation appears in the reader, Folio cursor caption and agent menu. */
+/** The same status appears on the button, in the Folio cursor caption and in the agent menu. */
 export function turnStatus(agent: TurnAgent): string {
-  return agent.state === 'working' ? 'taking its turn' : agent.state === 'queued' ? turnWaitStatus(agent)
-    : agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
+  if (agent.state === 'underway') return turnWaitStatus(agent) || agent.reason || 'Go underway';
+  if (agent.state === 'failed') return `Go failed: ${agent.reason ?? 'the host did not say why'}`;
+  if (agent.state === 'busy') return 'busy';
+  return agent.state === 'unavailable' ? `unavailable: ${agent.reason ?? 'delivery unconfirmed'}` : '';
 }
 
-/** `failure` holds the reason the last press failed, until the next press or until the agent is no longer ready. */
+/** `failure` holds why the last press's request itself failed, until the next press or the next status. */
 type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean; failure?: string };
 
 /**
- * One Go button per agent waiting on this document, stacked from the drawer's
- * bottom-right corner. Each shows its agent's own icon and color. A press wakes
- * only that agent and carries no content.
+ * One Go button per agent on this document, stacked from the drawer's bottom-right corner. Each
+ * shows its agent's own icon and color, and its state by shape: a ring turning while a Go is
+ * underway, a dotted ring while the agent is busy, a red ring with a mark when the last Go failed.
  */
 export function createTurnControls(options: {
   compact?: boolean;
@@ -97,16 +105,14 @@ export function createTurnControls(options: {
     }
     const identity = options.identity?.(agent.agentId);
     const name = identityName(options.identity, agent.agentId);
-    if (agent.state !== 'ready') entry.failure = undefined;
     const status = entry.failure ? `Go failed: ${entry.failure}` : turnStatus(agent);
-    item.dataset.state = agent.state;
-    item.toggleAttribute('data-failed', entry.failure !== undefined);
+    item.dataset.state = entry.failure ? 'failed' : agent.state;
     const color = identityColor(identity);
     if (color) item.style.setProperty('--wm-agent-color', color); else item.style.removeProperty('--wm-agent-color');
     if (identity?.icon && entry.icon !== identity.icon) { button.innerHTML = turnIcon(identity.icon); entry.icon = identity.icon; }
-    // Keep unavailable agents focusable so their menu still works. press() guards delivery.
+    // A press is never refused: the host delivers it as its user has set mid-turn messages to go.
     button.disabled = false;
-    button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && (agent.state !== 'ready' || entry.pending)));
+    button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && entry.pending));
     hint.textContent = `${name}${status ? ` · ${status}` : ''}`;
     button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
     caption.textContent = hint.textContent;
@@ -122,13 +128,13 @@ export function createTurnControls(options: {
       finally { entry.pending = false; render(entry); }
       return;
     }
-    if (!agent || agent.state !== 'ready' || entry.pending) return;
+    if (!agent || entry.pending) return;
     entry.pending = true;
     entry.failure = undefined;
     render(entry);
     try {
       const result = await options.request(agent.agentId);
-      entry.agent = { ...agent, state: result.state ?? 'working', reason: result.reason };
+      entry.agent = { ...agent, state: result.state ?? 'underway', reason: result.reason, signalId: result.signalId };
       entry.item.classList.remove('is-sent');
       void entry.item.offsetWidth; // Restart the pulse.
       entry.item.classList.add('is-sent');
@@ -158,6 +164,8 @@ export function createTurnControls(options: {
       const order = [placeholder.item];
       for (const agent of next) {
         const entry = slot(agent.agentId);
+        // A newer status replaces a failed request's message.
+        if (entry.agent && (entry.agent.state !== agent.state || entry.agent.signalId !== agent.signalId)) entry.failure = undefined;
         entry.agent = agent;
         render(entry);
         order.push(entry.item);

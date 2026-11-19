@@ -7,7 +7,6 @@ import { STORE_FORMAT } from "../src/storage/schema";
 import { backupState, restoreState } from "../src/cli/backup";
 import { profileCommandPrefix, resolveConfig } from "../src/server/config";
 import { HostTurns } from "../src/server/host-turns";
-import { TurnStore } from "../src/server/turn-store";
 import { ViewStore } from "../src/server/view-store";
 import { startDaemon } from "../src/server/server";
 
@@ -103,10 +102,12 @@ test("registrations, endpoints and views written as the conversion writes them a
   store.db.exec(`INSERT INTO endpoints(participant_id,receiver_id,host_id,owner) VALUES ('role-1','paseo:session','paseo-daemon','local');
     INSERT INTO registrations(document_id,participant_id,label) VALUES ('${hosted.id}','role-1','Reviewer'),('${waiting.id}','terminal-agent',NULL);
     INSERT INTO reader_views(id,kind,document_id,verifier,created_at) VALUES ('view','document','${hosted.id}','',1),('folio','folio',NULL,'',2);`);
+  // A converted turn-wait registration has no host endpoint: it is pulled from the terminal host.
   expect(new HostTurns(store.db).subscriptions()).toEqual([{ documentId: hosted.id, path: "/notes/hosted.md", machineId: store.localMachineId,
-    agentId: "role-1", recipientId: "paseo:session", hostId: "paseo-daemon", owner: "local", label: "Reviewer", behavior: "steer" }]);
+    agentId: "role-1", recipientId: "paseo:session", hostId: "paseo-daemon", owner: "local", label: "Reviewer" },
+  { documentId: waiting.id, path: "/notes/waiting.md", machineId: store.localMachineId, agentId: "terminal-agent", recipientId: "terminal-agent",
+    hostId: "tether:terminal", owner: "local" }]);
   expect(store.identities.signingId("paseo:session")).toBe("role-1");
-  expect(new TurnStore(store.db).restore()).toEqual([{ documentId: waiting.id, agentId: "terminal-agent", state: "ready" }]);
   const views = new ViewStore(store.db);
   expect(views.get("view")).toMatchObject({ kind: "document", documentId: hosted.id, path: "/notes/hosted.md" });
   expect(views.get("folio")).toMatchObject({ kind: "folio", documentId: null, path: null });
@@ -116,29 +117,3 @@ test("registrations, endpoints and views written as the conversion writes them a
   store.close();
 });
 
-test("a turn-wait unregister never removes a host-delivered registration", () => {
-  const store = new PrivateStore();
-  const document = store.ensureDocument("/notes/a.md");
-  const turns = new TurnStore(store.db), hosts = new HostTurns(store.db);
-  hosts.register({ documentId: document.id, path: document.path, machineId: document.machine_id, agentId: "agent", hostId: "paseo-daemon", owner: "local", behavior: "steer" });
-  turns.remove(document.id, "agent");
-  expect(hosts.subscriptions()).toHaveLength(1);
-  hosts.unregister(document.id, "agent");
-  turns.save({ documentId: document.id, agentId: "waiter", state: "ready" });
-  expect(turns.restore()).toEqual([{ documentId: document.id, agentId: "waiter", state: "ready" }]);
-  turns.remove(document.id, "waiter");
-  expect(turns.restore()).toEqual([]);
-  // A participant whose last host registration went now waits; its registration persists.
-  turns.save({ documentId: document.id, agentId: "agent", state: "ready" });
-  expect(turns.restore()).toEqual([{ documentId: document.id, agentId: "agent", state: "ready" }]);
-  expect(hosts.subscriptions()).toEqual([]);
-  // A participant with a host registration elsewhere: the new registration persists and is host-delivered.
-  const other = store.ensureDocument("/notes/b.md");
-  turns.remove(document.id, "agent");
-  hosts.register({ documentId: other.id, path: other.path, machineId: other.machine_id, agentId: "agent", hostId: "paseo-daemon", owner: "local", behavior: "steer" });
-  turns.save({ documentId: document.id, agentId: "agent", state: "ready", signalId: "turn-signal" });
-  expect(hosts.subscriptions().map(s => s.documentId).sort()).toEqual([document.id, other.id].sort());
-  turns.save({ documentId: other.id, agentId: "agent", state: "ready", signalId: "turn-signal" });
-  expect(hosts.subscriptions().every(s => s.signalId === undefined)).toBe(true);
-  store.close();
-});

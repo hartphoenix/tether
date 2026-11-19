@@ -14,8 +14,8 @@ export function captureTurnAnnotations(store: ChatStore, scope: { host: string; 
   const empty = { text: event, dispatch() {}, accepted() {} };
   if (!scope) return empty;
   const current = store.operate({ ...scope, operation: { kind: "read" } });
-  if (current.submission) throw new Error("A chat annotation batch is awaiting delivery. Recover or check acceptance in Paseo first.");
-  if (!current.drafts.length) return empty;
+  // A press is never refused: while an earlier batch awaits delivery, new drafts wait for the next send.
+  if (current.submission || !current.drafts.length) return empty;
   const captured = store.operate({ ...scope, operation: { kind: "capture", id: signalId, prose: "", attachments: [], suffix: event } });
   const submission = captured.submission!;
   return {

@@ -15,3 +15,10 @@ export const deliveryOf = (hostId: string): Delivery => hostId === LOCAL_HOSTS.c
  * anywhere (no quoting, expansion, redirection, globbing or control characters).
  */
 export const cmuxTurnLine = (documentId: string, signalId: string) => `tether-turn: take your next turn on document id:${documentId} signal ${signalId}`;
+
+/** The reason a host's process refused a Go's text when started with it, or undefined. */
+export function refusedText(cause: unknown, host: string): string | undefined {
+  const code = (cause as { code?: unknown } | undefined)?.code;
+  if (code === "E2BIG") return `The Go is too large for ${host} to take.`;
+  if (code === "ERR_INVALID_ARG_VALUE") return `The Go holds a character ${host} can't take.`;
+}

@@ -29,8 +29,9 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
   const paseo = new PaseoRoute(turns, capture);
   return {
     local,
-    async request(documentId: string, agentId: string, operationId: string): Promise<HostSignal> {
-      const signal = turns.prepare(documentId, agentId, operationId);
+    /** A press, carrying the agent's review where its route can. */
+    async request(documentId: string, agentId: string, operationId: string, review?: string): Promise<HostSignal> {
+      const signal = turns.prepare(documentId, agentId, operationId, review);
       if (paseo.supports(signal.recipientId ?? signal.agentId, signal.hostId)) return (await paseo.deliver(signal)).signal;
       return turns.enqueue(signal);
     },

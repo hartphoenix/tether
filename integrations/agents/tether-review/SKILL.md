@@ -19,7 +19,7 @@ Edit Markdown directly with your file tools. Review data is private: never edit 
 
 ## Review comments
 
-Handle every thread the review returns, or give it a clear next owner, before acknowledging. If the body changed since your last acknowledgement, review the diff too.
+Handle every thread the review returns, or give it a clear next owner. A reply acknowledges its own thread; acknowledge the review's cursor only for a body change, which you review in the diff, and threads you didn't reply to.
 
 Keep passage-specific responses in their threads and broader synthesis in the document. When a thread asks for a document change, make it and reply briefly with what changed.
 
@@ -35,7 +35,7 @@ Documents render Mermaid and math; escape literal dollar signs (`\$20`). Use a d
 
 The human starts your next turn by pressing your Go button. You can't press it.
 
-- **Paseo, or a handed-off role:** Go arrives as a message such as `<tether-turn path="..." />`, or in cmux as a `tether-turn:` line naming the document. Take your next turn on that document as the document and your instructions direct. Chat annotations staged with it are part of the request. Don't arm a watcher.
+- **Paseo, or a handed-off role:** Go arrives as a message ending in `<tether-turn path="..." />`, with your review before it, or in a cmux terminal as a `tether-turn:` line naming the document. Take your next turn on that document as the document and your instructions direct. Chat annotations staged with it are part of the request. Don't arm a watcher.
 - **Elsewhere:** keep the CLI's turn watcher running in the background so Go reaches you. When a turn ends, re-arm it with the returned cursor. After a timeout, re-arm without messaging the human; after `stopped: true`, don't re-arm until asked.
 
 To join a document in Paseo, register your role on it once through the CLI. Remove your button when you're finished with the document.

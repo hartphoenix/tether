@@ -130,7 +130,7 @@ export const operations: readonly Operation[] = [
   },
   {
     name: "reply",
-    description: "Reply in a thread, optionally resolving it.",
+    description: "Reply in a thread, optionally resolving it; the reply acknowledges the thread.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "expected_sequence", "operation_id"],
     required: ["doc", "actor", "id", "text"],
@@ -206,7 +206,7 @@ export const operations: readonly Operation[] = [
   },
   {
     name: "acknowledge",
-    description: "Record that you have handled the review up to a cursor.",
+    description: "Record that you handled the review up to a cursor: body changes, threads not replied to.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "cursor"],
     required: ["doc", "actor", "cursor"],

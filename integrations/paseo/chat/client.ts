@@ -1,5 +1,4 @@
 import { subscribeState } from '../client/state';
-import { turnBehaviorRpc } from '../shared/contracts';
 import type { CollectionHost } from './collections';
 import type { PluginClientContext } from '@getpaseo/plugin/client';
 import { chatRpc, reconcileRpc } from './contracts';
@@ -16,7 +15,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   const global = globalThis as unknown as Record<symbol, object | undefined>;
   if (document.querySelector('[data-tether-delivery-probe]') || global[ownership]) { collections.dispose(); return () => {}; }
   const owner = {}; global[ownership] = owner;
-  type Chat = UiChat & { host: string; agent: string; direct?: LocalBatch; editing?: LocalBatch; queue?: QueueWriter; behavior?: string };
+  type Chat = UiChat & { host: string; agent: string; direct?: LocalBatch; editing?: LocalBatch; queue?: QueueWriter };
   const chats = new Map<string, Chat>();
   const storageScopes = new Map<string, Map<string, Chat>>();
   let storageScope = getStorageScope();
@@ -167,11 +166,6 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
         chats.set(key, chat);
       }
       chat.input = input; install(c, chat);
-      const generation = getGeneration();
-      if (generation && ['steer', 'interrupt', 'queue'].includes(c.defaultSendBehavior) && chat.behavior !== `${generation}:${c.defaultSendBehavior}`) {
-        chat.behavior = `${generation}:${c.defaultSendBehavior}`;
-        void client.rpc(turnBehaviorRpc, { generation, hostId: c.voiceServerId, agentId: c.voiceAgentId, behavior: c.defaultSendBehavior as 'steer' | 'interrupt' | 'queue' }).catch(() => {});
-      }
       watchChat(chat, c);
       if (activated) void chat.refresh();
     }

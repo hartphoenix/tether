@@ -20,7 +20,7 @@ import { styleComposerPillIcon } from ${JSON.stringify(resolve('integrations/pas
 window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
 const row = (id, name, state) => ({ documentId:id, path:'/Users/me/notes/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, unread:true, view:'active', hasConversation:true, agents:[{...role,agentId:'other-role',receiverId:'paseo:other',name:'Other agent',colorSlot:3,state:'ready'},{...role,state}] });
-let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','working')];
+let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','underway')];
 const registrations = [], calls = [], registrationErrors = [];
 const validate = button => {
   try { return window.__r(${ids.validator}).validateButton(button, {parseIcon: icon => icon}, text => text); }
@@ -53,7 +53,7 @@ const annotation = registerComposerPill(client, {id:'tether-annotations',workspa
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, registrationErrors, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'queued'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
+window.fixture = { calls, registrationErrors, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -85,7 +85,7 @@ try {
       assert.equal(await page.locator('.tether-go-docs .file-row').count(), 2);
       assert.equal(await page.locator('.tether-go-docs .folio-threads:visible').count(), 2);
       assert.equal(await page.locator('.tether-go-docs .is-unread').count(), 2);
-      assert.deepEqual(await page.locator('.tether-go-docs .wm-turn-agent:not([data-state=none])').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-state'))), ['ready', 'ready', 'ready', 'working']);
+      assert.deepEqual(await page.locator('.tether-go-docs .wm-turn-agent:not([data-state=none])').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-state'))), ['ready', 'ready', 'ready', 'underway']);
       await page.locator('.tether-go-docs .file').first().hover();
       assert.equal(await page.locator('.tether-go-docs .file-path').first().isVisible(), true);
       assert.equal(await page.locator('.host-popover header').innerText(), 'Builder');

@@ -71,7 +71,8 @@ test("ordinary writes retain safe receipts, replay, conflicts, and file safety",
   expect(Object.keys(saved).sort()).toEqual(["bodyRevision", "documentId", "locationVersion", "machineId", "path"]);
   expect((await f.run(["document", "save", f.path, "--expected-body-revision", read.bodyRevision, "--body-file", "-"], "Stale overwrite")).response).toMatchObject({ ok: false, error: { code: "conflict" } });
   expect(await readFile(f.path, "utf8")).toBe("New body\n");
-  expect((await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([{ id, status: "resolved", sequence: 3 }]);
+  // The agent's reply acknowledged its own thread, up to the reply; its resolve is its own event.
+  expect((await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
 });
 
 test("review commands accept the document ID delivered by a Go press", async () => {

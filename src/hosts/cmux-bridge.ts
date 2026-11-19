@@ -257,9 +257,9 @@ export async function openLocalFileThroughCmuxBridge(config: TetherConfig, reque
 export async function sendThroughCmuxBridge(config: TetherConfig, ticket: string): Promise<void> {
   const response = await bridgeRequest(config, "/send", { ticket });
   if (!response.ok) {
-    let payload: { error?: { message?: unknown; typingStarted?: unknown } } = {};
+    let payload: { error?: { code?: unknown; message?: unknown; typingStarted?: unknown } } = {};
     try { payload = await response.json() as typeof payload; } catch { /* reported below */ }
-    throw new DeliveryError(typeof payload.error?.message === "string" ? payload.error.message : "The cmux bridge did not deliver the press.", payload.error?.typingStarted === true);
+    throw new DeliveryError(typeof payload.error?.message === "string" ? payload.error.message : "The cmux bridge did not deliver the press.", payload.error?.typingStarted === true, payload.error?.code === "message_refused");
   }
   const payload = await response.json() as { sent?: unknown };
   if (payload.sent !== true) throw new DeliveryError("The cmux bridge returned an invalid send result.", true);
