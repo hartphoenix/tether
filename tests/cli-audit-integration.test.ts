@@ -68,6 +68,33 @@ test("pending accepts 200 items and reports a larger limit as a usage error", as
   });
 });
 
+test("document create refuses a missing destination folder before writing", async () => {
+  const { root, config } = await fixture();
+  const folder = join(root, "missing");
+  const result = await runCli(["document", "create", join(folder, "new.md"), "--body-file", "-"], {
+    config, env: {}, readBody: async () => "New document",
+  });
+  expect(await Bun.file(join(folder, "new.md")).exists()).toBe(false);
+  expect(result).toMatchObject({
+    exitCode: 1,
+    response: { ok: false, error: { code: "path_not_found", details: { outcome: "not_applied", retrySafe: true } } },
+  });
+});
+
+test("document move refuses a missing destination folder and preserves the source", async () => {
+  const { root, path, config, cli } = await fixture();
+  const original = await readFile(path, "utf8");
+  await cli(["document", "read", path]);
+  const target = join(root, "missing", "moved.md");
+  const result = await runCli(["document", "move", path, target], { config, env: {} });
+  expect(await Bun.file(target).exists()).toBe(false);
+  expect(await readFile(path, "utf8")).toBe(original);
+  expect(result).toMatchObject({
+    exitCode: 1,
+    response: { ok: false, error: { code: "path_not_found", details: { outcome: "not_applied", retrySafe: true } } },
+  });
+});
+
 test("setup reports a changed host preference once", async () => {
   const { root, config } = await fixture();
   const home = join(root, "home");

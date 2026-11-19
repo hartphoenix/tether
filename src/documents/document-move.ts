@@ -1,8 +1,8 @@
 import { link, lstat, realpath, unlink } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, resolve } from "node:path";
 import type { PrivateStore } from "../storage/private-store";
 import { withPathLock } from "./path-lock";
-import { syncDirectory } from "./safe-files";
+import { resolveDestination, syncDirectory } from "./safe-files";
 
 type Move = { id: string; document_id: string; source: string; target: string; dev: number; ino: number };
 function conflict(message: string, details?: unknown): Error {
@@ -12,7 +12,7 @@ export class DocumentMoves {
   constructor(private readonly store: PrivateStore) {}
   async target(path: string): Promise<string> {
     if (![".md", ".markdown"].includes(extname(path).toLowerCase())) throw conflict("Destination must be an exact .md or .markdown file path.");
-    return join(await realpath(dirname(resolve(path))), basename(path));
+    return resolveDestination(resolve(path));
   }
   async move(source: string, target: string): Promise<void> {
     const row = this.store.documentForPath(source);

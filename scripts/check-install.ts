@@ -32,7 +32,7 @@ try {
   await run(install);
   await mkdir(env.WAVETERM_CONFIG_DIR);
   await writeFile(join(env.WAVETERM_CONFIG_DIR, "widgets.json"), JSON.stringify({ unrelated: { label: "Keep me" }, "tether-recents": { label: "Legacy Folio" } }));
-  const plain = JSON.parse(await cli("setup", "--host", "browser"));
+  const plain = JSON.parse(await cli("setup"));
   if (!plain.data.report?.includes("Nothing needed changing.")) throw new Error(`A repeated setup changed something: ${plain.data.report}`);
   if (await lstat(join(env.TETHER_CONFIG_DIR, "agent-skills.json")).catch(() => null)) throw new Error("Plain setup installed an agent skill.");
   const optedIn = JSON.parse(await cli("setup", "--host", "browser", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball"));

@@ -1,9 +1,21 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { INPUT_LIMITS } from "../shared/control-input";
 
 export type DirectoryIdentity = { dev: number; ino: number };
+
+export async function resolveDestination(path: string): Promise<string> {
+  try {
+    return join(await realpath(dirname(path)), basename(path));
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    throw Object.assign(new Error("The destination folder doesn't exist."), {
+      code: "path_not_found", status: 404, details: { outcome: "not_applied", retrySafe: true },
+    });
+  }
+}
+
 export async function directoryIdentity(path: string): Promise<DirectoryIdentity> {
   const info = await stat(dirname(path));
   return { dev: info.dev, ino: info.ino };
