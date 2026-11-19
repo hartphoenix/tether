@@ -1137,6 +1137,23 @@ test('the reader socket sends body, conversation and appearance changes separate
   socket.close();
 });
 
+test("a change is announced only to readers of that document", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+  daemons.push(daemon); await daemon.ready;
+  const [changed, untouched] = await Promise.all([exchange(daemon, file.path), exchange(daemon, file.other)]);
+  const changedSocket = await readerSocket(daemon, { base: `${daemon.origin}${changed.location}`, cookie: changed.cookie });
+  const untouchedSocket = await readerSocket(daemon, { base: `${daemon.origin}${untouched.location}`, cookie: untouched.cookie });
+  await changedSocket.next(event => event.type === "document");
+  await untouchedSocket.next(event => event.type === "document");
+  await writeFile(file.path, "Changed outside\n");
+  await changedSocket.next(event => event.type === "document");
+  // Allow time for a stray announcement to arrive.
+  await Bun.sleep(300);
+  expect(untouchedSocket.events.filter(event => event.type === "document" || event.type === "error")).toEqual([]);
+  changedSocket.close(); untouchedSocket.close();
+});
+
 test("the reader socket refuses another site's page and a request without the view's cookie", async () => {
   const file = await fixture();
   const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });

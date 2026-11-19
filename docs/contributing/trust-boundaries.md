@@ -40,7 +40,7 @@ The Folio and the list of open views record what the user is working on. Tether 
 A page from any website, open in the user's browser, can send requests to `127.0.0.1`. The browser runs as the user, so those requests pass the account check. The account check cannot tell Tether's reader from a hostile page. Three checks do that:
 
 * **Host.** The daemon refuses a request whose `Host` header is not its own address. This stops a hostile hostname that has been made to resolve to `127.0.0.1`.
-* **Origin.** The daemon refuses a request that changes state unless it comes from the daemon's own origin. This stops a page on another site from submitting changes.
+* **Origin.** The daemon refuses a request that changes state unless it comes from the daemon's own origin. This stops a page on another site from submitting changes. It applies the same check to the reader's event socket, `api/events`, which only reads: a WebSocket is not bound by the same-origin policy, so without it a page on another site could read the stream.
 * **Content security policy.** The reader's pages carry a policy that lets only Tether's scripts run, and forbids other sites from framing them.
 
 One state-changing route matters beyond the user's documents: the reader's connection panel installs Tether's plugin in an agent host on one click, which edits that host's configuration. The Host and Origin checks are what keep a page on another site from doing it. It is not an agent tool, for the reason under "Agents are the one exception".
