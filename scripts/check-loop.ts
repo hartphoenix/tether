@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser } from "playwright";
-import { resolveConfig } from "../src/server/config";
+import { readControlToken, resolveConfig } from "../src/server/config";
 import { startDaemon, type TetherDaemon } from "../src/server/server";
 
 for (const key of Object.keys(process.env)) {
@@ -51,17 +51,18 @@ try {
   process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(browserCache, "ms-playwright");
   process.env.HOME = home;
 
-  const runningDaemon = await startDaemon({
-    config: resolveConfig({ profile, runtimeDir, configDir }),
-    keepAlive: true,
-  });
-
+  const config = resolveConfig({ profile, runtimeDir, configDir });
+  const runningDaemon = await startDaemon({ config, keepAlive: true });
   daemon = runningDaemon;
+  const controlToken = await readControlToken(config);
 
   async function tool<Name extends keyof ToolResults>(name: Name, args: Record<string, unknown>): Promise<ToolResults[Name]> {
     const response = await fetch(`${runningDaemon.origin}/mcp`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(controlToken ? { authorization: `Bearer ${controlToken}` } : {}),
+      },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     });
     const { result, error } = await response.json() as {
