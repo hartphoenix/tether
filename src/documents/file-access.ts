@@ -15,6 +15,8 @@ export type FileAsset = { bytes: Uint8Array; contentType: string; etag: string }
 /** File operations on a location the caller read from the document's record. Nothing is remembered between calls. */
 export interface FileAccess {
   inspect(path: string): Promise<FileInspection>;
+  /** The file's metadata as one value: an equal stamp means nothing has written the file since. */
+  stamp(location: FileLocation): Promise<string>;
   read(location: FileLocation): Promise<FileRead>;
   save(location: FileLocation, input: { body: string; expectedBodyRevision: string }): Promise<FileRead>;
   uploadImage(location: FileLocation, input: ImageUpload): Promise<string>;
@@ -35,6 +37,15 @@ export class LocalFileAccess implements FileAccess {
       const canonical = await realpath(resolve(path)), info = await stat(canonical);
       if (!info.isFile()) throw new FileAccessError("not_a_file", "The Markdown path is not a regular file.", 400);
       return { path: canonical, mtimeMs: info.mtimeMs, createdAtMs: info.birthtimeMs > 0 ? info.birthtimeMs : null };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FileAccessError("file_missing", "The Markdown file does not exist.", 404);
+      throw error;
+    }
+  }
+  async stamp(location: FileLocation): Promise<string> {
+    try {
+      const info = await stat(location.path);
+      return [location.path, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(":");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FileAccessError("file_missing", "The Markdown file does not exist.", 404);
       throw error;

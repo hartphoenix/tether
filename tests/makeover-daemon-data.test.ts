@@ -1,4 +1,4 @@
-import { openReader } from "./reader-launch";
+import { openReader, readerSocket } from "./reader-launch";
 import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -108,13 +108,16 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     const snapshot = await daemon.service.read(grant.documentId);
     const created = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "comment" });
     expect((created.annotations.threads[0] as import("../src/core/index").DerivedThread).unreceived).toBe(true);
-    const beforeAck = (await api("changes", { clientId: "reader" })).data;
+    const socket = await readerSocket(daemon, { base, cookie });
+    const beforeAck = await socket.next(event => event.type === "document");
     const observed = daemon.service.store.observe({ documentId: grant.documentId }, "consumer", 1, snapshot.bodyRevision);
-    daemon.service.store.acknowledge({ documentId: grant.documentId }, "consumer", "paseo:old", observed.cursor);
+    await daemon.service.appendEvent({ type: "ack", documentId: grant.documentId, actor: "paseo:old", consumer: "consumer", cursor: observed.cursor, operationId: "ack" });
     expect((await api("annotations")).data.annotations.threads[0].unreceived).toBe(false);
-    const afterAck = (await api("changes", { clientId: "reader" })).data;
+    // The reader is told; it asks for nothing.
+    const afterAck = await socket.next(event => event.type === "document");
     expect(afterAck.acknowledgementRevision).not.toBe(beforeAck.acknowledgementRevision);
     expect(afterAck.ledgerRevision).toBe(beforeAck.ledgerRevision);
+    socket.close();
     // Old plugins cannot receive or cause the new intent to be sent.
     await control("hosts/paseo/wait", { timeoutMs: 0 });
     expect((await api("agent-chat", { roleId: "paseo:old" })).status).toBe(409);

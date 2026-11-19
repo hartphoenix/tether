@@ -1,4 +1,4 @@
-import { openReader } from "./reader-launch";
+import { openReader, readerSocket } from "./reader-launch";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -25,12 +25,12 @@ async function fixture() {
   const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
-  const { location, cookie } = await openReader(daemon, (await daemon.service.open(await realpath(path))).documentId);
+  const view = await openReader(daemon, (await daemon.service.open(await realpath(path))).documentId), { location, cookie } = view;
   const api = (pathname: string, init: RequestInit = {}) => fetch(new URL(pathname, `${daemon.origin}${location}`).href, {
     ...init, headers: { cookie, origin: daemon.origin, "content-type": "application/json", ...init.headers },
   });
   const cli = async (args: string[], env: Record<string, string> = {}, body = "A note.") => (await runCli(args, { config, env, readBody: async () => body })).response as { ok: boolean; data?: any; error?: { code: string; message: string } };
-  return { path: await realpath(path), config, daemon, api, cli };
+  return { path: await realpath(path), config, daemon, api, cli, view };
 }
 
 const agentA = { CLAUDE_CODE_SESSION_ID: "session-a" };
@@ -121,7 +121,20 @@ test("the resolver registers unknown IDs and legacy strings, and identityRevisio
   expect((await api("api/identities/rename", { method: "POST", body: JSON.stringify({ id: "claude:unknown", name: "assistant" }) })).status).toBe(200);
   expect(await revision()).toBeGreaterThan(registered);
   expect((await api("api/identities/rename", { method: "POST", headers: { origin: "http://evil.invalid" }, body: JSON.stringify({ id: "assistant", name: "x" }) })).status).toBe(403);
-  expect((await (await api("api/changes", { method: "POST", body: JSON.stringify({ clientId: "c" }) })).json() as { identityRevision: number }).identityRevision).toBe(await revision());
+});
+
+test("a rename reaches an open reader's socket without a request from the reader", async () => {
+  const { api, daemon, view } = await fixture();
+  await api("api/identities?ids=claude%3Aunknown");
+  const socket = await readerSocket(daemon, view);
+  const first = await socket.next(event => event.type === "document");
+  // Renamed through another route, as the CLI or an agent would.
+  expect((await api("api/identities/rename", { method: "POST", body: JSON.stringify({ id: "claude:unknown", name: "Planner" }) })).status).toBe(200);
+  const document = await socket.next(event => event.type === "document");
+  const turns = await socket.next(event => event.type === "turns" && event.identityRevision === document.identityRevision);
+  expect(document.identityRevision).toBeGreaterThan(first.identityRevision);
+  expect(turns.identityRevision).toBe(document.identityRevision);
+  socket.close();
 });
 
 test("agents sign comments with their IDs; pending and acknowledgement key on the ID; a human rename outranks --actor", async () => {

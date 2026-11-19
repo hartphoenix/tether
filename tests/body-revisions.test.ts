@@ -49,7 +49,7 @@ test("service attributes sole turns, neutral overlaps, explicit saves and final 
     const grant = await service.open(path), base = await service.read(grant.documentId);
     await service.setBodyTurns(grant.documentId, [{ agentId: "alice", signalId: "a" }]);
     await writeFile(path, "alice first");
-    await service.revisions(grant.documentId);
+    await service.source(grant.documentId);
     await writeFile(path, "alice final");
     await service.setBodyTurns(grant.documentId, [{ agentId: "alice", signalId: "a" }, { agentId: "bob", signalId: "b" }]);
     await writeFile(path, "overlap");

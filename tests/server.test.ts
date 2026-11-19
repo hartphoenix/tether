@@ -1,5 +1,6 @@
 import { ViewStore } from "../src/server/view-store";
 import { mountFolioPage } from "./folio-client";
+import { readerSocket } from "./reader-launch";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -724,13 +725,13 @@ describe("session API", () => {
     const original = await (await sessionFetch(daemon, session.location, session.cookie, "api/file")).json() as { path: string };
     expect(original.path).toBe(file.path);
 
-    expect((await sessionFetch(daemon, session.location, session.cookie, "api/changes", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "browser" }) })).status).toBe(200);
+    expect((await sessionFetch(daemon, session.location, session.cookie, "api/file")).status).toBe(200);
     expect((await sessionFetch(daemon, session.location, session.cookie, "api/release", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "browser" }) })).status).toBe(200);
     // Cross at least one 500 ms sweeper tick. Reload must not depend on racing
     // the release beacon against the replacement page's bootstrap request.
     await Bun.sleep(750);
     expect((await sessionFetch(daemon, session.location, session.cookie, "api/bootstrap")).status).toBe(200);
-    expect((await sessionFetch(daemon, session.location, session.cookie, "api/changes", { method: "POST", headers: origin, body: JSON.stringify({ clientId: "replacement-page" }) })).status).toBe(200);
+    expect((await sessionFetch(daemon, session.location, session.cookie, "api/file")).status).toBe(200);
     expect(documentViews(daemon)).toBe(2);
   });
 });
@@ -749,11 +750,7 @@ test("browser sessions survive expired presence leases", async () => {
   await daemon.ready;
   const session = await exchange(daemon, file.path);
   const origin = { origin: daemon.origin };
-  expect((await sessionFetch(daemon, session.location, session.cookie, "api/changes", {
-    method: "POST",
-    headers: origin,
-    body: JSON.stringify({ clientId: "suspended-browser" }),
-  })).status).toBe(200);
+  expect((await sessionFetch(daemon, session.location, session.cookie, "api/file")).status).toBe(200);
 
   now += 20;
   await Bun.sleep(600);
@@ -1111,23 +1108,21 @@ test('appearance preview reaches ordinary readers without persistence and cancel
   }
 });
 
-test('combined changes distinguish body, conversation and appearance; conditional reads still authorize', async () => {
+test('the reader socket sends body, conversation and appearance changes separately; conditional reads still authorize', async () => {
   const file = await fixture();
   const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
   daemons.push(daemon); await daemon.ready;
   const session = await exchange(daemon, file.path);
-  const probe = (appearanceRevision?: string) => sessionFetch(daemon, session.location, session.cookie, 'api/changes', {
-    method: 'POST', headers: { origin: daemon.origin }, body: JSON.stringify({ clientId: 'changes-test', appearanceRevision }),
-  });
-  const first = await (await probe()).json();
-  expect(first.preferences).toBeDefined();
-  const second = await (await probe(first.appearanceRevision)).json();
-  expect(second.preferences).toBeUndefined();
-  expect(second.bodyRevision).toBe(first.bodyRevision);
+  const socket = await readerSocket(daemon, { base: `${daemon.origin}${session.location}`, cookie: session.cookie });
+  const first = await socket.next(event => event.type === 'document');
+  expect((await socket.next(event => event.type === 'preferences')).preferences).toBeDefined();
   await writeFile(file.path, '# Direct filesystem change\n');
-  const changed = await (await probe(first.appearanceRevision)).json();
+  const changed = await socket.next(event => event.type === 'document');
   expect(changed.bodyRevision).not.toBe(first.bodyRevision);
   expect(changed.ledgerRevision).toBe(first.ledgerRevision);
+  expect(socket.events.some(event => event.type === 'preferences')).toBe(false);
+  expect((await sessionFetch(daemon, session.location, session.cookie, 'api/preferences', { method: 'PUT', headers: { origin: daemon.origin }, body: JSON.stringify({ theme: 'tether' }) })).status).toBe(200);
+  expect((await socket.next(event => event.type === 'preferences')).preferences.theme).toBe('tether');
   const response = await sessionFetch(daemon, session.location, session.cookie, 'api/file');
   const etag = response.headers.get('etag')!;
   expect(etag).toBeTruthy();
@@ -1136,6 +1131,28 @@ test('combined changes distinguish body, conversation and appearance; conditiona
   expect(await unchanged.text()).toBe('');
   daemon.revokeView(session.location.split('/')[2]!);
   expect((await sessionFetch(daemon, session.location, session.cookie, 'api/file', { headers: { 'if-none-match': etag } })).status).toBe(401);
+  // The open socket is told the view is gone at its next change.
+  await writeFile(file.path, '# Another change\n');
+  expect(await socket.next(event => event.type === 'error')).toMatchObject({ status: 401, error: { code: 'session_expired' } });
+  socket.close();
+});
+
+test("the reader socket refuses another site's page and a request without the view's cookie", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+  daemons.push(daemon); await daemon.ready;
+  const session = await exchange(daemon, file.path);
+  const url = `${daemon.origin.replace(/^http/, "ws")}${session.location}api/events`;
+  const opens = (headers: Record<string, string>) => new Promise<boolean>(resolve => {
+    const socket = new WebSocket(url, { headers } as never);
+    socket.onopen = () => { socket.close(); resolve(true); };
+    socket.onerror = () => resolve(false);
+  });
+  expect(await opens({ origin: daemon.origin, cookie: session.cookie })).toBe(true);
+  expect(await opens({ origin: "http://evil.invalid", cookie: session.cookie })).toBe(false);
+  expect(await opens({ origin: daemon.origin })).toBe(false);
+  // Asked plainly, the route says only that it is a socket.
+  expect((await sessionFetch(daemon, session.location, session.cookie, "api/events")).status).toBe(426);
 });
 
 test("only the current release notes reader receives the Tetherball offer", async () => {

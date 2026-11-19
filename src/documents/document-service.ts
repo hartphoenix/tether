@@ -75,6 +75,8 @@ function fingerprint(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
 }
 
+export type DocumentObservation = { bodyRevision: string; stamp?: string } | { error: unknown };
+
 export class DocumentService {
   private readonly now: () => number;
   private readonly readText: (path: string) => Promise<string>;
@@ -85,6 +87,9 @@ export class DocumentService {
   private readonly moves: DocumentMoves;
   private recovery?: Promise<void>;
   private bodyTurns = new Map<string, BodyTurn[]>();
+  /** What this process last read of each document's file: its body revision and metadata, or why it could not be read. */
+  private readonly observations = new Map<string, DocumentObservation>();
+  private readonly changeListeners = new Set<(documentId: string) => void>();
 
   constructor(options: DocumentServiceOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -96,6 +101,38 @@ export class DocumentService {
     for (const [machineId, adapter] of options.fileAccess ?? []) this.adapters.set(machineId, adapter);
   }
   recoverMoves(): Promise<void> { return this.recovery ??= this.moves.recover(); }
+  /** Called after every operation on a document finishes, whatever it changed; a listener compares with what it last saw. */
+  onChange(listener: (documentId: string) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => { this.changeListeners.delete(listener); };
+  }
+  /** Run in the document's queue, then tell listeners the document may have changed. */
+  private run<T>(documentId: string, operation: () => Promise<T>): Promise<T> {
+    return this.queue.run(documentId, operation).finally(() => {
+      for (const listener of [...this.changeListeners]) {
+        try { listener(documentId); } catch { /* A listener's failure cannot fail the operation. */ }
+      }
+    });
+  }
+  /** The last read of the document's file, or undefined when nothing has read it in this process. */
+  observed(documentId: string): DocumentObservation | undefined { return this.observations.get(documentId); }
+  /**
+   * Compare the file's metadata with the last read, and read it only when they differ.
+   * The metadata is taken before the read, so a write landing between the two is read again next time.
+   */
+  async reconcile(documentId: string): Promise<void> {
+    await this.run(documentId, async () => {
+      const location = this.location(documentId);
+      let stamp: string;
+      try { stamp = await this.fileAccess(location.machineId).stamp(location); }
+      catch (error) { this.observations.set(documentId, { error }); return; }
+      const known = this.observations.get(documentId);
+      if (known && "stamp" in known && known.stamp === stamp) return;
+      try { await this.readSource(documentId, true); } catch { return; }
+      const read = this.observations.get(documentId);
+      if (read && "bodyRevision" in read) read.stamp = stamp;
+    });
+  }
   fileAccess(machineId: string): FileAccess {
     const adapter = this.adapters.get(machineId);
     if (!adapter) throw new FileAccessError("connector_disconnected", "The file machine's connector is disconnected.");
@@ -147,7 +184,7 @@ export class DocumentService {
   }
   /** Folio already reads local files for titles; record the same observation. */
   async readFolioBody(document: PrivateDocumentRow): Promise<string> {
-    return this.queue.run(document.id, async () => {
+    return this.run(document.id, async () => {
       const current = this.store.documentById(document.id);
       if (!current || current.path !== document.path || current.machine_id !== this.store.localMachineId) throw new DocumentNotFoundError("The document record changed.");
       const source = await this.readText(document.path);
@@ -156,6 +193,8 @@ export class DocumentService {
     });
   }
   private observeBody(documentId: string, source: string): void {
+    const revision = bodyRevision(source), known = this.observations.get(documentId);
+    if (!known || !("bodyRevision" in known) || known.bodyRevision !== revision) this.observations.set(documentId, { bodyRevision: revision });
     const turns = this.bodyTurns.get(documentId) ?? [];
     const sole = turns.length === 1 ? turns[0] : undefined;
     this.store.bodyRevisions.record(documentId, source, sole?.agentId ?? null, this.now(), sole?.signalId ?? null);
@@ -163,16 +202,18 @@ export class DocumentService {
   private async readSource(documentId: string, locked = false): Promise<{ path: string; source: string; reference: {documentId: string} }> {
     const read = async () => {
       const location = this.location(documentId);
-      const {source} = await this.fileAccess(location.machineId).read(location);
+      let source: string;
+      try { ({source} = await this.fileAccess(location.machineId).read(location)); }
+      catch (error) { this.observations.set(documentId, { error }); throw error; }
       this.present(documentId);
       this.observeBody(documentId, source);
       return {path: location.path, source, reference: {documentId}};
     };
-    return locked ? read() : this.queue.run(documentId, read);
+    return locked ? read() : this.run(documentId, read);
   }
   /** Flush the departing turn before switching writers, including its final unpolled write. */
   async setBodyTurns(documentId: string, turns: BodyTurn[]): Promise<void> {
-    await this.queue.run(documentId, async () => {
+    await this.run(documentId, async () => {
       let observed = false;
       try { await this.readSource(documentId, true); observed = true; }
       finally {
@@ -184,7 +225,7 @@ export class DocumentService {
     });
   }
   async markSeen(documentId: string, marker: { bodyRevision: string; threadSequence: number }): Promise<boolean> {
-    return this.queue.run(documentId, async () => { this.location(documentId); return this.store.seen.advance(documentId, marker); });
+    return this.run(documentId, async () => { this.location(documentId); return this.store.seen.advance(documentId, marker); });
   }
   async revisionChain(documentId: string, from: string) {
     await this.readSource(documentId);
@@ -205,7 +246,7 @@ export class DocumentService {
     return { seenThreadSequence: this.store.seen.marker(document.id)?.threadSequence ?? 0, documentId:document.id,machineId:document.machine_id,locationVersion:document.location_version,path: document.path, body: source, content: source, bodyRevision: revision, revision, ledgerRevision: this.store.conversationRevision(reference) as Revision, annotations: this.annotationState(reference, revision) };
   }
   /** Resolves once every operation already queued on the document has finished. */
-  settled(documentId: string): Promise<void> { return this.queue.run(documentId, async () => {}); }
+  settled(documentId: string): Promise<void> { return this.run(documentId, async () => {}); }
   async imageRevision(documentId: string, source: string): Promise<string | undefined> {
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(source)) return undefined;
     const asset = await this.image(documentId, source);
@@ -213,7 +254,7 @@ export class DocumentService {
   }
   /** An upload writes beside the file, so like a save it names the locator generation it was aimed at. */
   async uploadImage(documentId: string, input: ImageUpload, expectedLocationVersion: number): Promise<string> {
-    return this.queue.run(documentId, async () => {
+    return this.run(documentId, async () => {
       const location = this.aimed(documentId, expectedLocationVersion);
       return this.fileAccess(location.machineId).uploadImage(location, input);
     });
@@ -243,7 +284,7 @@ export class DocumentService {
   }
   /** Point the record at a different file. The locator generation changes, so a save aimed at the old file is refused. */
   async relink(documentId: string, machineId: string, path: string): Promise<OpenedDocument> {
-    return this.queue.run(documentId, async () => {
+    return this.run(documentId, async () => {
       const record = this.store.documentById(documentId);
       if (!record) throw new DocumentNotFoundError("The document record no longer exists.");
       const target = await this.fileAccess(machineId).inspect(path), collision = this.store.documentForPath(target.path, machineId);
@@ -255,11 +296,6 @@ export class DocumentService {
       }
       return this.opened(documentId);
     });
-  }
-  /** Revision probes skip annotation derivation. */
-  async revisions(documentId: string) {
-    const { path, source, reference } = await this.readSource(documentId);
-    return { path, bodyRevision: bodyRevision(source), ledgerRevision: this.store.conversationRevision(reference) };
   }
   async read(documentId: string): Promise<DocumentSnapshot> {
     const value = await this.readSource(documentId);
@@ -284,7 +320,7 @@ export class DocumentService {
     if (Buffer.byteLength(input.body) > INPUT_LIMITS.markdown) throw invalidRequest("Markdown exceeds its byte limit.");
     if (!Number.isSafeInteger(input.expectedLocationVersion)) throw invalidRequest("A save names the location generation it was aimed at.");
     const documentId = input.documentId;
-    return this.queue.run(documentId, async () => {
+    return this.run(documentId, async () => {
       const location = this.aimed(documentId, input.expectedLocationVersion);
       const adapter = this.fileAccess(location.machineId);
       try {
@@ -294,6 +330,7 @@ export class DocumentService {
         const saved = await adapter.save(location, {body: input.body, expectedBodyRevision: input.expectedBodyRevision});
         this.store.bodyRevisions.finish(documentId);
         this.store.bodyRevisions.record(documentId, saved.source, input.authorId ?? null, this.now());
+        this.observations.set(documentId, { bodyRevision: saved.bodyRevision });
         return this.snapshot({documentId}, saved.source);
       } catch (error) {
         if ((error as FileAccessError).code === "stale_revision") throw new DocumentConflictError((error as Error).message, (error as FileAccessError).details);
@@ -307,7 +344,7 @@ export class DocumentService {
     if (typeof eventInput.body === "string" && Buffer.byteLength(eventInput.body) > INPUT_LIMITS.review) throw invalidRequest("Review text exceeds its byte limit.");
     const operationId = input.operationId ?? input.mutationId ?? crypto.randomUUID();
     const documentId = input.documentId, path: DocumentReference = {documentId};
-    return this.queue.run(documentId, async () => {
+    return this.run(documentId, async () => {
       const {source} = await this.readSource(documentId, true);
       const revision = bodyRevision(source);
       const expectedBody = input.expectedBodyRevision ?? (typeof input.expectedRevision === "string" ? input.expectedRevision : undefined);
@@ -408,7 +445,7 @@ export class DocumentService {
     const record = this.store.documentForPath(source);
     if (!record) throw new DocumentNotFoundError("The document record no longer exists.");
     const paths = [source, target].sort();
-    return this.queue.run(record.id, () => this.queue.run(paths[0]!, () => this.queue.run(paths[1]!, () =>
+    return this.run(record.id, () => this.queue.run(paths[0]!, () => this.queue.run(paths[1]!, () =>
       withPathLock(paths[0]!, () => withPathLock(paths[1]!, async () => {
         await this.readText(source);
         await this.moves.move(source, target);
@@ -423,7 +460,7 @@ export class DocumentService {
     }
     const document = this.store.document(reference);
     if (!document) return false;
-    return this.queue.run(document.id, async () => {
+    return this.run(document.id, async () => {
       if (onlyWithoutConversation && this.store.db.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('comment','reply') LIMIT 1").get(document.id)) throw Object.assign(new Error("This entry has conversation history. Archive it to keep the conversation."), {code:"conversation_present",status:409});
       return this.store.deleteConversation({documentId:document.id});
     });

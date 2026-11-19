@@ -33,7 +33,14 @@ function validName(name: unknown): string {
  * icon and color it was given, so old messages look as they did.
  */
 export class Identities {
+  private readonly listeners = new Set<() => void>();
   constructor(private readonly db: Database) {}
+
+  /** Called after the revision changes. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
 
   /** Changes whenever a name, icon or color the reader shows could change. */
   revision(): number {
@@ -42,6 +49,8 @@ export class Identities {
 
   private bump(): void {
     this.db.query("UPDATE settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='identity_revision'").run();
+    // Delivered after the current task, so a transaction that bumps it has finished first.
+    if (this.listeners.size) queueMicrotask(() => { for (const listener of [...this.listeners]) { try { listener(); } catch { /* not the bump's failure */ } } });
   }
 
   private row(id: string): Row | null {

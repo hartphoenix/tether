@@ -85,10 +85,13 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     daemon = await startDaemon({ config, web });
     context = await browser.launchPersistentContext(profile, { headless: true });
     const restored = await context.newPage();
-    let bootstraps = 0, changeRequests = 0;
+    let bootstraps = 0, sockets = 0, framed = () => {};
     await restored.route("**/api/bootstrap", async route => { bootstraps++; await route.continue(); });
-    await restored.route("**/api/changes", async route => {
-      if (changeRequests++ === 0) await route.abort(); else await route.continue();
+    // The first event socket drops; later ones pass through to the service.
+    await restored.routeWebSocket("**/api/events", socket => {
+      if (sockets++ === 0) { socket.close(); return; }
+      const server = socket.connectToServer();
+      server.onMessage(message => { socket.send(message); framed(); });
     });
     await restored.goto(readerUrl);
     await loaded(restored);
@@ -97,8 +100,8 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     check(await restored.evaluate(() => document.querySelector<HTMLElement>(".wm-document-scroll")!.scrollTop) > 1000, "reading position lost during initialization");
     await wake(restored); // Network failure AFTER mounting/recovering the editor.
     await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));
-    for (let n = 0; n < 100 && changeRequests < 2; n++) await restored.waitForTimeout(50);
-    check(changeRequests >= 2, "post-mount changes failure did not retry");
+    for (let n = 0; n < 100 && sockets < 2; n++) await restored.waitForTimeout(50);
+    check(sockets >= 2, "post-mount socket failure did not retry");
     check(bootstraps === 1, "post-mount failure reran bootstrap");
     check((await restored.locator(".ProseMirror").innerText()).includes("my recovered edit"), "reconnect replaced dirty editor");
     check(await readFile(path, "utf8") === disk, "recovery overwrote external edits");
@@ -107,7 +110,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     // Already-loaded pages recover after service replacement at the saved origin.
     await daemon.stop(); await wake(restored);
     daemon = await startDaemon({ config, web });
-    const reconnected = restored.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/changes") && response.status() === 200);
+    const reconnected = new Promise<void>(resolve => { framed = resolve; });
     await wake(restored); await wake(restoredFolio);
     await reconnected;
     await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));

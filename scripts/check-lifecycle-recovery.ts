@@ -80,19 +80,20 @@ try {
   const selection = await page.evaluate(() => ({ text: window.getSelection()?.anchorNode?.textContent, offset: window.getSelection()?.anchorOffset }));
   const requests: string[] = [];
   page.on("request", request => { requests.push(new URL(request.url()).pathname); });
+  // Event sockets opened from here on, and when the first of them heard from the service.
+  let sockets = 0, recoveredAt: number | undefined;
+  page.on("websocket", socket => { sockets++; socket.on("framereceived", () => { recoveredAt ??= performance.now(); }); });
   await page.evaluate(() => { window.__tetherHostState = { visible: false }; window.dispatchEvent(new Event("tether-host-state")); });
-  await Bun.sleep(500); requests.length = 0;
+  await Bun.sleep(500); requests.length = 0; sockets = 0;
   await Bun.sleep(3500);
-  assert.equal(requests.filter(p => p.endsWith("/changes") || p.endsWith("/bootstrap")).length, 0, "hidden recovery is paused");
+  assert.equal(sockets + requests.filter(p => p.endsWith("/bootstrap")).length, 0, "hidden recovery is paused");
   await page.evaluate(() => { window.__tetherHostState = { visible: true }; window.dispatchEvent(new Event("tether-host-state")); });
   await Bun.sleep(100);
-  assert(requests.some(p => p.endsWith("/changes")), "visibility wakes immediately");
+  assert(sockets > 0, "visibility wakes immediately");
   requests.length = 0;
-  await daemon.stop(); await Bun.sleep(1700);
+  await daemon.stop(); recoveredAt = undefined; await Bun.sleep(1700);
   daemon = await startDaemon({ config }); assert.equal(daemon.origin, origin);
   const availableAt = performance.now();
-  let recoveredAt: number | undefined;
-  page.on("response", response => { if (response.url().endsWith("/changes") && response.status() === 200) recoveredAt ??= performance.now(); });
   for (let n = 0; n < 350 && !recoveredAt; n++) await Bun.sleep(100);
   assert(recoveredAt, "live data resumes within the retry cap");
   await page.waitForFunction(() => document.querySelector(".ProseMirror") === (window as any).__liveEditor && document.querySelector(".ProseMirror")?.textContent?.includes("Unsaved lifecycle edit"));

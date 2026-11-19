@@ -122,7 +122,7 @@ Connection failures distinguish unverified access from stale assignments. A netw
 | `working` | The host accepted the message, or an armed watcher received the press; turn completion is pending. |
 | `unavailable` | Delivery or completion could not be confirmed; `reason` explains why. No automatic replay. |
 
-The reader's Go routes (`api/turn`, `api/turns`, `api/turn-events` and `api/turn-prompt`) are described in the [HTTP API](http-api.md#go).
+The reader's Go routes (`api/turn`, `api/turns` and `api/turn-prompt`) are described in the [HTTP API](http-api.md#go).
 
 Paseo's server plugin owns delivery, independently of the app and model. Subscriptions bind a document UUID, file machine, agent ID and Paseo daemon ID. Registration infers the local daemon ID from `TETHER_PASEO_HOST_ID` or `PASEO_HOME/server-id`; use `--host-id` for an explicit binding.
 

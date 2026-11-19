@@ -37,7 +37,6 @@ const reviewed: string[] = [];
  if(path.endsWith('/reviewed')){reviewed.push(JSON.parse(options.body).bodyRevision);return Response.json({saved:true});}
  if(path.endsWith('/bootstrap'))return Response.json({document:doc,preferences,capabilities:{},scroll:0,zoom:100});
  if(path.endsWith('/preferences'))return Response.json(preferences);
- if(path.endsWith('/changes'))return Response.json({path:doc.path,bodyRevision:doc.bodyRevision,ledgerRevision:doc.ledgerRevision});
  if(path.endsWith('/file')){if(options.method==='PUT'){const request=JSON.parse(options.body);if(request.expectedBodyRevision!==doc.bodyRevision)return Response.json({error:{message:'Conflict'}},{status:409});writes.push(request.content);doc={...doc,body:request.content,bodyRevision:'sha256:'+writes.length};}return Response.json(doc);}
  if(path.endsWith('/annotations'))return Response.json({...doc,annotations:{threads:[]}});
  if(path.endsWith('/draft')||path.endsWith('/position'))return Response.json({});
@@ -47,7 +46,15 @@ const build=await Bun.build({entrypoints:['./src/web/app.ts'],target:'browser',f
 if(!build.success)throw new Error(String(build.logs));
 (w as any).fetch=globalThis.fetch;
 (w as any).structuredClone=structuredClone;
-(w as any).EventSource = class extends w.EventTarget { close() {} };
+// The reader's event socket: it sends the document's state on opening, and again on `announce()`.
+const sockets: any[] = [];
+const documentEvent = () => JSON.stringify({type:'document',path:doc.path,bodyRevision:doc.bodyRevision,ledgerRevision:doc.ledgerRevision,acknowledgementRevision:'',identityRevision:1});
+(w as any).WebSocket = class {
+ onopen?: () => void; onmessage?: (message: { data: string }) => void; onclose?: () => void;
+ constructor() { sockets.push(this); setTimeout(() => { this.onopen?.(); this.onmessage?.({ data: documentEvent() }); }, 0); }
+ close() { sockets.splice(sockets.indexOf(this), 1); setTimeout(() => this.onclose?.(), 0); }
+};
+const announce = () => { for (const socket of sockets) socket.onmessage?.({ data: documentEvent() }); };
 (w as any).TextEncoder=TextEncoder;
 (w as any).TextDecoder=TextDecoder;
 (w as any).ResizeObserver=(globalThis as any).ResizeObserver;
@@ -130,7 +137,7 @@ if(writes.length!==1)throw new Error('Returning to reader rewrote source');
 const external='## Updated heading\n\nA \\$5 **price**.\n\n- [ ] Keep unchecked\n\n```js\nconst value = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n';
 revisionChain={base:{bodyRevision:doc.bodyRevision,body:doc.body},revisions:[{bodyRevision:'sha256:external',parentRevision:doc.bodyRevision,body:external,authorId:'author',open:false}]};
 doc={...doc,body:external,bodyRevision:'sha256:external'};
-w.dispatchEvent(new w.Event('pageshow'));
+announce();
 await wait(()=>!document.querySelector<HTMLButtonElement>('#save-review')!.hidden);
 await wait(()=>[...document.querySelectorAll<HTMLElement>('.tether-review-inserted')].some(node=>node.getAttribute('style')?.includes('--tether-agent-2')));
 const bodyEditor = document.querySelector<HTMLElement>('.ProseMirror')!;

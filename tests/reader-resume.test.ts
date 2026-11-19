@@ -8,11 +8,23 @@ test("the actual reader recovers its draft before post-mount requests, and prese
   const dom = new JSDOM(await Bun.file("src/web/index.html").text(), { url: "http://127.0.0.1/s/reader/", runScripts: "outside-only", pretendToBeVisual: true });
   const win = dom.window;
   const doc = win.document;
-  let bootstraps = 0, leases = 0;
+  let bootstraps = 0, sockets = 0;
   const writes: Array<{ route: string; body: any }> = [];
   Object.assign(win, {
     structuredClone, TextEncoder, TextDecoder,
-    EventSource: class extends win.EventTarget { close() {} },
+    // The first event socket drops before it opens; the next delivers the document's state.
+    WebSocket: class {
+      onopen?: () => void; onmessage?: (message: { data: string }) => void; onclose?: () => void;
+      constructor() {
+        const number = ++sockets;
+        setTimeout(() => {
+          if (number === 1) { this.onclose?.(); return; }
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: "document", path: "/tmp/reader.md", bodyRevision: "disk", ledgerRevision: "ledger", acknowledgementRevision: "", identityRevision: 0 }) });
+        }, 0);
+      }
+      close() { setTimeout(() => this.onclose?.(), 0); }
+    },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -26,10 +38,8 @@ test("the actual reader recovers its draft before post-mount requests, and prese
           draft: { body: "# My unsaved draft\n", baseRevision: "original", scroll: 900 },
         });
       }
-      if (route === "api/changes") {
-        if (++leases === 1) throw new Error("temporary disconnection after mount");
-        return Response.json({ bodyRevision: "disk", ledgerRevision: "ledger" });
-      }
+      // Asked why the socket closed: the view is fine.
+      if (route === "api/events") return new Response(null, { status: 426 });
       if (route === "api/file" && (!init?.method || init.method === "GET")) return Response.json({ path: "/tmp/reader.md", body: "# Disk changed\n", bodyRevision: "disk", ledgerRevision: "ledger", annotations: { threads: [] } });
       if (init?.body) writes.push({ route, body: JSON.parse(String(init.body)) });
       return Response.json({});
@@ -57,7 +67,7 @@ test("the actual reader recovers its draft before post-mount requests, and prese
     await until(() => writes.some(write => write.route === "api/draft"));
     expect(writes.filter(write => write.route === "api/draft").every(write => write.body.body.includes("My unsaved draft") && write.body.baseRevision === "original")).toBe(true);
     win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
-    await until(() => leases >= 2);
+    await until(() => sockets >= 2);
     expect(bootstraps).toBe(2);
     expect(doc.querySelector(".ProseMirror")).toBe(editor);
     expect(editor.textContent).toContain("My unsaved draft");
