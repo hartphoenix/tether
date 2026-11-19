@@ -109,10 +109,13 @@ afterAll(async () => {
         // launchers first so even an unpublished daemon cannot escape cleanup.
         const cli = "/tether ";
         const service = "/(src/server/daemon[.]ts|lib/daemon[.]js) serve$";
+        const survivors = { launchers: fixturePids(cli), services: fixturePids(service) };
         await stopFixtureProcesses(cli);
         await stopFixtureProcesses(service);
         expect(fixturePids(service)).toEqual([]);
         expect(fixturePids(cli)).toEqual([]);
+        // Fallback cleanup must not hide a failure to drain the fixture.
+        expect(survivors).toEqual({ launchers: [], services: [] });
       }
     } finally {
       if (savedWorkspace === undefined) delete process.env.TETHER_PASEO_WORKSPACE_ID;
