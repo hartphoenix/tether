@@ -116,7 +116,11 @@ try {
   assert.ok(inputs[0].text.includes(signal.signalId));
   assert.equal(inputs[0].clientMessageId ?? inputs[0].messageId, signal.signalId);
   assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[1])), []);
-  assert.equal(await hasCompletedReceipt(home, first.hostId, agents[0]!, { id: signal.signalId, messageId: signal.signalId, text: signal.text, prose: "", state: "dispatching", attachments: [], draftIds: [], wire: JSON.stringify({ text: signal.text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } }) }), true);
+  const text = inputs[0].text;
+  assert.equal(await hasCompletedReceipt(home, first.hostId, agents[0]!, {
+    id: signal.signalId, messageId: signal.signalId, text, prose: "", state: "dispatching", attachments: [], draftIds: [],
+    wire: JSON.stringify({ text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } }),
+  }), true);
   await controlRequest(tetherConfig, "/control/turn/takeover", { path: paths[0], roleId: `paseo:${agents[0]}`, expectedRecipient: `paseo:${agents[0]}`, agentId: `paseo:${agents[2]}`, hostId: first.hostId });
   const replacement = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}`, operationId: "runtime-takeover" });
   let replacementReady = false;
@@ -224,7 +228,7 @@ try {
   assert.equal(messages.length, 1); assert.match(messages[0].text, /turn assign/);
   assert.equal(messages[0].clientMessageId ?? messages[0].messageId, invitation.signalId);
   assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: creatorPath })).agents.length, 1, "Delivery does not register the created agent");
-  console.log(`Paseo ${version}: plugin startup without app, SDK bootstrap, plugin reload, Tether reconnect and host restart with closed-session steer/queue resume, creator auto-registration, selected-agent delivery, recipient signal IDs, durable receipts, held invitation recovery, completion, duplicate suppression and new workspace agent handoffs passed; zero model calls. Evidence: ${scratch}`);
+  console.log(`Paseo ${version}: plugin startup without app, SDK bootstrap, plugin reload, Tether reconnect and host restart with closed-session Go delivery, creator auto-registration, selected-agent delivery, recipient signal IDs, durable receipts, held invitation recovery, completion, duplicate suppression and new workspace agent handoffs passed; zero model calls. Evidence: ${scratch}`);
 } finally {
   await host("daemon", "stop").catch(() => {});
   await run(resolve("tether"), ["daemon", "stop"]).catch(() => {});
