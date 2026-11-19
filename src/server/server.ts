@@ -320,7 +320,16 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
-  const privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"), config);
+  // Bind before anything holds a resource: a taken port then fails with nothing to undo, so the caller's retry starts clean.
+  // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
+  const bunServer = Bun.serve<ReaderSocket, never>({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, websocket: {
+    open: socket => readerEvents.open(socket),
+    close: socket => readerEvents.close(socket),
+    message: () => {},
+  }, fetch: (request, server) => serveRequest(request, server) });
+  let privateStore: PrivateStore;
+  try { privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"), config); }
+  catch (cause) { void bunServer.stop(true); throw cause; }
   const service = options.service ?? new DocumentService({ now, store: privateStore });
   const agentReads = new AgentReads(privateStore);
   const views = new ViewStore(privateStore.db);
@@ -2084,13 +2093,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (options.quit) return options.quit(deliberate);
     try { if (deliberate) await stopHostBridges(config); } finally { await daemon.stop(); }
   }
-  let bunServer: ReturnType<typeof Bun.serve>;
-  // Longer than the Folio stream keepalive (20s) so idle streams are not cut.
-  try { bunServer = Bun.serve<ReaderSocket, never>({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, websocket: {
-    open: socket => readerEvents.open(socket),
-    close: socket => readerEvents.close(socket),
-    message: () => {},
-  }, fetch: async (request: Request, server) => {
+  async function serveRequest(request: Request, server: Bun.Server<ReaderSocket>): Promise<Response | undefined> {
     if (checkedLocal) {
       const peer = server?.requestIP(request) ?? null;
       if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
@@ -2118,9 +2121,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     requests.add(pending);
     void pending.finally(() => requests.delete(pending)).catch(() => {});
     return pending;
-  } }); } catch (cause) {
-    if (!options.service) privateStore.close();
-    throw cause;
   }
   const boundPort = bunServer.port!;
   daemon = {

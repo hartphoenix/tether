@@ -57,7 +57,11 @@ test("the service does not start on a store from before the rebuild", async () =
   const config = resolveConfig({ profile: "store-format", configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
   await mkdir(config.configDir, { recursive: true });
   oldStore(join(config.configDir, "tether.sqlite"));
-  await expect(startDaemon({ config, web: () => new Response("reader") })).rejects.toMatchObject({ code: "store_needs_conversion" });
+  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = probe.port!; await probe.stop(true);
+  await expect(startDaemon({ config, port, web: () => new Response("reader") })).rejects.toMatchObject({ code: "store_needs_conversion" });
+  // The listener binds before the store opens; the refusal releases it.
+  Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() }).stop(true);
 });
 
 test("the service includes its non-default profile and actual runtime in the command", async () => {
