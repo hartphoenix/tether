@@ -45,7 +45,7 @@ export class RecentsService {
   private hostTail: Promise<unknown> = Promise.resolve();
   private sequence = 0;
   private cached?: FolioSnapshot;
-  private cachedAt = 0;
+  private waitingPageSnapshot?: Promise<FolioSnapshot>;
   private accessedAt = 0;
   private readonly subscribers = new Set<RecentsSubscriber>();
   private readonly folioSubscribers = new Set<FolioSubscriber>();
@@ -93,7 +93,6 @@ export class RecentsService {
     const snapshot = { sequence, files, retention, filters: await this.registry.getFilters() };
     if (Object.keys(options).every(key => key === "view") && (!options.view || options.view === "all")) {
       this.cached = snapshot;
-      this.cachedAt = Date.now();
     }
     return snapshot;
   }
@@ -124,11 +123,15 @@ export class RecentsService {
     });
   }
 
-  /** All embedded pages share one computation; mutations replace this cache. */
-  cachedFolioSnapshot(): Promise<FolioSnapshot> {
+  /**
+   * A Folio page's ask reads the files afresh, so opening or reloading the Folio shows a file lost a
+   * moment ago. Asks that arrive while one waits in the queue share it; each gets a computation that
+   * started after it arrived.
+   */
+  pageFolioSnapshot(): Promise<FolioSnapshot> {
     this.accessedAt = Date.now();
-    return this.queued(async () => {
-      if (this.cached && Date.now() - this.cachedAt < 30_000) return this.cached;
+    return this.waitingPageSnapshot ??= this.queued(async () => {
+      this.waitingPageSnapshot = undefined;
       const previous = this.cached;
       const snapshot = await this.folioSnapshotAt(++this.sequence);
       this.publishIfChanged(previous, snapshot);

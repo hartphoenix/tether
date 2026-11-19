@@ -11,7 +11,8 @@ import { createWebBundleResponder } from "../src/web/bundle";
 import { LOST_FILE_LABEL } from "../src/web/folio-row";
 import { openReader } from "../tests/reader-launch";
 
-// A file renamed outside Tether shows the lost-file mark in the Folio. One click on the row lists
+// A file renamed outside Tether shows the lost-file mark in the Folio as soon as the Folio is opened or
+// reloaded. One click on the row lists
 // candidates, best first; one click on a candidate relinks. Until that click nothing relinks. After it
 // the document's view, Go registration and conversation follow, and a save aimed before the relink is
 // refused. Set TETHER_RELINK_SCREENSHOTS to a folder to keep light and dark screenshots.
@@ -46,17 +47,23 @@ try {
   const registered = await agents();
   assert.equal(registered.length, 1);
 
+  // As a user meets it: the Folio was open before the rename, and nothing else lists the Folio before
+  // the page is reloaded. The reload shows the mark at once, not at the next 30 s refresh.
+  browser = await chromium.launch();
+  const folioUrl = (await controlRecentsLaunch(config)).url;
+  const earlier = await browser.newPage();
+  await earlier.goto(folioUrl);
+  await earlier.locator(".file", { hasText: "Launch plan" }).waitFor();
   await rename(original, renamed);
-  // The Folio's own list call reads every file afresh; it also refreshes the snapshot the page loads.
+  await earlier.reload();
+  await earlier.locator(".file.lost").waitFor({ timeout: 5_000 });
+  await earlier.close();
+
   const record = async () => {
     const listed = await runCli(["folio", "list", "--view", "all"], { config });
     const files = (listed.response as { data: { files: Array<{ id: string; path: string; locationVersion: number; missing: boolean }> } }).data.files;
     return files.find(file => file.id === opened.documentId)!;
   };
-  assert.equal((await record()).missing, true);
-
-  browser = await chromium.launch();
-  const folioUrl = (await controlRecentsLaunch(config)).url;
   for (const theme of ["tether", "tether-dark"] as const) {
     const page = await (await browser.newContext({ viewport: { width: 560, height: 460 } })).newPage();
     page.setDefaultTimeout(15_000);

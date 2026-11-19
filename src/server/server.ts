@@ -1856,7 +1856,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (request.method === "GET" && (suffix === "/api/snapshot" || suffix === "/api/presence")) {
         const value = displayPreferences(await hostThemes.preferences(themeClient(request, session.target), await preferences()));
         recents.keepFolioActive();
-        return json({ ...(suffix === "/api/snapshot" ? { ...await recents.cachedFolioSnapshot(), options: folioOptions(session.target) } : {}), instanceId, hostUpdates: true,
+        return json({ ...(suffix === "/api/snapshot" ? { ...await recents.pageFolioSnapshot(), options: folioOptions(session.target) } : {}), instanceId, hostUpdates: true,
           ...listenerNotice(),
           preferences: { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 } });
       }
