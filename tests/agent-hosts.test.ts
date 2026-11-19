@@ -72,7 +72,17 @@ test("the reader never repairs a host Tether was installed into: a plugin the us
   expect((await p.doctor()).hosts.find(item => item.host === "claude")).toMatchObject({ state: "differs", differences: ["Claude Code: The Tether plugin is turned off. Run tether setup to fix it."] });
   const refused = await p.api("POST", { host: "claude" });
   expect(refused.status).toBe(400);
-  expect(((await refused.json()) as { error: { message: string } }).error.message).toBe("Tether was already installed in this agent host. To repair it, run tether setup.");
+  expect(((await refused.json()) as { error: { message: string } }).error.message).toBe("Only an agent host Tether was never installed into can be connected here. Run tether setup instead.");
   expect(p.hosts.state.claude.enabled).toBe(false);
   expect((await p.api("POST", { host: "elsewhere" })).status).toBe(400);
+});
+
+test("a host doctor could not check shows doctor's reason and offers nothing, even when Tether was never installed into it", async () => {
+  const p = await panel();
+  await mkdir(join(p.home, ".codex"));
+  p.hosts.state.codex.listFails = true;
+  expect(await p.states()).toEqual({ claude: "available", codex: "differs" });
+  expect((await p.doctor()).hosts.find(item => item.host === "codex")!.differences).toContain("Codex: could not check. codex plugin list failed: timed out");
+  expect((await p.api("POST", { host: "codex" })).status).toBe(400);
+  expect(p.hosts.state.codex.installed).toBe(false);
 });

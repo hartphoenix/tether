@@ -292,8 +292,9 @@ export function bundleReport(outcomes: BundleOutcome[]): string[] {
   ];
 }
 
-/** Where an agent host stands. `available`: found, but Tether was never installed into it; the reader offers to.
- * `differs`: installed, and doctor names what differs. `set_up`: in place, but it hasn't reached the service yet. */
+/** Where an agent host stands. `available`: found, Tether was never installed into it, and doctor could check it; the
+ * reader offers to install. `differs`: doctor names what differs, or what it could not check. `set_up`: in place, but
+ * it hasn't reached the service yet. */
 export type AgentHostState = "connected" | "set_up" | "differs" | "available" | "not_found";
 export type AgentHostStatus = { host: AgentHost; state: AgentHostState; lastReached: string | null; differences: string[]; message: string };
 
@@ -303,10 +304,11 @@ export async function bundleDoctor(config: TetherConfig, options: BundleOptions 
   const differences = outcomes.filter(outcome => !["ok", "not_found"].includes(outcome.state)).map(({ part, state, message }) => ({ part, state, message }));
   const contacts = await readHostContacts(config), receipt = await readReceipt(config);
   const hosts = (["claude", "codex"] as const).map((host): AgentHostStatus => {
-    const own = differences.filter(item => item.part.startsWith(`${host}_`)).map(item => item.message);
+    const own = differences.filter(item => item.part.startsWith(`${host}_`));
     const missing = outcomes.some(outcome => outcome.part === `${host}_plugin` && outcome.state === "not_found");
-    const state: AgentHostState = missing ? "not_found" : own.length ? (receipt[host] ? "differs" : "available") : contacts[host] ? "connected" : "set_up";
-    return { host, state, lastReached: contacts[host] ?? null, differences: own,
+    const unchecked = own.some(item => item.state === "could_not_check");
+    const state: AgentHostState = missing ? "not_found" : own.length ? (receipt[host] || unchecked ? "differs" : "available") : contacts[host] ? "connected" : "set_up";
+    return { host, state, lastReached: contacts[host] ?? null, differences: own.map(item => item.message),
       message: contacts[host] ? `${hostName[host]} last reached Tether at ${contacts[host]}.` : `${hostName[host]} hasn't reached Tether yet.` };
   });
   return { differences, hosts, notFound: outcomes.filter(outcome => outcome.state === "not_found").map(outcome => outcome.message) };

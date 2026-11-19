@@ -31,7 +31,7 @@ export function agentHostPanel(config: TetherConfig, options: () => BundleOption
       if (!agentHosts.includes(host as AgentHost)) throw invalidRequest("Name an agent host: claude or codex.");
       const run = connecting.then(async () => {
         const before = (await status(true)).find(item => item.host === host)!;
-        if (before.state !== "available") throw invalidRequest("Tether was already installed in this agent host. To repair it, run tether setup.");
+        if (before.state !== "available") throw invalidRequest("Only an agent host Tether was never installed into can be connected here. Run tether setup instead.");
         const { outcomes } = await reconcileBundle(config, "setup", { ...options(), agentHost: host as AgentHost });
         return { hosts: await status(true), failed: outcomes.filter(outcome => !["ok", "changed"].includes(outcome.state)).map(outcome => outcome.message) };
       });

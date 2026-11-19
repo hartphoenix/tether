@@ -109,7 +109,8 @@ try {
     await open();
     await row("codex").and(panel.locator('[data-state="differs"]')).waitFor();
     assert.equal(await row("codex").getByRole("button").count(), 0);
-    assert.match((await row("codex").textContent())!, /Codex: The Tether plugin is turned off\. Run tether setup to fix it\./);
+    // Under its own heading, the host's line drops doctor's «Codex:» prefix.
+    assert.match((await row("codex").textContent())!, /CodexThe Tether plugin is turned off\. Run tether setup to fix it\./);
     await shoot("differs");
   }
   assert.deepEqual(errors, []);

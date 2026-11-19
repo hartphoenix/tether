@@ -10,6 +10,8 @@ const changes = {
 } as const;
 const icon = { connected: 'circle-check', set_up: 'hourglass', differs: 'triangle-alert', available: 'unplug' } as const;
 
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 function reached(at: string): string {
   const seconds = (new Date(at).getTime() - Date.now()) / 1000;
   if (seconds > -60) return 'Reached Tether just now';
@@ -76,7 +78,8 @@ export function createAgentHosts(options: {
       text.append(name);
       const details = host.state === 'connected' ? [reached(host.lastReached!)]
         : host.state === 'set_up' ? [last.reload]
-        : host.state === 'differs' ? host.differences : [];
+        // Under the host's name, its own part needs no prefix; «Claude Code permission:» and the like keep theirs.
+        : host.state === 'differs' ? host.differences.map(line => line.startsWith(`${names[host.host]}: `) ? capitalized(line.slice(names[host.host].length + 2)) : line) : [];
       for (const detail of [...details, ...failures.get(host.host) ?? []]) {
         const line = document.createElement('span');
         line.className = 'wm-agent-host-detail';
