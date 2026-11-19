@@ -1,3 +1,4 @@
+// Runs the daemon in Linux mode (no account check), where reader views need a cookie.
 /** Desktop-only recovery against generated state and disposable listeners. */
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -20,7 +21,7 @@ const root = await realpath(await mkdtemp("/tmp/tether-lifecycle-browser-"));
 const path = join(root, "private-document.md");
 await writeFile(path, "# Lifecycle fixture\n\n" + Array.from({ length: 100 }, (_, i) => `Paragraph ${i}. Disposable text.\n\n`).join(""));
 const config = resolveConfig({ profile: "lifecycle-browser", runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
-let daemon = await startDaemon({ config });
+let daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config });
 const cookies = new Map<number, string>();
 const store = new ViewStore(daemon.service.store.db);
 const documentId = (await daemon.service.open(path)).documentId;
@@ -28,7 +29,7 @@ for (let n = 0; n < 1006; n++) {
   const cookie = crypto.randomUUID(); cookies.set(n, cookie);
   store.put({ id: `fixture-${n}`, kind: n === 1005 ? "folio" : "document", documentId: n === 1005 ? null : documentId, verifier: cookieVerifier(cookie), createdAt: n });
 }
-await daemon.stop(); daemon = await startDaemon({ config });
+await daemon.stop(); daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config });
 const browser = await (engine === "chromium" ? chromium : webkit).launch();
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -57,7 +58,8 @@ try {
   await folio.getByText("This view no longer has access.", { exact: false }).waitFor();
   await Bun.sleep(16_000); // Exceeds the retired five-pass window.
   await cookie(1004); await cookie(1005);
-  await late.getByRole("button", { name: "Retry", exact: true }).click();
+  // Access errors offer no Retry (src/shared/errors.ts); the reader re-checks on pageshow.
+  await late.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await folio.getByRole("link", { name: "Retry", exact: true }).click();
   console.log(`${engine}: mounting delayed authorized reader`);
   await late.locator(".ProseMirror").first().waitFor();
@@ -92,7 +94,7 @@ try {
   assert(sockets > 0, "visibility wakes immediately");
   requests.length = 0;
   await daemon.stop(); recoveredAt = undefined; await Bun.sleep(1700);
-  daemon = await startDaemon({ config }); assert.equal(daemon.origin, origin);
+  daemon = await startDaemon({ accountCheck: { status: "not_applicable" }, config }); assert.equal(daemon.origin, origin);
   const availableAt = performance.now();
   for (let n = 0; n < 350 && !recoveredAt; n++) await Bun.sleep(100);
   assert(recoveredAt, "live data resumes within the retry cap");

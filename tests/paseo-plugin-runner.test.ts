@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createTetherRunner, childEnvironment, TetherError } from "../integrations/paseo/server/tether-cli";
@@ -126,22 +126,68 @@ test("source CLI cold start works and cancelling plugin work leaves the detached
 }, 15000);
 
 test("descendant-held pipes retain capacity until output completes without killing the descendant", async () => {
-  const { binary, root } = await fixture(`import {spawn} from 'node:child_process'; const child=spawn(process.execPath,['-e',"setTimeout(()=>process.exit(0),700)"],{stdio:['ignore',1,2]}); await Bun.write(process.argv[2],String(child.pid)); child.unref(); console.log('${envelope(true)}'); process.exit(0);`);
+  const { binary, root } = await fixture(`
+    import { spawn } from 'node:child_process';
+    import { rename } from 'node:fs/promises';
+    const [marker, hold] = process.argv.slice(2);
+    const code = 'while (await Bun.file(' + JSON.stringify(hold) + ').exists()) await Bun.sleep(10);';
+    const child = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 1, 2] });
+    await Bun.write(marker + '.tmp', JSON.stringify({ parent: process.pid, descendant: child.pid }));
+    await rename(marker + '.tmp', marker);
+    child.unref();
+    console.log('${envelope(true)}');
+    process.exit(0);
+  `);
   const pool = new ProcessPool([1, 1], 1);
   const marker = join(root, "descendant");
+  const hold = join(root, "hold");
   const run = createTetherRunner({ binary: () => binary, profile: () => "test", pool, timeoutMs: 250 });
-  const pending = run([marker]).catch(error => error);
-  await until(async () => Bun.file(marker).exists());
-  const pid = Number(await readFile(marker, "utf8"));
-  let granted = false;
-  const next = pool.acquire(false, new AbortController().signal).then(release => { granted = true; release(); });
-  await Bun.sleep(60);
-  expect(granted).toBe(false);
-  expect(await pending).toMatchObject({ code: "tether_timeout" });
-  await next;
-  expect(() => process.kill(pid, 0)).not.toThrow();
-  // The fixture exits itself; plugin cancellation must not take ownership of it.
-  await until(async () => { try { process.kill(pid, 0); return false; } catch { return true; } });
+  const gone = async (pid: number) => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  let deadline: (() => void) | undefined;
+  let pending: Promise<unknown> | undefined;
+  let next: Promise<void> | undefined;
+  let pid: number | undefined;
+
+  await writeFile(hold, "");
+  try {
+    // Start the real runner, but let the test decide when its deadline fires.
+    const setRealTimeout = globalThis.setTimeout;
+    const captureTimeout = (callback: () => void, delay?: number) => {
+      deadline = callback;
+      const timer = setRealTimeout(() => {}, delay);
+      clearTimeout(timer);
+      return timer;
+    };
+    const timeout = spyOn(globalThis, "setTimeout").mockImplementation(captureTimeout as typeof setTimeout);
+    try {
+      pending = run([marker, hold]).catch(error => error);
+      expect(timeout).toHaveBeenCalledTimes(1);
+      expect(timeout).toHaveBeenCalledWith(expect.any(Function), 250);
+    } finally {
+      timeout.mockRestore();
+    }
+
+    await until(async () => Bun.file(marker).exists());
+    const { parent, descendant } = JSON.parse(await readFile(marker, "utf8")) as { parent: number; descendant: number };
+    pid = descendant;
+    await until(() => gone(parent));
+    let granted = false;
+    next = pool.acquire(false, new AbortController().signal).then(release => { granted = true; release(); });
+    await Promise.resolve();
+    expect(granted).toBe(false);
+    deadline!();
+    deadline = undefined;
+    expect(await pending).toMatchObject({ code: "tether_timeout" });
+    await next;
+    expect(() => process.kill(descendant, 0)).not.toThrow();
+  } finally {
+    deadline?.();
+    await rm(hold, { force: true });
+    await pending;
+    await next;
+    const descendant = pid;
+    if (descendant !== undefined) await until(() => gone(descendant));
+  }
 });
 
 
