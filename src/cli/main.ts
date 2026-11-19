@@ -20,7 +20,7 @@ import type { HostAdapter } from "../hosts/host-adapter";
 import { PASEO_HOST, PaseoHostAdapter, paseoLaunchTarget } from "../hosts/paseo";
 import type { ProtocolResponse } from "../shared/contracts";
 import { removeWaveWidgets, uninstallWave, type WaveCleanupOptions } from "../hosts/wave-cleanup";
-import { bundleDoctor, bundleReport, reconcileBundle, removeBundle, reloadLine, type BundleOptions } from "./bundle";
+import { bundleDoctor, bundleReport, reconcileBundle, removeBundle, reloadLine, type BundleOptions, type BundleOutcome } from "./bundle";
 import { agentSetupGuidance, hostPreference, readHostPreference, releaseNotesDocument, saveHostPreference, welcomeGuide, type HostPreference } from "./setup";
 import { backupState, restoreState } from "./backup";
 import { installVerifiedRelease } from "../releases/verified-update";
@@ -91,12 +91,12 @@ async function launchHost(dependencies: CliDependencies, preference: HostPrefere
   if (dependencies.host) return dependencies.host;
   if (preference === "browser") return createBrowserHost({ open: dependencies.open });
   if (preference === "paseo") {
-    if (!config) throw new Error("Paseo launches require daemon configuration.");
+    if (!config) throw new ControlRequestError("invalid_request", "Paseo launches require daemon configuration.", 400);
     return createPaseoHost(config);
   }
   if (preference === "cmux") {
     const host = dependencies.cmuxHost ?? createCmuxHost();
-    if (!await host.detect()) throw new Error("Launch from cmux, or explicitly select --host browser.");
+    if (!await host.detect()) throw new ControlRequestError("cmux_required", "Launch from cmux, or explicitly select --host browser.", 400);
     return host;
   }
   if (!dependencies.open) {
@@ -272,7 +272,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "startup.disable") return { response: success(command, await disableStartup(config)), exitCode: 0 };
     if (command === "cmux.attach") {
       // Called by the cmux shell hook with that terminal's fresh authority.
-      if (!process.env.CMUX_SOCKET_CAPABILITY || !process.env.CMUX_SOCKET_PATH) throw new Error("Run this from a cmux terminal.");
+      if (!process.env.CMUX_SOCKET_CAPABILITY || !process.env.CMUX_SOCKET_PATH) throw new ControlRequestError("cmux_required", "Run this from a cmux terminal.", 400);
       const automatic = parsed.flags.has("--automatic");
       if (automatic && await (await import("../server/start-policy")).deliberatelyStopped(config)) return { response: success(command, { attached: false, reason: "daemon_stopped" }), exitCode: 0 };
       await ensureDaemon({ config, background: true, automatic });
@@ -285,7 +285,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const cmux = dependencies.cmuxHost ?? createCmuxHost();
       if (!await cmux.detect()) throw new ControlRequestError("cmux_required", "tether resume recovers cmux panes. Run it from a cmux terminal.", 400);
       const host = await launchHost({ ...dependencies, host: dependencies.host ?? cmux }, "cmux");
-      if (!host.recoverViews) throw new Error("This host does not support in-place recovery.");
+      if (!host.recoverViews) throw new ControlRequestError("invalid_request", "This host does not support in-place recovery.", 400);
       // Verify service availability before inspecting the host; inspection never starts it.
       await requestControl(config, "/control/recovery/views", { keys: [] }, { start: !inspect });
       if (!inspect && !dependencies.host) await startCmuxBridge(config, process.env, cmuxBridgeOptions(host));
@@ -301,7 +301,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "backup") return { response: success(command, await backupState(config, requiredFlag(parsed, "--output"))), exitCode: 0 };
     if (command === "restore") return { response: success(command, await restoreState(requiredFlag(parsed, "--source"), requiredFlag(parsed, "--directory"))), exitCode: 0 };
     if (command === "uninstall") {
-      if (!process.env.TETHER_INSTALL_ROOT) throw new Error("This command removes a managed installation, not a source checkout.");
+      if (!process.env.TETHER_INSTALL_ROOT) throw new ControlRequestError("source_checkout", "This command removes a managed installation, not a source checkout.", 400);
       if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before uninstalling: tether daemon stop", 409);
       const startup = await disableStartup(config);
       if (!startup.unloaded) throw new Error("The login startup job could not be unloaded; installation was preserved. Retry: tether startup disable");
@@ -326,7 +326,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         message: "Documents, private reviews, agent skills, and release files are retained. Reinstall to restore command launchers." }), exitCode: 0 };
     }
     if (command === "update") {
-      if (!process.env.TETHER_INSTALL_ROOT) throw new Error("Source checkouts update through Git. Use the release installer for a managed installation.");
+      if (!process.env.TETHER_INSTALL_ROOT) throw new ControlRequestError("source_checkout", "Source checkouts update through Git. Use the release installer for a managed installation.", 400);
       if (parsed.flags.has("--check")) {
         const checked = (await statusDaemon(config)).running
           ? await requestControl(config, "/control/updates/check", {}, { timeoutMs: 60_000 })
@@ -367,7 +367,12 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const release = await readFile(resolve(runtimeRoot(), "release.json"), "utf8").then(JSON.parse).catch(() => null);
       const trusted = Boolean(process.env.TETHER_INSTALL_ROOT) && await Promise.all(["update-root.json", "update-trust.json"].map(name => readFile(resolve(runtimeRoot(), name), "utf8").then(JSON.parse))).then(() => true, () => false);
       const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? "Signed update channel configured. Run tether update --check to verify current service availability." : "This source checkout or local package has no configured signed update channel." };
-      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...agents.filter(item => item.installed).map(item => ({ part: "agent_skill", state: "changed" as const, message: `Copied the ${item.skill} skill to ${dirname(item.path)}.` }))]), defaultProfile, hostPreference: selectedHost, agents, updates,
+      const skillOutcomes: BundleOutcome[] = [];
+      for (const { skill, path, installed, differs } of agents) {
+        if (differs) skillOutcomes.push({ part: "agent_skill", state: "differs", message: `The ${skill} skill in ${dirname(path)} differs from Tether's copy, so setup left it as it is.` });
+        if (installed) skillOutcomes.push({ part: "agent_skill", state: "changed", message: `Copied the ${skill} skill to ${dirname(path)}.` });
+      }
+      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...skillOutcomes]), defaultProfile, hostPreference: selectedHost, agents, updates,
         next: reloadLine }), exitCode: 0 };
     }
     if (argv[0] === "open" || argv[0] === "recent") {
@@ -379,7 +384,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         const folio = await requestControl<{ files?: Array<{ id?: unknown; path?: unknown; missing?: unknown }> }>(config, "/control/folio/list", { view: "active", sort: "opened" });
         const entry = folio.files?.filter((item) => item.missing !== true)[index - 1];
         path = typeof entry?.id === "string" ? `id:${entry.id}` : typeof entry?.path === "string" ? entry.path : undefined;
-        if (!path) throw new Error(`Recent Markdown file ${index} is unavailable.`);
+        if (!path) throw new ControlRequestError("recent_unavailable", `Recent Markdown file ${index} is unavailable.`, 404);
       }
       if (!path) usage();
       const documentId = localDocumentId(path);

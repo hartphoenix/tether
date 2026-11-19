@@ -1,5 +1,5 @@
 import { buildMacServiceApp } from "./macos-service-app";
-import { chmod, copyFile, cp, mkdir, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { buildWeb } from "../src/web/build";
 import { buildPaseoPlugin } from "./build-paseo-plugin";
@@ -38,7 +38,10 @@ await mkdir(join(destination, "docs/releases"));
 await copyFile(`docs/releases/${version}.md`, join(destination, `docs/releases/${version}.md`));
 // The release notes link to the Paseo guide; setup copies it beside them.
 await mkdir(join(destination, "docs/guide"));
-await copyFile("docs/guide/paseo.md", join(destination, "docs/guide/paseo.md"));
+const paseoGuide = (await readFile("docs/guide/paseo.md", "utf8")).split("\n");
+if (!paseoGuide[2]?.startsWith("[Documentation](../README.md)")) throw new Error("Expected the Paseo guide's navigation on line 3.");
+paseoGuide.splice(2, 1);
+await writeFile(join(destination, "docs/guide/paseo.md"), paseoGuide.join("\n"));
 await copyFile("docs/guide/convert-store.md", join(destination, "docs/guide/convert-store.md"));
 // Brand source files (docs/assets/brand) are for design work, not the runtime.
 await cp("docs/assets", join(destination, "docs/assets"), { recursive: true, filter: source => basename(source) !== "brand" });

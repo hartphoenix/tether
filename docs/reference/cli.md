@@ -229,7 +229,7 @@ Stdout contains one protocol-v1 JSON envelope. Check `ok`, the exit code, indivi
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
 - `tether startup enable`: start Tether at login for the current packaged installation. Setup does this too. It doesn't touch the cmux shell hook; `tether cmux setup` does. Safe to repeat.
 - `tether startup disable`: remove the login job and the shell hook. Running processes keep running; `tether daemon stop` stops them.
-- `tether cmux setup [--no-shell]`: explicitly provision automatic attachment for a source checkout or packaged installation without starting or registering a service; managed shell files are preserved and reported.
+- `tether cmux setup [--no-shell]`: explicitly provision automatic attachment for a source checkout or packaged installation without starting or registering a service; managed shell files are preserved and reported. After `tether startup disable`, it changes nothing and says so until `tether startup enable` or `tether setup` turns startup back on.
 - `tether cmux attach`: explicitly starts the service if needed and attaches this cmux terminal’s authority. The shell hook uses `--automatic`, which starts or reuses an available profile and never reverses a deliberate quit.
 - `tether wave uninstall`: remove the Wave Terminal widgets and bridge that earlier releases installed. Tether no longer supports Wave Terminal.
 

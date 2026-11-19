@@ -61,8 +61,14 @@ test("adding Tetherball preserves a registered customized dependency and its pen
   expect(await listAgentSkillReviews(config)).toEqual(before);
   const unregistered = join(base, "unregistered");
   await mkdir(join(unregistered, "tether-review"), { recursive: true });
-  await writeFile(join(unregistered, "tether-review/SKILL.md"), "Unrelated instructions");
-  await expect(installSelectedAgentSkills(unregistered, config, "tetherball")).rejects.toThrow("Existing skill differs");
+  const unregisteredReview = join(unregistered, "tether-review/SKILL.md");
+  const unregisteredTetherball = join(unregistered, "tetherball/SKILL.md");
+  await writeFile(unregisteredReview, "Unrelated instructions");
+  expect(await installSelectedAgentSkills(unregistered, config, "tetherball")).toEqual([
+    { skill: "tether-review", path: unregisteredReview, installed: false, differs: true },
+    { skill: "tetherball", path: unregisteredTetherball, installed: true },
+  ]);
+  expect(await readFile(unregisteredReview, "utf8")).toBe("Unrelated instructions");
 });
 
 test("host inventory distinguishes installed applications from active connections without opening them", async () => {

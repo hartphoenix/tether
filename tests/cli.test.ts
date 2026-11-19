@@ -39,6 +39,27 @@ test("returns one versioned open result without exposing the launch ticket", asy
   expect(new URL(opened[0]!).pathname).toMatch(/^\/s\/[^/]+\/$/);
 });
 
+test.each([
+  ["update --check", "source_checkout"],
+  ["open example.md --host cmux", "cmux_required"],
+  ["uninstall --confirm", "source_checkout"],
+])("source CLI refuses %s before applying any change", async (command, code) => {
+  const directory = await mkdtemp(join("/tmp", "tether-cli-refusal-"));
+  directories.push(directory);
+  const path = join(directory, "example.md");
+  await writeFile(path, "Example\n");
+  const root = join(import.meta.dir, "..");
+  const args = command.split(" ").map(arg => arg === "example.md" ? path : arg);
+  const child = Bun.spawn([process.execPath, "--no-env-file", join(root, "src/cli/main.ts"), ...args], {
+    cwd: root,
+    env: { HOME: directory, PATH: process.env.PATH, TETHER_PROFILE: "cli-refusal" },
+    stdout: "pipe",
+  });
+  const response = await new Response(child.stdout).json();
+  expect(await child.exited).toBe(1);
+  expect(response).toMatchObject({ ok: false, error: { code, details: { outcome: "not_applied", retrySafe: true } } });
+});
+
 test("opens the indexed recent file through the normal path-scoped launch", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-cli-recent-"));
   directories.push(directory);
@@ -462,7 +483,14 @@ test("literal help is a pathname and unsupported mutation consumers fail before 
     expect(result.exitCode).toBe(2);
   }
   expect(reads).toBe(0);
-  expect((await runCli(["folio", "list", "--help"])).response).toMatchObject({ data: { usage: expect.stringContaining("--directory") } });
+});
+
+test("Folio list help names the sort values and directory filter", async () => {
+  const result = await runCli(["folio", "list", "--help"]);
+  if (!result.response.ok) throw new Error(result.response.error.message);
+  const { usage } = result.response.data as { usage: string };
+  expect(usage).toContain("--directory");
+  expect(usage).toContain("opened|modified|activity|added|created|name");
 });
 
 test("exports publish complete private files and require explicit overwrite", async () => {
