@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultProfilePath, resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
+import { controlLaunch, ensureDaemon, stopDaemon } from "../src/server/lifecycle";
 import { bundleDoctor, reconcileBundle, type BundleOptions } from "../src/cli/bundle";
 import { fakeAgentHosts } from "./fake-agent-hosts";
 
@@ -86,3 +87,31 @@ test("a host doctor could not check shows doctor's reason and offers nothing, ev
   expect((await p.api("POST", { host: "codex" })).status).toBe(400);
   expect(p.hosts.state.codex.installed).toBe(false);
 });
+
+test("a service started the way the installer starts it compares the same home as doctor run from that shell", async () => {
+  // The panel's other tests hand the service a home; a real service has only the environment its launcher passes it.
+  const home = await realpath(await mkdtemp("/tmp/tether-agent-hosts-service-"));
+  cleanup.push(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, "bin");
+  await mkdir(bin);
+  // Each host's plugin list after setup, as the stand-ins answer it; nothing else runs during a check.
+  await writeFile(join(bin, "claude"), `#!/bin/sh\necho '[{"id":"tether@tether","enabled":true}]'\n`, { mode: 0o755 });
+  await writeFile(join(bin, "codex"), `#!/bin/sh\necho '{"installed":[{"pluginId":"tether@tether","version":"0.1.5","enabled":true}]}'\n`, { mode: 0o755 });
+  const config = resolveConfig({ profile: "panel-service", configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
+  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: process.env.TMPDIR, LANG: "en_US.UTF-8",
+    TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, TETHER_SUPPRESS_BROWSER: "1" };
+  const service = await ensureDaemon({ config, env });
+  cleanup.push(() => stopDaemon(config).catch(() => {}));
+  const hosts = fakeAgentHosts(join(home, ".codex"));
+  await reconcileBundle(config, "setup", { home, installRoot: null, which: name => name, run: hosts.run, hosts: async () => [], port: Number(new URL(service.origin).port) });
+
+  const cli = Bun.spawn([process.execPath, "mdreview", "doctor"], { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe" });
+  const [output, errors] = await Promise.all([new Response(cli.stdout).text(), new Response(cli.stderr).text(), cli.exited]);
+  if (!output) throw new Error(`doctor printed nothing: ${errors}`);
+  const doctor = (JSON.parse(output) as { data: { bundle: { differences: unknown[]; hosts: unknown[] } } }).data.bundle;
+  expect(doctor.differences, errors).toEqual([]);
+  await writeFile(join(home, "a.md"), "# A\n");
+  const view = await controlLaunch(config, join(home, "a.md"));
+  const panel = await (await fetch(new URL("api/agent-hosts?fresh", view.url))).json() as { hosts: unknown[] };
+  expect(panel.hosts).toEqual(doctor.hosts);
+}, 30_000);

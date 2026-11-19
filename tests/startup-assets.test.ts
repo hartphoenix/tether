@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { join } from "node:path";
 import { enableStartup, disableStartup, startupStatus, migrateStartup, migrateInstalledStartups } from "../src/cli/startup";
 import { resolveConfig } from "../src/server/config";
-import { cmuxHookPath, cmuxStartupHook, startupLabel, startupApp, managedStartupLabel } from "../src/server/startup-assets";
+import { cmuxHookPath, cmuxStartupHook, startupLabel, startupApp, managedStartupLabel, startupPlist } from "../src/server/startup-assets";
 
 import { serviceCommand, type ServiceCommand } from "../src/server/macos-service";
 const directories: string[] = [];
@@ -48,6 +48,11 @@ test.skipIf(process.platform !== "darwin")("enable embeds an app-owned job follo
   // The service looks up Claude Code and Codex on the PATH setup ran with, not launchd's.
   expect(plist).toContain(`<key>PATH</key><string>${process.env.PATH!.replaceAll("&", "&amp;")}</string>`);
   expect(await Bun.file(f.plist).exists()).toBe(false);
+  // Where the agent hosts live, as setup's shell saw it, and nothing else from that shell.
+  const carried = startupPlist(f.config, f.directory, { PATH: "/bin", CODEX_HOME: "/codex", CLAUDE_CONFIG_DIR: "/claude", OPENAI_API_KEY: "secret" });
+  expect(carried).toContain("<key>CLAUDE_CONFIG_DIR</key><string>/claude</string>");
+  expect(carried).toContain("<key>CODEX_HOME</key><string>/codex</string>");
+  expect(carried).not.toContain("OPENAI_API_KEY");
   // The login item starts the service only; the cmux shell hook stays an explicit step.
   expect(await Bun.file(cmuxHookPath(f.config)).exists()).toBe(false);
   expect(mock.calls.some(args => args.includes("bootstrap"))).toBe(false);

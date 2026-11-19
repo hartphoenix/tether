@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { TetherConfig } from "./config";
+import { pickHostEnvironment } from "../cli/harness-config";
 
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -12,12 +13,12 @@ export const cmuxHookPath = (config: TetherConfig) => join(config.configDir, "cm
 export const startupLogPath = (config: TetherConfig) => join(config.configDir, "login.log");
 
 /** Runs the installation's `current` release once per login. launchd provides
- * the bound: no KeepAlive, so a failed start waits for the next login. The job carries the PATH of the shell that
- * ran setup: launchd's own (/usr/bin:/bin:/usr/sbin:/sbin) misses where Claude Code and Codex usually live, and the
- * service looks them up to show and connect them, as doctor does from that shell. */
-export function startupPlist(config: TetherConfig, installBase: string, path = process.env.PATH): string {
+ * the bound: no KeepAlive, so a failed start waits for the next login. The job carries where the shell that ran setup
+ * finds the agent hosts: launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin) misses where Claude Code and Codex usually
+ * live, and the service looks them up to show and connect them, as doctor does from that shell. */
+export function startupPlist(config: TetherConfig, installBase: string, env: NodeJS.ProcessEnv = process.env): string {
   const current = join(installBase, "current");
-  const environment = { TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, ...(path ? { PATH: path } : {}) };
+  const environment = { TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, ...pickHostEnvironment(env) };
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
