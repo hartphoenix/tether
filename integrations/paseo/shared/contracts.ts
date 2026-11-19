@@ -103,13 +103,16 @@ export const pinRpc = defineRpc({
   output: z.object({ pinned: z.boolean() }),
 });
 
+/** A connection's profile setting as given, empty for the recorded default. */
+const profileIdentity = z.string().max(64);
+
 export const folioViewSchema = z.object({ url: z.string().url(), expiresAt: z.number().finite().optional() });
 export type FolioView = z.infer<typeof folioViewSchema>;
 
 /** Expected settings bind the launch to the client's cached connection, not a new executable. */
 export const folioViewRpc = defineRpc({
   name: "tether.folio-view",
-  input: z.object({ ...generationInput, workspaceId: idSchema, tetherPath: z.string().max(32768), profile: idSchema }),
+  input: z.object({ ...generationInput, workspaceId: idSchema, tetherPath: z.string().max(32768), profile: profileIdentity }),
   output: folioViewSchema,
 });
 
@@ -119,7 +122,8 @@ export const tetherSettings = defineSettings({
   version: 1,
   schema: z.object({
     tetherPath: z.string().trim().max(32768).default(""),
-    profile: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, "Use 1–64 letters, numbers, underscores or hyphens").default("preview"),
+    /** Empty follows Tether's recorded default profile, which bare `tether` resolves. */
+    profile: z.string().trim().regex(/^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$/, "Leave empty, or use 1–64 letters, numbers, underscores or hyphens").default(""),
     buttons: z.boolean().default(true),
     readerPanels: z.boolean().default(true),
   }),
@@ -128,7 +132,7 @@ export type TetherSettings = z.infer<typeof tetherSettings.schema>;
 
 export const themeRpc = defineRpc({
   name: "tether.theme",
-  input: z.object({ ...generationInput, clientId: z.string().uuid(), theme: z.string().max(128).nullable(), tetherPath: z.string().max(32768), profile: idSchema }),
+  input: z.object({ ...generationInput, clientId: z.string().uuid(), theme: z.string().max(128).nullable(), tetherPath: z.string().max(32768), profile: profileIdentity }),
   output: z.object({ updated: z.boolean() }),
 });
 

@@ -53,7 +53,7 @@ function Controls({ settings, theme }: { settings: Ready; theme: PluginSurfacePr
         />
         <SettingsInput
           label="Profile"
-          hint="The Tether profile to use. The default is preview."
+          hint="Leave empty to use the profile Tether was set up with."
           initialValue={draft.profile}
           disabled={settings.saving}
           error={settings.saveError}

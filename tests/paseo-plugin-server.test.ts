@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import contribute from "../integrations/paseo/index.server";
 import { Hub } from "../integrations/paseo/server/hub";
-import { documentMenuRpc, tetherSettings } from "../integrations/paseo/shared/contracts";
+import { documentMenuRpc, folioViewRpc, themeRpc, tetherSettings } from "../integrations/paseo/shared/contracts";
 
 const values = { tetherPath: "", profile: "preview", buttons: true };
 const launch = { url: "http://127.0.0.1:1/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
@@ -17,16 +17,18 @@ afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); start.moc
 function setup(read: () => Promise<unknown> = async () => ({ status: "ready", values })) {
   const handlers = new Map<string, (input: any, context?: any) => Promise<any>>();
   let update!: (state: any) => void;
+  const hooks = new Map<string, (event: any) => any>();
   const cleanup = contribute({
     registerSettings: () => ({ read, subscribe: (listener: typeof update) => { update = listener; return () => {}; } }),
     handle: (contract: { name: string }, handler: (input: any) => Promise<unknown>) => handlers.set(contract.name, handler),
-    before: () => {},
+    before: (name: string, hook: (event: any) => any) => { hooks.set(name, hook); },
     on: () => () => {},
   } as unknown as Parameters<typeof contribute>[0]);
   cleanups.push(cleanup);
   const call = (name: string, input: any) => handlers.get(`tether.${name}`)!(input, { paseo: {} });
   const pump = (generation: string | null = null, revision = -1) => call("pump", { revision, generation, executor: true });
-  return { call, pump, cleanup, update: (state: unknown) => update(state) };
+  const sessionEnv = (env: Record<string, string> = {}) => hooks.get("agent.session_open")!({ request: { env } }).env;
+  return { call, pump, cleanup, sessionEnv, update: (state: unknown) => update(state) };
 }
 
 test("bootstrap waits for settings, returns a generation and accepts valid defaults", async () => {
@@ -34,10 +36,29 @@ test("bootstrap waits for settings, returns a generation and accepts valid defau
   const server = setup(() => new Promise(done => { resolve = done; }));
   const pending = server.pump();
   expect(start).not.toHaveBeenCalled();
-  resolve({ status: "ready", values: tetherSettings.schema.parse({}) });
+  const defaults = tetherSettings.schema.parse({});
+  resolve({ status: "ready", values: defaults });
   const { connection } = await pending;
-  expect(connection).toMatchObject({ tetherPath: "", profile: "preview" });
-  expect(await server.call("folio-view", { ...values, generation: connection.generation, workspaceId: "w" })).toEqual(launch);
+  // An empty profile follows Tether's recorded default; it is still the connection's one identity.
+  expect(connection).toMatchObject({ tetherPath: "", profile: "" });
+  const input = { ...defaults, generation: connection.generation, workspaceId: "w" };
+  expect(folioViewRpc.input.parse(input)).toMatchObject({ profile: "" });
+  expect(themeRpc.input.parse({ ...input, clientId: crypto.randomUUID(), theme: null })).toMatchObject({ profile: "" });
+  expect(await server.call("folio-view", input)).toEqual(launch);
+  await expect(server.call("folio-view", { ...input, profile: "preview" })).rejects.toThrow("settings changed");
+});
+
+test("agent sessions get the plugin's profile only when the settings name one", async () => {
+  const server = setup(async () => ({ status: "ready", values: tetherSettings.schema.parse({}) }));
+  await server.pump();
+  expect(server.sessionEnv()).not.toHaveProperty("TETHER_PROFILE");
+  expect(server.sessionEnv({ TETHER_PROFILE: "own" }).TETHER_PROFILE).toBe("own");
+  server.update({ status: "ready", values: { ...values, profile: "named" } });
+  await server.pump();
+  expect(server.sessionEnv().TETHER_PROFILE).toBe("named");
+  expect(server.sessionEnv({ TETHER_PROFILE: "own" }).TETHER_PROFILE).toBe("own");
+  for (const profile of ["", "preview", "dev_1"]) expect(tetherSettings.schema.parse({ profile }).profile).toBe(profile);
+  for (const profile of ["-dev", "a/b", "x".repeat(65)]) expect(tetherSettings.schema.safeParse({ profile }).success).toBe(false);
 });
 
 test("native Folio open and pin RPCs preserve UUID identity instead of substituting the displayed path", async () => {
