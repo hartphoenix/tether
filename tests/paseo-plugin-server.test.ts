@@ -4,7 +4,7 @@ import { Hub } from "../integrations/paseo/server/hub";
 import { documentMenuRpc, folioViewRpc, themeRpc, tetherSettings } from "../integrations/paseo/shared/contracts";
 
 const values = { tetherPath: "", profile: "preview", buttons: true };
-const launch = { url: "http://127.0.0.1:1/recents/launch?ticket=test", expiresAt: Date.now() + 30_000 };
+const launch = { url: "http://127.0.0.1:1/r/view-test/" };
 let start: ReturnType<typeof spyOn<Hub, "start">>;
 let mint: ReturnType<typeof spyOn<Hub, "folioView">>;
 const cleanups: Array<() => void> = [];
@@ -137,7 +137,7 @@ test("old generations, mismatched settings and old bundles cannot launch", async
   expect(mint).not.toHaveBeenCalled();
 });
 
-test("a pending launch cannot deliver an old-profile ticket after switching", async () => {
+test("a pending launch cannot deliver an old-profile view after switching", async () => {
   let resolve!: (value: typeof launch) => void;
   mint.mockImplementation(() => new Promise(done => { resolve = done; }));
   const server = setup();

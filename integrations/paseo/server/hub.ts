@@ -41,7 +41,12 @@ export type HubOptions = {
   readerHost?: () => Promise<string>;
 };
 
-type Held = { intent: Intent; leaseUntil: number; expiresAt: number; notices: Map<string, Announced> };
+/**
+ * `freshUntil` bounds staleness: a request no client carried out in time is dropped, so a Paseo window
+ * that opens later does not open a panel or chat the user asked for long ago. Tether sets the bound
+ * (its own queue drops the intent at the same moment); no intent carries a ticket.
+ */
+type Held = { intent: Intent; leaseUntil: number; freshUntil: number; notices: Map<string, Announced> };
 type Announced = { path?: string; documentId?: string; machineId?: string; at: number };
 
 function fileName(path: string): string {
@@ -173,7 +178,7 @@ export class Hub {
         const workspaceId = await this.workspaceFor(intent.target);
         this.assertActive();
         if (intent.origin !== "user" || !workspaceId || !intent.roleId || !intent.documentId) { acknowledged.push(intent.id); continue; }
-        this.held.set(intent.id, { intent: { kind: "agent-chat", id: intent.id, roleId: intent.roleId, documentId: intent.documentId, workspaceId }, leaseUntil: 0, expiresAt: intent.expiresAt, notices: new Map() });
+        this.held.set(intent.id, { intent: { kind: "agent-chat", id: intent.id, roleId: intent.roleId, documentId: intent.documentId, workspaceId }, leaseUntil: 0, freshUntil: intent.expiresAt, notices: new Map() });
         this.changed();
         continue;
       }
@@ -189,7 +194,7 @@ export class Hub {
       const workspaceId = await this.workspaceFor(intent.target);
       this.assertActive();
       if (!workspaceId || !intent.url) { acknowledged.push(intent.id); continue; }
-      this.held.set(intent.id, { intent: { id: intent.id, url: intent.url, workspaceId, ...(intent.path ? { path: intent.path } : {}), ...(intent.documentId ? { documentId: intent.documentId } : {}) }, leaseUntil: 0, expiresAt: intent.expiresAt,
+      this.held.set(intent.id, { intent: { id: intent.id, url: intent.url, workspaceId, ...(intent.path ? { path: intent.path } : {}), ...(intent.documentId ? { documentId: intent.documentId } : {}) }, leaseUntil: 0, freshUntil: intent.expiresAt,
         notices: new Map([...this.notices].filter(([, notice]) => (notice.documentId ? notice.documentId === intent.documentId : notice.path === intent.path))),
       });
       this.changed();
@@ -246,10 +251,10 @@ export class Hub {
     });
   }
 
-  /** Unleased intents whose launch ticket is still valid; expired ones are dropped. */
+  /** Unleased intents still fresh; stale ones are dropped. */
   private offerable(): Held[] {
     const current = this.now();
-    for (const [id, held] of this.held) if (held.expiresAt <= current) this.held.delete(id);
+    for (const [id, held] of this.held) if (held.freshUntil <= current) this.held.delete(id);
     return [...this.held.values()].filter(held => held.leaseUntil <= current);
   }
 
@@ -344,7 +349,7 @@ export class Hub {
     await this.transport.pin(path, pinned);
   }
 
-  /** Mint a one-use Folio launch for this client; never share tickets between clients. */
+  /** A Folio view URL for this client's workspace. */
   async folioView(workspaceId: string): Promise<FolioView> {
     this.assertActive();
     return folioViewSchema.parse(await this.transport.folio(workspaceId));

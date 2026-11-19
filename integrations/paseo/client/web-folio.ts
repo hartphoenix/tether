@@ -4,6 +4,7 @@ import { nativePasteScript } from "./native-paste";
 import { getState, subscribeState } from "./state";
 import { paseoThemeWriter, setPaseoTheme, subscribePaseoThemeWriter } from "./paseo-theme";
 import type { FolioView } from "../shared/contracts";
+import { RefusedLaunch } from "./theme-sync";
 
 // Experimental desktop adapter: Paseo has no public embedded-browser component.
 // Keep DOM access here, without adding DOM/Electron dependencies to the plugin.
@@ -25,7 +26,10 @@ type BrowserRegistration = { browserId: string; workspaceId: string; webContents
 declare const window: { paseoDesktop?: { browser?: { registerAttachedBrowser?: (input: BrowserRegistration) => unknown } } } | undefined;
 
 type Container = { appendChild(guest: Guest): unknown };
-export type FolioViewState = "loading" | "ready" | "failed";
+/** "refused": the plugin's URL check refused the launch, so the view says why and does not retry. */
+export type FolioViewState = "loading" | "ready" | "failed" | "refused";
+/** Begins each panel's refusal text. */
+export const refusedLaunchText = "Tether in Paseo needs a current Tether on macOS";
 /** Folio sessions live under `/r/`, reader sessions under `/s/`. */
 export type ViewKind = "folio" | "reader";
 type MountOptions = {
@@ -45,7 +49,6 @@ type MountOptions = {
   launchTimeoutMs?: number;
   loadTimeoutMs?: number;
 };
-const launchPaths: Record<ViewKind, string> = { folio: "/recents/launch", reader: "/launch" };
 const isSessionPath = (path: string, kind: ViewKind) => isViewPath(path, kind === "reader" ? "document" : "recents");
 
 /** Only the committed page or its surface's boot asset may use the bounded opener. */
@@ -90,15 +93,15 @@ function launchUrl(value: string, kind: ViewKind): URL {
   const url = localUrl(value, kind);
   const themeClient = url.searchParams.get("themeClient");
   const surfaces = url.searchParams.getAll("surface");
-  const direct = isSessionPath(url.pathname, kind);
-  const allowed = kind === "reader" ? ["ticket", "themeClient", "surface"] : ["ticket", "themeClient", "embedded", "instance"];
+  const allowed = kind === "reader" ? ["themeClient", "surface"] : ["themeClient", "embedded", "instance"];
   const embedded = url.searchParams.getAll("embedded");
-  if ((direct ? url.searchParams.has("ticket") : url.pathname !== launchPaths[kind] || url.searchParams.getAll("ticket").length !== 1 || !url.searchParams.get("ticket"))
+  // A launch is the view itself; a ticket URL is refused.
+  if (!isSessionPath(url.pathname, kind)
     || url.searchParams.getAll("themeClient").length > 1
     || (themeClient !== null && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(themeClient))
     || surfaces.length > 1 || surfaces.some(surface => surface !== "panel")
     || embedded.length > 1 || embedded.some(value => value !== "1")
-    || [...url.searchParams.keys()].some(key => !allowed.includes(key))) throw new Error("Invalid Tether launch");
+    || [...url.searchParams.keys()].some(key => !allowed.includes(key))) throw new RefusedLaunch();
   return url;
 }
 
@@ -114,7 +117,7 @@ function registerShortcuts(guest: Guest, browserId: string, workspaceId: string 
   catch {}
 }
 
-/** One guest per mount; cache only authenticated final URLs, never consumable tickets. */
+/** One guest per mount; cache only final session URLs. */
 export function mountFolioWebview(container: unknown, options: MountOptions): () => void {
   const kind = options.kind ?? "folio";
   let disposed = false;
@@ -201,13 +204,19 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       if (!live()) return;
       // Reuse a committed scoped session after renderer/navigation failure.
       // A shell awaiting authorization owns its retries; never relaunch it to
-      // obtain new authority. Unconsumed launch attempts always get a new ticket.
+      // obtain new authority.
       retrySession = committedUrl ?? cached ?? directUrl;
       stop();
       options.onState("failed");
       retryPending = true;
       scheduleRetry();
     };
+    const refuse = () => {
+      if (!live()) return;
+      stop();
+      options.onState("refused");
+    };
+    const failOrRefuse = (cause: unknown) => cause instanceof RefusedLaunch ? refuse() : fail();
     timer = setTimeout(fail, cached ? options.loadTimeoutMs ?? 5_000 : options.launchTimeoutMs ?? 15_000);
 
     const attach = (value: string) => {
@@ -322,17 +331,13 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         stopVisibility = observePaneVisibility(container, value => { visible = value; sendHostState(); });
         stopState = subscribeState(sendHostState);
         stopWriter = subscribePaseoThemeWriter(sendHostState);
-      } catch { fail(); }
+      } catch (cause) { failOrRefuse(cause); }
     };
     if (cached) attach(cached);
     else {
-      // Separate requests for concurrent mounts: sharing a one-use ticket races its exchange.
       void Promise.resolve().then(() => live() ? options.launch() : undefined).then(launch => {
-        if (!live() || !launch) return;
-        // Only a ticket expires (Linux); a view URL on macOS carries no expiry.
-        if (launch.expiresAt !== undefined && launch.expiresAt <= Date.now()) { fail(); return; }
-        attach(launch.url);
-      }).catch(fail);
+        if (live() && launch) attach(launch.url);
+      }).catch(failOrRefuse);
     }
   }
 

@@ -2,7 +2,7 @@ import { mountFolioPage } from "./folio-client";
 import { setState, disconnect } from "../integrations/paseo/client/state";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { disposeFolioViews, folioViewKey, mountFolioWebview, type FolioViewState } from "../integrations/paseo/client/web-folio";
-import { themedLaunch } from "../integrations/paseo/client/theme-sync";
+import { RefusedLaunch, themedLaunch } from "../integrations/paseo/client/theme-sync";
 
 test("native paste requests are scoped to a ready page and consumed once across navigation and teardown", async () => {
   const view = mount();
@@ -55,7 +55,7 @@ class Guest {
 }
 const origin = "http://127.0.0.1:3456";
 const session = `${origin}/r/view-a/?instance=daemon-a`;
-const ticket = () => ({ url: `${origin}/recents/launch?ticket=one-use`, expiresAt: Date.now() + 30_000 });
+const launched = () => ({ url: `${origin}/r/view-a/` });
 let guests: Guest[];
 let documentDescriptor: PropertyDescriptor | undefined;
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -75,7 +75,7 @@ function mount(options: Partial<Parameters<typeof mountFolioWebview>[1]> = {}) {
   const states: FolioViewState[] = [];
   let launches = 0;
   const dispose = mountFolioWebview({ appendChild: (guest: Guest) => guests.push(guest) }, {
-    cacheKey: "workspace-a", launch: async () => { launches++; return ticket(); },
+    cacheKey: "workspace-a", launch: async () => { launches++; return launched(); },
     onState: state => states.push(state), ...options,
   });
   return { states, dispose, get launches() { return launches; } };
@@ -102,7 +102,7 @@ test("guest receives partition before source; only a successful session and DOM 
 });
 
 test("theme-aware launches attach and cache only the final authenticated session", async () => {
-  const launch = { ...ticket(), url: themedLaunch(ticket().url) };
+  const launch = { ...launched(), url: themedLaunch(launched().url) };
   const first = mount({ launch: async () => launch });
   await tick();
   expect(guests).toHaveLength(1);
@@ -116,9 +116,9 @@ test("theme-aware launches attach and cache only the final authenticated session
 });
 
 test("embedded local Folio launches attach and retain embedded mode when cached", async () => {
-  const url = new URL(themedLaunch(ticket().url));
+  const url = new URL(themedLaunch(launched().url));
   url.searchParams.set("embedded", "1");
-  const first = mount({ launch: async () => ({ ...ticket(), url: url.href }) });
+  const first = mount({ launch: async () => ({ ...launched(), url: url.href }) });
   await tick();
   expect(guests).toHaveLength(1);
   expect(guests[0]!.src).toBe(url.href);
@@ -149,9 +149,9 @@ test("connection and workspace identities do not reuse each other's sessions", a
   }
 });
 
-test("cold concurrent mounts use distinct tickets; a failed older view cannot evict a newer session", async () => {
+test("cold concurrent mounts launch separately; a failed older view cannot evict a newer session", async () => {
   let count = 0;
-  const launch = async () => ({ ...ticket(), url: `${origin}/recents/launch?ticket=${++count}` });
+  const launch = async () => ({ url: `${origin}/r/view-${++count}/` });
   mount({ launch });
   mount({ launch });
   await tick();
@@ -231,24 +231,24 @@ test("attachment and RPC deadlines fall back and ignore late completion", async 
   await new Promise(resolve => setTimeout(resolve, 25));
   expect(attached.states.at(-1)).toBe("failed");
   expect(guests[0]!.removed).toBe(true);
-  let resolve!: (value: ReturnType<typeof ticket>) => void;
+  let resolve!: (value: ReturnType<typeof launched>) => void;
   const pending = mount({ cacheKey: "pending", launchTimeoutMs: 10, launch: () => new Promise(done => { resolve = done; }) });
   await new Promise(done => setTimeout(done, 25));
   expect(pending.states.at(-1)).toBe("failed");
-  resolve(ticket());
+  resolve(launched());
   await tick();
   expect(guests).toHaveLength(1);
 });
 
 test("unmount during launch and plugin teardown make late results inert", async () => {
-  let resolve!: (value: ReturnType<typeof ticket>) => void;
+  let resolve!: (value: ReturnType<typeof launched>) => void;
   const old = mount({ launch: () => new Promise(done => { resolve = done; }) });
   await tick();
   old.dispose();
   const next = mount({ cacheKey: "new-profile" });
   await tick();
   guests[0]!.ready();
-  resolve(ticket());
+  resolve(launched());
   await tick();
   expect(guests).toHaveLength(1);
   expect(old.states).toEqual(["loading"]);
@@ -260,15 +260,13 @@ test("unmount during launch and plugin teardown make late results inert", async 
   next.dispose();
 });
 
-test("load failure, missing DOM, mount exceptions, expired launch, and rejected RPC fall back", async () => {
+test("load failure, missing DOM, mount exceptions, and rejected RPC fall back", async () => {
   const load = mount();
   await tick();
   guests[0]!.emit("did-fail-load", { isMainFrame: true, errorCode: -102 });
   expect(load.states.at(-1)).toBe("failed");
-  const expired = mount({ launch: async () => ({ ...ticket(), expiresAt: 0 }) });
   const rejected = mount({ launch: async () => { throw new Error("unavailable"); } });
   await tick();
-  expect(expired.states.at(-1)).toBe("failed");
   expect(rejected.states.at(-1)).toBe("failed");
   Reflect.deleteProperty(globalThis, "document");
   const missing = mount();
@@ -280,15 +278,17 @@ test("load failure, missing DOM, mount exceptions, expired launch, and rejected 
   expect(blocked.states.at(-1)).toBe("failed");
 });
 
-test("only local launch URLs and same-origin session navigations are accepted", async () => {
-  for (const url of ["https://example.com/recents/launch?ticket=x", `${origin}/wrong?ticket=x`, `${origin}/recents/launch`, `${origin}/recents/launch?ticket=x&extra=y`,
-    `${origin}/recents/launch?ticket=x&themeClient=invalid`, `${origin}/recents/launch?ticket=x&themeClient=`,
-    `${origin}/recents/launch?ticket=x&embedded=0`, `${origin}/recents/launch?ticket=x&embedded=1&embedded=1`,
-    `${origin}/recents/launch?ticket=x&themeClient=${crypto.randomUUID()}&themeClient=${crypto.randomUUID()}`,
-    `${origin}/recents/launch?ticket=x&ticket=y`]) {
-    const invalid = mount({ launch: async () => ({ ...ticket(), url }) });
+test("only local view launches and same-origin session navigations are accepted", async () => {
+  const remote = mount({ launch: async () => ({ url: "https://example.com/r/view-a/" }) });
+  await tick();
+  expect(remote.states.at(-1)).toBe("failed");
+  for (const url of [`${origin}/wrong`, `${origin}/recents/launch`, `${origin}/r/view-a/?extra=y`,
+    `${origin}/r/view-a/?themeClient=invalid`, `${origin}/r/view-a/?themeClient=`,
+    `${origin}/r/view-a/?embedded=0`, `${origin}/r/view-a/?embedded=1&embedded=1`,
+    `${origin}/r/view-a/?themeClient=${crypto.randomUUID()}&themeClient=${crypto.randomUUID()}`]) {
+    const invalid = mount({ launch: async () => ({ url }) });
     await tick();
-    expect(invalid.states.at(-1)).toBe("failed");
+    expect(invalid.states.at(-1)).toBe("refused");
   }
   expect(guests).toHaveLength(0);
   for (const url of ["http://127.0.0.1:9999/r/other/", `${origin}/recents/launch?ticket=x`, `${origin}/r/view/?ticket=x`]) {
@@ -363,8 +363,8 @@ test("reader Settings requests require the browser bridge asset and exact sessio
 
 test("reader views accept panel launches with a heading and cache the session without it", async () => {
   const sessions: Array<string | undefined> = [];
-  const launch = `${origin}/launch?ticket=one-use&themeClient=00000000-0000-4000-8000-000000000000&surface=panel#plan`;
-  const first = mount({ kind: "reader", cacheKey: "reader-a", launch: async () => ({ url: launch, expiresAt: Date.now() + 30_000 }), onSession: url => sessions.push(url) });
+  const launch = `${origin}/s/view-r/?themeClient=00000000-0000-4000-8000-000000000000&surface=panel#plan`;
+  const first = mount({ kind: "reader", cacheKey: "reader-a", launch: async () => ({ url: launch }), onSession: url => sessions.push(url) });
   await tick();
   expect(guests[0]!.src).toBe(launch);
   guests[0]!.ready(`${origin}/s/view-r/#plan`);
@@ -377,9 +377,9 @@ test("reader views accept panel launches with a heading and cache the session wi
   expect(again.launches).toBe(0);
   expect(guests[1]!.src).toBe(`${origin}/s/view-r/`);
   again.dispose();
-  const fresh = mount({ kind: "reader", cacheKey: "reader-a", fresh: true, launch: async () => ({ url: `${origin}/launch?ticket=two`, expiresAt: Date.now() + 30_000 }) });
+  const fresh = mount({ kind: "reader", cacheKey: "reader-a", fresh: true, launch: async () => ({ url: `${origin}/s/view-two/` }) });
   await tick();
-  expect(guests[2]!.src).toBe(`${origin}/launch?ticket=two`);
+  expect(guests[2]!.src).toBe(`${origin}/s/view-two/`);
   fresh.dispose();
 });
 
@@ -397,20 +397,20 @@ test("a saved reader session survives a failed navigation without automatic reau
 });
 
 test("reader and Folio launches are not interchangeable", async () => {
-  for (const [kind, url] of [
-    ["reader", `${origin}/recents/launch?ticket=x`],
-    ["reader", `${origin}/launch?ticket=x&surface=tab`],
-    ["reader", `${origin}/launch?ticket=x&other=1`],
-    ["folio", `${origin}/launch?ticket=x`],
-    ["folio", `${origin}/recents/launch?ticket=x&surface=panel`],
-    ["folio", `${origin}/recents/launch?ticket=x#plan`],
+  for (const [kind, url, state] of [
+    ["reader", `${origin}/r/view-x/`, "refused"],
+    ["reader", `${origin}/s/view-x/?surface=tab`, "refused"],
+    ["reader", `${origin}/s/view-x/?other=1`, "refused"],
+    ["folio", `${origin}/s/view-x/`, "refused"],
+    ["folio", `${origin}/r/view-x/?surface=panel`, "refused"],
+    ["folio", `${origin}/r/view-x/#plan`, "failed"],
   ] as const) {
-    const view = mount({ kind, cacheKey: `${kind}:${url}`, launch: async () => ({ url, expiresAt: Date.now() + 30_000 }) });
+    const view = mount({ kind, cacheKey: `${kind}:${url}`, launch: async () => ({ url }) });
     await tick();
-    expect(view.states.at(-1)).toBe("failed");
+    expect(view.states.at(-1)).toBe(state);
     view.dispose();
   }
-  const reader = mount({ kind: "reader", cacheKey: "reader-c", launch: async () => ({ url: `${origin}/launch?ticket=x`, expiresAt: Date.now() + 30_000 }) });
+  const reader = mount({ kind: "reader", cacheKey: "reader-c", launch: async () => ({ url: `${origin}/s/view-x/` }) });
   await tick();
   guests.at(-1)!.ready(`${origin}/r/folio-view/`);
   expect(reader.states.at(-1)).toBe("failed");
@@ -421,7 +421,7 @@ test("each attachment registers the guest with Paseo's browser bridge under one 
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: { paseoDesktop: { browser: { registerAttachedBrowser: async (input: any) => { registrations.push(input); } } } } });
   try {
-    const reader = mount({ kind: "reader", cacheKey: "reader-shortcuts", workspaceId: "w1", launch: async () => ({ url: `${origin}/launch?ticket=x`, expiresAt: Date.now() + 30_000 }) });
+    const reader = mount({ kind: "reader", cacheKey: "reader-shortcuts", workspaceId: "w1", launch: async () => ({ url: `${origin}/s/view-x/` }) });
     await tick();
     const guest = guests.at(-1)!;
     guest.emit("did-attach");
@@ -484,7 +484,7 @@ test("direct reader handles retry a daemon outage without requesting a replaceme
   const url = `${origin}/s/durable-reader/?surface=panel&themeClient=12345678-1234-1234-1234-123456789abc`;
   const final = `${origin}/s/durable-reader/`;
   let launches = 0;
-  const view = mount({ kind: "reader", launch: async () => { launches++; return { url, expiresAt: Number.MAX_SAFE_INTEGER }; } });
+  const view = mount({ kind: "reader", launch: async () => { launches++; return { url }; } });
   await tick();
   expect(guests[0]!.src).toBe(url);
   guests[0]!.emit("did-fail-load", { isMainFrame: true, errorCode: -102 });
@@ -501,6 +501,31 @@ test("direct reader and Folio handles accept theme decoration", () => {
   for (const path of ["/s/reader/", "/r/folio/"]) {
     const result = new URL(themedLaunch(origin + path));
     expect(result.pathname).toBe(path); expect(result.searchParams.has("themeClient")).toBe(true);
-    expect(result.searchParams.has("ticket")).toBe(false);
   }
+});
+
+// Paseo on Linux, or a Tether older than the plugin, still sends one-use ticket URLs.
+test("a ticket URL is refused by the reader panel's and the Folio's launch check, and is not opened or retried", async () => {
+  const views: Array<{ states: FolioViewState[]; launches: () => number }> = [];
+  for (const [kind, url] of [
+    ["reader", `${origin}/launch?ticket=one-use`],
+    ["reader", `${origin}/launch?ticket=one-use&surface=panel`],
+    ["reader", `${origin}/s/view-a/?ticket=one-use`],
+    ["folio", `${origin}/recents/launch?ticket=one-use`],
+    ["folio", `${origin}/recents/launch?ticket=one-use&embedded=1`],
+    ["folio", `${origin}/r/view-a/?ticket=one-use`],
+  ] as const) {
+    expect(() => themedLaunch(url)).toThrow(RefusedLaunch);
+    // As the panels launch, through the theme check; and with the URL as given.
+    for (const checked of [true, false]) {
+      let launches = 0;
+      const view = mount({ kind, cacheKey: `${kind}:${url}:${checked}`, launch: async () => { launches++; return { url: checked ? themedLaunch(url) : url }; } });
+      views.push({ states: view.states, launches: () => launches });
+    }
+  }
+  await tick();
+  for (const view of views) expect(view.states).toEqual(["loading", "refused"]);
+  await Bun.sleep(600);
+  for (const view of views) { expect(view.launches()).toBe(1); expect(view.states).toEqual(["loading", "refused"]); }
+  expect(guests).toHaveLength(0);
 });

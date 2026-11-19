@@ -106,7 +106,7 @@ export const pinRpc = defineRpc({
 /** A connection's profile setting as given, empty for the recorded default. */
 const profileIdentity = z.string().max(64);
 
-export const folioViewSchema = z.object({ url: z.string().url(), expiresAt: z.number().finite().optional() });
+export const folioViewSchema = z.object({ url: z.string().url() });
 export type FolioView = z.infer<typeof folioViewSchema>;
 
 /** Expected settings bind the launch to the client's cached connection, not a new executable. */

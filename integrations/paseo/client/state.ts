@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Connection, FolioEntry, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
+import { RefusedLaunch } from "./theme-sync";
 
 export type Delivery = Intent & { generation: string; source: string };
 export type Opener = (intent: Delivery) => void | Promise<void>;
@@ -82,7 +83,14 @@ export function runOrHold(intent: Delivery, onOpened: (intent: Delivery) => void
     if (opened.size > 200) opened.delete(opened.values().next().value!);
     onOpened(intent);
   };
-  const result = open(intent);
+  let result: ReturnType<Opener>;
+  try { result = open(intent); }
+  catch (cause) {
+    // A browser tab refused a ticket URL; retire the intent instead of having it offered again.
+    if (!(cause instanceof RefusedLaunch)) throw cause;
+    complete();
+    return true;
+  }
   if (result) {
     opening.add(key);
     void result.then(complete, () => {}).finally(() => opening.delete(key));

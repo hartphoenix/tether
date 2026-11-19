@@ -9,10 +9,7 @@ import { useTetherState } from "./state";
 import { themedLaunch } from "./theme-sync";
 import { useThemeReport } from "./use-theme-report";
 import { isDesktop } from "./web";
-import { mountFolioWebview, type FolioViewState } from "./web-folio";
-
-// Launch tickets last 30 seconds; leave room for the exchange.
-const HANDOFF_MS = 20_000;
+import { mountFolioWebview, refusedLaunchText, type FolioViewState } from "./web-folio";
 
 /** Marks the launch so the reader opens links through Tether's queue; a panel can't open tabs itself. */
 function panelLaunch(value: string): string {
@@ -38,7 +35,6 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
   useEffect(() => {
     let disposed = false, cleanup = () => {};
     let launch = handoff.current ?? takeLaunch(panelId, workspaceId);
-    const handedAt = Date.now();
     handoff.current = undefined;
     const release = mountReader(panelId, workspaceId, url => { handoff.current = url; setAttempt(value => value + 1); });
     setState("loading");
@@ -56,10 +52,9 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
         fresh: Boolean(launch && new URL(launch).hash),
         launch: async () => {
           await themeReady.current;
-          const handed = launch && (!new URL(launch).searchParams.has("ticket") || Date.now() - handedAt < HANDOFF_MS) ? launch : undefined;
+          const url = launch ?? await relaunch(panelId, workspaceId, request);
           launch = undefined;
-          const url = handed ?? await relaunch(panelId, workspaceId, request);
-          return { url: panelLaunch(url), expiresAt: Date.now() + HANDOFF_MS };
+          return { url: panelLaunch(url) };
         },
         onState: setState,
         onOpenBrowser: url => { void openBrowser?.({ url, workspaceId }); },
@@ -76,7 +71,8 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       {state === "loading" ? <Text style={muted}>Opening {document.name}…</Text> : null}
-      <View ref={container} style={{ flex: 1, display: state === "failed" ? "none" : "flex" }} />
+      {state === "refused" ? <Text style={muted}>{refusedLaunchText}, so {document.name} can't open here.</Text> : null}
+      <View ref={container} style={{ flex: 1, display: state === "failed" || state === "refused" ? "none" : "flex" }} />
       {state === "failed" ? (
         <View style={{ padding: 12, gap: 8 }}>
           <Text style={{ color: theme.colors.foregroundMuted }}>{document.name} couldn't be opened here.</Text>

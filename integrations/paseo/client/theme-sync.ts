@@ -34,9 +34,18 @@ export function matchingTheme(theme: PluginTheme): string | null {
   const matches = paletteMatches.filter(([, bg, fg, accent]) => normalize(c.surface0) === bg.toLowerCase() && normalize(c.foreground) === fg.toLowerCase() && normalize(c.accent) === accent.toLowerCase());
   return matches.length === 1 ? matches[0]![0]! : null;
 }
+/**
+ * A launch the plugin's URL check refuses. Every later launch would be refused too, so it is not retried.
+ * Paseo on Linux, or a Tether older than this plugin, sends one-use ticket URLs, which the plugin no longer opens.
+ */
+export class RefusedLaunch extends Error {
+  constructor() { super('Invalid Tether launch'); }
+}
+
+/** Only a local view URL opens; there is no launch path to exchange a ticket at. */
 export function themedLaunch(value: string): string {
   const url = new URL(value);
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || (!['/launch', '/recents/launch'].includes(url.pathname) && !isViewPath(url.pathname))) throw new Error('Invalid Tether launch');
+  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || !isViewPath(url.pathname) || url.searchParams.has('ticket')) throw new RefusedLaunch();
   url.searchParams.set('themeClient', themeClientId());
   return url.href;
 }

@@ -26,7 +26,7 @@ const batch = (readerPanels: boolean, folio: PumpBatch["folio"] = []): PumpBatch
   // Its own daemon identity, so opened-intent deduplication can't collide with other state tests.
   status: { connected: true, tether: "reader-panels-daemon", error: null },
 });
-const delivery = (id: string, path?: string, url = `http://127.0.0.1:1/launch?ticket=${id}`): Delivery => ({ generation: "g1", source: sourceKey(), id, url, workspaceId: "w1", ...(path ? { path } : {}) });
+const delivery = (id: string, path?: string, url = `http://127.0.0.1:1/s/view-${id}/`): Delivery => ({ generation: "g1", source: sourceKey(), id, url, workspaceId: "w1", ...(path ? { path } : {}) });
 
 function memoryStorage(initial: Record<string, unknown> = {}) {
   const values = new Map(Object.entries(initial).map(([key, value]) => [key, JSON.stringify(value)]));
@@ -75,7 +75,7 @@ test("in panel mode, a document intent registers one titled panel and opens it",
   const id = readers.readerPanelId("/w/doc.md");
   expect(panels).toEqual([{ id, title: "Doc title", icon: "Dna", locations: ["workspace"], removed: false }]);
   expect(opened).toEqual([{ id, workspaceId: "w1", location: "workspace" }]);
-  expect(readers.takeLaunch(id, "w1")).toBe("http://127.0.0.1:1/launch?ticket=a");
+  expect(readers.takeLaunch(id, "w1")).toBe("http://127.0.0.1:1/s/view-a/");
   expect(readers.takeLaunch(id, "w1")).toBeUndefined();
   expect(storage.read("tether.reader-panels.v1")).toEqual({ [id]: { path: "/w/doc.md", name: "Doc title" } });
 
@@ -127,7 +127,7 @@ test("a requested relaunch reaches the mounted panel without moving focus", asyn
   let requested = 0;
   const launch = readers.relaunch(id, "w1", async () => { requested++; });
   runOrHold(delivery("fresh", "/w/doc.md"), () => {});
-  expect(await launch).toBe("http://127.0.0.1:1/launch?ticket=fresh");
+  expect(await launch).toBe("http://127.0.0.1:1/s/view-fresh/");
   expect(requested).toBe(1);
   expect(opened).toEqual([]);
 
@@ -140,10 +140,10 @@ test("a requested relaunch reaches the mounted panel without moving focus", asyn
   const reopened: string[] = [];
   release();
   const releaseAgain = readers.mountReader(id, "w1", url => { reopened.push(url); });
-  runOrHold(delivery("heading", "/w/doc.md", "http://127.0.0.1:1/launch?ticket=heading#plan"), () => {});
-  expect(reopened).toEqual(["http://127.0.0.1:1/launch?ticket=heading#plan"]);
-  runOrHold(delivery("threads", "/w/doc.md", "http://127.0.0.1:1/launch?ticket=threads#tether-threads"), () => {});
-  expect(reopened.at(-1)).toBe("http://127.0.0.1:1/launch?ticket=threads#tether-threads");
+  runOrHold(delivery("heading", "/w/doc.md", "http://127.0.0.1:1/s/view-heading/#plan"), () => {});
+  expect(reopened).toEqual(["http://127.0.0.1:1/s/view-heading/#plan"]);
+  runOrHold(delivery("threads", "/w/doc.md", "http://127.0.0.1:1/s/view-threads/#tether-threads"), () => {});
+  expect(reopened.at(-1)).toBe("http://127.0.0.1:1/s/view-threads/#tether-threads");
   expect(opened.at(-1)).toEqual({ id, workspaceId: "w1", location: "workspace" });
   releaseAgain();
 });
