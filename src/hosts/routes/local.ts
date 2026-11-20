@@ -142,17 +142,19 @@ export class LocalTurnDelivery {
     return (await Promise.all(["claude", "codex"].map(agent => stat(join(this.options.hookDir, `${agent}-hook-sessions.json`))
       .then(file => `${file.ino}:${file.size}:${file.mtimeMs}`, () => "-")))).join(" ");
   }
-  private async observeHooks(): Promise<void> {
-    if (this.hookWatcher || this.stopped) return;
+  /** Settles once the armed watcher's stamp is taken; every observation waits for it before reading. */
+  private hooksArmed: Promise<void> = Promise.resolve();
+  private observeHooks(): Promise<void> {
+    if (this.hookWatcher || this.stopped) return this.hooksArmed;
     try {
       this.hookWatcher = watch(this.options.hookDir, (_event, name) => {
         if (name && !/^(claude|codex)-hook-sessions\.json$/.test(String(name))) return;
         void this.hooksChanged();
       });
       this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); });
-    } catch { return; /* Hooks may be installed after this service starts. */ }
+    } catch { return this.hooksArmed; /* Hooks may be installed after this service starts. */ }
     // A newly armed watcher also reports writes made just before it: stamp what is about to be read.
-    this.hookStamp = await this.stampHooks();
+    return this.hooksArmed = this.stampHooks().then(stamp => { this.hookStamp = stamp; });
   }
   private async hooksChanged(): Promise<void> {
     const stamp = await this.stampHooks();
