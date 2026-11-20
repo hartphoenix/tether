@@ -172,3 +172,18 @@ test("the last reader's release stops watching", async () => {
   await Bun.sleep(20);
   expect(watch.closed).toEqual([folder]);
 });
+
+test("a burst of events in a folder is acted on once", async () => {
+  const watch = silentWatch();
+  const { folder, service, observer, documentId } = await fixture({ watch: watch.watch });
+  await observer.observe(documentId).reconciled;
+  let arms = 0, reconciles = 0;
+  // Re-arming checks every open document's folder, so it runs once per burst, not once per event.
+  const spied = observer as unknown as { arm: () => Promise<void> }, arm = spied.arm.bind(observer);
+  spied.arm = () => { arms++; return arm(); };
+  const reconcile = service.reconcile.bind(service);
+  service.reconcile = (id: string) => { reconciles++; return reconcile(id); };
+  // A save is several events; synced folders add more.
+  await Promise.all(Array.from({ length: 5 }, () => watch.fire(folder)));
+  expect({ arms, reconciles }).toEqual({ arms: 1, reconciles: 1 });
+});
