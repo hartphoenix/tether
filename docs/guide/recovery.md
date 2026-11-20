@@ -26,7 +26,8 @@ Agent runbook. Run commands under the user's macOS account. Bare `tether` reache
 ## Service lifecycle
 
 - `tether` or `tether folio` starts the service, and from a cmux terminal it also attaches cmux; only cmux terminals carry cmux's authority.
-- `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until an explicit start or document/Folio operation, or the next login. Status checks, background plugin reconnects and shell attachment leave it stopped.
+- `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until an explicit start or document/Folio operation, or the next login. Status checks, background plugin reconnects and shell attachment leave it stopped. A start refused because your data needs [conversion](convert-store.md) leaves it stopped too.
+- Background plugin reconnects and shell attachment never recreate a profile whose folder is missing; `tether` creates it.
 - **Restart service** keeps the cmux bridge available through the service gap. Mounted readers retain their editor and unsaved work.
 - The cmux bridge exits when cmux quits or relaunches, or after five minutes of failed reconnect attempts (10–60 second backoff), and logs why in `cmux-bridge.log` in the runtime directory.
 

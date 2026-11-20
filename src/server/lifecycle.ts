@@ -9,6 +9,7 @@ import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/co
 import { commandReadsOnly, isMutationReceipt, operationRoute, operations } from "../shared/operations";
 import { runtimeEntry } from "../runtime-paths";
 import { pickHostEnvironment } from "../cli/harness-config";
+import { exists } from "../cli/host-discovery";
 import type { HostTarget } from "../hosts/host-adapter";
 
 import { clearDeliberateStop, deliberatelyStopped, setDeliberateStop } from "./start-policy";
@@ -124,6 +125,10 @@ function defaultCommand(): string[] {
 /** Start or reuse the one daemon for this profile. The lock covers all state decisions. */
 export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<DiscoveryRecord> {
   const config = options.config ?? resolveConfig();
+  // A missing profile was removed or never made; only an explicit command creates one.
+  if (options.automatic && !await exists(config.configDir)) {
+    throw new ControlRequestError("profile_missing", "This Tether profile's folder is missing, so Tether wasn't started. Run tether to create it.", 503, { outcome: "not_applied" });
+  }
   await prepareConfig(config);
   const validate = async () => {
     options.signal?.throwIfAborted();
@@ -131,6 +136,8 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   };
   await validate();
   const reuse = async (record: DiscoveryRecord) => { await validate(); return record; };
+  // A start refused until the store is converted leaves a quit in place, so automatic starts don't race the conversion.
+  const quit = !options.automatic && await deliberatelyStopped(config);
   if (!options.automatic) await clearDeliberateStop(config);
   const existing = await discoverDaemon(config);
   if (existing) return reuse(existing);
@@ -200,7 +207,11 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
       catch (cleanup) { throw operationError(cause, { cleanup: diagnostic(cleanup) }); }
       throw cause;
     } finally { await rm(reportDirectory, { recursive: true, force: true }).catch(() => {}); }
-  } catch (cause) { primaryFailure = cause; throw cause; } finally {
+  } catch (cause) {
+    primaryFailure = cause;
+    if (quit && (cause as { code?: unknown }).code === "store_needs_conversion") await setDeliberateStop(config);
+    throw cause;
+  } finally {
     try { await lock.release(); }
     catch (cleanup) { if (primaryFailure) throw operationError(primaryFailure, { cleanup: diagnostic(cleanup) }); throw cleanup; }
   }

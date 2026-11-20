@@ -40,9 +40,11 @@ Run `bun run check:lifecycle` to check reader authorization, reconnection and dr
 
 ## Agent and host boundaries
 
-Agents start from pending state, fetch individual threads, and read bounded context, outlines or diffs, with the full body available when they need it. Changes must preserve the pagination, operation receipts and stale-write checks described in [protocol details](../reference/protocol.md), and changes to public contracts need compatible versioning.
+Agents start from pending state, fetch individual threads, and read bounded context, outlines or diffs, with the full body available when they need it. A Go carries each new comment with its passage, and a reply marks its own thread handled. Changes must preserve the pagination, operation receipts and stale-write checks described in [protocol details](../reference/protocol.md).
 
-Every error says whether its change applied and whether a retry is safe. [`src/shared/errors.ts`](../../src/shared/errors.ts) holds those rules and the table of what each error means to the reader and Folio; only an unanswered request reads as a lost connection.
+An error an agent receives says whether its change applied and whether a retry is safe. An error shown to a person says what happened and offers the recovery when one is known. [`src/shared/errors.ts`](../../src/shared/errors.ts) holds those rules and the table of what each error means to the reader and Folio; only an unanswered request reads as a lost connection.
+
+While Tether is in beta, a contract may change without a bridge for older clients, and an argument from an older contract is refused like any unknown one. An agent session started before the change is reloaded or replaced. Two setups must keep working: a source checkout, and Linux.
 
 To register a document for the user, call `recordRecent()` or run `tether recents add`; the lower-level registry doesn't synchronize host views. Terminal-specific behavior lives in host adapters, which keeps document and review code independent of any host.
 

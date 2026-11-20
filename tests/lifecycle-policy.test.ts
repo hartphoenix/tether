@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { prepareConfig, resolveConfig } from "../src/server/config";
 import { createDaemon } from "../src/server/server";
 import { controlRequest, ensureDaemon, statusDaemon, stopDaemon } from "../src/server/lifecycle";
-import { clearDeliberateStop, deliberatelyStopped } from "../src/server/start-policy";
+import { clearDeliberateStop, deliberatelyStopped, setDeliberateStop } from "../src/server/start-policy";
 import { runCli } from "../src/cli/main";
 
 test("deliberate quit persists across discovery and background reconnects; explicit start and login reset policy", async () => {
@@ -40,4 +42,42 @@ test("non-deliberate control stop and takeover do not persist user intent", asyn
     await daemon.closed;
     expect(await deliberatelyStopped(config)).toBe(false);
   } finally { await daemon.stop(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("an automatic start never recreates a missing profile; an explicit start creates it", async () => {
+  const root = await mkdtemp("/tmp/tether-missing-profile-");
+  const config = resolveConfig({ profile: "missing", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
+  let daemon: ReturnType<typeof createDaemon> | undefined;
+  try {
+    let starts = 0;
+    await expect(ensureDaemon({ config, automatic: true, spawn: () => { starts++; } })).rejects.toMatchObject({ code: "profile_missing" });
+    expect((await runCli(["paseo", "wait", "--timeout", "0"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } })).response).toMatchObject({ ok: false, error: { code: "profile_missing" } });
+    expect(starts).toBe(0);
+    expect(existsSync(config.configDir)).toBe(false);
+    expect(existsSync(config.runtimeDir)).toBe(false);
+    await ensureDaemon({ config, spawn: async () => { daemon = createDaemon({ config }); await daemon.ready; } });
+    expect(existsSync(config.configDir)).toBe(true);
+  } finally { await daemon?.stop(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a start refused until the store is converted leaves a quit in place; other failed starts still clear it", async () => {
+  const root = await mkdtemp("/tmp/tether-conversion-quit-");
+  const config = resolveConfig({ profile: "conversion", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
+  try {
+    await prepareConfig(config);
+    // A store as every release before the rebuild left it.
+    const db = new Database(join(config.configDir, "tether.sqlite"), { create: true });
+    db.exec("CREATE TABLE documents (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE)"); db.close();
+    await setDeliberateStop(config);
+    await expect(ensureDaemon({ config })).rejects.toMatchObject({ code: "store_needs_conversion" });
+    expect(await deliberatelyStopped(config)).toBe(true);
+    await expect(ensureDaemon({ config, automatic: true })).rejects.toMatchObject({ code: "daemon_stopped", message: "Tether was quit. Run tether to resume." });
+    // Without a quit, the refused start leaves none.
+    await clearDeliberateStop(config);
+    await expect(ensureDaemon({ config })).rejects.toMatchObject({ code: "store_needs_conversion" });
+    expect(await deliberatelyStopped(config)).toBe(false);
+    await setDeliberateStop(config);
+    await expect(ensureDaemon({ config, spawn: () => {}, waitAttempts: 1 })).rejects.toMatchObject({ code: "daemon_start_timeout" });
+    expect(await deliberatelyStopped(config)).toBe(false);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
