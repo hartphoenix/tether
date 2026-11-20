@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
+import { nameYourself } from "../src/shared/agent-identity";
 
 async function fixture() {
   const directory = await mkdtemp("/tmp/tether-create-"), path = join(directory, "new.md"), source = join(directory, "body.txt");
@@ -23,8 +24,10 @@ test("creation returns an assigned creator, default identity and Folio entry wit
     expect(result.ok).toBe(true); expect(result.data.outcome).toBe("applied");
     expect(result.data.go.registered).toBe(true);
     expect(result.data.recipientId).toBe("paseo:creator");
-    expect(result.data.instructions).toContain('Pass agent_id "paseo:creator" on every Tether tool call.');
-    expect(result.data.identity.name).toBe("Garden planner");
+    // Tether knows this session, so it isn't told to pass an ID; it has no name until it gives one.
+    expect(result.data.instructions.join(" ")).not.toContain("agent_id");
+    expect(result.data.instructions).toContain(nameYourself);
+    expect(result.data.identity.name).toBe("");
     expect(result.data.identity.icon).toBeTruthy(); expect(result.data.identity.colorSlot).toBeGreaterThan(0);
     expect(result.data.context.document.body).toBe(await readFile(f.source, "utf8"));
     const subscriptions = f.daemon.hostTurns.subscriptions();
@@ -45,19 +48,22 @@ test("creation preserves an existing role's name, icon and color after takeover"
     const second = await f.create(["--name", "Ignored new name"], "creator", join(f.directory, "second.md"));
     expect(second.data.identity).toEqual(first.data.identity);
     expect(second.data.recipientId).toBe("paseo:creator");
-    expect(second.data.instructions).toContain('Pass agent_id "paseo:creator" on every Tether tool call.');
-    expect(takeover.data.instructions).toContain('Pass agent_id "paseo:creator" on every Tether tool call.');
+    expect(second.data.instructions.join(" ")).not.toContain("agent_id");
+    expect(takeover.data.instructions.join(" ")).not.toContain("agent_id");
     expect(f.daemon.hostTurns.subscriptions().map(s => s.agentId)).toEqual([role, role]);
     expect(f.daemon.hostTurns.subscriptions().every(s => s.recipientId === "paseo:creator")).toBe(true);
   } finally { await f.close(); }
 });
 
-test("different creators get unique default names and separate rotated identities", async () => {
+test("creators are named only by themselves, never after the document or with a number added", async () => {
   const f = await fixture();
   try {
-    f.lease(); const a = await f.create();
+    f.lease(); const a = await f.create(["--name", "Garden planner"]);
+    expect(a.data.identity.name).toBe("Garden planner");
+    const taken = await f.create(["--name", "garden PLANNER"], "other", join(f.directory, "taken.md"));
+    expect(taken.data.warnings).toEqual([{ code: "creator_setup_incomplete", message: 'Another agent is named "Garden planner". Choose a different name and pass it as --actor.' }]);
     const b = await f.create([], "other", join(f.directory, "other.md"));
-    expect(b.data.identity.name).toBe("Garden planner 2");
+    expect(b.data.identity.name).toBe("");
     expect(b.data.identity.icon).not.toBe(a.data.identity.icon);
     expect(b.data.identity.colorSlot).not.toBe(a.data.identity.colorSlot);
   } finally { await f.close(); }

@@ -108,7 +108,7 @@ test("names are unique among active agents, case-insensitively, and free again a
   const store = new PrivateStore();
   const now = 5_000_000;
   store.identities.claim("a", "Go button design", now);
-  expect(() => store.identities.claim("b", " go BUTTON design ", now)).toThrow(/easy to tell apart/);
+  expect(() => store.identities.claim("b", " go BUTTON design ", now)).toThrow('Another agent is named "Go button design". Choose a different name and pass it as --actor.');
   expect(() => store.identities.claim("b", "human", now)).toThrow(/reserved/);
   expect(store.identities.claim("b", "Go button review", now).identity.name).toBe("Go button review");
   expect(() => store.identities.rename("b", "go button design", now)).toThrow(/easy to tell apart/);

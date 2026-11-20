@@ -1,8 +1,9 @@
-import { recipientInstruction } from "../shared/agent-identity";
+import { issuedInstruction } from "../shared/agent-identity";
 import { operations, operationArguments, checkOperationArguments, folioEntryResult, mcpCommand } from "../shared/operations";
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
 import { withErrorFacts } from "../shared/errors";
+import { mcpCaller } from "./caller";
 
 type ObjectValue = Record<string, any>;
 type Dispatch = (route: string, body: ObjectValue) => Promise<any>;
@@ -25,7 +26,8 @@ export const mcpTools = operations.map(operation => ({
   annotations: { readOnlyHint: operation.readOnly },
 }));
 
-async function callTool(name: string, input: unknown, caller: string | null, dispatch: Dispatch) {
+/** `caller` names the conversation behind the call, or null when Tether can't tell; an `agent_id` the agent passes wins. */
+async function callTool(name: string, input: unknown, caller: () => Promise<string | null>, dispatch: Dispatch) {
   const args = checkOperationArguments(name, input), operation = operations.find(item => item.name === name)!;
   const command = mcpCommand(operation, args);
   for (const key of command.required) {
@@ -40,14 +42,14 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
     else if (argument.field) body[argument.field] = args[key];
   }
   if (command.arguments.includes("operation_id")) body.operationId ??= crypto.randomUUID();
-  if (operation.arguments.includes("actor")) {
-    if (caller) body.agentId = `paseo:${caller}`;
-    else if (!body.agentId) body.issueAgentId = true;
+  if (operation.arguments.includes("actor") && !body.agentId) {
+    const id = await caller();
+    if (id) body.agentId = id; else body.issueAgentId = true;
   }
   const run = async (route: string, value: ObjectValue) => {
     const result = await dispatch(route, { ...value });
     if (result?.agent?.next) result.agent.next = result.agent.issued
-      ? recipientInstruction(result.agent.id, true)
+      ? issuedInstruction(result.agent.id)
       : `The human named you "${result.agent.name}"; use that actor on later Tether tool calls.`;
     return result;
   };
@@ -62,8 +64,10 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
 }
 
 /** Stateless JSON Streamable HTTP; all document behavior lives behind dispatch.
- * `onInitialize` receives the plugin's `host` parameter, so the service knows which agent host reached it. */
-export async function handleMcp(request: Request, dispatch: Dispatch, version: string, onInitialize: (host: string | null) => void = () => {}): Promise<Response> {
+ * `onInitialize` receives the plugin's `host` parameter, so the service knows which agent host reached it.
+ * `connectionSession` finds the Claude Code session that owns the request's connection. */
+export async function handleMcp(request: Request, dispatch: Dispatch, version: string, onInitialize: (host: string | null) => void = () => {},
+  connectionSession: () => Promise<string | undefined> = async () => undefined): Promise<Response> {
   if (request.method === "DELETE") return new Response(null, { status: 200 });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
   let message: ObjectValue;
@@ -83,13 +87,11 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   if (message.method === "tools/list") return reply({ tools: mcpTools });
   if (message.method !== "tools/call") return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found." } });
   let result: ObjectValue, isError = false;
-  try { result = await callTool(message.params?.name, message.params?.arguments ?? {}, new URL(request.url).searchParams.get("callerAgentId"), dispatch); }
+  try { result = await callTool(message.params?.name, message.params?.arguments ?? {}, () => mcpCaller(request, message.params?._meta, connectionSession), dispatch); }
   catch (cause) {
     isError = true;
     const error = cause as Error & { code?: string; status?: number; details?: unknown };
-    const text = error?.code === "agent_name_taken"
-      ? "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor."
-      : String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
+    const text = String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
     const tool = operations.find(item => item.name === message.params?.name), args = object(message.params?.arguments) ? message.params.arguments : {};
     result = { error: { code: error?.code ?? "internal_error", message: text, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
   }

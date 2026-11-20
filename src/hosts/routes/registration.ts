@@ -30,8 +30,8 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
   return {
     local,
     /** A press, carrying the agent's review where its route can. */
-    async request(documentId: string, agentId: string, operationId: string, review?: string): Promise<HostSignal> {
-      const signal = turns.prepare(documentId, agentId, operationId, review);
+    async request(documentId: string, agentId: string, operationId: string, review?: string, name?: string): Promise<HostSignal> {
+      const signal = turns.prepare(documentId, agentId, operationId, review, name);
       if (paseo.supports(signal.recipientId ?? signal.agentId, signal.hostId)) return (await paseo.deliver(signal)).signal;
       return turns.enqueue(signal);
     },
@@ -46,7 +46,8 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
         const route = local.route(recipientId, hostId, queue);
         return { mode: "cmux" as const, instruction: route.instruction() };
       }
-      const wait = ["turn", "wait", reference, "--actor", name];
+      // An agent not yet named names itself with this command's --actor.
+      const wait = ["turn", "wait", reference, "--actor", name || "YOUR_NAME"];
       const pull = local.route(recipientId, LOCAL_HOSTS.terminal);
       return { mode: "pull" as const, wait,
         ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),

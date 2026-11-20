@@ -1,16 +1,19 @@
 /** Endpoints observed by Bun, never supplied by HTTP headers. The listener is IPv4 loopback. */
 export type ClientConnection = { address: string; port: number; serverPort: number };
+/** The account and the process that last used the client's socket. */
+export type ConnectionOwner = { uid: number; pid: number };
 export interface ConnectionOwnerReader {
-  owner(connection: ClientConnection): number | undefined | Promise<number | undefined>;
+  owner(connection: ClientConnection): ConnectionOwner | undefined | Promise<ConnectionOwner | undefined>;
 }
 
 // Darwin's packed(4) xinpcb_n / xsocket_n records, each rounded to 8 bytes.
 // Layout and UID provenance: apple-oss-distributions/xnu, bsd/netinet/in_pcblist.c,
-// bsd/netinet/in_pcb.h and bsd/sys/socketvar.h. xsocket_n.so_uid comes from so_cred.
-export function ownerFromTcpTable(table: Buffer, connection: ClientConnection): number | undefined {
+// bsd/netinet/in_pcb.h and bsd/sys/socketvar.h. xsocket_n.so_uid comes from so_cred;
+// so_last_pid, the next field, is the process that last used the socket.
+export function ownerFromTcpTable(table: Buffer, connection: ClientConnection): ConnectionOwner | undefined {
   if (connection.address !== "127.0.0.1" || table.length < 48 || table.readUInt32LE(0) !== 24) return undefined;
   let candidate: bigint | undefined;
-  let owner: number | undefined;
+  let owner: ConnectionOwner | undefined;
   let matches = 0;
   for (let offset = 24; offset + 8 <= table.length;) {
     const length = table.readUInt32LE(offset);
@@ -30,7 +33,7 @@ export function ownerFromTcpTable(table: Buffer, connection: ClientConnection): 
       if (candidate !== undefined && candidate !== 0n &&
         table.readBigUInt64LE(offset + 28) === candidate &&
         table.readUInt32LE(offset + 36) === 6 && table.readUInt32LE(offset + 40) === 2) {
-        owner = table.readUInt32LE(offset + 64);
+        owner = { uid: table.readUInt32LE(offset + 64), pid: table.readInt32LE(offset + 68) };
         matches++;
       }
       candidate = undefined;
@@ -61,16 +64,17 @@ async function openTcpTable() {
 
 export class MacConnectionOwnerReader implements ConnectionOwnerReader {
   private read?: ReturnType<typeof openTcpTable>;
-  async owner(connection: ClientConnection): Promise<number | undefined> {
+  async owner(connection: ClientConnection): Promise<ConnectionOwner | undefined> {
     this.read ??= openTcpTable();
     return (await this.read)(connection);
   }
 }
 
+/** The connection's owner when it is this account, else undefined. */
 export function connectionAccountGate(reader: ConnectionOwnerReader = new MacConnectionOwnerReader(), uid = process.getuid?.()) {
-  return async (connection: ClientConnection | null): Promise<boolean> => {
-    if (!connection || uid === undefined) return false;
-    try { return await reader.owner(connection) === uid; } catch { return false; }
+  return async (connection: ClientConnection | null): Promise<ConnectionOwner | undefined> => {
+    if (!connection || uid === undefined) return undefined;
+    try { const owner = await reader.owner(connection); return owner?.uid === uid ? owner : undefined; } catch { return undefined; }
   };
 }
 

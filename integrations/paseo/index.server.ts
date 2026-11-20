@@ -112,7 +112,8 @@ export default function contribute(server: PluginServerContext) {
   });
 
   const turnHooks = ["agent.turn_started", "agent.turn_ended", "agent.permission_requested", "agent.permission_resolved", "agent.archived"] as const;
-  const stopTurnHooks = turnHooks.map(name => server.on(name, event => current?.turns.wake(event.agent.id)));
+  const stopTurnHooks = [...turnHooks.map(name => server.on(name, event => current?.turns.wake(event.agent.id))),
+    server.on("agent.archived", event => { void current?.turns.archived(event.agent.id); })];
   server.before("agent.session_open", ({ request }) => ({ ...request, env: { ...request.env,
     ...(request.workspaceId ? { TETHER_PASEO_WORKSPACE_ID: request.workspaceId } : {}),
     // An empty profile setting leaves agents on the recorded default, as bare `tether` resolves it.

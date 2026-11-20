@@ -21,8 +21,8 @@ async function fixture() {
     const response = await fetch(`${daemon.origin}/mcp${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
     return { response, value: await response.json() as any };
   };
-  const call = async (name: string, args: any, query = "") => {
-    const { value } = await rpc("tools/call", { name, arguments: args }, query);
+  const call = async (name: string, args: any, query = "", meta?: Record<string, unknown>) => {
+    const { value } = await rpc("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) }, query);
     // One representation: the text block alone.
     expect(value.result.data).toBeUndefined(); expect(value.result.content).toHaveLength(1);
     return { isError: value.result.isError, data: JSON.parse(value.result.content[0].text) };
@@ -184,21 +184,23 @@ test("items without resumable bodies terminate and long reply IDs can resolve", 
   expect(reply.data.status.mutation.operationId.length).toBeLessThan(256);
 });
 
-test("a Codex Go role signs MCP review with its recipient ID", async () => {
+test("a Codex Go role is known by its call's threadId, on every call, without agent_id", async () => {
   const { daemon, doc, call } = await fixture();
-  const grant = await daemon.service.open(doc), role = "codex:review-thread";
+  const grant = await daemon.service.open(doc), role = "codex:review-thread", thread = { threadId: "review-thread" };
   daemon.service.store.identities.claim(role, "Codex reviewer");
   daemon.hostTurns.register({ documentId: grant.documentId, machineId: grant.machineId, path: grant.path, agentId: role, recipientId: role, hostId: "test-host", owner: "local" });
   const comment = await call("comment", { doc, actor: "Human", agent_id: "human-note", quote: "unique", text: "Review" });
   const id = comment.data.mutation.appliedEventId;
-  const missing = await call("review_start", { doc, actor: "Codex reviewer" });
-  expect(missing.data.error.message).toBe("This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor.");
-  expect(missing.data.error.message).not.toContain(role);
-  const signature = { doc, actor: "Codex reviewer", agent_id: role };
-  const start = await call("review_start", signature);
+  // Another conversation can't take the name, and isn't told whose it is.
+  const other = await call("review_start", { doc, actor: "Codex reviewer" });
+  expect(other.data.error).toEqual({ code: "agent_name_taken", message: 'Another agent is named "Codex reviewer". Choose a different name and pass it as actor.', details: expect.anything() });
+  expect(other.data.error.message).not.toContain(role);
+  const signature = { doc, actor: "Codex reviewer" };
+  const start = await call("review_start", signature, "", thread);
   expect(start.isError).toBeUndefined();
-  expect((await call("reply", { ...signature, id, text: "Reviewed" })).isError).toBeUndefined();
-  expect((await call("acknowledge", { ...signature, cursor: start.data.cursor })).isError).toBeUndefined();
+  expect(start.data.agent).toBeUndefined();
+  expect((await call("reply", { ...signature, id, text: "Reviewed" }, "", thread)).isError).toBeUndefined();
+  expect((await call("acknowledge", { ...signature, cursor: start.data.cursor }, "", thread)).isError).toBeUndefined();
   expect((await call("thread", { doc, id })).data.messages.at(-1).actor).toBe(role);
   expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
 });
@@ -208,7 +210,7 @@ test("an issued actor name cannot be reclaimed by a new MCP conversation", async
   const first = (await call("review_start", { doc, actor: "Plain reviewer" })).data;
   expect(first.agent.issued).toBe(true);
   const taken = await call("review_start", { doc, actor: "Plain reviewer" });
-  expect(taken).toMatchObject({ isError: true, data: { error: { code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." } } });
+  expect(taken).toMatchObject({ isError: true, data: { error: { code: "agent_name_taken", message: 'Another agent is named "Plain reviewer". Choose a different name and pass it as actor.' } } });
   expect(taken.data.error.message).not.toContain(first.agent.id);
   expect((await call("review_start", { doc, actor: "Plain reviewer", agent_id: first.agent.id })).isError).toBeUndefined();
 });

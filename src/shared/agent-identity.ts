@@ -26,5 +26,7 @@ export const AGENT_ICON_NAMES = [
 export const isHumanId = (id: string) => id.trim().toLocaleLowerCase() === HUMAN_ID;
 export const nameKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
 
-/** Registration results identify the current receiving session, including after takeover. */
-export const recipientInstruction = (recipientId: string, issued = false) => `Pass agent_id "${recipientId}" on every ${issued ? "later " : ""}Tether tool call.`;
+/** Said only to an agent Tether issued an ID to: Tether can't tell its calls apart without it. */
+export const issuedInstruction = (id: string) => `Pass agent_id "${id}" on every later Tether tool call.`;
+/** Said to an agent Tether knows but that hasn't named itself. */
+export const nameYourself = "Tether doesn't know your name yet. On your next Tether call, give one or two words tied to your task as actor. That stays your name.";

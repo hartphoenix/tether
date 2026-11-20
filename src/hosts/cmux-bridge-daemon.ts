@@ -85,7 +85,7 @@ async function authorized(request: Request, server: { port?: number; requestIP(r
   if (!checked) return request.headers.get("authorization") === `Bearer ${token}`;
   if (request.headers.has("origin") || request.headers.get("host") !== `127.0.0.1:${server.port}`) return false;
   const peer = server.requestIP(request);
-  return accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! });
+  return !!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! });
 }
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 

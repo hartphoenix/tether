@@ -45,7 +45,7 @@ test("the HTTP API's initialize example returns the documented result", async ()
   const root = await realpath(await mkdtemp("/tmp/tether-agent-docs-")); roots.push(root);
   const daemon = createDaemon({
     accountCheck: { status: "checked" },
-    connectionOwnerReader: { owner: () => process.getuid!() },
+    connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: process.pid }) },
     config: resolveConfig({ profile: "agent-docs-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }),
     startupGraceMs: 600000,
   });
