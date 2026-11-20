@@ -59,6 +59,7 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
 
 const messages: Record<string, string> = {
   daemon_stopped: "Tether was quit. Start Tether to reconnect.",
+  profile_missing: "This Tether profile's folder is missing. Start Tether to create it.",
   chat_state: "Annotation state changed. Refresh annotations before retrying.",
   usage: "This Tether command is unsupported. Update Tether and reload the plugin.",
   host_not_connected: "Paseo is not connected to Tether. Reopen Folio and try again.",

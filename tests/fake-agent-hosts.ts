@@ -9,7 +9,7 @@ import { join } from "node:path";
 export function fakeAgentHosts(codexHome: string) {
   const state = {
     claude: { marketplace: null as string | null, installed: false, enabled: false },
-    codex: { marketplace: null as string | null, installed: false, enabled: false, plugins: true, listFails: false },
+    codex: { marketplace: null as string | null, installed: false, enabled: false, plugins: true, listFails: false, signedIn: false },
     calls: [] as string[][],
     failOn: null as string | null,
   };
@@ -39,7 +39,9 @@ export function fakeAgentHosts(codexHome: string) {
       const host = state.codex;
       if (!existsSync(codexHome)) throw new Error(`codex plugin failed: CODEX_HOME points to "${codexHome}", but that path does not exist`);
       if (!host.plugins && args[0] === "plugin") throw new Error("codex plugin failed: unrecognized subcommand 'plugin'");
-      if (key === "codex plugin list --json") {
+      // Unfiltered, a signed-in Codex waits on OpenAI's remote catalog longer than Tether waits for it.
+      if (key === "codex plugin list --json" && host.signedIn) throw new Error("codex plugin list failed: timed out");
+      if (key === "codex plugin list --json" || key === "codex plugin list --marketplace tether --json") {
         if (host.listFails) throw new Error("codex plugin list failed: timed out");
         return JSON.stringify({ installed: host.installed ? [{ pluginId: "tether@tether", version: "0.1.5", installed: true, enabled: host.enabled }] : [], available: [] });
       }

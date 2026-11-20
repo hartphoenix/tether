@@ -85,6 +85,17 @@ test("doctor reports a host it could not check as its own state, never as not se
   expect((await f.doctor()).differences.map(item => [item.part, item.state])).toEqual([["claude_plugin_files", "could_not_check"], ["codex_plugin_files", "could_not_check"], ["codex_plugin", "could_not_check"]]);
 });
 
+test("doctor and uninstall read a signed-in Codex's plugin without waiting on its remote catalog", async () => {
+  const f = await fakeHome();
+  await reconcileBundle(f.config, "setup", f.options);
+  f.hosts.state.codex.signedIn = true;
+  expect((await f.doctor()).differences).toEqual([]);
+  f.hosts.state.codex.enabled = false;
+  expect((await f.doctor()).differences.map(item => [item.part, item.state])).toEqual([["codex_plugin", "disabled"]]);
+  expect(await removeBundle(f.config, f.options)).toContain("The Tether plugin in Codex");
+  expect(f.hosts.state.codex).toMatchObject({ marketplace: null, installed: false });
+});
+
 test("an update restores only what Tether owns and never connects or re-enables anything", async () => {
   const f = await fakeHome();
   // An install that never set up the agent hosts stays that way.

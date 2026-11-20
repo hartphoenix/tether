@@ -30,6 +30,9 @@ export const CLAUDE_TETHER_ALLOW = "mcp__plugin_tether_tether__*";
 /** The Codex release this build was verified with; any Codex that has `codex plugin add` works. */
 export const CODEX_PLUGIN_VERSION = "0.166.0";
 const PLUGIN_SKILLS = ["tether-review", "tetherball"];
+/** Codex's list of Tether's own marketplace. Unfiltered, a signed-in Codex first fetches OpenAI's remote plugin catalog,
+ * which took 71 seconds on one Mac; naming the marketplace skips that fetch and reads the same local state. */
+const CODEX_LIST = ["plugin", "list", "--marketplace", "tether", "--json"];
 const hostName = { claude: "Claude Code", codex: "Codex" } as const;
 
 type Check = { ok: true } | { ok: false; state: "missing" | "differs" | "disabled" | "could_not_check"; reason: string };
@@ -171,7 +174,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
         // Codex refuses to run while its home folder doesn't exist, as in a home where it never ran.
         if (!await exists(paths.codex)) return { ok: false, state: "missing", reason: "The Tether plugin isn't installed." };
         let list: any;
-        try { list = JSON.parse(await command(codex, ["plugin", "list", "--json"], paths.env)); }
+        try { list = JSON.parse(await command(codex, CODEX_LIST, paths.env)); }
         catch (cause) { return { ok: false, state: "could_not_check", reason: reason(cause) }; }
         const plugin = list?.installed?.find((entry: any) => entry?.pluginId === "tether@tether");
         if (!plugin) return { ok: false, state: "missing", reason: receipt.codex === "direct" ? "Tether is connected the older way, without its plugin." : "The Tether plugin isn't installed." };
@@ -327,7 +330,7 @@ export async function removeBundle(config: TetherConfig, options: HarnessSetupOp
     const reachable = kind !== "plugin" || !await exists(host === "claude" ? paths.claude : paths.codex) || executable !== null;
     if (!reachable) unreachable.push(hostName[host]);
     if (kind === "plugin" && executable && await exists(host === "claude" ? paths.claude : paths.codex)) {
-      const listed = JSON.parse(await command(executable, ["plugin", "list", "--json"], paths.env));
+      const listed = JSON.parse(await command(executable, host === "claude" ? ["plugin", "list", "--json"] : CODEX_LIST, paths.env));
       const installed = host === "claude" ? listed.some?.((entry: any) => entry?.id === "tether@tether") : listed.installed?.some((entry: any) => entry?.pluginId === "tether@tether");
       if (installed) await command(executable, host === "claude" ? ["plugin", "uninstall", "tether@tether", "--scope", "user"] : ["plugin", "remove", "tether@tether", "--json"], paths.env);
       const marketplaces = JSON.parse(await command(executable, ["plugin", "marketplace", "list", "--json"], paths.env));
