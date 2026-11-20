@@ -25,10 +25,10 @@ export const mcpTools = operations.map(operation => ({
   annotations: { readOnlyHint: operation.readOnly },
 }));
 
-/** `caller` names the conversation behind the call, or null when Tether can't tell; an `agent_id` the agent passes wins. */
 /** Text written for the CLI, with its flags spelled as tool arguments. */
 const toolSpelling = (text: string) => text.replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor").replaceAll("Tether command", "Tether tool call");
 
+/** `caller` names the conversation behind the call, or null when Tether can't tell; an `agent_id` the agent passes wins. */
 async function callTool(name: string, input: unknown, caller: () => Promise<string | null>, dispatch: Dispatch) {
   const args = checkOperationArguments(name, input), operation = operations.find(item => item.name === name)!;
   const command = mcpCommand(operation, args);
