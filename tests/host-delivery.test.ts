@@ -1,6 +1,6 @@
 import { openReader, readerSocket } from "./reader-launch";
 import { expect, setSystemTime, test } from "bun:test";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
@@ -659,9 +659,12 @@ test("a cmux slot with no Go underway runs no timer; a reader's subscribe checks
     await until(async () => (await r.turns())[0]?.state === "ready");
     // The agent exits while the reader stays on screen: its button stays until the reader looks again.
     f.setAlive(false);
-    const probes = f.livenessChecks();
+    const probes = f.livenessChecks(), checked = f.checks();
+    // A hook event that changes nothing cmux recorded (here a mode change) checks nothing either.
+    await chmod(join(f.directory, "cmuxterm", "claude-hook-sessions.json"), 0o600);
     await Bun.sleep(300);
     expect(f.livenessChecks()).toBe(probes);
+    expect(f.checks()).toEqual(checked);
     expect((await r.turns())[0]?.state).toBe("ready");
     await r.subscribe();
     await until(async () => /process is not running/.test((await r.turns())[0]?.reason ?? ""));

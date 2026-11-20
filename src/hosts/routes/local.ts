@@ -5,7 +5,7 @@ import { CmuxTypeRoute } from "./cmux-type";
 import { PullRoute } from "./pull";
 import { receiptOf, type Receipt, type TurnRoute } from "../turn-route";
 import { watch, type FSWatcher } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { carriedReview, type HostSignal, type HostTurns } from "../../server/host-turns";
 
@@ -134,21 +134,36 @@ export class LocalTurnDelivery {
   private hookWatcher?: FSWatcher;
   private capability?: string;
   private hookGeneration = 0;
+  /** The hook files as last seen, so an event for a write already read changes nothing. */
+  private hookStamp?: string;
   private readonly observations = new Map<string, { session?: CmuxSession; valid: boolean; queue: boolean }>();
-  private observeHooks(): void {
+  /** Each hook file's inode, size and modification time: what a write or an atomic replace changes. */
+  private async stampHooks(): Promise<string> {
+    return (await Promise.all(["claude", "codex"].map(agent => stat(join(this.options.hookDir, `${agent}-hook-sessions.json`))
+      .then(file => `${file.ino}:${file.size}:${file.mtimeMs}`, () => "-")))).join(" ");
+  }
+  private async observeHooks(): Promise<void> {
     if (this.hookWatcher || this.stopped) return;
     try {
       this.hookWatcher = watch(this.options.hookDir, (_event, name) => {
         if (name && !/^(claude|codex)-hook-sessions\.json$/.test(String(name))) return;
-        this.hookGeneration++;
-        this.observations.clear();
-        void this.drive();
+        void this.hooksChanged();
       });
       this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); });
-    } catch { /* Hooks may be installed after this service starts. */ }
+    } catch { return; /* Hooks may be installed after this service starts. */ }
+    // A newly armed watcher also reports writes made just before it: stamp what is about to be read.
+    this.hookStamp = await this.stampHooks();
+  }
+  private async hooksChanged(): Promise<void> {
+    const stamp = await this.stampHooks();
+    if (stamp === this.hookStamp) return;
+    this.hookStamp = stamp;
+    this.hookGeneration++;
+    this.observations.clear();
+    void this.drive();
   }
   private async observation(id: string): Promise<{ session?: CmuxSession; valid: boolean; queue: boolean }> {
-    this.observeHooks();
+    await this.observeHooks();
     let value = this.observations.get(id);
     if (!value) {
       // Share identity/capability observations across document subscriptions.
