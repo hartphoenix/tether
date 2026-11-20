@@ -206,18 +206,6 @@ Exports refuse an existing destination unless you pass `--overwrite`, which allo
 
 Check registry and host registration results separately from file and import outcomes. Use `folio sync` to retry host synchronization without repeating the registry change. Its status distinguishes unsupported, skipped, succeeded, and failed operations.
 
-## Agent skill updates
-
-Use `tether skills list` to find pending skill reviews and `tether skills read ID` to read the installed and proposed instructions, their `sourceRevision`, and the merge prompt. See [agent setup](../guide/agent-setup.md#skill-updates) for the review choices.
-
-After the user approves the merged instructions in your conversation, apply the candidate with:
-
-```sh
-tether skills merge ID --expected-revision SOURCE_REVISION --body-file /path/to/merged-skill.md --confirm
-```
-
-The command checks that the installed and proposed instructions still match the source revision, installs the merge, and clears the review notice. If either source changed, read and compare again; renew approval if the resulting merge changes. Do not bypass a conflict by substituting a fresh revision without reviewing it.
-
 ## Profiles and failures
 
 Tether picks the profile from `TETHER_PROFILE`, then the default profile `tether setup` recorded, then `preview`; `default` is an alias for `preview`. Set `TETHER_PROFILE` only to isolate work, and use the same value across commands. The `TETHER_CONFIG_DIR` and `TETHER_RUNTIME_DIR` overrides name the exact private directories, not just profile names.
@@ -272,8 +260,6 @@ Operations are `read`, `save` (draft), `remove` (draft ID), `capture` (batch ID,
 `tether setup` makes the installed bundle whole and opens nothing. In a packaged installation it adds the login item and, when Paseo is installed, Tether's plugin in Paseo. Everywhere, it installs Tether's plugin in each agent host on PATH (Claude Code and Codex), adds Claude Code's permission rule for Tether's tools, records the default profile, and adds the getting-started guide. It asks no question and repairs what was turned off or removed. A part that fails does not stop the others.
 
 The result's `bundle` lists each part with its `state`: `ok`, `changed`, `failed`, `not_found`, or what still differs. `report` holds the same as lines for a person: what changed, what changed outside Tether's folders, and what was not done. `next` is the line an agent relays: a session that was already open needs a new one to gain Tether's tools. `updates` reports update-channel configuration, which is not a live connectivity check; use `tether update --check` for that.
-
-`--agent-directory /absolute/skills` copies the review skill into a skills directory, for an agent without a plugin. Add `--skills tetherball` for both skills, or `--skills tether-review,tetherball` explicitly. Setup reports `agents` with each identity, path and result. No skill is copied without the directory flag.
 
 `tether doctor` runs the same comparison without changing anything. `bundle.differences` lists each part that differs, with `state` `missing`, `differs`, `disabled` or `could_not_check` and a message; `could_not_check` carries the reason and never means "not set up". `bundle.hosts` gives, for each agent host, its `state`: `connected` (in place, and it has reached this profile's service), `set_up` (in place, not yet reached), `differs` (Tether was installed into it and something differs, or doctor could not check it), `available` (found, Tether was never installed into it, and doctor could check it) or `not_found`; `lastReached`, when it last connected, or null; `differences`, doctor's messages for its parts; and `message`, its line in `report`. The reader's connection panel shows the same. `report` holds the same as lines.
 

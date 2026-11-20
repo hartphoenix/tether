@@ -33,7 +33,6 @@ import { ReaderEvents, type ReaderSocket } from "./reader-events";
 import { DocumentObserver, type ObserverOptions } from "../documents/observation";
 import { captureTurnAnnotations } from "./turn-annotations";
 import { UpdateService, writeUpdateState } from "./updates";
-import { listAgentSkillReviews, readAgentSkillReview, decideAgentSkillReview, decideTetherballOffer } from "../cli/agent-skills";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { PrivateStore, type MutationReceipt, type DocumentReference, type PrivateDocumentRow } from "../storage/private-store";
@@ -704,22 +703,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
 
   let releaseNotesOpening = false;
-  async function updateRequest(request: Request, suffix: string, target?: HostTarget, documentPath?: string): Promise<Response | undefined> {
-      if (request.method === "POST" && ["/api/updates/tetherball/decide", "/api/updates/tetherball/open"].includes(suffix)) {
-        if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
-        try {
-          if (suffix.endsWith("/decide")) {
-            await decideTetherballOffer(config, process.env.TETHER_INSTALL_ROOT, await requestJson(request));
-          } else {
-            // A fixed bundled document, never a caller-supplied filesystem path.
-            const document = await service.open(resolve(runtimeRoot(), "integrations/agents/tetherball/SKILL.md"));
-            const launch = await launchView(document.documentId, target);
-            try { await hostAdapter.openView({ url: launch.url, path: document.path, documentId: document.documentId, machineId: document.machineId, kind: "document", focus: true, target }); }
-            catch (cause) { discardView(launch); throw cause; }
-          }
-          return json({ ok: true });
-        } catch (cause) { return codedError(cause, "tetherball_offer_failed", 409); }
-      }
+  async function updateRequest(request: Request, suffix: string, target?: HostTarget): Promise<Response | undefined> {
       if (request.method === "POST" && suffix === "/api/updates/release-notes/open") {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         // Every open view sees the pending notes; only the first request opens them.
@@ -737,23 +721,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         } catch (cause) { return codedError(cause, "release_notes_failed", 409); }
         finally { releaseNotesOpening = false; }
       }
-      if (request.method === "GET" && suffix === "/api/updates/skills") return json(await listAgentSkillReviews(config), { headers: { "cache-control": "no-store" } });
-      if (request.method === "POST" && ["/api/updates/skills/read", "/api/updates/skills/decide"].includes(suffix)) {
-        if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
-        try {
-          const body = await requestJson(request);
-          if (suffix.endsWith("/read")) return json(await readAgentSkillReview(config, body.id), { headers: { "cache-control": "no-store" } });
-          await decideAgentSkillReview(config, body);
-          return json({ ok: true });
-        } catch (cause) { return codedError(cause, "skill_review_failed", 409); }
-      }
-      if (request.method === "GET" && suffix === "/api/updates") {
-        const status = await updates.status();
-        // The Tetherball offer belongs to the current release notes, not every reader or Folio.
-        const notes = documentPath ? await releaseNotesDocument(config) : null;
-        if (!notes || await realpath(notes.path).catch(() => null) !== documentPath) status.tetherballOffer = null;
-        return json(status, { headers: { "cache-control": "no-store" } });
-      }
+      if (request.method === "GET" && suffix === "/api/updates") return json(await updates.status(), { headers: { "cache-control": "no-store" } });
       if (request.method === "POST" && ["/api/updates/install", "/api/updates/dismiss", "/api/updates/check"].includes(suffix)) {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
         try {
@@ -2079,7 +2047,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           headers: { "content-type": suffix.endsWith(".webp") ? "image/webp" : "image/png", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" },
         });
       }
-      const updateResponse = await updateRequest(request, suffix, view.target, privateStore.documentById(view.documentId)?.path);
+      const updateResponse = await updateRequest(request, suffix, view.target);
       if (updateResponse) return updateResponse;
       if (suffix.startsWith("/api/")) return viewApi(request, view, pathname);
       if (options.web) return options.web(request);

@@ -1,6 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
 import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
-import { pendingAgentSkillReviews, listAgentSkillReviews, readAgentSkillReview, mergeAgentSkill, installSelectedAgentSkills } from "./agent-skills";
 import { errorFacts, type ErrorFacts } from "../shared/errors";
 import { diagnosticText, errorDetails, operationError } from "../shared/diagnostics";
 import { commandResult } from "./results";
@@ -202,7 +201,6 @@ async function waitForTurn(config: TetherConfig, path: string, actor: string, si
 }
 
 function commandName(argv: string[]): string {
-  if (argv[0] === "skills") return `skills.${argv[1] ?? ""}`;
   if (argv[0] === "daemon") return `daemon.${argv[1] ?? ""}`;
   if (argv[0] === "document") return `document.${argv[1] ?? ""}`;
   if (argv[0] === "wave") return `wave.${argv[1] ?? ""}`;
@@ -293,12 +291,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, await host.recoverViews(async keys => (await requestControl<{ views: RecoveryView[] }>(config, "/control/recovery/views", { keys }, { start: false })).views, inspect)), exitCode: 0 };
     }
     const selectedHost = parsed.flags.has("--host") ? hostPreference(optionalFlag(parsed, "--host")!) : ["open", "recent", "recents", "folio", "setup"].includes(command) ? await readHostPreference(config) : "auto";
-    if (command === "skills.list") return { response: success(command, { reviews: await listAgentSkillReviews(config) }), exitCode: 0 };
-    if (command === "skills.read") return { response: success(command, await readAgentSkillReview(config, parsed.positionals[0]!)), exitCode: 0 };
-    if (command === "skills.merge") {
-      await mergeAgentSkill(config, parsed.positionals[0]!, requiredFlag(parsed, "--expected-revision"), resolve(requiredFlag(parsed, "--body-file")));
-      return { response: success(command, { merged: true, id: parsed.positionals[0]!, reviewNeeded: false }), exitCode: 0 };
-    }
     if (command === "backup") return { response: success(command, await backupState(config, requiredFlag(parsed, "--output"))), exitCode: 0 };
     if (command === "restore") return { response: success(command, await restoreState(requiredFlag(parsed, "--source"), requiredFlag(parsed, "--directory"))), exitCode: 0 };
     if (command === "uninstall") {
@@ -351,7 +343,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const daemon = await statusDaemon(config);
       const bundle = await bundleDoctor(config, bundleOptions(daemon.origin ? Number(new URL(daemon.origin).port) : undefined));
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
-        agentSkillReviews: await pendingAgentSkillReviews(config),
         configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, bundle,
         ...(conversion ? { storeNeedsConversion: true } : {}),
         report: [
@@ -381,8 +372,12 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           setupOutcomes.push({ part: "host_preference", state: "changed", message: messages[selectedHost] });
         }
       }
-      const skillDirectory = optionalFlag(parsed, "--agent-directory");
-      const agents = skillDirectory ? await installSelectedAgentSkills(skillDirectory, config, optionalFlag(parsed, "--skills"), runtimeRoot(), path => completed.push({ step: "agent_skill_installed", path })) : [];
+      for (const name of ["agent-skills.json", "tetherball-offer.json"]) {
+        const path = resolve(config.configDir, name);
+        try { await unlink(path); }
+        catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") continue; throw cause; }
+        completed.push({ step: "obsolete_skill_record_removed", path });
+      }
       const guide = (await welcomeGuide(config)).path, firstRun = !await Bun.file(guide).exists();
       const { outcomes, defaultProfile } = await reconcileBundle(config, "setup", bundleOptions(Number(new URL(daemon.origin).port)));
       if (await Bun.file(guide).exists()) await requestControl(config, "/control/folio/add", { paths: [guide] });
@@ -391,11 +386,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       const release = await readFile(resolve(runtimeRoot(), "release.json"), "utf8").then(JSON.parse).catch(() => null);
       const trusted = Boolean(process.env.TETHER_INSTALL_ROOT) && await Promise.all(["update-root.json", "update-trust.json"].map(name => readFile(resolve(runtimeRoot(), name), "utf8").then(JSON.parse))).then(() => true, () => false);
       const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? "Signed update channel configured. Run tether update --check to verify current service availability." : "This source checkout or local package has no configured signed update channel." };
-      for (const { skill, path, installed, differs } of agents) {
-        if (differs) setupOutcomes.push({ part: "agent_skill", state: "differs", message: `The ${skill} skill in ${dirname(path)} differs from Tether's copy, so setup left it as it is.` });
-        if (installed) setupOutcomes.push({ part: "agent_skill", state: "changed", message: `Copied the ${skill} skill to ${dirname(path)}.` });
-      }
-      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...setupOutcomes]), defaultProfile, hostPreference: selectedHost, agents, updates,
+      return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...setupOutcomes]), defaultProfile, hostPreference: selectedHost, updates,
         next: reloadLine }), exitCode: 0 };
     }
     if (argv[0] === "open" || argv[0] === "recent") {

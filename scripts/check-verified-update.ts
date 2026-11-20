@@ -10,7 +10,7 @@ const publisher = await publisherFixture();
 const scratch = publisher.directory;
 const supplied = process.argv.slice(2);
 if (supplied.length && supplied.length !== 2) throw new Error("Supply baseline and candidate archives together.");
-const versions = supplied.length ? ["0.1.3", "0.1.4"] : ["0.1.0", "0.2.0"];
+const versions = supplied.length ? ["0.1.3", "0.1.4"] : ["0.1.4", "0.1.5"];
 const configs: ReturnType<typeof resolveConfig>[] = [];
 async function run(args: string[], env?: Record<string, string>, ok = true) {
   const child = Bun.spawn(args, { env, stdout: "pipe", stderr: "pipe" });
@@ -41,7 +41,7 @@ try {
     const base = join(scratch, mode), installation = join(base, "installation"), bin = join(base, "bin");
     const config = resolveConfig({ profile: "verified-check", configDir: join(base, "config"), runtimeDir: join(base, "runtime") });
     configs.push(config);
-    const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: base, TMPDIR: "/tmp", TETHER_INSTALL_DIR: installation, TETHER_BIN_DIR: bin,
+    const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: base, TMPDIR: scratch, TETHER_INSTALL_DIR: installation, TETHER_BIN_DIR: bin,
       TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, TETHER_PROFILE: config.profile, TETHER_SUPPRESS_BROWSER: "1",
       // One simulated agent signs every review command; releases before agent IDs ignore it.
       CLAUDE_CODE_SESSION_ID: "verified-update",
@@ -55,20 +55,26 @@ try {
       const envelope = JSON.parse(await run([join(bin, "mdreview"), ...args], env));
       assert(envelope.ok, "CLI failure"); return envelope.data;
     };
-    const skills = join(base, "skills"), customized = join(base, "customized-skills");
-    await cli("setup", "--host", "browser", "--agent-directory", skills);
-    await cli("setup", "--host", "browser", "--agent-directory", customized);
-    await writeFile(join(customized, "tether-review/SKILL.md"), "My retained instructions");
+    await cli("setup", "--host", "browser");
+    const skill = join(base, "skills/tether-review/SKILL.md");
+    await mkdir(join(base, "skills/tether-review"), { recursive: true });
+    const instructions = "My retained instructions";
+    await writeFile(skill, instructions);
+    if (!supplied.length) {
+      const record = { path: skill, sha256: new Bun.CryptoHasher("sha256").update(instructions).digest("hex") };
+      await writeFile(join(config.configDir, "agent-skills.json"), JSON.stringify([record]));
+    }
     const path = join(base, "doc.md"); await writeFile(path, "# Verified update\n\nKeep this review.\n");
     const note = join(base, "note.txt"); await writeFile(note, "Retain this thread.");
     await cli("comment", path, "--actor", "human", "--quote", "Keep this review.", "--body-file", note, "--operation-id", "verified-package-comment");
-    const exchange = async (url: string) => {
+    const exchange = async ({ url }: { url: string }) => {
       const response = await fetch(url, { redirect: "manual" });
+      if (response.ok) return { cookie: "", url: new URL(url) };
       const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
       return { cookie, url: new URL(response.headers.get("location")!, url) };
     };
-    const reader = await exchange((await controlLaunch(config, path)).url);
-    const folio = await exchange((await controlRecentsLaunch(config)).url);
+    const reader = await exchange(await controlLaunch(config, path));
+    const folio = await exchange(await controlRecentsLaunch(config));
     const initial = await (await fetch(new URL("api/bootstrap", reader.url), { headers: { cookie: reader.cookie } })).json() as any;
     assert((await fetch(new URL("api/draft", reader.url), { method: "POST", headers: { cookie: reader.cookie, origin: reader.url.origin, "content-type": "application/json" }, body: JSON.stringify({ body: "Unsaved draft", baseRevision: initial.document.bodyRevision, locationVersion: initial.document.locationVersion, scroll: 123 }) })).ok, "Draft write failed");
     const before = await statusDaemon(config);
@@ -98,16 +104,9 @@ try {
     const recovered = await (await fetch(new URL("api/bootstrap", reader.url), { headers: { cookie: reader.cookie } })).json() as any;
     assert(recovered.draft?.body === "Unsaved draft" && recovered.draft?.baseRevision === initial.document.bodyRevision && recovered.draft?.scroll === 123, "Draft or conflict base lost");
     assert((await fetch(folio.url, { headers: { cookie: folio.cookie } })).ok, "Folio did not resume");
-    assert((await cli("pending", path, "--actor", "assistant")).events.length, "Review lost");
-    if (supplied.length) {
-      assert(await readFile(join(skills, "tether-review/SKILL.md"), "utf8") === await readFile(join(selected, "integrations/agents/tether-review/SKILL.md"), "utf8"), "Legacy registered skill did not update");
-      assert(await readFile(join(customized, "tether-review/SKILL.md"), "utf8") === "My retained instructions", "Customized skill overwritten");
-      assert((await cli("skills", "list")).reviews.length === 1, "Customized skill proposal missing");
-      await cli("setup", "--agent-directory", skills, "--skills", "tetherball");
-      await cli("setup", "--agent-directory", customized, "--skills", "tetherball");
-      assert((await cli("skills", "list")).reviews.length === 1, "Adding Tetherball cleared a pending dependency review");
-      assert((await readFile(join(skills, "tetherball/SKILL.md"), "utf8")).includes("name: tetherball"), "Optional skill unavailable after upgrade");
-    }
+    const pending = await cli("pending", path, "--actor", "assistant");
+    assert((pending.threads ?? pending.events)?.length, "Review lost");
+    assert(await readFile(skill, "utf8") === instructions, "External skill changed");
     const backup = (await readdir(base)).find(name => name.startsWith("backup-before-update-")); assert(backup, "Backup missing");
     await cli("daemon", "stop"); await waitForDaemonStop([join(bin, "mdreview")], { env });
     await cli("restore", "--source", join(base, backup!), "--directory", join(base, "restored"));

@@ -68,8 +68,8 @@ try {
   await writeFile(join(scratch, ".env"), "TETHER_PROFILE=invalid/profile\n");
   await command("daemon", "status");
   await chmod(join(scratch, ".env"), 0o000);
-  const setup = await command("setup", "--host", "browser", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball");
-  if (setup.agents.length !== 2) throw new Error("Both skills were not registered");
+  const setup = await command("setup", "--host", "browser");
+  await checkDocLinks(await realpath(dirname(setup.path)));
   await command("setup", "--host", "browser");
   await command();
   const folio = await command("folio", "list");

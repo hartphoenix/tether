@@ -82,7 +82,7 @@ Agents in Claude Code and Codex use Tether's tools through its plugin. Any other
 
 The plugin carries two skills. The [review skill](integrations/agents/tether-review/SKILL.md) equips your agent for the review workflow, safe edits and formatting. The [Tetherball skill](integrations/agents/tetherball/SKILL.md) helps you and your agent build a shared understanding in a document that evolves as questions, evidence and feedback reshape the work. The plugin's files belong to Tether, and updates replace them. To give your agent different instructions, write them in its own instruction files.
 
-For an agent without a plugin, setup can copy both skills into its skills directory: `tether setup --agent-directory /absolute/path/to/skills --skills tetherball`. Updates keep those copies current and preserve your edits for review; see [skill updates](docs/guide/agent-setup.md#skill-updates).
+For an agent without a plugin, copy or link the skills from Tether's installation into its skills directory; see [other agents](docs/guide/agent-setup.md#other-agents).
 
 Agents can also use the [CLI reference](docs/reference/cli.md) directly. It covers reading only the relevant comments and context, replying in threads, making safe edits, and registering finished documents in Folio.
 

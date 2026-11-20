@@ -1,6 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-export { installAgentSkill } from "./agent-skills";
 import type { TetherConfig } from "../server/config";
 export { releaseNotesDocument, seedWelcome, welcomeGuide } from "../onboarding";
 
@@ -25,4 +24,4 @@ export async function saveHostPreference(config: TetherConfig, host: HostPrefere
   await rename(temporary, path);
 }
 
-export const agentSetupGuidance = "Setup installs Tether's plugin, with its review skill and Tetherball, into Claude Code and Codex when it finds them, lets Claude Code run Tether's tools without asking, adds the Tether plugin to Paseo, starts Tether at login and adds the guide. Run it again to repair anything tether doctor reports; it opens nothing. For another agent with a skills directory, add --agent-directory <skills-directory> --skills tetherball to copy the skills there.";
+export const agentSetupGuidance = "Setup installs Tether's plugin, with its review skill and Tetherball, into Claude Code and Codex when it finds them, lets Claude Code run Tether's tools without asking, adds the Tether plugin to Paseo, starts Tether at login and adds the guide. Run it again to repair anything tether doctor reports; it opens nothing.";

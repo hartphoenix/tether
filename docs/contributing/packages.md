@@ -42,7 +42,7 @@ See Apple's [helper migration requirements](https://developer.apple.com/document
 
 ## Automated checks
 
-`check-release.ts` uses isolated home, configuration and runtime directories with a minimal PATH. It checks the bundled documentation, skills and Paseo plugin, then exercises setup, skill installation, Folio, reader assets, private review, backup and restore. It also rejects personal workspace-migration code in the plugin. The script stops its test daemon and retains its evidence directory.
+`check-release.ts` uses isolated home, configuration and runtime directories with a minimal PATH. It checks the bundled documentation, skills and Paseo plugin, then exercises setup, Folio, reader assets, private review, backup and restore. It also rejects personal workspace-migration code in the plugin. The script stops its test daemon and retains its evidence directory.
 
 `check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly (status 1, discovery record removed) and a later start recovers from a crash. Its disable check verifies removal of the service bundle and embedded plist. It does not switch release versions or remove a real launchd job.
 
@@ -72,9 +72,9 @@ Run `bun run check:go` to exercise the Go button, Paseo agent chat navigation, a
 
 ### Verified updates
 
-`check-verified-update.ts <0.1.3-archive> <0.1.4-archive>` accepts exactly those two package versions. It copies the supplied packages, replaces their public trust files with test trust material and serves signed update metadata on loopback using ephemeral keys. It then exercises updates through the CLI, reader and Folio, checking draft and review recovery, skill migration, backup and restore. The original archives and production publisher state remain unchanged.
+`check-verified-update.ts <0.1.3-archive> <0.1.4-archive>` accepts exactly those two package versions. It copies the supplied packages, replaces their public trust files with test trust material and serves signed update metadata on loopback using ephemeral keys. It then exercises updates through the CLI, reader and Folio, checking draft and review recovery, backup and restore. The original archives and production publisher state remain unchanged.
 
-This checks signed update metadata without applying Apple Developer ID signatures. Its fixed version requirements limit its use for testing later releases. The no-argument mode currently fails for the same missing release-note fixtures described below.
+This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes. It also checks that updates leave an external skill alone.
 
 ## Local update rehearsal
 
@@ -84,9 +84,9 @@ This checks signed update metadata without applying Apple Developer ID signature
 bun scripts/rehearse-update.ts
 ```
 
-After that repair, the script is intended to build two disposable packages, serve signed metadata on loopback with test keys and install the first package into isolated directories. It writes reader and Folio launchers, a walkthrough and a stop command to its output directory. Keep the process running while exercising updates and skill-review choices.
+After that repair, the script is intended to build two disposable packages, serve signed metadata on loopback with test keys and install the first package into isolated directories. It writes reader and Folio launchers, a walkthrough and a stop command to its output directory. Keep the process running while exercising updates.
 
-With Playwright's Chromium installed, `bun scripts/rehearse-update.ts --verify` runs the browser checks. The script checks the updated daemon, retained review and automatic skill update. It exercises acceptance and retention of customized instructions through the reader, then simulates an approved merge through the CLI. It saves a screenshot and verification result. Fresh-account installation and public release endpoints require separate checks.
+With Playwright's Chromium installed, `bun scripts/rehearse-update.ts --verify` runs the browser checks. The script checks that the reader reconnects to the updated daemon, the review survives and the Folio offers an update check. It saves the verification result. Fresh-account installation and public release endpoints require separate checks.
 
 ## Recovery in a disposable account
 

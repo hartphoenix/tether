@@ -34,21 +34,20 @@ try {
   await writeFile(join(env.WAVETERM_CONFIG_DIR, "widgets.json"), JSON.stringify({ unrelated: { label: "Keep me" }, "tether-recents": { label: "Legacy Folio" } }));
   const plain = JSON.parse(await cli("setup"));
   if (!plain.data.report?.includes("Nothing needed changing.")) throw new Error(`A repeated setup changed something: ${plain.data.report}`);
-  if (await lstat(join(env.TETHER_CONFIG_DIR, "agent-skills.json")).catch(() => null)) throw new Error("Plain setup installed an agent skill.");
-  const optedIn = JSON.parse(await cli("setup", "--host", "browser", "--agent-directory", join(scratch, "skills"), "--skills", "tetherball"));
-  if (optedIn.data.agents?.length !== 2) throw new Error("Setup did not copy both skills into the named directory.");
   const doctor = JSON.parse(await cli("doctor"));
   if (doctor.data.bundle.differences.length) throw new Error(`Doctor found differences after setup: ${JSON.stringify(doctor.data.bundle.differences)}`);
   await cli("daemon", "stop");
   await waitForDaemonStop([join(bin, "tether")], { env });
+  const copiedSkill = join(env.HOME, "skills/tether-review/SKILL.md");
+  await mkdir(dirname(copiedSkill), { recursive: true });
+  await writeFile(copiedSkill, "My skill");
   await cli("uninstall", "--confirm");
   if (await lstat(join(bin, "tether")).catch(() => null)) throw new Error("Uninstall left its command launcher.");
   if (!(await lstat(join(env.TETHER_CONFIG_DIR, "tether.sqlite"))).isFile()) throw new Error("Uninstall removed private data.");
   const widgets = JSON.parse(await readFile(join(env.WAVETERM_CONFIG_DIR, "widgets.json"), "utf8"));
   if (!widgets.unrelated || Object.keys(widgets).some(key => key.startsWith("tether-"))) throw new Error("Uninstall did not preserve unrelated widgets.");
-  await lstat(join(scratch, "skills/tether-review/SKILL.md"));
-  await lstat(join(scratch, "skills/tetherball/SKILL.md"));
-  console.log(`Checksum rejection, generated bootstrap, repeat install, spaced paths, first-run setup report, doctor, skills directory, legacy widget cleanup and recoverable uninstall passed. Evidence: ${scratch}`);
+  if (await readFile(copiedSkill, "utf8") !== "My skill") throw new Error("Uninstall changed an external skill.");
+  console.log(`Checksum rejection, generated bootstrap, repeat install, spaced paths, first-run setup report, doctor, external skill preservation, legacy widget cleanup and recoverable uninstall passed. Evidence: ${scratch}`);
 } finally {
   if (await lstat(join(bin, "tether")).catch(() => null)) await cli("daemon", "stop").catch(() => {});
 }

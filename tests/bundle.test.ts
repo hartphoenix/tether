@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, rm, writeFile, chmod, lstat, stat, readlink, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, chmod, lstat, stat, readlink, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig } from "../src/server/config";
 import { bundleDoctor, bundleReport, reconcileBundle, removeBundle, CLAUDE_TETHER_ALLOW, CODEX_PLUGIN_VERSION, type BundleOptions } from "../src/cli/bundle";
@@ -7,6 +7,7 @@ import { welcomeGuide } from "../src/onboarding";
 import { handleMcp } from "../src/server/mcp";
 import { hostContactRecorder, readHostContacts } from "../src/server/host-contacts";
 import { fakeAgentHosts } from "./fake-agent-hosts";
+import { version as packageVersion } from "../package.json";
 
 const directories: string[] = [];
 afterEach(async () => { for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -220,6 +221,17 @@ test("the service records when each agent host reaches it, and doctor reports it
   expect((await f.doctor()).hosts[0]).toMatchObject({ host: "claude", lastReached: "2026-11-18T12:05:00.000Z", message: "Claude Code last reached Tether at 2026-11-18T12:05:00.000Z." });
 });
 
+async function homeSnapshot(home: string, directory = ""): Promise<Map<string, string>> {
+  const snapshot = new Map<string, string>();
+  for (const entry of await readdir(join(home, directory), { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    const stat = await lstat(join(home, path), { bigint: true });
+    snapshot.set(path, `${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`);
+    if (entry.isDirectory()) for (const [child, fingerprint] of await homeSnapshot(home, path)) snapshot.set(child, fingerprint);
+  }
+  return snapshot;
+}
+
 test("tether setup asks nothing, opens nothing, reports what it did and registers the guide", async () => {
   const { runCli } = await import("../src/cli/main");
   const { createDaemon } = await import("../src/server/server");
@@ -228,18 +240,29 @@ test("tether setup asks nothing, opens nothing, reports what it did and register
   try {
     let opened = 0;
     const host = { id: "browser" as const, detect: async () => true, capabilities: () => ({ embeddedBrowser: false, fileNavigatorHook: false, revealFile: false }), openView: async () => { opened++; throw new Error("Setup must not open a view"); }, openExternal: async () => { opened++; } };
-    const skills = join(f.home, "skills");
-    const args = ["setup", "--agent-directory", skills, "--skills", "tetherball"];
-    const result = await runCli(args, { config: f.config, host, harnessSetup: f.options });
+    const dependencies = { config: f.config, host, harnessSetup: f.options, env: { TETHER_SETUP_SKIP: "login_item,paseo_plugin" } };
+    const before = await homeSnapshot(f.home);
+    const result = await runCli(["setup"], dependencies);
+    const after = await homeSnapshot(f.home);
+    const written = [...after.keys()].filter(path => before.get(path) !== after.get(path)).sort();
+    console.log(`Setup writes in fake home (relative paths):\n${written.join("\n")}`);
+    const pluginRoots = [
+      "Library/Application Support/tether/plugins/claude/tether",
+      "Library/Application Support/tether/plugins/codex/tether",
+      `.codex/plugins/cache/tether/tether/${packageVersion}`,
+    ];
+    const skills = written.filter(path => path.split("/").includes("skills"));
+    expect(skills.filter(path => !pluginRoots.some(root => path.startsWith(`${root}/skills/`) || path === `${root}/skills`))).toEqual([]);
+    for (const root of pluginRoots) {
+      for (const skill of ["tether-review", "tetherball"]) expect(skills).toContain(`${root}/skills/${skill}/SKILL.md`);
+    }
     expect(result.exitCode).toBe(0);
     if (!result.response.ok) throw new Error("setup failed");
     const data = result.response.data as { path: string; report: string[]; next: string; defaultProfile: string };
     expect(opened).toBe(0);
     expect(data.report).toContain("Done:");
-    expect(data.report).toContain(`  Copied the tether-review skill to ${join(skills, "tether-review")}.`);
-    expect(data.report).toContain(`  Copied the tetherball skill to ${join(skills, "tetherball")}.`);
     expect(data.report).toContain("  Installed the Tether plugin in Claude Code.");
-    const repeated = await runCli(args, { config: f.config, host, harnessSetup: f.options });
+    const repeated = await runCli(["setup"], dependencies);
     expect(repeated.response).toMatchObject({ ok: true, data: { report: ["Nothing needed changing."] } });
     expect(data.next).toContain("start a new one");
     expect(data.defaultProfile).toBe("bundle");
@@ -252,7 +275,7 @@ test("tether setup asks nothing, opens nothing, reports what it did and register
   } finally { await daemon.stop(); }
 });
 
-test("setup preserves a differing skill and restores a missing guide", async () => {
+test("setup removes obsolete records, preserves existing skills, and restores a missing guide", async () => {
   const { runCli } = await import("../src/cli/main");
   const { createDaemon } = await import("../src/server/server");
   const f = await fakeHome();
@@ -261,7 +284,6 @@ test("setup preserves a differing skill and restores a missing guide", async () 
   try {
     const dependencies = { config: f.config, harnessSetup: f.options, env: { TETHER_SETUP_SKIP: "login_item,paseo_plugin" } };
     const skills = join(f.home, "skills");
-    const args = ["setup", "--agent-directory", skills];
     expect((await runCli(["setup"], dependencies)).exitCode).toBe(0);
     const path = join(skills, "tether-review", "SKILL.md");
     const edited = Buffer.from("---\nname: tether-review\n---\n\nMy local instructions.\n");
@@ -270,17 +292,12 @@ test("setup preserves a differing skill and restores a missing guide", async () 
     const guide = (await welcomeGuide(f.config)).path;
     const originalGuide = await readFile(guide);
     await rm(guide);
+    const records = ["agent-skills.json", "tetherball-offer.json"].map(name => join(f.config.configDir, name));
+    await writeFile(records[0]!, JSON.stringify([{ path }]));
+    await symlink(path, records[1]!);
 
-    const result = await runCli(args, dependencies);
-    expect(result).toMatchObject({ exitCode: 0, response: { ok: true, data: {
-      agents: [{ skill: "tether-review", path, installed: false, differs: true }],
-    } } });
-    if (!result.response.ok) throw new Error("setup failed");
-    const { report } = result.response.data as { report: string[] };
-    expect(report.slice(report.indexOf("Not done:"))).toEqual([
-      "Not done:",
-      `  The tether-review skill in ${join(skills, "tether-review")} differs from Tether's copy, so setup left it as it is.`,
-    ]);
+    expect((await runCli(["setup"], dependencies)).exitCode).toBe(0);
+    for (const record of records) await expect(lstat(record)).rejects.toHaveProperty("code", "ENOENT");
     expect(await readFile(path)).toEqual(edited);
     expect(await readFile(guide)).toEqual(originalGuide);
   } finally { await daemon.stop(); }

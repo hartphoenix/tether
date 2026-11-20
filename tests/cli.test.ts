@@ -43,7 +43,6 @@ test.each([
   ["update --check", "source_checkout"],
   ["open example.md --host cmux", "cmux_required"],
   ["uninstall --confirm", "source_checkout"],
-  ["skills read nope", "skill_review_not_found"],
 ])("source CLI refuses %s before applying any change", async (command, code) => {
   const directory = await mkdtemp(join("/tmp", "tether-cli-refusal-"));
   directories.push(directory);
@@ -59,6 +58,19 @@ test.each([
   const response = await new Response(child.stdout).json();
   expect(await child.exited).toBe(1);
   expect(response).toMatchObject({ ok: false, error: { code, details: { outcome: "not_applied", retrySafe: true } } });
+});
+
+test.each([
+  [["setup", "--agent-directory", "x"], "Unknown flag for setup."],
+  [["setup", "--skills", "tetherball"], "Unknown flag for setup."],
+  [["skills", "list"], "Unknown command."],
+  [["skills", "read", "id"], "Unknown command."],
+  [["skills", "merge", "id"], "Unknown command."],
+] as const)("the CLI refuses removed skill options or commands %j", async (args, message) => {
+  const result = await runCli([...args]);
+  expect(result).toMatchObject({ exitCode: 2, response: { ok: false, error: { code: "usage" } } });
+  if (result.response.ok) throw new Error("Expected a usage refusal.");
+  expect(result.response.error.message).toStartWith(message);
 });
 
 test("opens the indexed recent file through the normal path-scoped launch", async () => {

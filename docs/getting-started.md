@@ -59,11 +59,7 @@ To get even more out of Tether:
 
    Claude Code and Codex already have them, in Tether's plugin. **tether-review** works in the background to help your agent handle documents and comments. Ask for **/tetherball** when you want to work through research, learning, or planning together in a shared document.
 
-   For another agent, copy this prompt and paste it to your agent:
-
-   ```
-   Install Tether’s bundled skills. Run `tether setup --help`, find your skills directory, then run `tether setup --agent-directory <skills-directory> --skills tetherball` under the same OS account and Tether profile as this guide. This installs both tether-review and Tetherball and registers them for package updates. If existing instructions differ, preserve them and help me review the differences before replacing them.
-   ```
+   For another agent, copy or link the skills from `~/.local/share/tether/current/integrations/agents/` into its skills directory.
 
 2. **Resolve finished threads & Archive old docs**
 

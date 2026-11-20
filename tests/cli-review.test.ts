@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { runCli } from "../src/cli/main";
 import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
-import { installAgentSkill } from "../src/cli/agent-skills";
 
 const roots: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => {
@@ -135,12 +134,6 @@ test("review commands accept the document ID delivered by a Go press", async () 
   await f.call(["reply", reference, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "id-reply", "--expected-thread-sequence", "1"], "Handled through ID.");
   await f.call(["acknowledge", reference, "--actor", "assistant", "--agent-id", "assistant", "--cursor", pending.cursor, "--operation-id", "id-ack"]);
   expect((await f.call(["pending", reference, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
-});
-
-test("the distributed single-file skill installs without extra resources", async () => {
-  const f = await fixture();
-  const result = await installAgentSkill(join(f.root, "skills"), f.config);
-  expect(await readFile(result.path, "utf8")).toBe(await readFile("integrations/agents/tether-review/SKILL.md", "utf8"));
 });
 
 async function reviewCycle(passage: boolean, count: number) {
