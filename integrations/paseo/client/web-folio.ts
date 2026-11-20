@@ -1,7 +1,6 @@
 import { isViewPath } from "../../../src/shared/view-path";
 import { observePaneVisibility } from "./view-visibility";
 import { nativePasteScript } from "./native-paste";
-import { getState, subscribeState } from "./state";
 import { paseoThemeWriter, setPaseoTheme, subscribePaseoThemeWriter } from "./paseo-theme";
 import type { FolioView } from "../shared/contracts";
 import { RefusedLaunch, refuseTicketLaunch } from "./theme-sync";
@@ -167,19 +166,14 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     let visible = true;
     let lastHostState = "";
     let stopVisibility = () => {};
-    let stopState = () => {};
     let stopWriter = () => {};
     // Reader pages ask for Paseo's theme on this per-mount channel; only Tether's own page receives it.
     const themeChannel = kind === "reader" ? `tether:paseo-theme:${crypto.randomUUID()}:` : undefined;
     const sendHostState = () => {
       if (!live() || !domReady || !finalUrl || !guest?.executeJavaScript) return;
-      const state = getState();
-      // The plugin carries only an invalidation
-      // token here. Each page still fetches through its own scoped session.
-      const folioRevision = visible && state.status.connected && state.folioRevision !== undefined
-        ? JSON.stringify([state.connection?.generation, state.status.tether, state.folioRevision]) : undefined;
+      // Only whether the panel shows the page, and Paseo's theme for a reader. The page hears of changes over its own socket.
       const writer = themeChannel ? paseoThemeWriter() : undefined;
-      const payload = JSON.stringify({ visible, folioRevision, ...(writer ? { paseoTheme: { channel: themeChannel, writer } } : {}) });
+      const payload = JSON.stringify({ visible, ...(writer ? { paseoTheme: { channel: themeChannel, writer } } : {}) });
       if (payload === lastHostState) return;
       lastHostState = payload;
       const retryOnNextState = () => { if (lastHostState === payload) lastHostState = ""; };
@@ -193,7 +187,6 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       active = false;
       clearTimeout(timer);
       stopVisibility();
-      stopState();
       stopWriter();
       if (guest) {
         for (const [name, listener] of listeners) guest.removeEventListener(name, listener);
@@ -330,7 +323,6 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         timer = setTimeout(fail, options.loadTimeoutMs ?? 5_000);
         (container as Container).appendChild(guest);
         stopVisibility = observePaneVisibility(container, value => { visible = value; sendHostState(); });
-        stopState = subscribeState(sendHostState);
         stopWriter = subscribePaseoThemeWriter(sendHostState);
       } catch (cause) { failOrRefuse(cause); }
     };

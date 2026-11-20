@@ -29,7 +29,7 @@ Each OS account and Tether profile runs its own daemon. The daemon listens on `1
 
 These are the CLI, an agent's MCP server and the integrations for hosts such as Paseo and cmux. On macOS the daemon checks, on every request, that the connecting process belongs to the same OS account as the daemon. It refuses any other account.
 
-Tether does not limit what a same-account program may do. It may open any Markdown file the account can read and use every operation. The reason: such a program can already read and change those files without Tether, so a permission, ticket or lease inside Tether stops no attacker, and it can lock the user out. Tether does not claim to contain malicious software that runs as the user.
+Tether does not limit what a same-account program may do. It may open any Markdown file the account can read and use every operation. The reason: such a program can already read and change those files without Tether, so a permission or ticket inside Tether stops no attacker, and it can lock the user out. Tether does not claim to contain malicious software that runs as the user.
 
 The Folio and the list of open views record what the user is working on. Tether does not consult them to decide whether a caller may open a document.
 

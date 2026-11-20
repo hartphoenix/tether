@@ -23,7 +23,7 @@ test("agent chat is a distinct validated intent; legacy, unsupported and wrong-h
   expect((await queue.wait("paseo", 0, -1, 0, undefined, "other-host")).intents).toEqual([]);
   expect((await queue.wait("paseo", 0, -1, 0, undefined, "host")).intents).toHaveLength(1);
   now += 30_001;
-  await queue.wait("paseo", 0, -1, 0); // Old plugins keep presence alive, not new capabilities.
+  await queue.wait("paseo", 0, -1, 0); // Old plugins keep listening, without new capabilities.
   expect(() => queue.enqueue("paseo", input)).toThrow();
   queue.close();
 });

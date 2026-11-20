@@ -24,15 +24,24 @@ assert(fixture.success, fixture.logs.map(String).join('\n'));
 const fixtureJs = fixture.outputs.find(output => output.path.endsWith('.js'))!;
 const reads = new Map<string, number>();
 const files = [{ id: 'one', name: 'One', path: '/one.md', machine: { id: 'machine', name: 'Studio', qualifyPaths: false }, view: 'active', agents: [{ agentId: 'agent', receiverId: 'receiver', name: 'Reviewer', icon: null, colorSlot: 1, state: 'idle' }], unread: true, seen: null }, { id: 'two', name: 'Two', path: '/two.md', machine: { id: 'machine', name: 'Studio', qualifyPaths: false }, view: 'active', agents: [], unread: false, seen: null }];
-const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+const snapshot = () => ({ sequence: 1, files, filters: ['design', 'review', 'docs', 'archive', 'workspace', 'long-project-name'].map(text => ({ text, active: false })), retention: { mode: 'forever' } });
+// The Folio's event socket, as the service opens it: its files and appearance on connect.
+const server = Bun.serve({ hostname: '127.0.0.1', port: 0, websocket: {
+  open(socket) { socket.send(JSON.stringify({ type: 'folio', snapshot: snapshot() })); socket.send(JSON.stringify({ type: 'preferences', preferences: folioTheme() })); },
+  message() {},
+}, async fetch(request, bun) {
   const path = new URL(request.url).pathname;
+  if (path.endsWith('/api/events')) {
+    reads.set(path, (reads.get(path) ?? 0) + 1);
+    return bun.upgrade(request) ? undefined : new Response(null, { status: 426 });
+  }
   if (path.startsWith('/assets/')) return assets(request);
   if (path === '/folio/' || path === '/r/test/') return new Response(folioHtml({ serviceControls: false, embedded: path === '/r/test/' }), { headers: { 'content-type': 'text/html' } });
   if (path === '/fixture.js') return new Response(fixtureJs, { headers: { 'content-type': 'text/javascript' } });
   if (path === '/instances') return new Response('<!doctype html><link rel="stylesheet" href="/assets/folio.css"><style>body{display:grid;grid-template-columns:1fr 1fr;gap:80px}#outside{grid-column:1/-1}#left,#right{height:650px;min-width:0}</style><input id="outside"><div id="left"></div><div id="right"></div><script type="module" src="/fixture.js"></script>', { headers: { 'content-type': 'text/html' } });
   if (path.endsWith("/filters")) await Bun.sleep(100);
   reads.set(path, (reads.get(path) ?? 0) + 1);
-  return Response.json({ sequence: 1, files, filters: ['design', 'review', 'docs', 'archive', 'workspace', 'long-project-name'].map(text => ({ text, active: false })), retention: { mode: 'forever' }, preferences: folioTheme() });
+  return Response.json({ ...snapshot(), preferences: folioTheme() });
 } });
 try {
   const shell = await (await fetch(new URL('/folio/', server.url))).text();
@@ -154,10 +163,10 @@ try {
       assert(!await page.locator('#right').evaluate(node => node.classList.contains('selecting')));
       assert.equal(await page.locator('#outside').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)', 'Folio layout must not style its neighbors');
       await page.evaluate(() => (window as unknown as { disposeLeft: () => void }).disposeLeft());
-      const stopped = reads.get('/left/api/snapshot');
+      const stopped = reads.get('/left/api/events');
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await page.waitForTimeout(80);
-      assert.equal(reads.get('/left/api/snapshot'), stopped, 'Unmount must remove wake listeners');
+      assert.equal(reads.get('/left/api/events'), stopped, 'Unmount must remove wake listeners');
       assert.equal(await page.locator('#left').textContent(), '');
       await page.evaluate(() => {
         const win = window as unknown as { mountFolio: typeof mountFolio; disposeLeft: () => void };

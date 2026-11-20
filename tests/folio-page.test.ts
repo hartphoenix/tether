@@ -16,10 +16,30 @@ function runPage(snapshot: Record<string, unknown>, savedView?: string, settings
   const requests: Array<{ endpoint: string; body: Record<string, unknown> }> = [];
   let currentTheme: Record<string, unknown> = folioTheme({});
   Object.defineProperty(dom.window, "setInterval", { value: () => 0 });
+  /** Stands in for the Folio's event socket: it opens unless refused, and the test sends what the service would. */
+  const sockets: FakeSocket[] = [];
+  let refuseSockets = false;
+  class FakeSocket {
+    onopen?: () => void; onmessage?: (message: { data: string }) => void; onclose?: () => void;
+    open = false;
+    constructor(readonly url: string) {
+      sockets.push(this);
+      reads.push("events");
+      dom.window.setTimeout(() => {
+        if (refuseSockets) { this.onclose?.(); return; }
+        this.open = true; this.onopen?.();
+        this.deliver({ type: "folio", snapshot: currentSnapshot }); this.deliver({ type: "preferences", preferences: currentTheme });
+      }, 0);
+    }
+    deliver(event: unknown) { if (this.open) this.onmessage?.({ data: JSON.stringify(event) }); }
+    close() { if (!this.open) return; this.open = false; this.onclose?.(); }
+  }
+  Object.defineProperty(dom.window, "WebSocket", { value: FakeSocket });
+  const send = async (event: unknown) => { await Bun.sleep(5); for (const socket of sockets) socket.deliver(event); await Bun.sleep(0); };
   Object.defineProperty(dom.window, "fetch", { configurable: true, value: async (input: string | URL, init?: RequestInit) => {
     const endpoint = String(input).split("/api/")[1] ?? "";
     reads.push(endpoint);
-    if (endpoint === "presence") return Response.json({ instanceId: currentSnapshot.instanceId, preferences: currentTheme });
+    if (endpoint === "events") return new Response(null, { status: 426 });
     if (endpoint === "snapshot") return Response.json({ ...currentSnapshot, preferences: currentTheme });
     if (endpoint === "preferences") return Response.json(currentTheme);
     if (init?.body) requests.push({ endpoint, body: JSON.parse(String(init.body)) });
@@ -37,12 +57,13 @@ function runPage(snapshot: Record<string, unknown>, savedView?: string, settings
     return Response.json({ ok: true });
   } });
   mountFolioPage(dom);
+  /** The service sends the Folio's files, as after a change or when the Folio connects. */
   const refresh = async (value?: Record<string, unknown>) => {
     if (value) currentSnapshot = withIds(value);
-    dom.window.dispatchEvent(new dom.window.Event('online'));
-    await Bun.sleep(0);
+    await send({ type: "folio", snapshot: currentSnapshot });
   };
-  return { dom, html, requests, reads, refresh, theme: async (value: Record<string, unknown>) => { currentTheme = value; await refresh(); } };
+  return { dom, html, requests, reads, refresh, sockets, refuse: (value: boolean) => { refuseSockets = value; },
+    theme: async (value: Record<string, unknown>) => { currentTheme = value; await send({ type: "preferences", preferences: value }); } };
 }
 
 test("Folio retains the original recovery dialog if refreshing after an action failure disconnects", async () => {
@@ -60,16 +81,22 @@ test("Folio retains the original recovery dialog if refreshing after an action f
   dom.window.close();
 });
 
-test("Folio stops polling and disables actions on a combined snapshot authorization failure", async () => {
+test("a Folio refused access stops reconnecting and disables actions", async () => {
   const snapshot = { sequence: 1, files: [] };
-  const { dom, refresh } = runPage(snapshot);
-  await Bun.sleep(0);
+  const page = runPage(snapshot);
+  const { dom } = page;
+  await Bun.sleep(10);
   Object.defineProperty(dom.window, "fetch", { value: async (input: string) =>
-    String(input).endsWith("snapshot") ? new Response(null, { status: 401 }) : Response.json(snapshot) });
-  await refresh();
-  await Bun.sleep(0);
+    String(input).endsWith("events") ? new Response(null, { status: 401 }) : Response.json(snapshot) });
+  page.refuse(true);
+  // The service drops the socket; the Folio connects again and is refused.
+  page.sockets.at(-1)!.close();
+  await Bun.sleep(700);
   expect(dom.window.document.querySelector("#freshness")?.textContent).toContain("no longer has access");
   expect(dom.window.document.querySelector<HTMLButtonElement>("#add")!.disabled).toBe(true);
+  const attempts = page.sockets.length;
+  await Bun.sleep(1200);
+  expect(page.sockets.length).toBe(attempts);
   dom.window.close();
 });
 
@@ -503,31 +530,31 @@ test("batch unpin follows pin and unpins the selection", async () => {
 });
 
 
-test("hidden Folio waits for visibility, coalesces host invalidations and retains unchanged rows", async () => {
-  const page = runPage({ sequence: 1, instanceId: "daemon", files: [{ id: "one", path: "/one.md", name: "One", view: "active" }] }, undefined, false, { visible: false, folioRevision: "1" });
+test("a hidden Folio closes its socket; returning to view connects again, rescans and retains unchanged rows", async () => {
+  const page = runPage({ sequence: 1, instanceId: "daemon", files: [{ id: "one", path: "/one.md", name: "One", view: "active" }] }, undefined, false, { visible: false });
   const { dom, reads } = page;
-  const host = (visible: boolean, revision: string) => {
-    (dom.window as any).__tetherHostState = { visible, folioRevision: revision };
+  const host = (visible: boolean) => {
+    (dom.window as any).__tetherHostState = { visible };
     dom.window.dispatchEvent(new dom.window.Event("tether-host-state"));
   };
   try {
+    // A Folio first shown hidden asks for nothing until it is visible.
     await Bun.sleep(10);
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(0);
-    host(false, "2"); host(false, "3");
-    await Bun.sleep(10);
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(0);
-    host(true, "3"); await Bun.sleep(10);
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(1);
+    expect(page.sockets).toHaveLength(0);
+    expect(reads).toEqual([]);
+    host(true); await Bun.sleep(10);
+    expect(page.sockets).toHaveLength(1);
+    expect(dom.window.document.querySelector(".name")?.textContent).toBe("One");
     const row = dom.window.document.querySelector(".file");
-    host(true, "3"); await Bun.sleep(10);
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(1);
-    host(true, "4"); await Bun.sleep(10);
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(2);
+    host(true); await Bun.sleep(10);
+    expect(page.sockets).toHaveLength(1);
+    host(false); await Bun.sleep(10);
+    expect(page.sockets[0]!.open).toBe(false);
+    host(true); await Bun.sleep(10);
+    expect(page.sockets).toHaveLength(2);
     expect(dom.window.document.querySelector(".file") === row).toBe(true);
-    host(false, "4"); await page.refresh();
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(2);
-    host(true, "4"); await Bun.sleep(10);
-    expect(reads.filter(x => x === "snapshot")).toHaveLength(3);
+    // Only the first load asks over HTTP; the socket carries the Folio's files after that.
+    expect(reads.filter(x => x === "snapshot")).toHaveLength(1);
   } finally { dom.window.close(); }
 });
 

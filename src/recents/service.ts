@@ -46,7 +46,6 @@ export class RecentsService {
   private sequence = 0;
   private cached?: FolioSnapshot;
   private waitingPageSnapshot?: Promise<FolioSnapshot>;
-  private accessedAt = 0;
   private readonly subscribers = new Set<RecentsSubscriber>();
   private readonly folioSubscribers = new Set<FolioSubscriber>();
 
@@ -124,12 +123,11 @@ export class RecentsService {
   }
 
   /**
-   * A Folio page's ask reads the files afresh, so opening or reloading the Folio shows a file lost a
-   * moment ago. Asks that arrive while one waits in the queue share it; each gets a computation that
-   * started after it arrived.
+   * A Folio page's ask reads the files afresh, so opening, reloading or returning to the Folio shows a
+   * file lost a moment ago. Asks that arrive while one waits in the queue share it; each gets a
+   * computation that started after it arrived.
    */
   pageFolioSnapshot(): Promise<FolioSnapshot> {
-    this.accessedAt = Date.now();
     return this.waitingPageSnapshot ??= this.queued(async () => {
       this.waitingPageSnapshot = undefined;
       const previous = this.cached;
@@ -144,18 +142,6 @@ export class RecentsService {
     for (const subscriber of [...this.folioSubscribers]) {
       try { subscriber(snapshot); } catch { /* A dead subscriber cannot stop reconciliation. */ }
     }
-  }
-
-  keepFolioActive(): void { this.accessedAt = Date.now(); }
-
-  /** One bounded reconciliation catches filesystem changes outside Tether. */
-  reconcileFolio(): Promise<void> {
-    return this.queued(async () => {
-      if (!this.cached || Date.now() - this.accessedAt > 90_000) return;
-      const previous = this.cached;
-      const snapshot = await this.folioSnapshotAt(++this.sequence);
-      this.publishIfChanged(previous, snapshot);
-    });
   }
 
   /** Publish fresh attention/activity metadata after a conversation mutation. */

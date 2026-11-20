@@ -11,10 +11,10 @@ const root = await mkdtemp(join(tmpdir(), 'tether-suspension-'));
 const config = resolveConfig({ profile: 'suspension-test', configDir: join(root, 'config'), runtimeDir: join(root, 'runtime') });
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
 const check = (value: unknown, message: string) => { if (!value) throw Error(message); };
-const hostState = (page: Page, visible: boolean, folioRevision?: string) => page.evaluate(state => {
+const hostState = (page: Page, visible: boolean) => page.evaluate(state => {
   (window as any).__tetherHostState = state;
   dispatchEvent(new Event('tether-host-state'));
-}, { visible, folioRevision });
+}, { visible });
 try {
   await daemon.ready;
   const path = join(root, 'document.md');
@@ -65,35 +65,36 @@ try {
       if (!result.response.ok) throw Error('Folio launch failed: ' + JSON.stringify(result.response));
       const launch = result.response.data as { url: string };
       const folio = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-      const counts = { snapshot: 0, presence: 0 };
-      folio.on('request', request => { const endpoint = new URL(request.url()).pathname.split('/api/')[1]; if (endpoint === 'snapshot' || endpoint === 'presence') counts[endpoint]++; });
+      const folioRequests: string[] = [];
+      let sockets = 0;
+      folio.on('request', request => { const endpoint = new URL(request.url()).pathname.split('/api/')[1]; if (endpoint) folioRequests.push(endpoint); });
+      folio.on('websocket', socket => { if (isEventSocket(socket)) sockets++; });
       await folio.goto(launch.url);
       await folio.locator('#filter').waitFor();
-      await hostState(folio, true, '1');
+      await folio.waitForFunction(() => !document.querySelector('#add')?.hasAttribute('disabled'));
       await folio.waitForTimeout(300);
+      check(sockets === 1, `${name}: Folio did not hold one event socket (${sockets})`);
       await folio.locator('#filter').fill('preserve this filter');
-      const snapshots = counts.snapshot;
-      await folio.waitForTimeout(2400);
-      check(counts.snapshot === snapshots, `${name}: managed idle Folio kept polling snapshots`);
+      // Idle and visible, past every interval the Folio once polled on (30 s Folio, 60 s updates): no request.
       await folio.clock.install();
-      await hostState(folio, false, '2');
-      await folio.waitForTimeout(200);
-      const hiddenCounts = { ...counts };
-      await folio.clock.fastForward(30100);
-      await folio.waitForTimeout(100);
-      check(JSON.stringify(counts) === JSON.stringify(hiddenCounts), `${name}: hidden Folio requested state`);
-      await hostState(folio, true, '3');
+      const idleStart = folioRequests.length;
+      await folio.clock.fastForward(90_000);
       await folio.waitForTimeout(300);
-      check(counts.snapshot === snapshots + 1, `${name}: Folio failed to catch up once`);
+      check(folioRequests.length === idleStart, `${name}: idle Folio made requests: ${folioRequests.slice(idleStart)}`);
+      await hostState(folio, false);
+      await folio.waitForTimeout(200);
+      const folioHiddenStart = folioRequests.length;
+      await folio.clock.fastForward(90_000);
+      await folio.waitForTimeout(100);
+      check(folioRequests.length === folioHiddenStart && sockets === 1, `${name}: hidden Folio requested state`);
+      // Returning to view connects again; the service scans the files afresh and sends them.
+      await hostState(folio, true);
+      await folio.waitForTimeout(500);
+      check(sockets === 2, `${name}: Folio did not reconnect on return`);
+      check(folioRequests.length === folioHiddenStart, `${name}: Folio asked over HTTP on return: ${folioRequests.slice(folioHiddenStart)}`);
       check(await folio.locator('#filter').inputValue() === 'preserve this filter', `${name}: filter lost on return`);
-      // Advance the page timer to check that idle maintenance uses only the cheap lease route.
-      await hostState(folio, false, '3'); await hostState(folio, true, '3');
-      await folio.waitForTimeout(100);
-      const beforeLease = counts.snapshot;
-      await folio.clock.fastForward(30_100);
-      await folio.waitForTimeout(100);
-      check(counts.snapshot === beforeLease && counts.presence > 0, `${name}: idle maintenance rebuilt the library`);
-      console.log(`${name}: Folio idle/hidden requests bounded; return retained filters; maintenance renews presence only`);
+      check(!folioRequests.includes('presence'), `${name}: Folio asked for presence`);
+      console.log(`${name}: Folio idle and hidden made no requests; return reconnected once and retained filters`);
       await folio.close();
     } finally { await browser.close(); }
   }

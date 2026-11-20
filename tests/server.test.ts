@@ -208,8 +208,7 @@ test("Folio updates require a scoped cookie and same-origin installation or dism
   daemons.push(daemon); await daemon.ready;
   const session = await exchangeRecents(daemon, file.config);
   const url = recentsUrl(daemon, session.location, "api/updates");
-  expect((await fetch(url)).status).toBe(401);
-  expect((await fetch(url, { headers: { cookie: session.cookie } })).status).toBe(200);
+  expect((await fetch(`${url}/dismiss`, { method: "POST", body: '{"tag":"v0.2.0"}', headers: { origin: daemon.origin } })).status).toBe(401);
   for (const action of ["install", "dismiss"]) {
     const options = { method: "POST", body: '{"tag":"v0.2.0"}', headers: { cookie: session.cookie, origin: "https://unrelated.invalid" } };
     expect((await fetch(`${url}/${action}`, options)).status).toBe(403);
@@ -499,7 +498,8 @@ describe("browser launch authorization", () => {
     const session = await exchangeRecents(daemon, file.config);
 
     expect((await fetch(recentsUrl(daemon, session.location, "api/snapshot"), { headers: { cookie: "tether_recents=wrong" } })).status).toBe(401);
-    expect((await fetch(recentsUrl(daemon, session.location, "api/events"), { headers: { cookie: session.cookie } })).status).toBe(404);
+    // The Folio's events are a socket; asked plainly, the route says only that.
+    expect((await fetch(recentsUrl(daemon, session.location, "api/events"), { headers: { cookie: session.cookie } })).status).toBe(426);
     const snapshot = await (await fetch(recentsUrl(daemon, session.location, "api/snapshot"), { headers: { cookie: session.cookie } })).json() as RecentsSnapshot;
     expect(snapshot).toMatchObject({ sequence: expect.any(Number), files: [], retention: { mode: "forever" } });
   });
@@ -538,6 +538,8 @@ describe("browser launch authorization", () => {
     const expiredResponse = await fetch(expired.url, { redirect: "manual" });
     expect(expiredResponse.status).toBe(401);
     expect((await expiredResponse.json() as { error: { code: string } }).error.code).toBe("ticket_expired");
+    // Refused once, and dropped: nothing sweeps tickets on a timer.
+    expect((await (await fetch(expired.url, { redirect: "manual" })).json() as { error: { code: string } }).error.code).toBe("ticket_invalid");
 
     const first = await exchange(daemon, file.path);
     expect(first.response.status).toBe(302);
@@ -669,7 +671,7 @@ describe("session API", () => {
   });
 });
 
-test("browser sessions survive expired presence leases", async () => {
+test("a browser reader's view survives time without requests", async () => {
   const file = await fixture();
   let now = 1_700_000_000_000;
   const daemon = createDaemon({
@@ -685,16 +687,14 @@ test("browser sessions survive expired presence leases", async () => {
   const origin = { origin: daemon.origin };
   expect((await sessionFetch(daemon, session.location, session.cookie, "api/file")).status).toBe(200);
 
-  now += 20;
-  await Bun.sleep(600);
-  now += 6_000;
-  await Bun.sleep(600);
+  // Nothing checks in while a view is idle, and nothing that time does revokes it.
+  now += 24 * 60 * 60_000;
 
   expect(documentViews(daemon)).toBe(1);
   expect((await sessionFetch(daemon, session.location, session.cookie, "api/bootstrap")).status).toBe(200);
 });
 
-test("Recents sessions survive expired presence leases", async () => {
+test("a Recents view survives time without requests", async () => {
   const file = await fixture();
   let now = 1_700_000_000_000;
   const daemon = createDaemon({
@@ -711,8 +711,7 @@ test("Recents sessions survive expired presence leases", async () => {
   const location = exchange.headers.get("location")!;
   const cookie = exchange.headers.get("set-cookie")!.split(";", 1)[0];
 
-  now += 20;
-  await Bun.sleep(600);
+  now += 24 * 60 * 60_000;
 
   expect((await fetch(recentsUrl(daemon, location, "api/files"), { headers: { cookie } })).status).toBe(200);
 });
@@ -1050,7 +1049,9 @@ test("reader and Folio update endpoints no longer serve external skill actions",
   for (const view of [reader, folio]) {
     const url = new URL("api/updates", `${daemon.origin}${view.location}`);
     const headers = { cookie: view.cookie, origin: daemon.origin };
-    const status = await (await fetch(url, { headers })).json();
+    const socket = await readerSocket(daemon, { base: new URL(view.location, daemon.origin).href.split("?")[0]!, cookie: view.cookie });
+    const { status } = await socket.next(event => event.type === "updates");
+    socket.close();
     expect(status).not.toHaveProperty("agentSkillReviewNeeded");
     expect(status).not.toHaveProperty("tetherballOffer");
     expect((await fetch(`${url}/skills`, { headers })).status).toBe(404);
@@ -1099,4 +1100,113 @@ test('interface scale migration commits atomically before launch and survives re
     expect(JSON.parse(await readFile(file.config.preferencesPath, 'utf8'))).toEqual(stored);
     await restarted.stop();
   }
+});
+
+describe("readers and the Folio stay quiet", () => {
+  const folioSocket = async (daemon: TetherDaemon, config: ReturnType<typeof resolveConfig>) => {
+    const session = await exchangeRecents(daemon, config);
+    return readerSocket(daemon, { base: new URL(session.location, daemon.origin).href.split("?")[0]!, cookie: session.cookie });
+  };
+  const paths = (event: { snapshot: { files: { path: string }[] } }) => event.snapshot.files.map(file => file.path);
+
+  test("the Folio's socket brings its files when it connects and each change while it is open", async () => {
+    const file = await fixture();
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+    daemons.push(daemon); await daemon.ready;
+    const folio = await folioSocket(daemon, file.config);
+    expect(paths(await folio.next(event => event.type === "folio"))).toEqual([]);
+    expect((await folio.next(event => event.type === "preferences")).preferences).toHaveProperty("palette");
+    await folio.next(event => event.type === "updates");
+    await controlRecentsAdd(file.config, file.path, { host: "browser" });
+    expect(paths(await folio.next(event => event.type === "folio"))).toEqual([file.path]);
+    folio.close();
+  });
+
+  test("a file moved while the Folio stays open gets its mark when the Folio returns to view", async () => {
+    const file = await fixture();
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+    daemons.push(daemon); await daemon.ready;
+    await controlRecentsAdd(file.config, file.path, { host: "browser" });
+    const open = await folioSocket(daemon, file.config);
+    expect((await open.next(event => event.type === "folio")).snapshot.files[0]).toMatchObject({ path: file.path, missing: false });
+    await rename(file.path, `${file.path}.moved`);
+    await Bun.sleep(300);
+    expect(open.events.filter(event => event.type === "folio")).toEqual([]);
+    open.close();
+    // A Folio that returns to view connects again, and the service scans its files afresh.
+    const returned = await folioSocket(daemon, file.config);
+    expect((await returned.next(event => event.type === "folio")).snapshot.files[0]).toMatchObject({ path: file.path, missing: true });
+    returned.close();
+  });
+
+  test("update status reaches connected views; the check runs when a view connects, at most every six hours", async () => {
+    const file = await fixture();
+    const root = join(file.directory, "release");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "release.json"), JSON.stringify({ version: "0.1.0" }));
+    let now = 1_700_000_000_000, checks = 0;
+    const available = { version: "0.2.0", tag: "v0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" };
+    const updates = new UpdateService({ config: file.config, root, now: () => now, discover: async () => { checks++; return { ...available, sha256: "0".repeat(64) }; } });
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000, updates });
+    daemons.push(daemon); await daemon.ready;
+    expect(checks).toBe(0);
+    const session = await exchange(daemon, file.path);
+    const reader = await readerSocket(daemon, { base: `${daemon.origin}${session.location}`, cookie: session.cookie });
+    expect((await reader.next(event => event.type === "updates")).status).toMatchObject({ available });
+    expect(checks).toBe(1);
+    const folio = await folioSocket(daemon, file.config);
+    expect((await folio.next(event => event.type === "updates")).status).toMatchObject({ available });
+    expect(checks).toBe(1);
+    // A change reaches every open view without its asking.
+    const dismissed = await fetch(new URL("api/updates/dismiss", `${daemon.origin}${session.location}`), { method: "POST", body: '{"tag":"v0.2.0"}', headers: { cookie: session.cookie, origin: daemon.origin } });
+    expect(dismissed.status).toBe(200);
+    expect((await reader.next(event => event.type === "updates")).status).toMatchObject({ available: null });
+    expect((await folio.next(event => event.type === "updates")).status).toMatchObject({ available: null });
+    now += 6 * 60 * 60_000;
+    const later = await folioSocket(daemon, file.config);
+    await later.next(event => event.type === "updates");
+    expect(checks).toBe(2);
+    reader.close(); folio.close(); later.close();
+  });
+
+  test("archived documents expire when the Folio or Recents are read, not on a timer", async () => {
+    const file = await fixture();
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+    daemons.push(daemon); await daemon.ready;
+    const { documentId } = await daemon.service.open(file.path);
+    await controlRecentsAdd(file.config, file.path, { host: "browser" });
+    const db = daemon.service.store.db;
+    db.query("UPDATE documents SET active=0, archived_at=1, expires_at=2 WHERE id=?").run(documentId);
+    const exists = () => !!db.query("SELECT 1 FROM documents WHERE id=?").get(documentId);
+    await Bun.sleep(700);
+    expect(exists()).toBe(true);
+    const folio = await folioSocket(daemon, file.config);
+    expect((await folio.next(event => event.type === "folio")).snapshot.files).toEqual([]);
+    expect(exists()).toBe(false);
+    folio.close();
+  });
+
+  test("a watch that can't start reaches the reader with its reason and is retried when the reader subscribes again", async () => {
+    const file = await fixture();
+    let refuse = true;
+    const watch = (folder: string, listener: () => void) => {
+      if (refuse) throw Object.assign(new Error("EMFILE: watch"), { code: "EMFILE" });
+      return (require("node:fs") as typeof import("node:fs")).watch(folder, { persistent: false }, listener);
+    };
+    const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000, observer: { watch } });
+    daemons.push(daemon); await daemon.ready;
+    const session = await exchange(daemon, file.path);
+    const view = { base: `${daemon.origin}${session.location}`, cookie: session.cookie };
+    const first = await readerSocket(daemon, view);
+    expect((await first.next(event => event.type === "document")).unwatched).toBe("the system's limit on watched folders was reached");
+    first.close();
+    refuse = false;
+    await Bun.sleep(50);
+    const second = await readerSocket(daemon, view);
+    expect((await second.next(event => event.type === "document")).unwatched).toBeUndefined();
+    // Watched again: an outside edit arrives without a poll.
+    await writeFile(file.path, "Changed outside\n");
+    expect((await second.next(event => event.type === "document")).unwatched).toBeUndefined();
+    second.close();
+  });
 });

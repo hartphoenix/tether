@@ -16,7 +16,7 @@ export type PullIntentInput = {
 };
 export type PullIntent = PullIntentInput & { seq: number; id: string; expiresAt: number };
 export type PullBatch = { cursor: number; folio: number; intents: PullIntent[] };
-export type PullStatus = { present: boolean; pending: number; folio: number };
+export type PullStatus = { listening: boolean; pending: number; folio: number };
 
 export class PullHostUnavailableError extends Error {
   readonly code = "host_not_connected";
@@ -40,7 +40,7 @@ export class PullQueue {
   private seq = 0;
   private folio = 0;
 
-  constructor(private readonly options: { now?: () => number; ttlMs: number; presenceMs?: number }) {}
+  constructor(private readonly options: { now?: () => number; ttlMs: number; listeningMs?: number }) {}
 
   private get now(): number { return (this.options.now ?? Date.now)(); }
 
@@ -55,23 +55,19 @@ export class PullQueue {
     channel.intents = channel.intents.filter(intent => intent.expiresAt > current);
   }
 
-  /** A host is present while a wait is open or one ended within the presence window. */
-  present(host: string): boolean {
+  /** A host is listening while a wait is open or one ended within the last `listeningMs`. */
+  listening(host: string): boolean {
     const channel = this.channels.get(host);
     if (!channel) return false;
-    return channel.waiting > 0 || this.now - channel.lastWait < (this.options.presenceMs ?? 30_000);
-  }
-
-  anyPresent(): boolean {
-    return [...this.channels.keys()].some(host => this.present(host));
+    return channel.waiting > 0 || this.now - channel.lastWait < (this.options.listeningMs ?? 30_000);
   }
 
   supportsAgentChat(host: string, agentChatHost: string): boolean {
-    return this.present(host) && (this.agentChatHosts.get(JSON.stringify([host, agentChatHost])) ?? 0) > this.now;
+    return this.listening(host) && (this.agentChatHosts.get(JSON.stringify([host, agentChatHost])) ?? 0) > this.now;
   }
 
   enqueue(host: string, input: PullIntentInput): PullIntent {
-    if (!this.present(host) || input.kind === "agent-chat" && (!input.agentChatHost || !input.roleId || !this.supportsAgentChat(host, input.agentChatHost))) throw new PullHostUnavailableError(host);
+    if (!this.listening(host) || input.kind === "agent-chat" && (!input.agentChatHost || !input.roleId || !this.supportsAgentChat(host, input.agentChatHost))) throw new PullHostUnavailableError(host);
     const channel = this.channel(host);
     this.prune(channel);
     const intent: PullIntent = { ...input, seq: ++this.seq, id: crypto.randomUUID(), expiresAt: this.now + this.options.ttlMs };
@@ -96,7 +92,7 @@ export class PullQueue {
     const channel = this.channel(host);
     channel.waiting += 1;
     const capabilityKey = JSON.stringify([host, agentChatHost]);
-    if (agentChatHost) this.agentChatHosts.set(capabilityKey, this.now + timeoutMs + (this.options.presenceMs ?? 30_000));
+    if (agentChatHost) this.agentChatHosts.set(capabilityKey, this.now + timeoutMs + (this.options.listeningMs ?? 30_000));
     try {
       const ready = () => this.folio > folio || this.batch(channel, after, agentChatHost).intents.length > 0;
       if (!ready() && timeoutMs > 0 && !signal?.aborted) {
@@ -132,7 +128,7 @@ export class PullQueue {
   status(host: string): PullStatus {
     const channel = this.channels.get(host);
     if (channel) this.prune(channel);
-    return { present: this.present(host), pending: channel?.intents.length ?? 0, folio: this.folio };
+    return { listening: this.listening(host), pending: channel?.intents.length ?? 0, folio: this.folio };
   }
 
   /** Release every open wait, e.g. at daemon shutdown. */

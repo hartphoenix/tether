@@ -1,5 +1,14 @@
-/** Shared reader and Folio update UI; the mount owns its listeners and polling. */
-export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement): () => void {
+export type UpdateNotice = {
+  /** Show the update status the service sent over the view's socket. */
+  receive(state: unknown): void;
+  dispose(): void;
+};
+
+/**
+ * Shared reader and Folio update UI. The service sends update status over the view's socket when the view connects
+ * and when it changes; the notice asks only when the user checks by hand.
+ */
+export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement): UpdateNotice {
   const lifecycle = new AbortController();
   const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
   let popupOpen = false;
@@ -22,7 +31,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   }
   let pending = false;
   let installing = false;
-  let started = 0;
+  let installTimer: ReturnType<typeof setTimeout> | undefined;
   const message = (text: string) => { element.hidden = false; element.textContent = text; };
   const post = async (action: string, tag: string) => {
     const response = await fetch(`${api}/updates/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag }) });
@@ -42,7 +51,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     element.replaceChildren(document.createTextNode(text));
     actions.forEach((node, index) => element.append(index ? " | " : "", node));
   };
-  const retry = (label: string) => action(label, () => void check(true));
+  const retry = (label: string) => action(label, () => void check());
   const settle = () => action("Dismiss", () => { quietFailure = true; render(last, false); });
   const syncPackage = (state: any) => {
     if (!packageButton) return;
@@ -81,12 +90,9 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     install.textContent = "Install";
     install.onclick = async () => {
       install.disabled = true;
-      installing = true;
-      started = Date.now();
-      message("Installing Tether update…");
+      startInstalling();
       try { await beforeInstall?.(); await post("install", update.tag); }
-      catch { installing = false; (reportError ?? message)("Could not start update. Try again shortly."); }
-      void check();
+      catch { stopInstalling(); (reportError ?? message)("Could not start update. Try again shortly."); render(last, false); }
     };
     const notes = document.createElement("a");
     notes.textContent = "Release Notes";
@@ -97,70 +103,64 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     dismiss.textContent = "Dismiss";
     dismiss.onclick = async () => {
       dismiss.disabled = true;
-      try { await post("dismiss", update.tag); element.hidden = true; await check(); }
+      try { await post("dismiss", update.tag); accept({ ...last, available: null }, false); }
       catch { dismiss.disabled = false; (reportError ?? message)("Could not dismiss the update notice. Try again shortly."); }
     };
     element.append(notes, " | ", install, " | ", dismiss);
   };
-  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  // The service stops to install and the view reconnects to the new one; a status from it ends the wait.
+  const startInstalling = () => {
+    installing = true;
+    message("Installing Tether update…");
+    clearTimeout(installTimer);
+    installTimer = setTimeout(() => { if (installing) message("Update is taking longer. Run tether to reconnect."); }, 300_000);
+  };
+  const stopInstalling = () => { installing = false; clearTimeout(installTimer); };
   let notesRequested = false;
-  const check = async (force = false) => {
+  /** A status the service sent, or answered to a check by hand (`force`). */
+  const accept = (state: any, force: boolean) => {
+    if (lifecycle.signal.aborted || !state) return;
+    last = state;
+    // After an update, the first view to notice opens the new release notes in a new tab.
+    if (state.releaseNotesPending && !notesRequested) {
+      notesRequested = true;
+      void fetch(`${api}/updates/release-notes/open`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+        .then(response => { if (!response.ok) notesRequested = false; }, () => { notesRequested = false; });
+    }
+    if (menuCheck) menuCheck.hidden = !state.managed;
+    if (state.installing) { syncPackage(state); if (!installing) startInstalling(); return; }
+    if (installing) {
+      stopInstalling();
+      if (!state.failed && !state.available) {
+        if (reload) { location.reload(); return; }
+        message("Tether updated. Your document remains open.");
+        return;
+      }
+    }
+    render(state, force);
+  };
+  const check = async () => {
     if (lifecycle.signal.aborted) return;
-    // A manual check always answers, even when a background check is in flight.
-    if (force) { quietFailure = false; show("Checking for updates…"); }
-    if (pending) { forceQueued ||= force; return; }
-    clearTimeout(checkTimer);
-    if ((document.hidden || (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible === false) && !force) return;
+    // A manual check always answers, even when another is in flight.
+    quietFailure = false; show("Checking for updates…");
+    if (pending) { forceQueued = true; return; }
     pending = true;
     try {
-      const response = await fetch(`${api}/updates${force ? "/check" : ""}`, { cache: "no-store", ...(force ? { method: "POST", headers: { "content-type": "application/json" }, body: "{}" } : {}), signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(30_000)]) });
+      const response = await fetch(`${api}/updates/check`, { cache: "no-store", method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(30_000)]) });
       if (!response.ok) throw new Error("Unavailable");
       const state = await response.json();
-      if (lifecycle.signal.aborted) return;
-      last = state;
-      // After an update, the first view to notice opens the new release notes in a new tab.
-      if (state.releaseNotesPending && !notesRequested) {
-        notesRequested = true;
-        void fetch(`${api}/updates/release-notes/open`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
-          .then(response => { if (!response.ok) notesRequested = false; }, () => { notesRequested = false; });
-      }
-      if (menuCheck) menuCheck.hidden = !state.managed;
-      // A queued manual check renders its own, fresher answer.
-      if (forceQueued && !state.installing) return;
-      if (state.installing) {
-        syncPackage(state);
-        installing = true; started ||= Date.now(); message("Installing Tether update…"); return;
-      }
-      if (installing) {
-        installing = false;
-        if (!state.failed && !state.available) {
-          if (reload) { location.reload(); return; }
-          message("Tether updated. Your document remains open.");
-          return;
-        }
-      }
-      render(state, force);
+      // A queued check renders its own, fresher answer.
+      if (!forceQueued) accept(state, true);
     } catch {
-      if (lifecycle.signal.aborted) return;
-      if (installing && Date.now() - started > 300_000) message("Update is taking longer. Run tether to reconnect.");
-      // Failed passive checks never interrupt work or erase an existing notice.
-      else if (force) show("Couldn't reach Tether to check for updates. Run tether to reconnect. ", retry("Try again"), settle());
+      if (!lifecycle.signal.aborted && !forceQueued) show("Couldn't reach Tether to check for updates. Run tether to reconnect. ", retry("Try again"), settle());
     } finally {
       pending = false;
-      if (lifecycle.signal.aborted) return;
-      if (forceQueued) { forceQueued = false; void check(true); }
-      else if (!document.hidden && (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible !== false) checkTimer = setTimeout(() => void check(), installing ? 2000 : 60_000);
+      if (forceQueued && !lifecycle.signal.aborted) { forceQueued = false; void check(); }
     }
   };
-  if (menuCheck) menuCheck.onclick = () => void check(true);
-  void check();
-  listen(window, "pagehide", () => clearTimeout(checkTimer));
-  listen(window, "pageshow", () => void check());
-  listen(document, "visibilitychange", () => void check());
-  let hostVisible = (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible !== false;
-  listen(window, "tether-host-state", () => {
-    const visible = (window as Window & { __tetherHostState?: { visible: boolean } }).__tetherHostState?.visible !== false;
-    if (visible !== hostVisible) { hostVisible = visible; void check(); }
-  });
-  return () => { lifecycle.abort(); clearTimeout(checkTimer); clearTimeout(hideTimer); };
+  if (menuCheck) menuCheck.onclick = () => void check();
+  return {
+    receive: state => accept(state, false),
+    dispose: () => { lifecycle.abort(); clearTimeout(installTimer); clearTimeout(hideTimer); },
+  };
 }

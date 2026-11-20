@@ -83,7 +83,7 @@ function createPaseoHost(config: TetherConfig): PaseoHostAdapter {
 }
 
 async function paseoConnected(config: TetherConfig): Promise<boolean> {
-  try { return (await controlRequest<{ present?: unknown }>(config, `/control/hosts/${PASEO_HOST}/status`, {}, { start: false })).present === true; }
+  try { return (await controlRequest<{ listening?: unknown }>(config, `/control/hosts/${PASEO_HOST}/status`, {}, { start: false })).listening === true; }
   catch { return false; }
 }
 
@@ -480,7 +480,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/theme`, { clientId: parsed.positionals[0], theme: parsed.positionals[1] === "unknown" ? null : parsed.positionals[1] }, { automatic: true })), exitCode: 0 };
     }
     if (command === "paseo.status") {
-      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/status`, {}, { start: false }).catch(() => ({ present: false, pending: 0, running: false }))), exitCode: 0 };
+      return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/status`, {}, { start: false }).catch(() => ({ listening: false, pending: 0, running: false }))), exitCode: 0 };
     }
     if (command === "paseo.agent-chat") {
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/agent-chat`, { documentId: parsed.positionals[0], roleId: parsed.positionals[1], hostId: optionalFlag(parsed, "--host-id") })), exitCode: 0 };

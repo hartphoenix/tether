@@ -246,10 +246,14 @@ export class HostTurns {
         ...(underway && !unavailable && signal!.wait ? { wait: signal!.wait } : {}) };
     });
   }
+  /**
+   * Grant one adapter instance a host connection. An out-of-process adapter renews it within 45 seconds or loses it;
+   * the service's own adapter for a host it delivers to itself holds it until it releases it as the service stops.
+   */
   lease(owner: string, hostId: string, instance: string): { token: string; until: number } {
     const id = key(owner, hostId), lease = this.leases.get(id);
     if (lease && lease.until > this.now() && lease.instance !== instance) throw fail("Another adapter owns this host connection.");
-    const next = { instance, token: lease?.instance === instance ? lease.token : crypto.randomUUID(), until: this.now() + 45_000 };
+    const next = { instance, token: lease?.instance === instance ? lease.token : crypto.randomUUID(), until: isLocalHost(hostId) ? Infinity : this.now() + 45_000 };
     this.leases.set(id, next);
     if (!lease || lease.until <= this.now()) this.changed();
     return next;

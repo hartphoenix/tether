@@ -10,7 +10,8 @@ import { formatMachinePath } from "../shared/machine-path";
 import { installPageFind } from "./page-find";
 import { createHeightDisclosure, installMenuMotion } from "./motion";
 import { iconSvg } from "./icons";
-import { mountUpdateNotice } from "./update-notice";
+import { mountUpdateNotice, type UpdateNotice } from "./update-notice";
+import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
 import { renderRelaunchNotice } from "./relaunch-notice";
 import { contrastRatio } from "../shared/themes";
@@ -389,18 +390,19 @@ export function mountFolio(
   errorPopup.addEventListener("close", () => {
     if (errorFocus?.isConnected) errorFocus.focus({ preventScroll: true });
   });
-  if (caps.serviceControls)
-    disposers.push(
-      mountUpdateNotice(
-        $("#update-notice"),
-        api,
-        showError,
-        undefined,
-        true,
-        $<HTMLButtonElement>("#check-updates"),
-        $<HTMLButtonElement>("#update-package"),
-      ),
+  let updates: UpdateNotice | undefined;
+  if (caps.serviceControls) {
+    const notice = updates = mountUpdateNotice(
+      $("#update-notice"),
+      api,
+      showError,
+      undefined,
+      true,
+      $<HTMLButtonElement>("#check-updates"),
+      $<HTMLButtonElement>("#update-package"),
     );
+    disposers.push(() => notice.dispose());
+  }
   $<HTMLButtonElement>("#check-updates").addEventListener("click", () =>
     closeMenus(),
   );
@@ -724,7 +726,6 @@ export function mountFolio(
   window.addEventListener("tether-folio-state", stateChanged);
   disposers.push(() => window.removeEventListener("tether-folio-state", stateChanged));
   let settingsInitialized = false;
-  let supportsHostUpdates = false;
   let lastSnapshotContent = "";
   const applySnapshot = (snapshot: Snapshot) => {
     if (lifecycle.signal.aborted) return;
@@ -768,23 +769,8 @@ export function mountFolio(
     freshness.hidden = true;
     render();
   };
-  let initialSnapshot = options.initialSnapshot;
-  const revalidate = async (signal?: AbortSignal) => {
-    if (lifecycle.signal.aborted || !viewIsVisible()) return;
-    const response = initialSnapshot ? undefined : await answered(api + "/snapshot", {
-      signal:
-        signal instanceof AbortSignal
-          ? AbortSignal.any([
-              signal,
-              lifecycle.signal,
-              AbortSignal.timeout(10000),
-            ])
-          : AbortSignal.any([lifecycle.signal, AbortSignal.timeout(10000)]),
-    });
-    if (response && !response.ok) throw await responseFailure(response);
-    const snapshot = initialSnapshot ?? await response!.json();
-    initialSnapshot = undefined;
-    supportsHostUpdates = snapshot?.hostUpdates === true;
+  /** A snapshot the service sent or answered: the files, and with an answer the appearance. */
+  const accept = (snapshot: any) => {
     if (
       !snapshot ||
       !Number.isSafeInteger(snapshot.sequence) ||
@@ -798,6 +784,15 @@ export function mountFolio(
       settingsInitialized = true;
       resetSettings();
     }
+  };
+  /** Ask for the files after the user changed them here; the socket tells of every other change. */
+  const revalidate = async () => {
+    if (lifecycle.signal.aborted || !viewIsVisible()) return;
+    const response = await answered(api + "/snapshot", {
+      signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(10000)]),
+    });
+    if (!response.ok) throw await responseFailure(response);
+    accept(await response.json());
   };
   const renderFilterBank = () => {
     if (lifecycle.signal.aborted) return;
@@ -1516,38 +1511,11 @@ export function mountFolio(
     $('[data-app-action="restart"]').hidden = true;
     $('[data-app-action="quit"]').hidden = true;
   }
-  let lastHostRevision = window.__tetherHostState?.folioRevision;
-  let needsSnapshot = true;
-  const refreshVisible = async (signal: AbortSignal) => {
-    const managed =
-      supportsHostUpdates &&
-      typeof window.__tetherHostState?.folioRevision === "string";
-    if (!managed || needsSnapshot) {
-      needsSnapshot = false;
-      try {
-        await revalidate(signal);
-      } catch (cause) {
-        if (lifecycle.signal.aborted) return;
-        const error = failure(cause);
-        needsSnapshot = true;
-        throw error;
-      }
-    } else {
-      const response = await answered(api + "/presence", {
-        signal: AbortSignal.any([
-          signal,
-          lifecycle.signal,
-          AbortSignal.timeout(10000),
-        ]),
-      });
-      if (!response.ok) throw await responseFailure(response);
-      const state = await response.json();
-      if (state.preferences) applyTheme(state.preferences);
-      if (state.instanceId !== lastInstance) {
-        needsSnapshot = true;
-        await revalidate(signal);
-      }
-    }
+  const receive = (event: ReaderEvent) => {
+    if (event.type === "folio") accept(event.snapshot);
+    else if (event.type === "preferences") applyTheme(event.preferences as Preferences);
+    else if (event.type === "updates") updates?.receive(event.status);
+    else if (event.type === "error") throw Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
   };
   const recoveryRetry = document.createElement("button");
   recoveryRetry.textContent = "Retry";
@@ -1555,9 +1523,19 @@ export function mountFolio(
   freshness.after(recoveryRetry);
   recoveryRetry.onclick = () => { if (viewIsVisible()) connection.refresh(); };
   disposers.push(() => recoveryRetry.remove());
+  /**
+   * The Folio holds a socket open while it is visible. On each connection the service scans its files afresh,
+   * so opening or returning to the Folio shows what moved meanwhile; while it stays open the service sends changes.
+   * A hidden Folio closes the socket. A failure other than a lost connection stops until the user looks again.
+   */
   const connection = createReconnectLoop({
-    run: async signal => { await refreshVisible(signal); recoveryRetry.hidden = true; },
-    intervalMs: 30000,
+    run: async signal => {
+      if (!viewIsVisible()) return;
+      await readerEvents(api + "/events", signal, {
+        opened: () => { connection.connected(); recoveryRetry.hidden = true; },
+        receive,
+      });
+    },
     onError: (cause) => {
       const error = failure(cause);
       verified = false;
@@ -1566,53 +1544,35 @@ export function mountFolio(
       freshness.hidden = false;
       const shown = describeError(error, "folio");
       freshness.textContent = shown.detail ? `${shown.message} ${shown.detail}` : shown.message;
+      if (shown.category !== "connection") connection.pause();
     },
   });
-  const wakeSnapshot = (invalidate = false) => {
-    needsSnapshot = true;
-    invalidate ? connection.refresh() : connection.wake();
-  };
-  let hostVisible = viewIsVisible();
-  listen(window, "tether-host-state", () => {
-    const visible = viewIsVisible(),
-      revision = window.__tetherHostState?.folioRevision;
-    const changed = revision !== lastHostRevision;
-    lastHostRevision = revision;
-    if (changed) needsSnapshot = true;
-    if (!visible) {
-      connection.pause();
-      clearInterval(previewTimer);
-    } else if (!hostVisible || changed) {
-      wakeSnapshot(true);
-      if (settingsDialog.classList.contains("open")) {
-        clearInterval(previewTimer);
-        previewTimer = setInterval(
-          () => void preview(showScale()).catch(() => {}),
-          5000,
-        );
-      }
-    }
-    hostVisible = visible;
-  });
-  listen(window, "pageshow", () => {
-    if (viewIsVisible()) wakeSnapshot();
-  });
-  listen(window, "online", () => {
-    if (viewIsVisible()) wakeSnapshot();
-  });
-  listen(document, "visibilitychange", () => {
+  const wake = () => { if (viewIsVisible()) connection.wake(); };
+  const visibility = () => {
     if (!viewIsVisible()) {
       connection.pause();
       clearInterval(previewTimer);
-    } else {
-      wakeSnapshot();
-      if (settingsDialog.classList.contains("open"))
-        previewTimer = setInterval(
-          () => void preview(showScale()).catch(() => {}),
-          5000,
-        );
+      return;
     }
+    connection.wake();
+    if (settingsDialog.classList.contains("open")) {
+      clearInterval(previewTimer);
+      previewTimer = setInterval(
+        () => void preview(showScale()).catch(() => {}),
+        5000,
+      );
+    }
+  };
+  let hostVisible = viewIsVisible();
+  listen(window, "tether-host-state", () => {
+    const visible = viewIsVisible();
+    if (visible !== hostVisible) visibility();
+    hostVisible = visible;
   });
+  listen(window, "pageshow", wake);
+  listen(window, "online", wake);
+  listen(window, "focus", wake);
+  listen(document, "visibilitychange", visibility);
   listen(window, "pagehide", (event) => {
     clearInterval(previewTimer);
     if (settingsDialog.classList.contains("open")) {
@@ -1630,7 +1590,8 @@ export function mountFolio(
       connection.dispose();
     }
   });
-  if (viewIsVisible()) wakeSnapshot();
+  if (options.initialSnapshot) accept(options.initialSnapshot);
+  wake();
   if (caps.settingsOnly) {
     $("#general-settings").addEventListener(
       "input",
