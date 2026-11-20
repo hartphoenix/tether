@@ -25,6 +25,7 @@ export class DocumentObserver {
   private readonly watches = new Map<string, Watch>();
   /** Why a folder's watch could not start, until a later subscribe starts it. */
   private readonly failures = new Map<string, string>();
+  /** A burst of events in a folder, gathered before it is acted on once. */
   private readonly settling = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly watch: NonNullable<ObserverOptions["watch"]>;
   private readonly settleMs: number;
@@ -52,8 +53,6 @@ export class DocumentObserver {
       const count = (this.readers.get(documentId) ?? 1) - 1;
       if (count > 0) { this.readers.set(documentId, count); return; }
       this.readers.delete(documentId);
-      clearTimeout(this.settling.get(documentId));
-      this.settling.delete(documentId);
       void this.arm();
     } };
   }
@@ -87,14 +86,15 @@ export class DocumentObserver {
     return record && record.machine_id === this.service.store.localMachineId ? dirname(record.path) : undefined;
   }
 
+  /** Once per burst: the burst may be the folder going or coming back, so renew the watch if so, then look. */
   private hint(folder: string): void {
-    for (const documentId of this.readers.keys()) {
-      if (this.folders.get(documentId) !== folder || this.settling.has(documentId)) continue;
-      this.settling.set(documentId, setTimeout(() => {
-        this.settling.delete(documentId);
-        void this.service.reconcile(documentId).catch(() => {});
-      }, this.settleMs));
-    }
+    if (this.settling.has(folder)) return;
+    this.settling.set(folder, setTimeout(() => {
+      this.settling.delete(folder);
+      void this.arm().then(() => {
+        for (const [documentId, watched] of this.folders) if (watched === folder) void this.service.reconcile(documentId).catch(() => {});
+      });
+    }, this.settleMs));
   }
 
   private fail(folder: string, reason: string | undefined): void {
@@ -123,8 +123,7 @@ export class DocumentObserver {
         current?.watcher.close();
         this.watches.delete(folder);
         if (!target) continue;
-        // Every event may be the folder going or coming back: renew the watch if so, then look.
-        const listener = () => { void this.arm().then(() => this.hint(folder)); };
+        const listener = () => this.hint(folder);
         try {
           const watcher = this.watch(target.path, listener);
           // A watch that fails is dropped, shown to the reader, and started again when a reader next subscribes.
