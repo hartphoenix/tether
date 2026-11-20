@@ -55,7 +55,7 @@ test("review loop returns identities, resolves, acknowledges and rejects foreign
   expect(comment.selection.projectionStart).toBeNumber();
   const id = comment.mutation.appliedEventId;
   const start = (await call("review_start", { doc, actor: "Reviewer" }, "?callerAgentId=")).data;
-  expect(start.agent.issued).toBe(true); expect(start.agent.next).toBe(`Pass agent_id "${start.agent.id}" on every later Tether tool call.`); expect(start.threads[0].messages[0].body).toBe("Question");
+  expect(start.agent.issued).toBe(true); expect(start.agent.next).toBe(`Tether issued you this agent ID. Pass agent_id ${start.agent.id} on every later Tether tool call.`); expect(start.threads[0].messages[0].body).toBe("Question");
   const reply = await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent");
   expect(reply.isError).toBeUndefined(); expect(reply.data.mutation.operationId).toBeString();
   const replay = (await call("reply", { doc, actor: "Paseo reviewer", id, text: "Answer", resolve: true, operation_id: "answer" }, "?callerAgentId=test-agent")).data;

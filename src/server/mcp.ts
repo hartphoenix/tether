@@ -1,4 +1,3 @@
-import { issuedInstruction } from "../shared/agent-identity";
 import { operations, operationArguments, checkOperationArguments, folioEntryResult, mcpCommand } from "../shared/operations";
 import { invalidRequest, INPUT_LIMITS } from "../shared/control-input";
 import { createHash } from "node:crypto";
@@ -11,7 +10,7 @@ const object = (value: unknown): value is ObjectValue => !!value && typeof value
 const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 /** Review mechanics for agents; the tether-review skill keeps only judgment. */
 export const mcpInstructions = [
-  "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` need the same role name every time. Pass the agent_id that turn assign or takeover returned (recipientId). When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on later calls; when `agent.name` differs from your actor, the human renamed you: use that name.",
+  "Tether review tools. `doc` is a Markdown path or id:UUID. When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on later calls; when `agent.name` differs from your actor, the human renamed you: use that name.",
   "Start with review_start. It returns each thread with new activity: an open thread with its passage and new messages, after the one message they follow; a resolved or deleted thread as one line. `earlier` counts older messages; read them with thread only if you need them. A `continuation` means more threads did not fit: call review_start with it.",
   "When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when `never_reviewed`, read the content you need (`outline`, `context`, or `body`). A message or body cut short carries `truncated`; read the rest with `read`.",
   "reply, set_status and comment take `operation_id`: choose a unique one, and if the result is lost or uncertain, retry with the same ID and arguments. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
@@ -27,6 +26,9 @@ export const mcpTools = operations.map(operation => ({
 }));
 
 /** `caller` names the conversation behind the call, or null when Tether can't tell; an `agent_id` the agent passes wins. */
+/** Text written for the CLI, with its flags spelled as tool arguments. */
+const toolSpelling = (text: string) => text.replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor").replaceAll("Tether command", "Tether tool call");
+
 async function callTool(name: string, input: unknown, caller: () => Promise<string | null>, dispatch: Dispatch) {
   const args = checkOperationArguments(name, input), operation = operations.find(item => item.name === name)!;
   const command = mcpCommand(operation, args);
@@ -48,9 +50,7 @@ async function callTool(name: string, input: unknown, caller: () => Promise<stri
   }
   const run = async (route: string, value: ObjectValue) => {
     const result = await dispatch(route, { ...value });
-    if (result?.agent?.next) result.agent.next = result.agent.issued
-      ? issuedInstruction(result.agent.id)
-      : `The human named you "${result.agent.name}"; use that actor on later Tether tool calls.`;
+    if (result?.agent?.next) result.agent.next = toolSpelling(result.agent.next);
     return result;
   };
   // The CLI's `document read` returns the whole file; an agent tool reads it a page at a time.
@@ -91,7 +91,7 @@ export async function handleMcp(request: Request, dispatch: Dispatch, version: s
   catch (cause) {
     isError = true;
     const error = cause as Error & { code?: string; status?: number; details?: unknown };
-    const text = String(error?.message ?? cause).replaceAll("--agent-id", "agent_id").replaceAll("--actor", "actor");
+    const text = toolSpelling(String(error?.message ?? cause));
     const tool = operations.find(item => item.name === message.params?.name), args = object(message.params?.arguments) ? message.params.arguments : {};
     result = { error: { code: error?.code ?? "internal_error", message: text, details: withErrorFacts(error?.status ?? 500, error?.details, { read: tool?.readOnly, replayable: typeof args.operation_id === "string" }) } };
   }

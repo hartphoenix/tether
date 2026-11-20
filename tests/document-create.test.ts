@@ -26,8 +26,8 @@ test("creation returns an assigned creator, default identity and Folio entry wit
     expect(result.data.recipientId).toBe("paseo:creator");
     // Tether knows this session, so it isn't told to pass an ID; it has no name until it gives one.
     expect(result.data.instructions.join(" ")).not.toContain("agent_id");
-    expect(result.data.instructions).toContain(nameYourself);
-    expect(result.data.identity.name).toBe("");
+    expect(result.data.identity.name).toMatch(/^agent-[a-z0-9]{4}$/); expect(result.data.identity.unnamed).toBe(true);
+    expect(result.data.instructions).toContain(nameYourself(result.data.identity.name));
     expect(result.data.identity.icon).toBeTruthy(); expect(result.data.identity.colorSlot).toBeGreaterThan(0);
     expect(result.data.context.document.body).toBe(await readFile(f.source, "utf8"));
     const subscriptions = f.daemon.hostTurns.subscriptions();
@@ -63,7 +63,7 @@ test("creators are named only by themselves, never after the document or with a 
     const taken = await f.create(["--name", "garden PLANNER"], "other", join(f.directory, "taken.md"));
     expect(taken.data.warnings).toEqual([{ code: "creator_setup_incomplete", message: 'Another agent is named "Garden planner". Choose a different name and pass it as --actor.' }]);
     const b = await f.create([], "other", join(f.directory, "other.md"));
-    expect(b.data.identity.name).toBe("");
+    expect(b.data.identity.name).toMatch(/^agent-[a-z0-9]{4}$/); expect(b.data.identity.unnamed).toBe(true);
     expect(b.data.identity.icon).not.toBe(a.data.identity.icon);
     expect(b.data.identity.colorSlot).not.toBe(a.data.identity.colorSlot);
   } finally { await f.close(); }

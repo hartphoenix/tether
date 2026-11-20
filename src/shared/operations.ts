@@ -107,11 +107,11 @@ export const operations: readonly Operation[] = [
     description: "Review a document: threads with new activity, and whether the body changed.",
     readOnly: true,
     arguments: ["doc", "actor", "agent_id", "continuation"],
-    required: ["doc", "actor"],
+    required: ["doc"],
     commands: [{
       name: "pending", httpRoute: "/control/review/pending",
-      usage: "tether pending <file> --actor <name> [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
-      arguments: ["doc", "actor", "agent_id", "consumer", "limit", "max_bytes", "continuation"], required: ["doc", "actor"],
+      usage: "tether pending <file> [--actor <name>] [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
+      arguments: ["doc", "actor", "agent_id", "consumer", "limit", "max_bytes", "continuation"], required: ["doc"],
       result: value => Array.isArray(value.threads) && isString(value.cursor) && isString(value.bodyRevision) && ["never_reviewed", "current", "changed"].includes(value.reviewState as string) && (value.reviewState !== "changed" || isString(value.acknowledgedBodyRevision)),
     }],
   },
@@ -133,20 +133,20 @@ export const operations: readonly Operation[] = [
     description: "Reply in a thread, optionally resolving it; the reply acknowledges the thread.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "expected_sequence", "operation_id"],
-    required: ["doc", "actor", "id", "text"],
-    commands: [mutation("reply", "tether reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]",
-      [...review, "text", "operation_id", "expected_sequence"], ["doc", "id", "actor", "text", "operation_id"])],
+    required: ["doc", "id", "text"],
+    commands: [mutation("reply", "tether reply <file> <thread-id> [--actor <name>] [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]",
+      [...review, "text", "operation_id", "expected_sequence"], ["doc", "id", "text", "operation_id"])],
   },
   {
     name: "set_status",
     description: "Resolve or reopen a thread.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "id", "status", "expected_sequence", "operation_id"],
-    required: ["doc", "actor", "id", "status"],
+    required: ["doc", "id", "status"],
     commands: (["resolved", "open"] as const).map(status => {
       const name = status === "resolved" ? "resolve" : "reopen";
-      return mutation(name, `tether ${name} <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]`,
-        [...review, "operation_id", "expected_sequence"], ["doc", "id", "actor", "operation_id"], { status });
+      return mutation(name, `tether ${name} <file> <thread-id> [--actor <name>] [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]`,
+        [...review, "operation_id", "expected_sequence"], ["doc", "id", "operation_id"], { status });
     }),
   },
   {
@@ -154,12 +154,12 @@ export const operations: readonly Operation[] = [
     description: "Start a thread on an exact passage of the document.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "expected_revision", "operation_id"],
-    required: ["doc", "actor", "quote", "text"],
+    required: ["doc", "quote", "text"],
     commands: [
       {
         name: "comment", httpRoute: "/control/review/comment",
-        usage: "tether comment <file> --actor <name> [--agent-id <id>] --quote <exact text> [--prefix <text>] [--suffix <text>] --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
-        arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "operation_id", "candidate_id", "expected_revision"], required: ["doc", "actor", "quote", "text", "operation_id"],
+        usage: "tether comment <file> [--actor <name>] [--agent-id <id>] --quote <exact text> [--prefix <text>] [--suffix <text>] --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
+        arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "operation_id", "candidate_id", "expected_revision"], required: ["doc", "quote", "text", "operation_id"],
         result: isMutationReceipt,
       },
       {
@@ -209,9 +209,9 @@ export const operations: readonly Operation[] = [
     description: "Record that you handled the review up to a cursor: body changes, threads not replied to.",
     readOnly: false,
     arguments: ["doc", "actor", "agent_id", "cursor"],
-    required: ["doc", "actor", "cursor"],
-    commands: [mutation("acknowledge", "tether acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
-      ["doc", "actor", "agent_id", "cursor", "operation_id", "consumer"], ["doc", "actor", "cursor", "operation_id"])],
+    required: ["doc", "cursor"],
+    commands: [mutation("acknowledge", "tether acknowledge <file> [--actor <name>] [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
+      ["doc", "actor", "agent_id", "cursor", "operation_id", "consumer"], ["doc", "cursor", "operation_id"])],
   },
   {
     name: "folio_add",

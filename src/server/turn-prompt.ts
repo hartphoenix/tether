@@ -18,11 +18,11 @@ export function turnAssignmentPrompt(input: {
 
 /** Returned only after the daemon has successfully transferred the role. */
 export function takeoverInstructions(role: Identity, document: string): string[] {
-  const actor = role.name ? ` with --actor ${quote(role.name)}` : "";
+  const actor = role.unnamed ? "" : ` with --actor ${quote(role.name)}`;
   return [
-    role.name ? `You now receive this role on every registered document. Tether preserved its identity, name, icon, color, attribution and review cursors.`
-      : `You now receive this role on every registered document. Tether preserved its identity, icon, color, attribution and review cursors. ${nameYourself}`,
-    `Keep your own host session ID.${role.name ? ` Use ${quote(role.name)} for --actor.` : ""} Let the CLI identify your session rather than passing the old role ID with --agent-id. Preserve the configured profile.`,
+    role.unnamed ? `You now receive this role on every registered document. Tether preserved its identity, icon, color, attribution and review cursors. ${nameYourself(role.name)}`
+      : `You now receive this role on every registered document. Tether preserved its identity, name, icon, color, attribution and review cursors.`,
+    `Keep your own host session ID.${role.unnamed ? "" : ` Use ${quote(role.name)} for --actor.`} Let the CLI identify your session rather than passing the old role ID with --agent-id. Preserve the configured profile.`,
     `Run pending on ${quote(document)}${actor}: it returns each thread with new activity. Read the parts of the document you need, reply or act on each thread, then acknowledge the review's cursor.`,
     `Adopt the role described in the document and handle outstanding work. Private session memory was not transferred. The previous session may still be finishing work; takeover does not stop it.`,
     `A Go message ending in <tether-turn ... /> requests your next turn on its document. Do not send a turn yourself. Outstanding invitations were retired without replay.`,

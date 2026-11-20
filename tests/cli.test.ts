@@ -348,7 +348,7 @@ test("provides command-specific help without daemon work", async () => {
       command: "help",
       data: {
         command: "acknowledge",
-        usage: "tether acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
+        usage: "tether acknowledge <file> [--actor <name>] [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
       },
     },
   });

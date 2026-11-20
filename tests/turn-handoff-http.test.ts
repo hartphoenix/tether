@@ -42,8 +42,8 @@ test("one copied assignment command creates identity, retrieves review context, 
     const applied = await f.cli(["turn", "assign", handoff]);
     expect(applied.ok).toBe(true);
     // Not named after the document, and not told to pass the ID Tether already knows.
-    expect(applied.data.identity.name).toBe("");
-    expect(applied.data.instructions).toContain(nameYourself);
+    expect(applied.data.identity.name).toMatch(/^agent-[a-z0-9]{4}$/); expect(applied.data.identity.unnamed).toBe(true);
+    expect(applied.data.instructions).toContain(nameYourself(applied.data.identity.name));
     expect(applied.data.instructions.join(" ")).not.toContain("agent_id");
     expect(applied.data.identity.icon).toBeTruthy();
     expect(applied.data.identity.colorSlot).toBeGreaterThan(0);

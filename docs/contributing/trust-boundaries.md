@@ -33,6 +33,8 @@ Tether does not limit what a same-account program may do. It may open any Markdo
 
 The Folio and the list of open views record what the user is working on. Tether does not consult them to decide whether a caller may open a document.
 
+**An agent's identity is a label, not a permission.** Tether works out which agent conversation is calling, so that a reply shows its author and a Go reaches the right agent. When it can't, it issues an ID that the agent passes back as `agent_id`. Codex sends its thread ID with each call, and inside Paseo the plugin sends Paseo's agent ID. For Claude Code, Tether finds the process that owns the connection and reads that process's session ID from Claude Code's own session record. It reads there and writes nothing. Tether never uses an identity or a name to decide what a caller may do; a same-account program could claim either. Refusing a name that another agent holds is not a security check. It keeps two agents from looking the same to the user. Nor is refusing the user's own ID or name to an agent; it keeps an agent's words from showing as the user's.
+
 **Agents are the one exception.** A harness such as Claude Code or Codex asks the user before an agent edits certain files. Installing Tether lets its own tools run without that question: through one rule in Claude Code's settings, and through an approval setting in the plugin for Codex. A Tether tool must therefore not do for an agent what the harness would have asked the user about. For example, Tether offers agents no tool that writes a document's body, because an agent could use one to change a file its harness protects.
 
 ### Web pages

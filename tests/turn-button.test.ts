@@ -229,3 +229,28 @@ test("a failed Go says why on its button until the next press", async () => {
     dom.window.close();
   }
 });
+
+test("an unnamed agent's slot shows the document title as a label until the agent names itself", () => {
+  const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+  const keys = ["window", "document", "Event", "innerWidth", "innerHeight", "requestAnimationFrame"] as const;
+  const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  try {
+    let identity = { id: "claude:a", name: "agent-3f9k", icon: "flame", colorSlot: 1, kind: "agent" as const, unnamed: true as const } as import("../src/shared/agent-identity").Identity;
+    const controls = createTurnControls({ request: async () => { throw new Error("Unexpected send"); }, notice: () => {}, identity: () => identity, documentLabel: () => "Garden planner" });
+    document.body.append(controls.root);
+    controls.update([{ agentId: "claude:a", state: "ready" }]);
+    const item = controls.root.querySelector<HTMLElement>(".wm-turn-agent:not([hidden])")!;
+    const caption = item.querySelector(".wm-turn-caption")!, button = item.querySelector("button")!;
+    expect(caption.textContent).toBe("Garden planner");
+    expect(item.dataset.unnamed).toBe("");
+    expect(button.getAttribute("aria-label")).toBe("Take the next turn: Unnamed agent on Garden planner");
+    identity = { id: "claude:a", name: "Naming research", icon: "flame", colorSlot: 1, kind: "agent" };
+    controls.refreshIdentities();
+    expect(caption.textContent).toBe("Naming research");
+    expect(item.dataset.unnamed).toBeUndefined();
+    expect(button.getAttribute("aria-label")).toBe("Take the next turn: Naming research");
+  } finally {
+    keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete (globalThis as Record<string, unknown>)[key]; });
+  }
+});

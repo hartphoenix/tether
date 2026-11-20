@@ -67,9 +67,15 @@ An `initialize` request:
 
 No tool sends a turn: only the human can press Go.
 
-**Arguments.** `doc` is a Markdown path or `id:UUID`. `review_start`, `reply`, `set_status`, `comment` and `acknowledge` take `actor`, the agent's role name, and `agent_id`, as the CLI's `--actor` and `--agent-id`. `reply`, `set_status` and `comment` take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt. A caller that may need to retry should supply its own, since a lost response also loses the generated ID. `acknowledge` generates its own operation ID. `folio_add` returns no receipt and is safe to repeat.
+**Arguments.** `doc` is a Markdown path or `id:UUID`. `review_start`, `reply`, `set_status`, `comment` and `acknowledge` take `actor`, the agent's name, and `agent_id`, both optional, as the CLI's `--actor` and `--agent-id`. `reply`, `set_status` and `comment` take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt. A caller that may need to retry should supply its own, since a lost response also loses the generated ID. `acknowledge` generates its own operation ID. `folio_add` returns no receipt and is safe to repeat.
 
-**Identity.** When the request URL carries a nonempty `callerAgentId` query parameter, the daemon signs the caller's work as `paseo:CALLER_AGENT_ID`. The Claude Code plugin sets it from `PASEO_AGENT_ID`. Otherwise the first signed call issues an ID, returned as `agent: {id, name, issued: true}`, which the agent passes as `agent_id` from then on.
+**Identity.** The daemon identifies the calling conversation itself, as the ID the CLI would sign with for the same conversation, in this order:
+
+1. A nonempty `callerAgentId` query parameter, or `Tether-Paseo-Agent-Id` header, signs as `paseo:ID`. The Claude Code plugin sets the parameter, and the Codex plugin the header, from `PASEO_AGENT_ID`, so both are empty outside Paseo.
+2. A `threadId` in the call's `params._meta`, which Codex sends with every call, signs as `codex:THREAD_ID`.
+3. On macOS, the process that owns the connection, found by the account check: when Claude Code keeps a session record for it at `~/.claude/sessions/PID.json`, its `sessionId` signs as `claude:SESSION_ID`. The record is read on every call, so `/clear` starts a new identity.
+
+An `agent_id` the agent passes wins over all three, so a Claude subagent that shares its parent's connection can keep the ID Tether issued it. When none applies, the call issues an ID, returned as `agent: {id, name, issued: true, next}`, which the agent passes as `agent_id` from then on. Each of these is a label, never a permission; see [trust boundaries](../contributing/trust-boundaries.md).
 
 **Results.** Each result is one `text` item holding JSON, the same data the CLI returns. There is no `structuredContent`: clients that show both would show every result twice. A failure sets `isError: true` and returns `{error: {code, message, details}}`, with the same `details.outcome` and `details.retrySafe` as a `/control/*` error, described below.
 

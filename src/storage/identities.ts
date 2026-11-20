@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
-  ACTIVE_AGENT_MS, AGENT_COLOR_COUNT, AGENT_ICON_NAMES, HUMAN_ID, MAX_AGENT_ID_LENGTH, MAX_AGENT_NAME_LENGTH,
+  PLACEHOLDER_NAME, ACTIVE_AGENT_MS, AGENT_COLOR_COUNT, AGENT_ICON_NAMES, HUMAN_ID, MAX_AGENT_ID_LENGTH, MAX_AGENT_NAME_LENGTH,
   isHumanId, nameKey, type Identity,
 } from "../shared/agent-identity";
 
@@ -13,7 +13,8 @@ function fail(code: string, message: string, status: number): never {
   throw Object.assign(new Error(message), { code, status, details: { outcome: "not_applied" } });
 }
 
-const toIdentity = (row: Row): Identity => ({ id: row.id, name: row.name, icon: row.icon, colorSlot: row.color_slot, kind: "agent" });
+const unnamed = (row: Row) => row.name_source === "agent" && PLACEHOLDER_NAME.test(row.name);
+const toIdentity = (row: Row): Identity => ({ id: row.id, name: row.name, icon: row.icon, colorSlot: row.color_slot, kind: "agent", ...(unnamed(row) ? { unnamed: true as const } : {}) });
 const humanIdentity: Identity = { id: HUMAN_ID, name: HUMAN_ID, icon: null, colorSlot: null, kind: "human" };
 
 export function validAgentId(id: unknown): string {
@@ -30,7 +31,7 @@ function validName(name: unknown): string {
 
 /**
  * Agent identities in the private store. IDs never change. An agent names itself
- * once; the human may rename it. An agent not yet named has the empty name.
+ * once; the human may rename it. Until it does, its name is a placeholder.
  * Each identity keeps the icon and color it was given, so old
  * messages look as they did.
  */
@@ -90,7 +91,7 @@ export class Identities {
 
   private conflict(name: string, id: string, now: number): Row | undefined {
     const key = nameKey(name);
-    return this.rows().find(row => row.id !== id && row.last_seen_at !== null && row.last_seen_at >= now - ACTIVE_AGENT_MS && row.name && nameKey(row.name) === key);
+    return this.rows().find(row => row.id !== id && row.last_seen_at !== null && row.last_seen_at >= now - ACTIVE_AGENT_MS && nameKey(row.name) === key);
   }
 
   /** Least recently used icon no active agent holds, else the least recently used of all; then a color unlike that icon's last holder. */
@@ -127,6 +128,14 @@ export class Identities {
     return this.row(id)!;
   }
 
+  /** A placeholder no identity holds. */
+  private placeholder(): string {
+    const taken = new Set(this.rows().map(row => nameKey(row.name)));
+    let name: string;
+    do name = `agent-${Array.from(crypto.getRandomValues(new Uint8Array(4)), byte => "abcdefghijklmnopqrstuvwxyz0123456789"[byte % 36]).join("")}`; while (taken.has(name));
+    return name;
+  }
+
   /** A fresh daemon-issued ID for an agent whose host offers none. */
   issue(): string {
     let id: string;
@@ -137,21 +146,23 @@ export class Identities {
   /**
    * An agent's command: register or touch `id`. The first name it gives is its
    * name and later ones are ignored. A name another active agent holds is
-   * refused. Without a name, a new agent stays unnamed.
+   * refused. Without a name, or with one shaped like a placeholder, a new
+   * agent gets a placeholder and an unnamed one keeps it.
    */
   claim(id: string, requestedName?: string, now = Date.now(), requestedIcon?: string): AgentClaim {
     validAgentId(id);
     if (isHumanId(id)) fail("agent_id_reserved", `"${HUMAN_ID}" is reserved for the human reader.`, 409);
-    const name = requestedName === undefined ? "" : validName(requestedName);
+    const requested = requestedName === undefined ? "" : validName(requestedName);
+    const name = PLACEHOLDER_NAME.test(requested) ? "" : requested;
     return this.db.transaction((): AgentClaim => {
       const existing = this.row(id);
       if (existing && requestedIcon !== undefined && existing.icon !== requestedIcon) fail("agent_icon_fixed", "An existing identity keeps its icon. Omit --icon.", 409);
-      const naming = !!name && !existing?.name;
+      const naming = !!name && (!existing || unnamed(existing));
       if (naming) {
         const holder = this.conflict(name, id, now);
         if (holder) fail("agent_name_taken", `Another agent is named "${holder.name}". Choose a different name and pass it as --actor.`, 409);
       }
-      if (!existing) return { identity: toIdentity(this.insert(id, name, now, now, requestedIcon)), created: true, nameKept: false };
+      if (!existing) return { identity: toIdentity(this.insert(id, name || this.placeholder(), now, now, requestedIcon)), created: true, nameKept: false };
       if (naming) { this.db.query("UPDATE identities SET name=? WHERE id=?").run(name, id); this.bump(); }
       this.db.query("UPDATE identities SET last_seen_at=? WHERE id=?").run(now, id);
       const nameKept = existing.name_source === "human" && !!name && nameKey(existing.name) !== nameKey(name);

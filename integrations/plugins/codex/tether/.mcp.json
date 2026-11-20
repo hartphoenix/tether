@@ -2,6 +2,7 @@
   "mcpServers": {
     "tether": {
       "url": "http://127.0.0.1:PORT/mcp?host=codex",
+      "env_http_headers": { "Tether-Paseo-Agent-Id": "PASEO_AGENT_ID" },
       "default_tools_approval_mode": "approve"
     }
   }

@@ -42,6 +42,8 @@ export function createTurnControls(options: {
   request: (agentId: string) => Promise<TurnPress>;
   notice: (message: string) => void;
   identity?: IdentityLookup;
+  /** The document's title, shown in an agent's slot until the agent names itself. */
+  documentLabel?: () => string;
   agentMenu?: (agentId: string, x: number, y: number) => void;
   copyAssignment?: (agent?: TurnAgent, additional?: boolean) => Promise<void>;
 }) {
@@ -104,7 +106,10 @@ export function createTurnControls(options: {
       return;
     }
     const identity = options.identity?.(agent.agentId);
-    const name = identityName(options.identity, agent.agentId);
+    // Until the agent names itself, its slot shows the document's title as a label, never as its name.
+    const label = identity?.unnamed ? options.documentLabel?.() : undefined;
+    const name = label ?? identityName(options.identity, agent.agentId);
+    if (label) item.dataset.unnamed = ''; else delete item.dataset.unnamed;
     const status = entry.failure ? `Go failed: ${entry.failure}` : turnStatus(agent);
     item.dataset.state = entry.failure ? 'failed' : agent.state;
     const color = identityColor(identity);
@@ -114,7 +119,8 @@ export function createTurnControls(options: {
     button.disabled = false;
     button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && entry.pending));
     hint.textContent = `${name}${status ? ` · ${status}` : ''}`;
-    button.setAttribute('aria-label', status ? `${name}: ${status}` : `Take the next turn: ${name}`);
+    const spoken = label ? `Unnamed agent on ${label}` : name;
+    button.setAttribute('aria-label', status ? `${spoken}: ${status}` : `Take the next turn: ${spoken}`);
     caption.textContent = hint.textContent;
   };
 

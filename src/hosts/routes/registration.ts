@@ -46,8 +46,7 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
         const route = local.route(recipientId, hostId, queue);
         return { mode: "cmux" as const, instruction: route.instruction() };
       }
-      // An agent not yet named names itself with this command's --actor.
-      const wait = ["turn", "wait", reference, "--actor", name || "YOUR_NAME"];
+      const wait = ["turn", "wait", reference, "--actor", name];
       const pull = local.route(recipientId, LOCAL_HOSTS.terminal);
       return { mode: "pull" as const, wait,
         ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),

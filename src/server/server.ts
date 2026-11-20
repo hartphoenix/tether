@@ -49,7 +49,6 @@ import { AgentReads, selection } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
 import { AnnotationLedgerError, type CommentEvent } from "../core/index";
-import { markdownTitle } from "../core/markdown-title";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
 import { folioHtml, folioTheme } from "../web/folio-page";
@@ -354,7 +353,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     readBody: row => service.readFolioBody(row),
     agents: row => allTurnAgents(row.id).map(agent => {
       const identity = privateStore.identities.resolve([agent.agentId], now())[0]!;
-      return { ...agent, receiverId: privateStore.identities.receiver(agent.agentId), name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot };
+      return { ...agent, receiverId: privateStore.identities.receiver(agent.agentId), name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot, ...identity.unnamed ? { unnamed: true } : {} };
     }),
     inspectLocation: row => service.fileAccess(row.machine_id).inspect(row.path),
     deletePrivateData: async (path: string, onlyWithoutConversation?: boolean, documentId?: string) => {
@@ -848,9 +847,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   /**
    * Resolve the signing agent for a review, turn or save command, and replace
-   * `body.actor` with its ID. `actor` is the requested display name. With
-   * `agentId` the agent signs with that ID; with `issueAgentId` the daemon
-   * issues one; with neither, a legacy actor string is both ID and name.
+   * `body.actor` with its ID. `actor` is the name the agent gives, which counts
+   * on its first call. With `agentId` the agent signs with that ID; with
+   * `issueAgentId` the daemon issues one; with neither, a legacy actor string is
+   * both ID and name. An agent without a name signs under a placeholder and is
+   * asked for one.
    */
   function signAgent(body: Record<string, unknown>): AgentSignature | undefined {
     const requested = typeof body.actor === "string" ? body.actor.trim() : "";
@@ -858,17 +859,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     delete body.agentId;
     const issue = body.issueAgentId === true;
     delete body.issueAgentId;
-    if (!requested) {
-      if (hostId) {
-        const id = privateStore.identities.signingId(hostId);
-        privateStore.identities.touch(id, now());
-        body.actor = id;
-        return { id, created: false };
-      }
-      return undefined;
-    }
     if (isHumanId(requested)) { body.actor = HUMAN_ID; return { id: HUMAN_ID, created: false }; }
     if (!hostId && !issue) {
+      if (!requested) return undefined;
       // Legacy clients: the actor string is the ID. Strings the registry can't hold stay unregistered.
       const legacy = body.actor as string;
       if (legacy !== legacy.trim() || legacy.length > MAX_AGENT_ID_LENGTH || /\p{Cc}/u.test(legacy)) return undefined;
@@ -877,11 +870,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }
     const id = hostId ? privateStore.identities.signingId(hostId) : privateStore.identities.issue();
     if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("An icon name must be a string.");
-    const claim = privateStore.identities.claim(id, requested, now(), body.icon as string | undefined);
+    const claim = privateStore.identities.claim(id, requested || undefined, now(), body.icon as string | undefined);
     body.actor = id;
-    if (!hostId) return { id, created: claim.created, note: { id, name: claim.identity.name, issued: true, next: `Tether issued you this agent ID. Pass --agent-id ${id} on every later Tether command.` } };
-    if (claim.nameKept) return { id, created: claim.created, note: { id, name: claim.identity.name, next: `The human named you "${claim.identity.name}"; Tether shows that name instead of --actor.` } };
-    return { id, created: claim.created };
+    const next = [
+      ...hostId ? [] : [`Tether issued you this agent ID. Pass --agent-id ${id} on every later Tether command.`],
+      ...claim.identity.unnamed ? [nameYourself(claim.identity.name)] : claim.nameKept ? [`The human named you "${claim.identity.name}"; Tether shows that name instead of --actor.`] : [],
+    ];
+    return { id, created: claim.created, ...next.length ? { note: { id, name: claim.identity.name, ...hostId ? {} : { issued: true }, next: next.join(" ") } } : {} };
   }
 
   /** Run an agent command signed by its identity; an identity created for a failed command is discarded. */
@@ -916,7 +911,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   };
   /**
    * Give an agent session that adds a document to Folio its Go button there. The session's
-   * existing role (name, icon, color) is kept; a new role is named like an assigned creator's.
+   * existing role (name, icon, color) is kept; a new role is unnamed until the agent names itself.
    * Other agents' buttons stay as they are; this one is added alongside. Roles persist while
    * their receiver is unavailable; current reachability controls readiness. Human callers get no result.
    */
@@ -942,7 +937,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
         const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, grant.path, identity.name);
-        return { registered: true, changed, identity, recipientId, ...(identity.name ? {} : { instructions: [nameYourself] }), delivery: { ...delivery, message: instruction } };
+        return { registered: true, changed, identity, recipientId, ...(identity.unnamed ? { instructions: [nameYourself(identity.name)] } : {}), delivery: { ...delivery, message: instruction } };
       });
     } catch (cause) {
       return refuse((cause as { code?: string }).code ?? "go_registration_failed", diagnosticText(cause instanceof Error ? cause.message : String(cause)));
@@ -1015,7 +1010,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const result = { identity, recipientId, handoff: handoff.id, outcome: "applied", document: reference, delivery,
         registrations: hostTurns.subscriptions().filter(s => s.agentId === receipt.roleId).map(({ documentId, path, label }) => ({ documentId, path, label })),
         instructions: [
-          ...identity.name ? [] : [nameYourself],
+          ...identity.unnamed ? [nameYourself(identity.name)] : [],
           "Read `context`: the document and its review. Handle each thread, then acknowledge the review's cursor; a `continuation` gives the rest with `pending --continuation`, and a cut body is whole in `document read`. Use the same CLI and profile. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
         ] };

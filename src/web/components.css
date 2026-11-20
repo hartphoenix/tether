@@ -563,6 +563,8 @@ button.tether-badge { cursor: pointer; }
 .wm-turn-agent { display: flex; min-width: 0; max-width: 100%; align-items: center; gap: calc(8px * var(--wm-ui-scale, 1)); --wm-agent-color: var(--wm-annotation-muted); }
 .wm-turn-agent[hidden] { display: none; }
 .wm-turn-hint { width: max-content; white-space: normal; overflow-wrap: anywhere; }
+/* A document title standing in for an agent that hasn't named itself. */
+.wm-turn-agent[data-unnamed] .wm-turn-caption, .wm-turn-agent[data-unnamed] .wm-turn-hint { font-style: italic; }
 .wm-turn-caption {
   pointer-events: auto;
   min-width: 0;

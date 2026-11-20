@@ -11,3 +11,8 @@ test("the chat chip preserves staged annotations and decodes only its final docu
     .toEqual({ annotations: "Feedback", path: "/a.md", documentId: "doc", signalId: "signal" });
   expect(parseTurnMessage(`${review}\n\n<tether-turn path="/a.md" />`)).toEqual({ annotations: "", path: "/a.md" });
 });
+
+test("the chip reads a Go that names its agent", () => {
+  expect(parseTurnMessage('<tether-turn path="/a.md" document-id="doc" signal-id="signal" agent="Naming &quot;research&quot;" />'))
+    .toEqual({ annotations: "", path: "/a.md", documentId: "doc", signalId: "signal" });
+});

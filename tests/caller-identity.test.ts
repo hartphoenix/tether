@@ -1,0 +1,108 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { runCli } from "../src/cli/main";
+import { resolveConfig } from "../src/server/config";
+import { createDaemon, type TetherDaemon } from "../src/server/server";
+
+const roots: string[] = [], daemons: TetherDaemon[] = [];
+afterEach(async () => {
+  for (const daemon of daemons.splice(0)) await daemon.stop();
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+/** A service whose every connection is owned by process 4242, with Claude Code's session records in a fake folder. */
+async function fixture() {
+  const root = await realpath(await mkdtemp("/tmp/tether-caller-")); roots.push(root);
+  const doc = join(root, "review.md"); await writeFile(doc, "# Review\n\nA unique passage.\n");
+  const sessions = join(root, "claude-sessions"); await mkdir(sessions);
+  const config = resolveConfig({ profile: "caller-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
+  const daemon = createDaemon({ config, startupGraceMs: 600_000, accountCheck: { status: "checked" }, claudeSessions: sessions,
+    connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: 4242 }) }, web: () => new Response("web") });
+  daemons.push(daemon); await daemon.ready;
+  const session = (sessionId: string, owner = 4242) => writeFile(join(sessions, `${owner}.json`), JSON.stringify({ pid: owner, sessionId, kind: "interactive" }));
+  const call = async (name: string, args: Record<string, unknown>, options: { meta?: Record<string, unknown>; headers?: Record<string, string> } = {}) => {
+    const response = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", ...options.headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc, ...args }, ...(options.meta ? { _meta: options.meta } : {}) } }) });
+    const { result } = await response.json() as any;
+    return { isError: result.isError as boolean | undefined, data: JSON.parse(result.content[0].text) };
+  };
+  const cli = async (args: string[], env: Record<string, string>) => (await runCli(args, { config, env, readBody: async () => "A note." })).response as any;
+  return { daemon, doc, sessions, call, cli, session, identities: daemon.service.store.identities };
+}
+
+test("a Claude caller is known from the process behind its connection, on every call, without agent_id", async () => {
+  const f = await fixture();
+  await f.session("conversation-1");
+  const first = await f.call("review_start", { actor: "Claude reviewer" });
+  const second = await f.call("review_start", { actor: "Claude reviewer" });
+  expect(first.isError).toBeUndefined(); expect(second.isError).toBeUndefined();
+  // Identified: no ID to carry, and the second call is the same agent, not a clash.
+  expect(first.data.agent).toBeUndefined(); expect(second.data.agent).toBeUndefined();
+  expect(f.identities.find("claude:conversation-1")?.name).toBe("Claude reviewer");
+});
+
+test("/clear starts a new identity even on a kept-alive connection", async () => {
+  const f = await fixture();
+  await f.session("before-clear");
+  expect((await f.call("review_start", { actor: "Before clear" })).data.agent).toBeUndefined();
+  // Claude Code rewrites its record when /clear starts a new conversation; the connection may stay open.
+  await f.session("after-clear");
+  expect((await f.call("review_start", { actor: "After clear" })).data.agent).toBeUndefined();
+  expect(f.identities.find("claude:before-clear")?.name).toBe("Before clear");
+  expect(f.identities.find("claude:after-clear")?.name).toBe("After clear");
+});
+
+test("a failed Claude lookup issues an ID, and the ID the agent passes wins over the lookup", async () => {
+  const f = await fixture();
+  // No record for the owning process: Tether can't tell, so it issues an ID.
+  const issued = await f.call("review_start", { actor: "Unknown host" });
+  expect(issued.data.agent).toMatchObject({ issued: true, name: "Unknown host", next: expect.stringContaining(`agent_id ${issued.data.agent.id}`) });
+  // A record for another process, or a malformed one, is no identification either.
+  await f.session("someone-else", 9999);
+  expect((await f.call("review_start", { actor: "Still unknown" })).data.agent.issued).toBe(true);
+  await writeFile(join(f.sessions, "4242.json"), "{");
+  expect((await f.call("review_start", { actor: "Malformed" })).data.agent.issued).toBe(true);
+  // A subagent sharing its parent's connection keeps its own issued identity.
+  await f.session("parent");
+  await f.call("review_start", { actor: "Parent" });
+  const sub = await f.call("review_start", { actor: "Subagent", agent_id: issued.data.agent.id });
+  expect(sub.isError).toBeUndefined(); expect(sub.data.agent).toBeUndefined();
+  expect(f.identities.find(issued.data.agent.id)?.name).toBe("Unknown host");
+  expect(f.identities.find("claude:parent")?.name).toBe("Parent");
+});
+
+test("the CLI and the agent tools resolve one conversation to one identity", async () => {
+  const f = await fixture();
+  // Claude Code: the CLI's session variable and the connection's session record.
+  await f.session("shared-claude");
+  expect((await f.cli(["pending", f.doc, "--actor", "Claude pair"], { CLAUDE_CODE_SESSION_ID: "shared-claude" })).ok).toBe(true);
+  expect((await f.call("review_start", { actor: "ignored" })).data.agent).toBeUndefined();
+  // Codex: the CLI's thread variable and the call's metadata.
+  expect((await f.cli(["pending", f.doc, "--actor", "Codex pair"], { CODEX_THREAD_ID: "shared-thread" })).ok).toBe(true);
+  expect((await f.call("review_start", { actor: "ignored" }, { meta: { threadId: "shared-thread" } })).data.agent).toBeUndefined();
+  // Codex in Paseo: Paseo's agent ID, from the environment and from the plugin's header, wins over the thread.
+  expect((await f.cli(["pending", f.doc, "--actor", "Paseo pair"], { PASEO_AGENT_ID: "paseo-agent", CODEX_THREAD_ID: "inner-thread" })).ok).toBe(true);
+  expect((await f.call("review_start", { actor: "ignored" }, { meta: { threadId: "inner-thread" }, headers: { "tether-paseo-agent-id": "paseo-agent" } })).data.agent).toBeUndefined();
+  expect(["claude:shared-claude", "codex:shared-thread", "paseo:paseo-agent"].map(id => f.identities.find(id)?.name)).toEqual(["Claude pair", "Codex pair", "Paseo pair"]);
+  expect(f.identities.find("codex:inner-thread")).toBeUndefined();
+});
+
+test("an archived Paseo agent's name is free at once; a taken-over session frees nothing", async () => {
+  const f = await fixture();
+  const { token } = f.daemon.hostTurns.lease("local", "paseo-host", "adapter");
+  const archived = (agentId: string) => fetch(`${f.daemon.origin}/control/turn/adapter`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "archived", hostId: "paseo-host", token, agentId }) }).then(response => response.json() as Promise<any>);
+  f.identities.claim("paseo:first", "Builder");
+  expect(() => f.identities.claim("paseo:second", "Builder")).toThrow("Another agent is named");
+  expect(await archived("paseo:first")).toEqual({ released: true });
+  expect(f.identities.claim("paseo:second", "Builder").identity.name).toBe("Builder");
+  // A role taken over by another session: archiving the old session leaves the role's name held.
+  f.identities.claim("paseo:role", "Planner");
+  f.identities.takeOver("paseo:role", "paseo:successor", "paseo:role");
+  expect(await archived("paseo:role")).toEqual({ released: false });
+  expect(() => f.identities.claim("paseo:third", "Planner")).toThrow("Another agent is named");
+  // A stale lease is refused.
+  const stale = await fetch(`${f.daemon.origin}/control/turn/adapter`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archived", hostId: "paseo-host", token: "stale", agentId: "paseo:second" }) });
+  expect(stale.ok).toBe(false);
+});

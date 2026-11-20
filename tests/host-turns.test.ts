@@ -280,3 +280,11 @@ test("Go reads only unsettled invitations, through the state index, and stores e
     expect(carriedReview(open.text)).toEqual({ threads: [{ body: "<tether-review> inside" }] });
   } finally { f.db.close(); }
 });
+
+test("a Go names the agent it is for in its marker", () => {
+  const service = new HostTurns(goDatabase([["doc-a", "/a.md", "machine-a"]]));
+  service.register(registration);
+  expect(service.prepare("doc-a", registration.agentId, "named", undefined, 'Naming "research"').text)
+    .toMatch(/^<tether-turn path="\/a\.md" document-id="doc-a" signal-id="[a-f0-9-]+" agent="Naming &quot;research&quot;" \/>$/);
+  expect(service.prepare("doc-a", registration.agentId, "unknown").text).not.toContain("agent=");
+});
