@@ -91,6 +91,7 @@ export type LocalTurnOptions = {
   codexReady?(pid: number): Promise<boolean>;
   /** Whether the hook-recorded agent process still runs. */
   alive?(pid: number, startedAt: number): Promise<boolean>;
+  /** How often to look again while a cmux Go is unsettled: its agent may become idle, clear its input or exit. */
   pollMs?: number;
   /** Cheap runtime capability generation; changes invalidate readiness observations. */
   capabilityKey?(): Promise<string>;
@@ -116,10 +117,16 @@ const pushed = (signal: HostSignal) => typeof (signal.position as { surfaceId?: 
  */
 export class LocalTurnDelivery {
   private readonly instance = `local:${crypto.randomUUID()}`;
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
   private off?: () => void;
   private driving?: Promise<void>;
   private again = false;
+  /** Each host's snapshot as of the last pass, reread only after the turns changed. */
+  private snapshots?: Map<LocalHostId, ReturnType<HostTurns["snapshot"]>>;
+  /** Whether a cmux Go is unsettled, so the next pass is due on a timer rather than on an event. */
+  private underway = false;
+  /** Whether each cmux agent was last reported running, so an unchanged report isn't made again. */
+  private readonly reported = new Map<string, boolean>();
   private readonly tickets = new Map<string, { value: DeliveryTicket; expiresAt: number; redeemed: boolean }>();
   private readonly retryAt = new Map<string, number>();
   private readonly observedInput = new Map<string, { at: number; blocker?: "draft" | "dialog" }>();
@@ -174,23 +181,28 @@ export class LocalTurnDelivery {
     return this.routes.find(route => route.supports(recipientId, hostId, queue)) ?? this.routes[this.routes.length - 1]!;
   }
 
+  /**
+   * Passes run when the turns change, when cmux's hooks record something, and when a reader subscribes. A timer
+   * runs only while a cmux Go is unsettled. The connection to the local hosts lasts until the service stops.
+   */
   start(): void {
-    this.renew();
-    this.off = this.turns.subscribe(() => void this.drive());
-    this.timer = setInterval(() => { this.renew(); void this.drive(); }, this.options.pollMs ?? 1000);
+    for (const hostId of LOCAL_HOST_IDS) this.turns.lease("local", hostId, this.instance);
+    this.off = this.turns.subscribe(() => { this.snapshots = undefined; void this.drive(); });
     void this.drive();
   }
   stop(): void {
     this.stopped = true;
-    clearInterval(this.timer); this.off?.();
+    clearTimeout(this.timer); this.off?.();
     this.hookWatcher?.close(); this.observations.clear();
-    for (const hostId of LOCAL_HOST_IDS) { const lease = this.turns.lease("local", hostId, this.instance); this.turns.release("local", hostId, lease.token); }
+    for (const hostId of LOCAL_HOST_IDS) this.turns.release("local", hostId, this.token(hostId));
   }
-  private renew(): void {
-    for (const hostId of LOCAL_HOST_IDS) this.turns.lease("local", hostId, this.instance);
-    for (const [id, ticket] of this.tickets) if (ticket.expiresAt <= Date.now()) this.tickets.delete(id);
+  /** A reader subscribed: look at each cmux agent afresh, since one may have exited while nobody looked. */
+  recheck(): Promise<void> {
+    this.observations.clear();
+    return this.drive();
   }
   private issue(value: DeliveryTicket): string {
+    for (const [id, ticket] of this.tickets) if (ticket.expiresAt <= Date.now()) this.tickets.delete(id);
     const id = crypto.randomUUID();
     this.tickets.set(id, { value, expiresAt: Date.now() + TICKET_MS, redeemed: false });
     return id;
@@ -202,6 +214,7 @@ export class LocalTurnDelivery {
   /** Single use and short-lived. A bridge acts only on what the daemon put in the ticket. */
   redeem(id: unknown, kind: DeliveryTicket["kind"]): DeliveryTicket {
     const ticket = typeof id === "string" ? this.tickets.get(id) : undefined;
+    if (ticket && ticket.expiresAt <= Date.now()) this.tickets.delete(id as string);
     if (!ticket || ticket.redeemed || ticket.expiresAt <= Date.now() || ticket.value.kind !== kind) throw Object.assign(new Error("The delivery ticket is invalid or used."), { code: "ticket_invalid", status: 403 });
     ticket.redeemed = true;
     return ticket.value;
@@ -212,13 +225,24 @@ export class LocalTurnDelivery {
   drive(): Promise<void> {
     if (this.stopped) return Promise.resolve();
     if (this.driving) { this.again = true; return this.driving; }
+    clearTimeout(this.timer);
     this.driving = (async () => {
       do { this.again = false; await this.pass().catch(() => {}); } while (this.again && !this.stopped);
-    })().finally(() => { this.driving = undefined; });
+    })().finally(() => {
+      this.driving = undefined;
+      if (this.underway && !this.stopped) this.timer = setTimeout(() => void this.drive(), this.options.pollMs ?? 1000);
+    });
     return this.driving;
   }
 
-  /** A local adapter lease alone does not mean a recipient can hear Go. */
+  private snapshot(hostId: LocalHostId): ReturnType<HostTurns["snapshot"]> {
+    this.snapshots ??= new Map();
+    let value = this.snapshots.get(hostId);
+    if (!value) this.snapshots.set(hostId, value = this.turns.snapshot("local", hostId));
+    return value;
+  }
+
+  /** A connected local host alone does not mean a recipient can hear Go. */
   private async unavailable(hostId: LocalHostId, recipientId: string, documentId: string): Promise<string | undefined> {
     if (this.waiting.has(JSON.stringify([documentId, recipientId]))) return undefined;
     if (hostId !== LOCAL_HOSTS.cmux) return "The agent is not listening; run turn wait";
@@ -236,22 +260,24 @@ export class LocalTurnDelivery {
   }
 
   private async pass(): Promise<void> {
-    const relevant = this.turns.snapshot("local", LOCAL_HOSTS.cmux).subscriptions;
+    const relevant = this.snapshot(LOCAL_HOSTS.cmux).subscriptions;
+    this.underway = this.snapshot(LOCAL_HOSTS.cmux).signals.some(signal => !signal.handoff);
     if (relevant.length && this.options.capabilityKey) {
       const key = await this.options.capabilityKey();
       if (key !== this.capability) { this.capability = key; this.observations.clear(); }
     }
     const ids = new Set(relevant.map(recipient));
     for (const id of this.observations.keys()) if (!ids.has(id)) this.observations.delete(id);
+    for (const id of this.reported.keys()) if (!ids.has(id)) this.reported.delete(id);
     if (!relevant.length) { this.hookWatcher?.close(); this.hookWatcher = undefined; }
     for (const hostId of LOCAL_HOST_IDS) {
-      for (const s of this.turns.snapshot("local", hostId).subscriptions) {
+      for (const s of this.snapshot(hostId).subscriptions) {
         const reason = await this.unavailable(hostId, recipient(s), s.documentId).catch(() => "Agent delivery could not be checked");
         if (this.stopped) return;
-        this.turns.availability("local", hostId, this.token(hostId), recipient(s), reason, s.documentId);
+        if (reason !== (s.availability ?? undefined)) this.turns.availability("local", hostId, this.token(hostId), recipient(s), reason, s.documentId);
       }
       if (hostId === LOCAL_HOSTS.cmux) await this.reportActivity();
-      for (const signal of this.turns.snapshot("local", hostId).signals) {
+      for (const signal of this.snapshot(hostId).signals) {
         if (signal.handoff || this.stopped) continue;
         if (hostId === LOCAL_HOSTS.cmux) await this.deliverPush(signal);
         else await this.route(recipient(signal), hostId).deliver(signal);
@@ -277,11 +303,18 @@ export class LocalTurnDelivery {
    * whose agent's session is gone has failed.
    */
   private async reportActivity(): Promise<void> {
-    const token = this.token(LOCAL_HOSTS.cmux), { subscriptions, signals } = this.turns.snapshot("local", LOCAL_HOSTS.cmux);
+    const token = this.token(LOCAL_HOSTS.cmux), { subscriptions, signals } = this.snapshot(LOCAL_HOSTS.cmux);
     for (const id of new Set(subscriptions.map(recipient))) {
       const session = (await this.observation(id)).session;
       if (this.stopped) return;
-      if (session) { this.turns.activity("local", LOCAL_HOSTS.cmux, token, id, !session.idle, { at: session.updatedAt * 1000 }); continue; }
+      if (session) {
+        // Unchanged, and no Go of its to settle: nothing to tell the lifecycle.
+        if (this.reported.get(id) === !session.idle && !signals.some(signal => recipient(signal) === id)) continue;
+        this.reported.set(id, !session.idle);
+        this.turns.activity("local", LOCAL_HOSTS.cmux, token, id, !session.idle, { at: session.updatedAt * 1000 });
+        continue;
+      }
+      this.reported.delete(id);
       for (const signal of signals) if (recipient(signal) === id && pushed(signal) && (signal.state === "sent" || signal.state === "accepted"))
         this.turns.update("local", LOCAL_HOSTS.cmux, token, signal.signalId, "failed", { reason: SESSION_ENDED });
     }

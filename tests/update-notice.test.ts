@@ -21,8 +21,12 @@ function page(withPackageButton = false) {
     }
     return Response.json(state);
   } });
-  const dispose = dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'),'./api',undefined,undefined,true,document.querySelector('#menu-check'),${withPackageButton ? "document.querySelector('#package')" : "undefined"})`);
-  return { dom, requests, reads, dispose: dispose as () => void, notice: dom.window.document.querySelector<HTMLElement>("#notice")!, offline: () => { offline = true; }, state: (value: unknown) => { state = value; }, refresh: () => dom.window.dispatchEvent(new dom.window.Event("pageshow")) };
+  const mounted = dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'),'./api',undefined,undefined,true,document.querySelector('#menu-check'),${withPackageButton ? "document.querySelector('#package')" : "undefined"})`) as ReturnType<typeof mountUpdateNotice>;
+  // The status the service sends when the view connects.
+  mounted.receive(state);
+  return { dom, requests, reads, dispose: mounted.dispose, notice: dom.window.document.querySelector<HTMLElement>("#notice")!, offline: () => { offline = true; }, state: (value: unknown) => { state = value; },
+    /** The service sends a status, as it does when the view connects or the status changes. */
+    refresh: () => mounted.receive(state) };
 }
 
 test("update notice offers notes, immediate install, and persistent dismissal action", async () => {
@@ -43,12 +47,11 @@ test("update notice offers notes, immediate install, and persistent dismissal ac
   q.dom.window.close();
 });
 
-test("offline checks are passive, no update stays hidden, failed install remains retryable", async () => {
+test("status arrives without requests, no update stays hidden, failed install remains retryable", async () => {
   const p = page(); await Bun.sleep(0);
   p.state({ managed: true, available: null }); p.refresh(); await Bun.sleep(0);
   expect(p.notice.hidden).toBe(true);
-  p.offline(); p.refresh(); await Bun.sleep(0);
-  expect(p.notice.hidden).toBe(true);
+  expect(p.reads).toEqual([]);
   p.dom.window.close();
   const q = page(); await Bun.sleep(0);
   q.state({ available: { tag: "v0.2.0", version: "0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" }, failed: true });
@@ -64,7 +67,8 @@ async function fixture(beforeInstall?: () => Promise<void>) {
   const state = { managed: true, available: { version: "0.2.0", tag: "v0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" }, installing: false, failed: false };
   Object.assign(dom.window, { beforeInstall, report: (message: string) => errors.push(message), setInterval: () => 0,
     fetch: async (path: string) => { calls.push(path); return Response.json(state); } });
-  dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'), '/s/view/api', report, beforeInstall, false)`);
+  const notice = dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'), '/s/view/api', report, beforeInstall, false)`) as ReturnType<typeof mountUpdateNotice>;
+  notice.receive(state);
   const settle = () => new Promise(resolve => setTimeout(resolve, 10)); await settle();
   return { dom, calls, errors, settle, button: (label: string) => [...dom.window.document.querySelectorAll("button")].find(button => button.textContent === label)! };
 }
@@ -181,15 +185,29 @@ test("prolonged failure offers a check that replaces the notice with its result"
   } finally { p.dom.window.close(); }
 });
 
-test("a manual check during a background check is queued, not dropped", async () => {
+test("a manual check during another is queued, not dropped", async () => {
   const p = page(); await Bun.sleep(0);
   try {
     p.state({ managed: true, available: null, version: "0.1.1" });
-    p.refresh(); p.dom.window.document.querySelector<HTMLButtonElement>("#menu-check")!.click();
+    const menu = p.dom.window.document.querySelector<HTMLButtonElement>("#menu-check")!;
+    menu.click(); menu.click();
     expect(p.notice.textContent).toBe("Checking for updates…");
     await Bun.sleep(10);
-    expect(p.requests).toContainEqual({ endpoint: "./api/updates/check", body: {} });
+    expect(p.requests.filter(request => request.endpoint === "./api/updates/check")).toHaveLength(2);
     expect(p.notice.textContent).toBe("Tether 0.1.1 is up to date. OK");
+  } finally { p.dom.window.close(); }
+});
+
+test("an install waits for the service's status: the restarted service's answer ends it", async () => {
+  const p = page(); await Bun.sleep(0);
+  try {
+    [...p.notice.querySelectorAll("button")].find(button => button.textContent === "Install")!.click(); await Bun.sleep(0);
+    expect(p.notice.textContent).toBe("Installing Tether update…");
+    p.state({ managed: true, installing: true, available: null }); p.refresh();
+    expect(p.notice.textContent).toBe("Installing Tether update…");
+    p.state({ managed: true, available: { tag: "v0.2.0", version: "0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" }, failed: true }); p.refresh();
+    expect(p.notice.textContent).toStartWith("Update failed. Tether update available:");
+    expect(p.reads.filter(read => !read.endsWith("/install"))).toEqual([]);
   } finally { p.dom.window.close(); }
 });
 
@@ -201,14 +219,14 @@ test("pending release notes are requested once per view", async () => {
   finally { p.dom.window.close(); }
 });
 
-test("unmounting the update notice removes its wake listeners", async () => {
+test("an unmounted update notice ignores status and checks", async () => {
   const p = page(true); await Bun.sleep(0);
   p.dispose();
-  const reads = p.reads.length;
-  p.refresh();
-  p.dom.window.document.dispatchEvent(new p.dom.window.Event("visibilitychange"));
+  const reads = p.reads.length, text = p.notice.textContent;
+  p.state({ managed: true, available: null, releaseNotesPending: true }); p.refresh();
   p.dom.window.document.querySelector<HTMLButtonElement>("#menu-check")!.click();
   await Bun.sleep(0);
   expect(p.reads.length).toBe(reads);
+  expect(p.notice.textContent).toBe(text);
   p.dom.window.close();
 });

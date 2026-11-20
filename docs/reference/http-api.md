@@ -110,13 +110,18 @@ Every request is limited to the view's document. The routes below are stable; ot
 
 ### Events
 
-`GET api/events` is a WebSocket that tells the reader what changed, so it polls for none of what it carries. The upgrade must carry the daemon's origin, as a WebSocket is not covered by CORS; asked without an upgrade, the route answers `426`. Each message is JSON with a `type`, and each type is sent when it differs from what that socket was last sent:
+`GET api/events` is a WebSocket that tells the reader what changed, so it polls for nothing it carries; an idle reader makes no request. The upgrade must carry the daemon's origin, as a WebSocket is not covered by CORS; asked without an upgrade, the route answers `426`. Each message is JSON with a `type`, and each type is sent when it differs from what that socket was last sent:
 
-- `document`: `path`, `bodyRevision`, `ledgerRevision`, `acknowledgementRevision` and `identityRevision`, as the service last observed them. A file it can't read is sent instead as `error`, with the HTTP error's `status` and `error`; the next `document` replaces it.
+- `document`: `path`, `bodyRevision`, `ledgerRevision`, `acknowledgementRevision` and `identityRevision`, as the service last observed them, and `unwatched` when the service couldn't watch the file's folder: the reason, in the reader's words. Until a later subscribe starts the watch, changes made outside Tether reach the reader only when it subscribes again. A file it can't read is sent instead as `error`, with the HTTP error's `status` and `error`; the next `document` replaces it.
 - `turns`: the snapshot `GET api/turns` returns.
 - `preferences`: the reader's appearance.
+- `updates`: the update status (`managed`, `available`, `installing`, `failed`, `checkError`, `releaseNotesPending` and the rest), sent when the socket opens and when it changes. When a reader or Folio connects, the service checks for an update, at most every six hours.
 
-Nothing is replayed. A socket that closes reconnects, and the service compares the file with its last read before sending current state. A view that no longer exists is sent `error` with `401 session_expired`.
+Nothing is replayed. A socket that closes reconnects, and the service compares the file with its last read before sending current state. A hidden reader closes its socket, so returning to it compares the file again. A view that no longer exists is sent `error` with `401 session_expired`.
+
+A Folio's `api/events` (under `/r/VIEW_ID/` or a reader's `/s/VIEW_ID/folio/`) works the same way and carries `folio`, `preferences` and `updates`. `folio` holds `snapshot`, the body `GET api/snapshot` returns without `options` and `preferences`. Each time a Folio connects, the service scans its files afresh, so a Folio that opens or returns to view shows a file moved meanwhile; while it stays open, the service sends each change Tether makes. Reading the Folio or Recents expires archived documents past their retention.
+
+`POST api/updates/install`, `api/updates/dismiss` and `api/updates/check` act on updates and send the new status to every open view; `check` also returns it.
 
 ### Body history
 

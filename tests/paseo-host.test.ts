@@ -42,13 +42,13 @@ describe("pull queue", () => {
     expect((await held).intents).toEqual([]);
   });
 
-  test("presence lapses after the presence window", async () => {
+  test("a host stops listening once its last wait is older than the window", async () => {
     let now = 0;
-    const queue = new PullQueue({ ttlMs: 30_000, presenceMs: 30_000, now: () => now });
+    const queue = new PullQueue({ ttlMs: 30_000, listeningMs: 30_000, now: () => now });
     await queue.wait("paseo", 0, -1, 0);
-    expect(queue.present("paseo")).toBe(true);
+    expect(queue.listening("paseo")).toBe(true);
     now += 30_000;
-    expect(queue.present("paseo")).toBe(false);
+    expect(queue.listening("paseo")).toBe(false);
   });
 });
 
@@ -256,9 +256,9 @@ describe("paseo host through the daemon", () => {
     expect(woke.folio).toBeGreaterThan(initial.folio);
   });
 
-  test("status reports presence", async () => {
+  test("status reports whether the host is listening", async () => {
     await wait();
     const status = await runCli(["paseo", "status"], { config });
-    expect(status.response).toMatchObject({ ok: true, data: { present: true, pending: 0 } });
+    expect(status.response).toMatchObject({ ok: true, data: { listening: true, pending: 0 } });
   });
 });

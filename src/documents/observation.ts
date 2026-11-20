@@ -5,11 +5,6 @@ import type { DocumentService } from "./document-service";
 
 export type ObserverOptions = {
   watch?: (folder: string, listener: () => void) => FSWatcher;
-  now?: () => number;
-  /** How often to compare every open document's metadata with the last read, whatever the watches reported. */
-  sweepMs?: number;
-  /** How often to look at the clock; a longer gap than a few of these means the machine slept. */
-  tickMs?: number;
   /** How long to gather a burst of folder events before checking (a save is several events; synced folders add more). */
   settleMs?: number;
 };
@@ -20,30 +15,25 @@ type Watch = { watcher: FSWatcher; path: string; identity: string };
 /**
  * Tells the document service when to look at the files readers have open. It watches each open document's folder,
  * never the file: an editor's atomic save replaces the file, and a watch on it would go silent. An event names nothing
- * reliable, so it is only a hint to compare metadata. Reconciling also happens when a reader subscribes, on a slow
- * schedule, and when the clock shows the machine has slept. The service reads a file only when its metadata changed.
+ * reliable, so it is only a hint to compare metadata; it also renews the watch when its folder was deleted or replaced.
+ * Reconciling happens on those hints and when a reader subscribes. Nothing runs on a schedule: a change made while the
+ * machine sleeps reaches its disk after wake and fires the watch. The service reads a file only when its metadata changed.
  */
 export class DocumentObserver {
   private readonly readers = new Map<string, number>();
   private readonly folders = new Map<string, string>();
   private readonly watches = new Map<string, Watch>();
+  /** Why a folder's watch could not start, until a later subscribe starts it. */
+  private readonly failures = new Map<string, string>();
   private readonly settling = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly watch: NonNullable<ObserverOptions["watch"]>;
-  private readonly now: () => number;
-  private readonly sweepMs: number;
-  private readonly tickMs: number;
   private readonly settleMs: number;
-  private timer?: ReturnType<typeof setInterval>;
-  private lastTick = 0;
-  private lastSweep = 0;
   private arming: Promise<void> = Promise.resolve();
   private readonly stopListening: () => void;
+  private readonly listeners = new Set<(documentId: string) => void>();
 
   constructor(private readonly service: DocumentService, options: ObserverOptions = {}) {
     this.watch = options.watch ?? ((folder, listener) => watchFolder(folder, { persistent: false }, listener));
-    this.now = options.now ?? Date.now;
-    this.sweepMs = options.sweepMs ?? 30_000;
-    this.tickMs = options.tickMs ?? 5_000;
     this.settleMs = options.settleMs ?? 50;
     // A move or relink puts the document in another folder.
     this.stopListening = service.onChange(documentId => {
@@ -54,11 +44,6 @@ export class DocumentObserver {
   /** A reader is showing the document: watch its folder and reconcile now. The result stops observing for that reader. */
   observe(documentId: string): { reconciled: Promise<void>; release: () => void } {
     this.readers.set(documentId, (this.readers.get(documentId) ?? 0) + 1);
-    if (!this.timer) {
-      this.lastTick = this.lastSweep = this.now();
-      this.timer = setInterval(() => this.tick(), this.tickMs);
-      this.timer.unref?.();
-    }
     const reconciled = this.arm().then(() => this.service.reconcile(documentId)).catch(() => {});
     let released = false;
     return { reconciled, release: () => {
@@ -69,34 +54,31 @@ export class DocumentObserver {
       this.readers.delete(documentId);
       clearTimeout(this.settling.get(documentId));
       this.settling.delete(documentId);
-      if (!this.readers.size) { clearInterval(this.timer); this.timer = undefined; }
       void this.arm();
     } };
   }
 
-  /** Compare every open document with its last read, and re-arm any watch whose folder was replaced or never existed. */
-  reconcileAll(): Promise<void> {
-    this.lastSweep = this.now();
-    return this.arm().then(async () => {
-      await Promise.all([...this.readers.keys()].map(documentId => this.service.reconcile(documentId).catch(() => {})));
-    });
+  /** Why the document's folder isn't watched, so outside changes appear only when a reader subscribes again. */
+  failure(documentId: string): string | undefined {
+    const folder = this.folders.get(documentId);
+    return folder === undefined ? undefined : this.failures.get(folder);
+  }
+
+  /** Called with each open document whose watch started or stopped working. */
+  onFailureChange(listener: (documentId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
   }
 
   close(): void {
     this.stopListening();
-    clearInterval(this.timer);
-    this.timer = undefined;
+    this.listeners.clear();
     for (const timer of this.settling.values()) clearTimeout(timer);
     this.settling.clear();
     for (const { watcher } of this.watches.values()) watcher.close();
     this.watches.clear();
+    this.failures.clear();
     this.readers.clear();
-  }
-
-  private tick(): void {
-    const current = this.now(), slept = current - this.lastTick > this.tickMs * 3;
-    this.lastTick = current;
-    if (slept || current - this.lastSweep >= this.sweepMs) void this.reconcileAll();
   }
 
   /** The folder to watch, for a document on this machine. */
@@ -115,6 +97,12 @@ export class DocumentObserver {
     }
   }
 
+  private fail(folder: string, reason: string | undefined): void {
+    if (this.failures.get(folder) === reason) return;
+    if (reason === undefined) this.failures.delete(folder); else this.failures.set(folder, reason);
+    for (const [documentId, watched] of this.folders) if (watched === folder) for (const listener of this.listeners) listener(documentId);
+  }
+
   /** Watch exactly the open documents' folders. A watch is replaced when what it watches changed. */
   private arm(): Promise<void> {
     this.arming = this.arming.then(async () => {
@@ -127,6 +115,7 @@ export class DocumentObserver {
       for (const [folder, { watcher }] of this.watches) {
         if (!wanted.has(folder)) { watcher.close(); this.watches.delete(folder); }
       }
+      for (const folder of this.failures.keys()) if (!wanted.has(folder)) this.failures.delete(folder);
       for (const folder of wanted) {
         const target = await existing(folder);
         const current = this.watches.get(folder);
@@ -134,18 +123,33 @@ export class DocumentObserver {
         current?.watcher.close();
         this.watches.delete(folder);
         if (!target) continue;
-        // An event in an ancestor may be the folder coming back: watch it again, then look.
-        const listener = target.path === folder ? () => this.hint(folder) : () => { void this.arm().then(() => this.hint(folder)); };
+        // Every event may be the folder going or coming back: renew the watch if so, then look.
+        const listener = () => { void this.arm().then(() => this.hint(folder)); };
         try {
           const watcher = this.watch(target.path, listener);
-          // A watch that fails is dropped and re-armed by the next sweep.
-          watcher.on("error", () => { watcher.close(); if (this.watches.get(folder)?.watcher === watcher) this.watches.delete(folder); });
+          // A watch that fails is dropped, shown to the reader, and started again when a reader next subscribes.
+          watcher.on("error", cause => {
+            watcher.close();
+            if (this.watches.get(folder)?.watcher !== watcher) return;
+            this.watches.delete(folder);
+            this.fail(folder, watchFailure(cause));
+          });
           this.watches.set(folder, { watcher, ...target });
-        } catch { /* Gone between the stat and the watch; the next sweep tries again. */ }
+          this.fail(folder, undefined);
+        } catch (cause) { this.fail(folder, watchFailure(cause)); }
       }
     }).catch(() => {});
     return this.arming;
   }
+}
+
+/** The reason a watch couldn't start, in the reader's words. */
+function watchFailure(cause: unknown): string {
+  const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EMFILE" || code === "ENFILE" || code === "ENOSPC") return "the system's limit on watched folders was reached";
+  if (code === "EACCES" || code === "EPERM") return "the system denied access to its folder";
+  if (code === "ENOENT") return "its folder changed while Tether was starting to watch it";
+  return code ? `the system refused (${code})` : "the system refused";
 }
 
 /**

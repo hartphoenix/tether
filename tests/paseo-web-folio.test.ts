@@ -455,7 +455,7 @@ test("each attachment registers the guest with Paseo's browser bridge under one 
 });
 
 
-test("validated guests receive shared Folio invalidations without a new stream, and cleanup unsubscribes", async () => {
+test("validated guests are told only whether they are shown; Folio changes reach the page over its own socket", async () => {
   setState({ connection: { generation: "g", tetherPath: "tether", profile: "main" }, folioRevision: 1, status: { connected: true, tether: "daemon", error: null } });
   const view = mount();
   try {
@@ -464,19 +464,18 @@ test("validated guests receive shared Folio invalidations without a new stream, 
     expect(guest.scripts).toHaveLength(0);
     guest.ready();
     expect(guest.scripts).toHaveLength(1);
-    expect(guest.scripts[0]).toContain('folioRevision');
+    expect(guest.scripts[0]).toContain('"visible":true');
+    expect(guest.scripts[0]).not.toContain('folioRevision');
     setState({ query: "unrelated UI state" });
-    expect(guest.scripts).toHaveLength(1);
     setState({ folioRevision: 2 });
-    expect(guest.scripts).toHaveLength(2);
+    expect(guest.scripts).toHaveLength(1);
+    // A navigation loads a new page, which is told again once ready.
     guest.emit("did-start-navigation", { isMainFrame: true });
+    guest.ready();
+    expect(guest.scripts).toHaveLength(2);
+    view.dispose();
     setState({ folioRevision: 3 });
     expect(guest.scripts).toHaveLength(2);
-    guest.ready();
-    expect(guest.scripts).toHaveLength(3);
-    view.dispose();
-    setState({ folioRevision: 4 });
-    expect(guest.scripts).toHaveLength(3);
   } finally { view.dispose(); disconnect(); }
 });
 

@@ -34,7 +34,7 @@ import { installDiagramTrace } from "./diagram-trace";
 import { installReaderFind } from "./reader-find";
 import { installMenuMotion } from "./motion";
 import { createRailResize } from "./rail-resize";
-import { mountUpdateNotice } from "./update-notice";
+import { mountUpdateNotice, type UpdateNotice } from "./update-notice";
 import { blockStyleIconSvg, iconSvg, reviewToolbarSvg } from "./icons";
 import { decreaseQuoteLevel } from "./editor-commands";
 import { INPUT_LIMITS } from "../shared/control-input";
@@ -227,7 +227,7 @@ const chrome = createChromeControls({
 });
 let themePicker: ReturnType<typeof createThemePicker> | null = null;
 const changesInspector = createChangesInspector();
-let updateMounted = false;
+let updates: UpdateNotice | undefined;
 let stopFind: (() => void) | undefined;
 let railResize: ReturnType<typeof createRailResize> | null = null;
 const appearanceSizing = createAppearanceSizing(zoomMenu, async value => {
@@ -1105,7 +1105,7 @@ async function start(signal: AbortSignal): Promise<void> {
     width => api('api/preferences', { method: 'PUT', body: JSON.stringify({ folioWidth: width }) }),
     error => chrome.setNotice(`Could not save Folio width: ${String(error)}`));
   tableLayouts = bootstrap.tableLayouts ?? [];
-  if (bootstrap.updateControls && !updateMounted) { mountUpdates(); updateMounted = true; }
+  if (bootstrap.updateControls && !updates) updates = mountUpdates();
   pageOpensLinks = bootstrap.capabilities?.pageOpensLinks === true;
   hostOpensWebLinks = bootstrap.capabilities?.hostOpensWebLinks === true;
   revealAvailable = bootstrap.capabilities?.revealFile === true;
@@ -1301,10 +1301,19 @@ function showFailure(failure: ApiFailure): ReturnType<typeof describeError> {
   errorNotice = chrome.setNotice(shown.detail ? `${shown.message} ${shown.detail}` : shown.message, 0, actions);
   return shown;
 }
+/** Why the service isn't watching this file's folder, while the reader shows it. */
+let watchReason: string | undefined, watchNotice = 0;
+function showUnwatched(reason?: string): void {
+  if (reason === watchReason) return;
+  if (watchReason) chrome.clearNotice(watchNotice);
+  watchReason = reason;
+  if (reason) watchNotice = chrome.setNotice(`Tether isn't watching this file: ${reason}. Changes made outside Tether will appear when you return to this document.`, 0, [errorActions.retry]);
+}
 async function receive(event: ReaderEvent): Promise<void> {
   if (event.type === "document") {
     documentState = event;
     await catchUp();
+    showUnwatched(event.unwatched);
     // Retry the latest editor state, not an obsolete failed draft request.
     await persistDraft();
     await reportSeen();
@@ -1318,6 +1327,8 @@ async function receive(event: ReaderEvent): Promise<void> {
     const preferences = event.preferences as SessionBootstrap["preferences"];
     themePicker?.update(preferences);
     applyAppearance(preferences);
+  } else if (event.type === "updates") {
+    updates?.receive(event.status);
   } else if (event.type === "error") {
     const failure: ApiFailure = Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
     // A view without access closes its socket and waits for the reader to look again.
@@ -1332,7 +1343,8 @@ const connection = createReconnectLoop({
     if (!viewIsVisible()) return;
     if (!initialized) await start(signal);
     await readerEvents(apiPath("api/events"), signal, {
-      opened: () => { stoppedOnError = false; connection.connected(); },
+      // A new subscription starts the watch again; the service says if it still can't.
+      opened: () => { stoppedOnError = false; connection.connected(); showUnwatched(undefined); },
       receive,
     });
   },
@@ -1393,7 +1405,7 @@ updateNotice.id = "update-notice";
 updateNotice.className = "tether-notice";
 updateNotice.hidden = true;
 updateNotice.setAttribute("aria-live", "polite");
-function mountUpdates() { mountUpdateNotice(updateNotice, new URL("api", location.href).pathname, message => chrome.setNotice(message), async () => {
+function mountUpdates(): UpdateNotice { return mountUpdateNotice(updateNotice, new URL("api", location.href).pathname, message => chrome.setNotice(message), async () => {
   if (!initialized || initializing || switching) throw new Error("Wait for the document to finish loading.");
   await persistDraft(true);
 }, false, undefined, updateButton); }

@@ -63,6 +63,20 @@ test("host leases fence duplicate adapters, expired owners and different connect
   expect(() => service.update("local", "host-a", second.token, press.signalId, "claim")).toThrow("expired");
   db.close();
 });
+test("the service's own adapter for a local host stays connected past 45 seconds without renewal, until it releases", () => {
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"]]); let now = 1;
+  const service = new HostTurns(db, () => now);
+  const local = service.lease("local", "tether:cmux", "service");
+  const plugin = service.lease("local", "host-a", "plugin");
+  now += 46_000;
+  expect(service.connected("local", "tether:cmux")).toBe(true);
+  expect(service.connected("local", "host-a")).toBe(false);
+  expect(() => service.lease("local", "tether:cmux", "another")).toThrow("Another");
+  service.release("local", "tether:cmux", local.token);
+  expect(service.connected("local", "tether:cmux")).toBe(false);
+  expect(plugin.token).toBeString();
+  db.close();
+});
 test("document and host identity fence registration and operation replay; one agent's sends on two documents both proceed", () => {
   const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db);
   service.register(registration);

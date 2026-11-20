@@ -1,5 +1,5 @@
-import { openReader } from "./reader-launch";
-import { expect, test } from "bun:test";
+import { openReader, readerSocket } from "./reader-launch";
+import { expect, setSystemTime, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
@@ -25,7 +25,7 @@ async function fixture() {
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string }[] = [], tickets: string[] = [];
   const queued: { threadId: string; text: string }[] = [];
-  let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined;
+  let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined, holdTickets = false;
   let blocker: "draft" | "dialog" | undefined;
   let observations = 0, identityChecks = 0, queueChecks = 0, livenessChecks = 0, capability = 0;
   /** Stands in for the bridges: they hold only the control token and redeem what the daemon issued. */
@@ -41,6 +41,7 @@ async function fixture() {
     inputBlocker: async () => { observations++; return blocker; },
     send: async ticket => {
       tickets.push(ticket);
+      if (holdTickets) throw new DeliveryError("held by the test", false);
       const value = await redeem(ticket, "cmux-send");
       if (refuse) throw refuse;
       sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text, via: value.via, agent: value.agent });
@@ -71,6 +72,8 @@ async function fixture() {
       prompt: async (query = "") => { const response = await get(`api/turn-prompt${query}`); return { status: response.status, ...(await response.json() as any) }; },
       turns: async () => (await (await get("api/turns")).json() as any).agents as any[],
       press: async (agentId: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID() }); expect(response.ok).toBe(true); return await response.json() as any; },
+      /** The reader subscribes, as it does when it opens or returns to view. */
+      subscribe: async () => { const socket = await readerSocket(daemon, { base, cookie }); await socket.next(event => event.type === "turns"); socket.close(); },
     };
   }
   return { directory, path, config, daemon, agents, hook, reader, sent, tickets, redeem, grant, queued,
@@ -79,7 +82,7 @@ async function fixture() {
     observations: () => observations,
     checks: () => ({ identityChecks, queueChecks }),
     livenessChecks: () => livenessChecks,
-    setBridge: (value: boolean) => { bridge = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
+    setBridge: (value: boolean) => { bridge = value; }, holdTickets: (value: boolean) => { holdTickets = value; }, setAlive: (value: boolean) => { alive = value; }, setRefusal: (value?: DeliveryError) => { refuse = value; },
     subscriptions: () => daemon.hostTurns.subscriptions(), lease: () => daemon.hostTurns.lease("local", "host", "plugin"),
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
@@ -99,10 +102,12 @@ test("recents add for Codex exposes Go only while its actual delivery path can r
     }));
     f.setCodexDaemon(false);
     f.setBridge(false);
+    await r.subscribe();
     await until(async () => /bridge is unavailable/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("unavailable");
     f.setBridge(true);
     f.setAlive(false);
+    await r.subscribe();
     await until(async () => /process is not running/.test((await r.turns())[0]?.reason ?? ""));
     f.setAlive(true);
     // A new hook event records the replacement process; a dead identity never revives from PID liveness alone.
@@ -594,8 +599,9 @@ test("readiness shares observations across documents, uses no idle identity/queu
     await rename(temporary, hook);
     await until(async () => (await r.turns())[0]?.state === "ready");
     const before = f.checks(), probes = f.livenessChecks();
-    // Observe idle polling before checking that it did no expensive identity or queue work.
-    await until(() => f.livenessChecks() >= probes + 8);
+    // Idle, with no Go underway: nothing is probed at all.
+    await Bun.sleep(300);
+    expect(f.livenessChecks()).toBe(probes);
     expect(f.checks()).toEqual(before);
     const next = JSON.parse(await Bun.file(hook).text());
     next.activeSessionsBySurface[SURFACE].sessionId = "replacement";
@@ -618,8 +624,85 @@ test("queue capability loss updates readiness and is revalidated before delivery
     await Bun.sleep(100); // Let registration and its hook event settle before sampling steady idle.
     const before = f.checks(); await Bun.sleep(160); expect(f.checks()).toEqual(before);
     f.setCodexDaemon(false);
+    await r.subscribe();
     await until(async () => (await r.turns())[0]?.state === "unavailable");
     await r.press("codex:queue-agent"); await Bun.sleep(100);
     expect(f.queued).toHaveLength(0); expect(f.sent).toHaveLength(0);
   } finally { await f.close(); }
+});
+
+test("the local Go route runs no timer with no cmux slot and no Go underway", async () => {
+  const f = await fixture();
+  try {
+    const snapshots = () => calls;
+    let calls = 0;
+    const snapshot = f.daemon.hostTurns.snapshot.bind(f.daemon.hostTurns);
+    f.daemon.hostTurns.snapshot = (...args) => { calls++; return snapshot(...args); };
+    await Bun.sleep(200);
+    expect(snapshots()).toBe(0);
+    // A terminal agent registered and waiting for nothing: still nothing on a timer.
+    const r = await f.reader();
+    await f.agents.terminal("solo")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await Bun.sleep(100);
+    const settled = snapshots();
+    await Bun.sleep(300);
+    expect(snapshots()).toBe(settled);
+  } finally { await f.close(); }
+});
+
+test("a cmux slot with no Go underway runs no timer; a reader's subscribe checks it again, and a Go underway is watched until it settles", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("alpha", "idle");
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    // The agent exits while the reader stays on screen: its button stays until the reader looks again.
+    f.setAlive(false);
+    const probes = f.livenessChecks();
+    await Bun.sleep(300);
+    expect(f.livenessChecks()).toBe(probes);
+    expect((await r.turns())[0]?.state).toBe("ready");
+    await r.subscribe();
+    await until(async () => /process is not running/.test((await r.turns())[0]?.reason ?? ""));
+    // A new process in the surface: its hook event makes it ready again.
+    f.setAlive(true);
+    await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    // A Go underway is looked at on a timer: the agent is working, so it is held.
+    await f.hook("alpha", "running");
+    await until(async () => (await r.turns())[0]?.state === "busy");
+    const held = await r.press("claude:alpha");
+    const looked = f.checks().identityChecks;
+    await until(() => f.checks().identityChecks >= looked + 3);
+    expect(f.daemon.hostTurns.signal(held.signalId)?.state).toBe("pending");
+    // The agent's session ends during the Go: the press reports it.
+    await f.hook("alpha", "idle");
+    await until(() => f.sent.length === 1);
+    await f.hook("alpha", null);
+    await until(() => f.daemon.hostTurns.signal(held.signalId)?.state === "failed");
+    expect(f.daemon.hostTurns.signal(held.signalId)?.reason).toBe("The agent's cmux session ended.");
+    // Settled: the timer stops.
+    const settled = f.livenessChecks();
+    await Bun.sleep(300);
+    expect(f.livenessChecks()).toBe(settled);
+  } finally { await f.close(); }
+});
+
+test("an expired delivery ticket is refused and dropped when presented", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("alpha", "idle");
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    f.holdTickets(true);
+    await r.press("claude:alpha");
+    await until(() => f.tickets.length === 1);
+    const ticket = f.tickets[0]!;
+    setSystemTime(new Date(Date.now() + 16_000));
+    await expect(f.redeem(ticket, "cmux-send")).rejects.toThrow("ticket refused");
+    setSystemTime();
+    // Within its time again, it is still refused: it was dropped, not merely out of date.
+    await expect(f.redeem(ticket, "cmux-send")).rejects.toThrow("ticket refused");
+  } finally { setSystemTime(); await f.close(); }
 });
