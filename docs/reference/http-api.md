@@ -73,7 +73,7 @@ No tool sends a turn: only the human can press Go.
 
 1. A nonempty `callerAgentId` query parameter, or `Tether-Paseo-Agent-Id` header, signs as `paseo:ID`. The Claude Code plugin sets the parameter, and the Codex plugin the header, from `PASEO_AGENT_ID`, so both are empty outside Paseo.
 2. A `threadId` in the call's `params._meta`, which Codex sends with every call, signs as `codex:THREAD_ID`.
-3. On macOS, the process that owns the connection, found by the account check: when Claude Code keeps a session record for it at `~/.claude/sessions/PID.json`, its `sessionId` signs as `claude:SESSION_ID`. The record is read on every call, so `/clear` starts a new identity.
+3. On macOS, the process that owns the connection, found by the account check: when Claude Code keeps a session record for it at `~/.claude/sessions/PID.json`, its `sessionId` signs as `claude:SESSION_ID`. The record is read on every call, so `/clear` starts a new identity. Tether looks in its own `~/.claude`, so a Claude Code session that keeps its records elsewhere (`CLAUDE_CONFIG_DIR`) is issued an ID instead.
 
 An `agent_id` the agent passes wins over all three, so a Claude subagent that shares its parent's connection can keep the ID Tether issued it. When none applies, the call issues an ID, returned as `agent: {id, name, issued: true, next}`, which the agent passes as `agent_id` from then on. Each of these is a label, never a permission; see [trust boundaries](../contributing/trust-boundaries.md).
 
