@@ -13,7 +13,7 @@ async function fixture() {
   const path = join(directory, "doc.md"), other = join(directory, "other.md");
   await writeFile(path, "# Original\n"); await writeFile(other, "# Other\n");
   const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
-  const options = { config, accountCheck: { status: "checked" as const }, connectionOwnerReader: { owner: () => process.getuid!() }, keepAlive: true, web: () => new Response("reader") };
+  const options = { config, accountCheck: { status: "checked" as const }, connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: process.pid }) }, keepAlive: true, web: () => new Response("reader") };
   const start = async () => { const daemon = await startDaemon(options); daemons.push(daemon); return daemon; };
   return { path, other, config, options, start };
 }

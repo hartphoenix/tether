@@ -288,7 +288,7 @@ test("cmux without a mapped surface or bridge falls back to turn wait and says s
     await f.hook("other", "idle");
     const r = await f.reader(CMUX);
     const joined = await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
-    expect(joined.data.delivery).toMatchObject({ mode: "pull", wait: ["turn", "wait", expect.stringMatching(/doc\.md$/), "--actor", "Garden editor"] });
+    expect(joined.data.delivery).toMatchObject({ mode: "pull", wait: ["turn", "wait", expect.stringMatching(/doc\.md$/), "--actor", expect.stringMatching(/^agent-[a-z0-9]{4}$/)] });
     expect(joined.data.delivery.reason).toContain("cmux hooks setup");
     await r.press("claude:alpha");
     await until(async () => /No cmux surface runs this agent/.test((await r.turns())[0]?.reason ?? ""));

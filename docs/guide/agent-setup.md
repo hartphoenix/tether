@@ -27,7 +27,7 @@ Updates rewrite only Tether's own files: the plugin's files, its skills and the 
 
 If you installed Tether before it set up agent hosts, or installed Claude Code or Codex later, the reader offers the connection: the plug in the Threads panel's header carries a dot, and its panel has a **Connect** button for that host. Connect does what `tether setup` does for that one host and nothing else. It never repairs a host Tether was already installed into; `tether setup` does that.
 
-Agents in Paseo, cmux or a plain terminal all use the plugin. Claude agents in Paseo sign their replies with their Paseo identity; other agents receive an ID from Tether on their first call.
+Agents in Paseo, cmux or a plain terminal all use the plugin. Tether recognizes each agent conversation by itself, so an agent carries no ID. Agents in Paseo sign with their Paseo identity; Claude Code and Codex elsewhere with their own session. An agent names itself once, on its first call; until then it shows as a placeholder such as `agent-3f9k`, and its Go button shows the document's title. Archiving an agent in Paseo frees its name for another agent at once; otherwise a name is free 24 hours after its agent's last call.
 
 ## Check the connection
 

@@ -20,7 +20,7 @@ test("the startup result reaches /control/status and doctor's daemon status", as
   try {
     const config = resolveConfig({ profile: "test", runtimeDir: join(dir, "runtime"), configDir: join(dir, "config") });
     const accountCheck = checkAccounts({ platform: "darwin" });
-    daemon = await startDaemon({ config, accountCheck, connectionOwnerReader: { owner: () => process.getuid?.() }, web: () => new Response("reader") });
+    daemon = await startDaemon({ config, accountCheck, connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: process.pid }) }, web: () => new Response("reader") });
     expect((await statusDaemon(config)).accountCheck).toEqual(accountCheck);
   } finally {
     await daemon?.stop();

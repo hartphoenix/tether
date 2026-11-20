@@ -6,6 +6,7 @@ import { createDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { TurnHandoffs } from "../src/server/turn-handoffs";
+import { nameYourself } from "../src/shared/agent-identity";
 
 async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}) {
   const directory = await mkdtemp("/tmp/tether-handoffs-"), path = join(directory, "doc.md");
@@ -40,8 +41,10 @@ test("one copied assignment command creates identity, retrieves review context, 
     expect((await f.cli(["comment", f.path, "--actor", "human", "--quote", "Review this.", "--body-file", note, "--operation-id", "note"], "human")).ok).toBe(true);
     const applied = await f.cli(["turn", "assign", handoff]);
     expect(applied.ok).toBe(true);
-    expect(applied.data.identity.name).toBe("Garden editor");
-    expect(applied.data.instructions).toContain(`Pass agent_id "${applied.data.recipientId}" on every Tether tool call.`);
+    // Not named after the document, and not told to pass the ID Tether already knows.
+    expect(applied.data.identity.name).toMatch(/^agent-[a-z0-9]{4}$/); expect(applied.data.identity.unnamed).toBe(true);
+    expect(applied.data.instructions).toContain(nameYourself(applied.data.identity.name));
+    expect(applied.data.instructions.join(" ")).not.toContain("agent_id");
     expect(applied.data.identity.icon).toBeTruthy();
     expect(applied.data.identity.colorSlot).toBeGreaterThan(0);
     expect(applied.data.context.document.body).toContain("# Garden editor");
@@ -88,7 +91,7 @@ test("short takeover is global, preserves identity, and stale/replayed handoffs 
     const applied = await f.cli(["turn", "takeover", a.handoff], "new");
     expect(applied.ok).toBe(true);
     expect(applied.data.identity.name).toBe("Original");
-    expect(applied.data.instructions).toContain(`Pass agent_id "${applied.data.recipientId}" on every Tether tool call.`);
+    expect(applied.data.instructions.join(" ")).not.toContain("Pass agent_id");
     expect(applied.data.identity.icon).toBe("flame");
     expect(applied.data.registrations).toHaveLength(2);
     expect((await f.cli(["turn", "takeover", a.handoff], "new")).ok).toBe(true);
@@ -333,7 +336,7 @@ test('Go-docs cannot remove a conversation and immediate archive requires confir
   } finally { await f.close(); }
 });
 
-test("assignment and takeover recipient IDs keep MCP review under the Go role", async () => {
+test("assignment and takeover sessions keep MCP review under the Go role, known from the plugin URL", async () => {
   const f = await fixture();
   try {
     f.lease();
@@ -341,8 +344,8 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
     const assigned = await f.cli(["turn", "assign", handoff, "--name", "Doc agent"], "original");
     expect(assigned.ok).toBe(true);
     const role = assigned.data.identity.id;
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const response = await fetch(`${f.daemon.origin}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc: f.path, ...args } } }) });
+    const call = async (name: string, args: Record<string, unknown>, query = "") => {
+      const response = await fetch(`${f.daemon.origin}/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc: f.path, ...args } } }) });
       const { result } = await response.json() as any;
       return { isError: result.isError, structuredContent: JSON.parse(result.content[0].text) };
     };
@@ -350,14 +353,14 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
     expect(note.isError).toBeUndefined();
     const threadId = note.structuredContent.mutation.appliedEventId;
     const missing = await call("review_start", { actor: "Doc agent" });
-    expect(missing.structuredContent.error).toMatchObject({ code: "agent_name_taken", message: "This actor name is taken. If it's yours, pass the agent_id Tether gave you (for a Go role, the recipientId from turn assign or takeover). A new conversation that no longer has that agent_id should choose another actor." });
+    expect(missing.structuredContent.error).toMatchObject({ code: "agent_name_taken", message: 'Another agent is named "Doc agent". Choose a different name and pass it as actor.' });
     const review = async (recipientId: string) => {
-      const signature = { actor: "Doc agent", agent_id: recipientId };
-      const start = await call("review_start", signature);
+      const signature = { actor: "Doc agent" }, plugin = `?callerAgentId=${recipientId.slice("paseo:".length)}`;
+      const start = await call("review_start", signature, plugin);
       expect(start.isError).toBeUndefined();
-      const reply = await call("reply", { ...signature, id: threadId, text: "Reviewed" });
+      const reply = await call("reply", { ...signature, id: threadId, text: "Reviewed" }, plugin);
       expect(reply.isError).toBeUndefined();
-      const ack = await call("acknowledge", { ...signature, cursor: start.structuredContent.cursor });
+      const ack = await call("acknowledge", { ...signature, cursor: start.structuredContent.cursor }, plugin);
       expect(ack.isError).toBeUndefined();
       const thread = await call("thread", { id: threadId });
       expect(thread.structuredContent.messages.at(-1).actor).toBe(role);
@@ -369,7 +372,7 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
     const taken = await f.cli(["turn", "takeover", takeover.handoff], "replacement");
     expect(taken.ok).toBe(true);
     expect(taken.data.recipientId).not.toBe(role);
-    expect(taken.data.instructions).toContain(`Pass agent_id "${taken.data.recipientId}" on every Tether tool call.`);
+    expect(taken.data.instructions.join(" ")).not.toContain("Pass agent_id");
     await review(taken.data.recipientId);
     const retired = await call("review_start", { actor: "Doc agent", agent_id: role });
     expect(retired.structuredContent.error.code).toBe("agent_role_reassigned");

@@ -46,6 +46,8 @@ An error an agent receives says whether its change applied and whether a retry i
 
 While Tether is in beta, a contract may change without a bridge for older clients, and an argument from an older contract is refused like any unknown one. An agent session started before the change is reloaded or replaced. Two setups must keep working: a source checkout, and Linux.
 
+Tether identifies the calling conversation itself when it can ([`src/server/caller.ts`](../../src/server/caller.ts)), and otherwise issues an ID the agent passes as `agent_id`. An agent gives its name once.
+
 To register a document for the user, call `recordRecent()` or run `tether recents add`; the lower-level registry doesn't synchronize host views. Terminal-specific behavior lives in host adapters, which keeps document and review code independent of any host.
 
 A Go press has one lifecycle, in [`src/server/host-turns.ts`](../../src/server/host-turns.ts), for every host. A press is never refused; it carries the agent's review, composed when pressed. Each delivery route declares in [`src/hosts/turn-route.ts`](../../src/hosts/turn-route.ts) whether it can look a Go up by its ID and whether it can carry the review. Adapters report facts: that a Go was claimed, sent or accepted, and whether the agent is running. The lifecycle draws the conclusions in one place: the agent's call on a document proves a sent Go arrived, an idle report ends an accepted Go and fails a sent one, and a sent Go that nothing settles fails after a long limit. Only the Paseo plugin can look a Go up; it settles a lost answer by checking the agent's timeline and resends only a Go proven absent.

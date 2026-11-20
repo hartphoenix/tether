@@ -22,8 +22,8 @@ const fail = (message: string, status = 409) => Object.assign(new Error(message)
 const key = (documentId: string, agentId: string) => JSON.stringify([documentId, agentId]);
 const recipient = (subscription: Pick<HostSubscription, "agentId" | "recipientId">) => subscription.recipientId ?? subscription.agentId;
 const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-/** The marker that ends every Go message; Paseo shows it as a document chip. */
-const goMarker = (path: string, documentId: string, signalId: string) => `<tether-turn path="${xml(path)}" document-id="${xml(documentId)}" signal-id="${signalId}" />`;
+/** The marker that ends every Go message; Paseo shows it as a document chip. It names the agent the Go is for, once it has a name. */
+const goMarker = (path: string, documentId: string, signalId: string, name?: string) => `<tether-turn path="${xml(path)}" document-id="${xml(documentId)}" signal-id="${signalId}"${name ? ` agent="${xml(name)}"` : ""} />`;
 /** A review carried in a Go: JSON with `<` escaped, so the block's end tag never occurs inside it. */
 const goReview = (review: string) => `<tether-review>${review.replaceAll("<", "\\u003c")}</tether-review>`;
 /** The review a Go's message carries, parsed; the message is its one copy. */
@@ -185,9 +185,9 @@ export class HostTurns {
   }
   /**
    * Build an invitation for a press; publishing it is a separate durable step. `review` is what the
-   * Go carries: the agent's review as review_start returns it.
+   * Go carries: the agent's review as review_start returns it. `name` is the agent's.
    */
-  prepare(documentId: string, agentId: string, operationId: string, review?: string): HostSignal {
+  prepare(documentId: string, agentId: string, operationId: string, review?: string, name?: string): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
@@ -197,7 +197,7 @@ export class HostTurns {
     const subscription = this.registration(documentId, agentId);
     if (!subscription) throw fail("This agent is not registered on the document.");
     const signalId = crypto.randomUUID();
-    const marker = goMarker(subscription.path, documentId, signalId);
+    const marker = goMarker(subscription.path, documentId, signalId, name);
     return { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
       text: review === undefined ? marker : `${goReview(review)}\n\n${marker}` };
   }
@@ -258,7 +258,8 @@ export class HostTurns {
     const id = key(owner, hostId);
     if (this.leases.get(id)?.token === token) { this.leases.delete(id); this.changed(); }
   }
-  private checkLease(owner: string, hostId: string, token: string): void {
+  /** Refuse a host adapter whose lease is not current. */
+  checkLease(owner: string, hostId: string, token: string): void {
     const lease = this.leases.get(key(owner, hostId));
     if (!lease || lease.token !== token || lease.until <= this.now()) throw fail("The host lease expired.");
   }

@@ -4,7 +4,8 @@
  * daemon's identity registry.
  */
 export type IdentityKind = "agent" | "human";
-export type Identity = { id: string; name: string; icon: string | null; colorSlot: number | null; kind: IdentityKind };
+/** `unnamed`: the agent hasn't named itself, and `name` is its `agent-xxxx` placeholder. */
+export type Identity = { id: string; name: string; icon: string | null; colorSlot: number | null; kind: IdentityKind; unnamed?: true };
 
 /** The human reader's identity: never registered, never colored. */
 export const HUMAN_ID = "human";
@@ -26,5 +27,7 @@ export const AGENT_ICON_NAMES = [
 export const isHumanId = (id: string) => id.trim().toLocaleLowerCase() === HUMAN_ID;
 export const nameKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
 
-/** Registration results identify the current receiving session, including after takeover. */
-export const recipientInstruction = (recipientId: string, issued = false) => `Pass agent_id "${recipientId}" on every ${issued ? "later " : ""}Tether tool call.`;
+/** An agent's name until it names itself: `agent-` and four characters, unique among identities. */
+export const PLACEHOLDER_NAME = /^agent-[a-z0-9]{4}$/i;
+/** Said to an agent that hasn't named itself, on each result until it does. */
+export const nameYourself = (placeholder: string) => `Tether shows you as "${placeholder}" until you name yourself. On your next Tether call, pass one or two words tied to your task as --actor. That stays your name.`;

@@ -36,7 +36,7 @@ test("one setup run installs the bundle into every host found, asks nothing, and
   expect(await Bun.file(f.settings).json()).toEqual({ permissions: { deny: ["Bash(rm *)"], allow: ["Read", CLAUDE_TETHER_ALLOW] }, unrelated: true });
   // Both skills ride in each plugin; the plugin names its host so the service can record who reached it.
   for (const host of ["claude", "codex"]) for (const skill of ["tether-review", "tetherball"]) expect(await Bun.file(join(f.plugins, host, `tether/skills/${skill}/SKILL.md`)).exists()).toBe(true);
-  expect((await Bun.file(join(f.plugins, "codex/tether/.mcp.json")).json()).mcpServers.tether.url).toBe("http://127.0.0.1:45300/mcp?host=codex");
+  expect((await Bun.file(join(f.plugins, "codex/tether/.mcp.json")).json()).mcpServers.tether).toMatchObject({ url: "http://127.0.0.1:45300/mcp?host=codex", env_http_headers: { "Tether-Paseo-Agent-Id": "PASEO_AGENT_ID" } });
   expect(await readFile(join(f.plugins, "claude/tether/.mcp.json"), "utf8")).toContain("http://127.0.0.1:45300/mcp?host=claude&callerAgentId=${PASEO_AGENT_ID:-}");
   expect(await Bun.file(join(f.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin", codex: "plugin" });
   expect(defaultProfile).toBe("bundle");

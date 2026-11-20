@@ -15,7 +15,7 @@ async function service(status: "checked" | "not_applicable") {
   const directory = await realpath(await mkdtemp("/tmp/tether-credentials-")); directories.push(directory);
   const path = join(directory, "doc.md"); await writeFile(path, "# Credentials\n");
   const config = resolveConfig({ profile: "credentials", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, accountCheck: { status }, connectionOwnerReader: { owner: () => process.getuid!() }, web: () => new Response("reader") });
+  const daemon = createDaemon({ config, accountCheck: { status }, connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: process.pid }) }, web: () => new Response("reader") });
   daemons.push(daemon); await daemon.ready;
   return { config, daemon, path };
 }

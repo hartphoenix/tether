@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { nameYourself } from "../src/shared/agent-identity";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
@@ -19,17 +20,18 @@ async function fixture() {
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 
-test("an agent's recents add registers its Go button once, named after the document", async () => {
+test("an agent's recents add registers its Go button once, unnamed, and asks the agent to name itself", async () => {
   const f = await fixture();
   try {
     f.lease();
     const path = await f.doc("plan", "getting started with **tether**");
     const added = await f.cli(["recents", "add", path]);
     expect(added.ok).toBe(true);
-    expect(added.data.go).toMatchObject({ registered: true, changed: true, identity: { id: "paseo:writer", name: "getting started with tether" } });
+    expect(added.data.go).toMatchObject({ registered: true, changed: true, identity: { id: "paseo:writer", unnamed: true } });
+    expect(added.data.go.identity.name).toMatch(/^agent-[a-z0-9]{4}$/);
     expect(added.data.go.identity.icon).toBeTruthy();
     expect(added.data.go.recipientId).toBe("paseo:writer");
-    expect(added.data.go.instructions).toContain('Pass agent_id "paseo:writer" on every Tether tool call.');
+    expect(added.data.go.instructions).toEqual([nameYourself(added.data.go.identity.name)]);
     expect(f.subscriptions()).toMatchObject([{ agentId: "paseo:writer", recipientId: "paseo:writer", hostId: "host" }]);
     const again = await f.cli(["recents", "add", path]);
     expect(again.data.go).toMatchObject({ registered: true, changed: false, identity: added.data.go.identity });
@@ -99,7 +101,7 @@ test("hosts that cannot deliver Go report why; terminal sessions get pull delive
     expect((await runCli(["recents", "add", path], { config: f.config, env: {} })).response).not.toHaveProperty("data.go.registered");
     f.lease();
     const claude = await f.cli(["recents", "add", path], "claude:session");
-    expect(claude.data.go).toMatchObject({ registered: true, delivery: { mode: "pull", wait: ["turn", "wait", expect.stringMatching(/\/limits\.md$/), "--actor", "limits"] } });
+    expect(claude.data.go).toMatchObject({ registered: true, delivery: { mode: "pull", wait: ["turn", "wait", expect.stringMatching(/\/limits\.md$/), "--actor", expect.stringMatching(/^agent-[a-z0-9]{4}$/)] } });
     const codex = (await runCli(["recents", "add", path], { config: f.config, env: { CODEX_THREAD_ID: "thread" } })).response as any;
     expect(codex.data.go).toMatchObject({ registered: true, delivery: { mode: "pull" } });
     expect(f.subscriptions().map(s => [s.recipientId, s.hostId]).sort()).toEqual([["claude:session", "tether:terminal"], ["codex:thread", "tether:terminal"]]);
@@ -163,7 +165,7 @@ test("document create gives a terminal agent pull Go, and reports a missing sess
     expect(created.data.go).toMatchObject({ registered: true });
     expect(created.data.delivery).toMatchObject({ mode: "pull" });
     expect(created.data.recipientId).toBe("claude:session");
-    expect(created.data.instructions).toContain('Pass agent_id "claude:session" on every Tether tool call.');
+    expect(created.data.instructions.join(" ")).not.toContain("agent_id");
     const anonymous = (await runCli(["document", "create", join(f.directory, "anonymous.md"), "--body-file", source], { config: f.config, env: {} })).response as any;
     expect(anonymous.data.go).toMatchObject({ registered: false, reason: "agent_session_required" });
   } finally { await f.close(); }
@@ -177,7 +179,7 @@ test("Codex inside Paseo registers the Paseo recipient and loses readiness on ad
     const result = (await runCli(["recents", "add", path], { config: f.config, env: { PASEO_AGENT_ID: "codex-agent", CODEX_THREAD_ID: "provider-thread", TETHER_PASEO_HOST_ID: "host" } })).response as any;
     expect(result.data.go.delivery.mode).toBe("paseo");
     expect(result.data.go.recipientId).toBe("paseo:codex-agent");
-    expect(result.data.go.instructions).toContain('Pass agent_id "paseo:codex-agent" on every Tether tool call.');
+    expect(result.data.go.instructions.join(" ")).not.toContain("agent_id");
     const documentId = f.subscriptions()[0]!.documentId;
     expect(f.subscriptions()[0]).toMatchObject({ recipientId: "paseo:codex-agent", hostId: "host" });
     expect(f.daemon.hostTurns.agents(documentId)[0]?.state).toBe("ready");
@@ -200,6 +202,6 @@ test("recents add after takeover reports the current recipient, not the original
     const added = await f.cli(["recents", "add", second], "replacement");
     expect(added.data.go.identity.id).toBe(role);
     expect(added.data.go.recipientId).toBe("paseo:replacement");
-    expect(added.data.go.instructions).toContain('Pass agent_id "paseo:replacement" on every Tether tool call.');
+    expect(added.data.go.instructions.join(" ")).not.toContain("agent_id");
   } finally { await f.close(); }
 });

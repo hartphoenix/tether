@@ -648,6 +648,7 @@ export function mountFolio(
         if (!controls) {
           controls = createFolioAgentControls({
             identity,
+            documentLabel: () => files.find(entry => entry.id === file.id)?.name ?? file.name,
             request: async agentId => {
               const result: TurnPress = await jsonPost("turn", { documentId: file.id, agentId, operationId: crypto.randomUUID() });
               return result;

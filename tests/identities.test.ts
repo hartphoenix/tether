@@ -6,7 +6,7 @@ import { agentSignature, runCli } from "../src/cli/main";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { PrivateStore } from "../src/storage/private-store";
-import { ACTIVE_AGENT_MS, AGENT_COLOR_COUNT, AGENT_ICON_NAMES } from "../src/shared/agent-identity";
+import { ACTIVE_AGENT_MS, AGENT_COLOR_COUNT, AGENT_ICON_NAMES, nameYourself, type Identity } from "../src/shared/agent-identity";
 
 const directories: string[] = [];
 const daemons: TetherDaemon[] = [];
@@ -108,11 +108,22 @@ test("names are unique among active agents, case-insensitively, and free again a
   const store = new PrivateStore();
   const now = 5_000_000;
   store.identities.claim("a", "Go button design", now);
-  expect(() => store.identities.claim("b", " go BUTTON design ", now)).toThrow(/easy to tell apart/);
+  expect(() => store.identities.claim("b", " go BUTTON design ", now)).toThrow('Another agent is named "Go button design". Choose a different name and pass it as --actor.');
   expect(() => store.identities.claim("b", "human", now)).toThrow(/reserved/);
   expect(store.identities.claim("b", "Go button review", now).identity.name).toBe("Go button review");
   expect(() => store.identities.rename("b", "go button design", now)).toThrow(/easy to tell apart/);
   expect(store.identities.claim("c", "Go button design", now + ACTIVE_AGENT_MS + 1).identity.name).toBe("Go button design");
+  // A refused name is never suffixed into another.
+  expect(store.identities.find("b")!.name).toBe("Go button review");
+  expect(store.identities.find("c")!.name).toBe("Go button design");
+});
+
+test("an agent's first name sticks; a human rename still wins", () => {
+  const store = new PrivateStore();
+  expect(store.identities.claim("a", "First", 1).identity.name).toBe("First");
+  expect(store.identities.claim("a", "Second", 2)).toMatchObject({ identity: { name: "First" }, nameKept: false });
+  store.identities.rename("a", "Hart's choice", 3);
+  expect(store.identities.claim("a", "Third", 4)).toMatchObject({ identity: { name: "Hart's choice" }, nameKept: true });
 });
 
 test("the resolver registers unknown IDs and legacy strings, and identityRevision follows renames", async () => {
@@ -218,4 +229,41 @@ test("turn waits are keyed by agent ID and the reader presses one agent by ID", 
   expect(await (await api("api/turn", { method: "POST", body: JSON.stringify({ agentId: "claude:session-a" }) })).json()).toMatchObject({ signalId: expect.any(String), agentId: "claude:session-a" });
   expect((await waitA).data).toMatchObject({ turn: { path, agentId: "claude:session-a" } });
   expect((await waitB).data).toMatchObject({ turn: null });
+});
+
+test("a reply without a name lands under a placeholder, and the agent's first name replaces it on that message", async () => {
+  const { path, api, cli } = await fixture();
+  const comment = await cli(["comment", path, "--actor", "human", "--quote", "unique passage", "--body-file", "-", "--operation-id", "h1"], agentA);
+  const reply = await cli(["reply", path, comment.data.mutation.appliedEventId, "--body-file", "-", "--operation-id", "r1"], agentA);
+  expect(reply.ok).toBe(true);
+  const placeholder = reply.data.agent.name as string;
+  expect(placeholder).toMatch(/^agent-[a-z0-9]{4}$/);
+  expect(reply.data.agent).toEqual({ id: "claude:session-a", name: placeholder, next: nameYourself(placeholder) });
+  const shown = async () => (await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Identity[] }).identities[0]!;
+  expect(await shown()).toMatchObject({ name: placeholder, unnamed: true });
+  // Another agent's placeholder differs; a name shaped like a placeholder doesn't count as naming.
+  const other = await cli(["pending", path, "--actor", placeholder], agentB);
+  expect(other.data.agent.name).toMatch(/^agent-[a-z0-9]{4}$/);
+  expect(other.data.agent.name).not.toBe(placeholder);
+  // The first call with a name names the agent; the reader's earlier message now shows it.
+  const named = await cli(["pending", path, "--actor", "Naming research"], agentA);
+  expect(named.data.agent).toBeUndefined();
+  expect(await shown()).toEqual({ id: "claude:session-a", name: "Naming research", icon: expect.any(String), colorSlot: expect.any(Number), kind: "agent" });
+  const thread = (await cli(["thread", path, comment.data.mutation.appliedEventId], agentA)).data;
+  expect(thread.messages.at(-1).actor).toBe("claude:session-a");
+  // Later names are ignored without an error, and a longer name is kept whole.
+  expect((await cli(["pending", path, "--actor", "Something else"], agentA)).data.agent).toBeUndefined();
+  expect((await shown()).name).toBe("Naming research");
+  const long = "A deliberately long name for an agent that explains its whole task";
+  expect((await cli(["pending", path, "--actor", long], { CLAUDE_CODE_SESSION_ID: "session-c" })).ok).toBe(true);
+  expect((await (await api("api/identities?ids=claude%3Asession-c")).json() as { identities: Identity[] }).identities[0]!.name).toBe(long);
+});
+
+test("registering for Go names nobody after the document", async () => {
+  const { path, cli } = await fixture();
+  await writeFile(path, "# Garden planner\n\nA unique passage for agents.\n");
+  const added = await cli(["recents", "add", path], agentB);
+  expect(added.data.go).toMatchObject({ registered: true, identity: { id: "claude:session-b", unnamed: true } });
+  expect(added.data.go.identity.name).toMatch(/^agent-[a-z0-9]{4}$/);
+  expect(added.data.go.instructions).toEqual([nameYourself(added.data.go.identity.name)]);
 });

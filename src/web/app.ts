@@ -292,6 +292,7 @@ const agentMenu = createAgentMenu({
   notice: message => chrome.setNotice(message),
 });
 const turnControls = createTurnControls({
+  documentLabel: () => document.title,
   request: async agentId => {
     const sequence = annotationState.maxSequence ?? 0, generation = documentGeneration;
     const result = await api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) });

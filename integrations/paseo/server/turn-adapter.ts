@@ -7,7 +7,7 @@ import { TurnDispatcher, waitForTurnConnection } from "./turn-dispatcher";
 export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
   const instance = crypto.randomUUID();
   let stage = "host", connections = 0;
-  let connected: { hostId: string; transport: Awaited<ReturnType<typeof connectTurnTransport>> } | undefined;
+  let connected: { hostId: string; transport: Awaited<ReturnType<typeof connectTurnTransport>>; token: () => string } | undefined;
   let dispatcher: TurnDispatcher | undefined;
   const done = (async () => {
     let backoff = 500;
@@ -26,7 +26,7 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
         stage = "lease";
         let lease = await transport.command({ action: "lease", hostId: host.hostId, instance });
         connections++;
-        connected = { hostId: host.hostId, transport };
+        connected = { hostId: host.hostId, transport, token: () => lease.token };
         release = async () => { await transport.command({ action: "release", hostId: host!.hostId, token: lease.token }, AbortSignal.timeout(1500)).catch(() => {}); };
         dispatcher = new TurnDispatcher(host, transport, () => lease.token, signal, undefined, () => controller.abort());
         off = host.disconnected(() => controller.abort());
@@ -60,5 +60,10 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
   }, documentMenu: async (input: Record<string, unknown>) => {
     if (!connected) throw new Error("Paseo turn adapter is reconnecting.");
     return connected.transport.command({ action: "document-menu", hostId: connected.hostId, input });
-  }, wake: (agentId: string) => dispatcher?.wake(`paseo:${agentId}`) };
+  }, wake: (agentId: string) => dispatcher?.wake(`paseo:${agentId}`),
+  /** Free an archived agent's name in Tether. Missed while reconnecting, it frees 24 hours after the agent's last call. */
+  archived: async (agentId: string) => {
+    if (!connected) return;
+    await connected.transport.command({ action: "archived", hostId: connected.hostId, token: connected.token(), agentId: `paseo:${agentId}` }).catch(() => {});
+  } };
 }

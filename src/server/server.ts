@@ -40,7 +40,7 @@ import { validAgentId } from "../storage/identities";
 import { TurnHandoffs, handoffFailure } from "./turn-handoffs";
 import { turnAssignmentPrompt, takeoverInstructions } from "./turn-prompt";
 import { profileCommandPrefix } from "./config";
-import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID, recipientInstruction } from "../shared/agent-identity";
+import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID, nameYourself } from "../shared/agent-identity";
 import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
@@ -48,7 +48,6 @@ import { AgentReads, selection } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
 import { AnnotationLedgerError, type CommentEvent } from "../core/index";
-import { markdownTitle } from "../core/markdown-title";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
 import { folioHtml, folioTheme } from "../web/folio-page";
@@ -67,7 +66,8 @@ import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
 import { LOCAL_HOSTS, isLocalHost, isSessionIdentity } from "../hosts/routes/local";
 import { checkAccounts, type AccountCheck } from "./account-check";
-import { connectionAccountGate, accountRefused, type ConnectionOwnerReader } from "./connection-owner";
+import { connectionAccountGate, accountRefused, type ConnectionOwnerReader, type ConnectionOwner } from "./connection-owner";
+import { claudeSession } from "./caller";
 import { readerHost, readerPlacement, nativeFileTarget } from "../hosts/reader-policy";
 import { DocumentService, DocumentConflictError, DocumentNotFoundError, DocumentReadOnlyError, type AnnotationEventInput, type MutationDocumentSnapshot, type OpenedDocument } from "../documents/document-service";
 import { chooseImportDirectory, chooseMoveDirectory } from "./directory-picker";
@@ -103,6 +103,8 @@ export type DaemonOptions = TurnRouteOptions & {
   /** Socket-owner check status; defaults to active on macOS. */
   accountCheck?: AccountCheck;
   connectionOwnerReader?: ConnectionOwnerReader;
+  /** Where Claude Code keeps its live sessions; tests point it at a fake. */
+  claudeSessions?: string;
   service?: DocumentService;
   /** Timing for watching open documents' folders; tests shorten it. */
   observer?: ObserverOptions;
@@ -340,6 +342,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const accountCheck = options.accountCheck ?? checkAccounts();
   const checkedLocal = accountCheck.status === "checked";
   const accountAllows = connectionAccountGate(options.connectionOwnerReader);
+  /** The process behind each request the account check let in, for knowing a Claude caller. */
+  const connectionOwners = new WeakMap<Request, ConnectionOwner>();
   const browserHost = createBrowserHost({ open: options.opener });
   const chatStore = new ChatStore(privateStore.db);
   const paseoHost = new PaseoHostAdapter({ origin: "user", fallback: browserHost, enqueue: async (intent) => pullQueue.enqueue(PASEO_HOST, intent) });
@@ -348,7 +352,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     readBody: row => service.readFolioBody(row),
     agents: row => allTurnAgents(row.id).map(agent => {
       const identity = privateStore.identities.resolve([agent.agentId], now())[0]!;
-      return { ...agent, receiverId: privateStore.identities.receiver(agent.agentId), name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot };
+      return { ...agent, receiverId: privateStore.identities.receiver(agent.agentId), name: identity.name, icon: identity.icon, colorSlot: identity.colorSlot, ...identity.unnamed ? { unnamed: true } : {} };
     }),
     inspectLocation: row => service.fileAccess(row.machine_id).inspect(row.path),
     deletePrivateData: async (path: string, onlyWithoutConversation?: boolean, documentId?: string) => {
@@ -811,9 +815,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
 
   /**
    * Resolve the signing agent for a review, turn or save command, and replace
-   * `body.actor` with its ID. `actor` is the requested display name. With
-   * `agentId` the agent signs with that ID; with `issueAgentId` the daemon
-   * issues one; with neither, a legacy actor string is both ID and name.
+   * `body.actor` with its ID. `actor` is the name the agent gives, which counts
+   * on its first call. With `agentId` the agent signs with that ID; with
+   * `issueAgentId` the daemon issues one; with neither, a legacy actor string is
+   * both ID and name. An agent without a name signs under a placeholder and is
+   * asked for one.
    */
   function signAgent(body: Record<string, unknown>): AgentSignature | undefined {
     const requested = typeof body.actor === "string" ? body.actor.trim() : "";
@@ -821,17 +827,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     delete body.agentId;
     const issue = body.issueAgentId === true;
     delete body.issueAgentId;
-    if (!requested) {
-      if (hostId) {
-        const id = privateStore.identities.signingId(hostId);
-        privateStore.identities.touch(id, now());
-        body.actor = id;
-        return { id, created: false };
-      }
-      return undefined;
-    }
     if (isHumanId(requested)) { body.actor = HUMAN_ID; return { id: HUMAN_ID, created: false }; }
     if (!hostId && !issue) {
+      if (!requested) return undefined;
       // Legacy clients: the actor string is the ID. Strings the registry can't hold stay unregistered.
       const legacy = body.actor as string;
       if (legacy !== legacy.trim() || legacy.length > MAX_AGENT_ID_LENGTH || /\p{Cc}/u.test(legacy)) return undefined;
@@ -840,11 +838,13 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }
     const id = hostId ? privateStore.identities.signingId(hostId) : privateStore.identities.issue();
     if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("An icon name must be a string.");
-    const claim = privateStore.identities.claim(id, requested, now(), body.icon as string | undefined);
+    const claim = privateStore.identities.claim(id, requested || undefined, now(), body.icon as string | undefined);
     body.actor = id;
-    if (!hostId) return { id, created: claim.created, note: { id, name: claim.identity.name, issued: true, next: `Tether issued you this agent ID. Pass --agent-id ${id} on every later Tether command.` } };
-    if (claim.nameKept) return { id, created: claim.created, note: { id, name: claim.identity.name, next: `The human named you "${claim.identity.name}"; Tether shows that name instead of --actor.` } };
-    return { id, created: claim.created };
+    const next = [
+      ...hostId ? [] : [`Tether issued you this agent ID. Pass --agent-id ${id} on every later Tether command.`],
+      ...claim.identity.unnamed ? [nameYourself(claim.identity.name)] : claim.nameKept ? [`The human named you "${claim.identity.name}"; Tether shows that name instead of --actor.`] : [],
+    ];
+    return { id, created: claim.created, ...next.length ? { note: { id, name: claim.identity.name, ...hostId ? {} : { issued: true }, next: next.join(" ") } } : {} };
   }
 
   /** Run an agent command signed by its identity; an identity created for a failed command is discarded. */
@@ -875,20 +875,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const hostPress = async (documentId: string, agentId: string, operationId: string) => {
     const review = await readSource({ documentId }, (document, source) =>
       JSON.stringify(agentReads.pending(document, source, { actor: agentId, consumer: agentId, whole: true }))).catch(() => undefined);
-    return turnRoutes.request(documentId, agentId, operationId, review);
+    return turnRoutes.request(documentId, agentId, operationId, review, privateStore.identities.find(agentId)?.name);
   };
-  /** Name a new role after its document; explicit names fail on collision, generated ones get a deterministic suffix. */
-  function claimDocumentRole(roleId: string, title: string, name?: string, icon?: string): void {
-    const cleanTitle = title.replace(/[\p{Cc}]/gu, "").trim().slice(0, 44);
-    const base = !cleanTitle || isHumanId(cleanTitle) ? "Document agent" : cleanTitle;
-    for (let suffix = 1; ; suffix++) {
-      try { privateStore.identities.claim(roleId, name ?? (suffix === 1 ? base : `${base} ${suffix}`), now(), icon); return; }
-      catch (cause) { if (name !== undefined || (cause as { code?: string }).code !== "agent_name_taken" || suffix >= 1000) throw cause; }
-    }
-  }
   /**
    * Give an agent session that adds a document to Folio its Go button there. The session's
-   * existing role (name, icon, color) is kept; a new role is named like an assigned creator's.
+   * existing role (name, icon, color) is kept; a new role is unnamed until the agent names itself.
    * Other agents' buttons stay as they are; this one is added alongside. Roles persist while
    * their receiver is unavailable; current reachability controls readiness. Human callers get no result.
    */
@@ -904,12 +895,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (!hostTurns.connected("local", hostId)) return refuse("turn_host_unavailable", paseo ? "The Paseo turn adapter is not connected; add the document again after restoring the Tether plugin connection." : "Tether's local turn delivery is not running; add the document again.");
       return await withControlDocument(reference, async grant => {
         const roleId = privateStore.identities.signingId(recipientId);
-        let title = basename(grant.path, extname(grant.path));
-        if (!privateStore.identities.find(roleId)) title = markdownTitle((await service.read(grant.documentId)).body) || title;
         const changed = privateStore.db.transaction((): boolean => {
           if (allTurnAgents(grant.documentId).some(agent => agent.agentId === roleId)) { privateStore.identities.touch(roleId, now()); return false; }
-          if (privateStore.identities.find(roleId)) privateStore.identities.touch(roleId, now());
-          else claimDocumentRole(roleId, title);
+          privateStore.identities.claim(roleId, undefined, now());
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner: "local" });
           return true;
         }).immediate();
@@ -917,7 +905,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
         const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, grant.path, identity.name);
-        return { registered: true, changed, identity, recipientId, instructions: [recipientInstruction(recipientId)], delivery: { ...delivery, message: instruction } };
+        return { registered: true, changed, identity, recipientId, ...(identity.unnamed ? { instructions: [nameYourself(identity.name)] } : {}), delivery: { ...delivery, message: instruction } };
       });
     } catch (cause) {
       return refuse((cause as { code?: string }).code ?? "go_registration_failed", diagnosticText(cause instanceof Error ? cause.message : String(cause)));
@@ -951,13 +939,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (operation !== "resume" && operation !== handoff.kind) throw handoffFailure("handoff_kind", `Use turn ${handoff.kind} for this handoff.`);
     const recipientId = validAgentId(body.agentId), hostId = recipientHost(recipientId, body.hostId);
     return withControlDocument({ documentId: handoff.documentId }, async grant => {
-      // Read a title before mutation only when a new identity needs a default name.
-      const existingId = handoff.kind === "assign" ? privateStore.identities.signingId(recipientId) : undefined;
-      let title = basename(grant.path, extname(grant.path));
-      if (operation === "assign" && !handoff.receipt && !body.name && existingId && !privateStore.identities.find(existingId)) {
-        const doc = await service.read(grant.documentId);
-        title = markdownTitle(doc.body) || title;
-      }
       const receipt = privateStore.db.transaction(() => {
         // Re-read after awaits: concurrent invocations may have completed this handoff.
         const current = turnHandoffs.read(handoff.id);
@@ -982,11 +963,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           if (!handoff.additional && allTurnAgents(grant.documentId).length) throw handoffFailure("turn_slot_filled", "This document already has an agent. Copy a role takeover prompt or use the add-agent flow.");
           roleId = privateStore.identities.signingId(recipientId);
           if (handoff.additional && allTurnAgents(grant.documentId).some(s => s.agentId === roleId)) throw handoffFailure("agent_already_registered", "This session already has a Go button here. Paste the add-agent prompt into a different agent session.");
-          const existing = privateStore.identities.find(roleId);
           if (body.name !== undefined && typeof body.name !== "string") throw invalidRequest("The role name must be text.");
           if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("The icon must be a name.");
-          if (existing) privateStore.identities.touch(roleId, now());
-          else claimDocumentRole(roleId, title, body.name as string | undefined, body.icon as string | undefined);
+          privateStore.identities.claim(roleId, body.name as string | undefined, now(), privateStore.identities.find(roleId) ? undefined : body.icon as string | undefined);
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner: "local" });
         }
         const applied = { roleId, recipientId, hostId, owner: "local" };
@@ -999,8 +978,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const result = { identity, recipientId, handoff: handoff.id, outcome: "applied", document: reference, delivery,
         registrations: hostTurns.subscriptions().filter(s => s.agentId === receipt.roleId).map(({ documentId, path, label }) => ({ documentId, path, label })),
         instructions: [
-          recipientInstruction(recipientId),
-          `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity.`,
+          ...identity.unnamed ? [nameYourself(identity.name)] : [],
           "Read `context`: the document and its review. Handle each thread, then acknowledge the review's cursor; a `continuation` gives the rest with `pending --continuation`, and a cut body is whole in `document read`. Use the same CLI and profile. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
         ] };
@@ -1073,6 +1051,16 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (body.action === "created") return hostTurns.created("local", hostId, turnIdentifier(body.token, "lease token"), turnIdentifier(body.signalId, "signal ID"), validAgentId(body.agentId));
       if (body.action === "release") { hostTurns.release("local", hostId, turnIdentifier(body.token, "lease token")); return { released: true }; }
+      if (body.action === "archived") {
+        // An archived Paseo agent's name is free at once. A session whose role was taken over frees nothing: the role is another session's now.
+        hostTurns.checkLease("local", hostId, turnIdentifier(body.token, "lease token"));
+        const sessionId = validAgentId(body.agentId);
+        if (!sessionId.startsWith("paseo:")) throw invalidRequest("Only a Paseo agent is archived through its adapter.");
+        let identityId: string;
+        try { identityId = privateStore.identities.signingId(sessionId); } catch { return { released: false }; }
+        privateStore.identities.release(identityId);
+        return { released: true };
+      }
       if (body.action === "availability") {
         const token = turnIdentifier(body.token, "lease token"), agentId = validAgentId(body.agentId);
         hostTurns.availability("local", hostId, token, agentId, typeof body.reason === "string" ? body.reason.slice(0, 400) : undefined);
@@ -1107,7 +1095,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         return result;
       }).immediate();
       await bodyAttribution.sync();
-      return { identity, recipientId, instructions: [recipientInstruction(recipientId), ...takeoverInstructions(identity, grant.path)],
+      return { identity, recipientId, instructions: takeoverInstructions(identity, grant.path),
         registrations: hostTurns.subscriptions().filter(s => s.agentId === roleId).map(({ documentId, path, label }) => ({ documentId, path, label })) };
     });
     if (operation === "register") {
@@ -1666,7 +1654,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const token = await readControlToken(config);
       if (!token || request.headers.get("authorization") !== `Bearer ${token}`) return error("forbidden", "Control authorization is required.", 403);
     }
-    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion, recordHostContact);
+    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion, recordHostContact, async () => {
+      const owner = connectionOwners.get(request);
+      return owner ? claudeSession(owner.pid, options.claudeSessions) : undefined;
+    });
     if (pathname === "/favicon.png" && request.method === "GET") {
       return new Response(await readFile(resolve(runtimeRoot(), process.env.TETHER_INSTALL_ROOT ? "dist/favicon.png" : "src/web/favicon.png")), {
         headers: { "content-type": "image/png", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" },
@@ -2065,7 +2056,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   async function serveRequest(request: Request, server: Bun.Server<ReaderSocket>): Promise<Response | undefined> {
     if (checkedLocal) {
       const peer = server?.requestIP(request) ?? null;
-      if (!await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! })) return accountRefused();
+      const owner = await accountAllows(peer && { address: peer.address, port: peer.port, serverPort: server.port! });
+      if (!owner) return accountRefused();
+      connectionOwners.set(request, owner);
     }
     if (request.headers.get("host") !== new URL(daemon.origin).host) return error("host_mismatch", "The request must use the Tether listener address.", 403);
     if (stopped || deliberateStop) return stoppingError();
