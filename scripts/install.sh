@@ -86,6 +86,9 @@ for name in tether mdreview; do
   if [ ! -L "$bin_directory/$name" ]; then ln -s "$install_root/current/$name" "$bin_directory/$name"; fi
 done
 "$destination/runtime/bun" --no-env-file -e 'await Bun.write(process.argv[1],JSON.stringify({binDirectory:process.argv[2]})+"\n")' "$install_root/install.json" "$bin_directory"
+if [ -f "$destination/lib/update-agent-skills.js" ]; then
+  TETHER_INSTALL_ROOT="$destination" "$destination/runtime/bun" --no-env-file "$destination/lib/update-agent-skills.js"
+fi
 if [ -f "$destination/lib/migrate-startup.js" ]; then
   TETHER_INSTALL_ROOT="$destination" "$destination/runtime/bun" --no-env-file "$destination/lib/migrate-startup.js"
 fi

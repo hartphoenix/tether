@@ -20,6 +20,7 @@ await writeFile(join(destination, "runtime/bun"), '#!/bin/sh\nset -eu\nroot=$(CD
 const entries = {
   "convert-store": "scripts/convert-store.ts",
   "migrate-startup": "scripts/migrate-startup.ts",
+  "update-agent-skills": "scripts/update-agent-skills.ts",
   login: "src/server/login.ts",
   cli: "src/cli/main.ts", public: "src/cli/public.ts", daemon: "src/server/daemon.ts",
   "cmux-bridge": "src/hosts/cmux-bridge-daemon.ts",

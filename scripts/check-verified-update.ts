@@ -47,6 +47,20 @@ try {
       CLAUDE_CODE_SESSION_ID: "verified-update",
       // Login items and Paseo live outside the fake home.
       TETHER_SETUP_SKIP: "login_item,paseo_plugin" };
+    const plugin = join(base, "Library/Application Support/tether/plugins/claude/tether");
+    if (!supplied.length) {
+      const hosts = join(base, "test-hosts");
+      await mkdir(hosts, { recursive: true });
+      await writeFile(join(hosts, "claude"), `#!/bin/sh
+case "$*" in
+  "plugin list --json") if [ -f "$HOME/.claude/tether-installed" ]; then echo '[{"id":"tether@tether","enabled":true}]'; else echo '[]'; fi ;;
+  "plugin marketplace add "*) ;;
+  "plugin install tether@tether --scope user") touch "$HOME/.claude/tether-installed" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+      env.PATH = `${hosts}:${env.PATH}`;
+    }
     const hash = (await readFile(`${archives[0]}.sha256`, "utf8")).split(/\s/)[0]!;
     await run(["/bin/bash", resolve("scripts/install.sh"), "--archive", archives[0]!, "--sha256", hash, "--no-open"], env);
     await run(["/bin/bash", resolve("scripts/install.sh"), "--archive", archives[1]!, "--sha256", (await readFile(`${archives[1]}.sha256`, "utf8")).split(/\s/)[0]!, "--version", "v0.9.9", "--no-open"], env, false);
@@ -61,8 +75,11 @@ try {
     const instructions = "My retained instructions";
     await writeFile(skill, instructions);
     if (!supplied.length) {
+      // A legacy registration matching the external file would let the retired updater overwrite it.
       const record = { path: skill, sha256: new Bun.CryptoHasher("sha256").update(instructions).digest("hex") };
       await writeFile(join(config.configDir, "agent-skills.json"), JSON.stringify([record]));
+      await writeFile(join(plugin, "skills/tether-review/SKILL.md"), "Older plugin instructions");
+      await writeFile(join(plugin, ".mcp.json"), "{}");
     }
     const path = join(base, "doc.md"); await writeFile(path, "# Verified update\n\nKeep this review.\n");
     const note = join(base, "note.txt"); await writeFile(note, "Retain this thread.");
@@ -107,6 +124,13 @@ try {
     const pending = await cli("pending", path, "--actor", "assistant");
     assert((pending.threads ?? pending.events)?.length, "Review lost");
     assert(await readFile(skill, "utf8") === instructions, "External skill changed");
+    if (!supplied.length) {
+      const bundled = join(selected, "integrations/agents/tether-review/SKILL.md");
+      assert(await readFile(join(plugin, "skills/tether-review/SKILL.md"), "utf8") === await readFile(bundled, "utf8"), "Installed plugin skill was not refreshed");
+      const rendered = JSON.parse(await readFile(join(plugin, ".mcp.json"), "utf8"));
+      const address = new URL(rendered.mcpServers?.tether?.url);
+      assert(address.origin === state.origin && address.pathname === "/mcp", "Installed plugin service address was not refreshed");
+    }
     const backup = (await readdir(base)).find(name => name.startsWith("backup-before-update-")); assert(backup, "Backup missing");
     await cli("daemon", "stop"); await waitForDaemonStop([join(bin, "mdreview")], { env });
     await cli("restore", "--source", join(base, backup!), "--directory", join(base, "restored"));

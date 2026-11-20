@@ -74,7 +74,7 @@ Run `bun run check:go` to exercise the Go button, Paseo agent chat navigation, a
 
 `check-verified-update.ts <0.1.3-archive> <0.1.4-archive>` accepts exactly those two package versions. It copies the supplied packages, replaces their public trust files with test trust material and serves signed update metadata on loopback using ephemeral keys. It then exercises updates through the CLI, reader and Folio, checking draft and review recovery, backup and restore. The original archives and production publisher state remain unchanged.
 
-This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes. It also checks that updates leave an external skill alone.
+This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes. It also checks that updates refresh the installed plugin's skill and service address while preserving an external skill.
 
 ## Local update rehearsal
 
