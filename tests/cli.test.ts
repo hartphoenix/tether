@@ -329,6 +329,8 @@ test("rejects malformed review input before reading a body or discovering a daem
     ["acknowledge", path, "--actor", "assistant", "--through", "3"],
     ["threads", path, "--status", "stale"],
     ["resolve", path, "thread-1", "--actor", "assistant", "--operation-id", "op", "--expected-thread-sequence", "0"],
+    ["reply", path, "thread-1", "--actor", "assistant", "--body-file", "-", "--operation-id", "op", "--expected-thread-sequence", "1"],
+    ["acknowledge", path, "--actor", "assistant", "--operation-id", "op", "--cursor", "r-old"],
   ]) {
     const result = await runCli(argv, { readBody: async () => { reads += 1; return "must not be read"; } });
     expect(result).toMatchObject({ exitCode: 2, response: { error: { code: "usage" } } });
@@ -348,7 +350,7 @@ test("provides command-specific help without daemon work", async () => {
       command: "help",
       data: {
         command: "acknowledge",
-        usage: "tether acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
+        usage: "tether acknowledge <file> --actor <name> [--agent-id <id>] --operation-id <id> [--consumer <consumer>]",
       },
     },
   });
@@ -408,7 +410,7 @@ test("accepts tokenless control and closes each command's temporary grant", asyn
   expect((await runCli(["document", "read", path], { config })).exitCode).toBe(0);
 });
 
-test("runs the private review workflow with cursors and retry-safe mutations", async () => {
+test("runs the private review workflow with retry-safe mutations", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-agent-cli-"));
   directories.push(directory);
   const path = join(directory, "review.md");
@@ -442,8 +444,7 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   expect(pending.response).toMatchObject({ ok: true, command: "pending", data: { threads: [{ id: threadId, status: "open", selection }] } });
   expect(JSON.stringify(pending.response)).not.toContain('"thread"');
   expect(JSON.stringify(pending.response)).not.toContain("Review target");
-  const cursor = (pending.response as { data: { cursor: string } }).data.cursor;
-  expect(typeof cursor).toBe("string");
+  expect(pending.response).not.toHaveProperty("data.cursor");
 
   expect((await runCli(["thread", path, threadId], { config })).response).toMatchObject({ ok: true, command: "thread", data: { thread: { id: threadId, status: "open" } } });
   const replyArgs = ["reply", path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "reply-1"];
@@ -451,7 +452,7 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   expect(reply.response).toMatchObject({ ok: true, command: "reply", data: { mutation: { operationId: "reply-1", appliedSequence: 2, replayed: false } } });
   const replay = await runCli(replyArgs, { config, readBody: async () => "Applied the requested revision.\nSecond line." });
   expect(replay.response).toMatchObject({ ok: true, command: "reply", data: { mutation: { operationId: "reply-1", appliedSequence: 2, replayed: true } } });
-  expect((await runCli(["resolve", path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve-1", "--expected-thread-sequence", "2"], { config })).response).toMatchObject({ ok: true, command: "resolve", data: { mutation: { operationId: "resolve-1", appliedSequence: 3 } } });
+  expect((await runCli(["resolve", path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve-1"], { config })).response).toMatchObject({ ok: true, command: "resolve", data: { mutation: { operationId: "resolve-1", appliedSequence: 3 } } });
 
   expect(await readFile(path, "utf8")).toBe("Review target\n");
   const saved = await runCli(["document", "save", path, "--expected-body-revision", initial.bodyRevision, "--body-file", "-"], {
@@ -462,7 +463,7 @@ test("runs the private review workflow with cursors and retry-safe mutations", a
   expect(await readFile(path, "utf8")).toBe("Revised by agent.\n\nMultiline body.\n");
   expect((await runCli(["document","read",path],{config})).response).toMatchObject({data:{review:{threads:[{selection:{text:"Review",status:"orphaned",projectionStart:null,lastKnown:{projectionStart:0,projectionEnd:6}}}]}}});
 
-  expect((await runCli(["acknowledge", path, "--actor", "assistant", "--agent-id", "assistant", "--cursor", cursor, "--operation-id", "ack-1"], { config })).response).toMatchObject({ ok: true, command: "acknowledge", data: { mutation: { operationId: "ack-1", appliedSequence: 1, replayed: false } } });
+  expect((await runCli(["acknowledge", path, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "ack-1"], { config })).response).toMatchObject({ ok: true, command: "acknowledge", data: { mutation: { operationId: "ack-1", appliedSequence: 1, replayed: false } } });
   expect((await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config })).response).toMatchObject({ ok: true, data: { threads: [] } });
 
   const conflict = await runCli(["document", "save", path, "--expected-body-revision", initial.bodyRevision, "--body-file", "-"], { config, readBody: async () => "Stale overwrite\n" });
@@ -510,10 +511,10 @@ test("exports publish complete private files and require explicit overwrite", as
 test("validates daemon success shapes instead of trusting JSON casts", async () => {
   const { validateControlResponse } = await import("../src/server/lifecycle");
   expect(validateControlResponse("/control/document/read", { body: "incomplete" })).toBe(false);
-  const pending = { threads: [], cursor: "r-observed", bodyRevision: "revision", reviewState: "never_reviewed" };
+  const pending = { threads: [] };
   expect(validateControlResponse("/control/review/pending", pending)).toBe(true);
-  expect(validateControlResponse("/control/review/pending", { ...pending, cursor: 3 })).toBe(false);
-  expect(validateControlResponse("/control/review/pending", { ...pending, reviewState: "changed" })).toBe(false);
+  expect(validateControlResponse("/control/review/pending", { ...pending, changes: "@@ -1 +1 @@\n-a\n+b\n" })).toBe(true);
+  expect(validateControlResponse("/control/review/pending", { ...pending, changes: 3 })).toBe(false);
   const mutation = { operationId: "ack", appliedEventId: null, appliedSequence: 0, replayed: false };
   expect(validateControlResponse("/control/review/acknowledge", { mutation })).toBe(true);
   expect(validateControlResponse("/control/review/acknowledge", { mutation: { ...mutation, appliedSequence: undefined, sequence: 0 } })).toBe(false);

@@ -280,3 +280,25 @@ test("Go reads only unsettled invitations, through the state index, and stores e
     expect(carriedReview(open.text)).toEqual({ threads: [{ body: "<tether-review> inside" }] });
   } finally { f.db.close(); }
 });
+test("a Go on a route that carries no review shows nothing; progress reports arrival and the turn's end", () => {
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"]]), service = new HostTurns(db);
+  service.register(registration);
+  const progress: Array<[string, unknown]> = [];
+  service.onProgress(signal => progress.push([signal.state, signal.seen]));
+  const seen = { through: 3, bodyRevision: "sha256:x", order: 1 };
+  const lease = service.lease("local", "host-a", "worker");
+  // Typed into a terminal: the line holds only IDs, so the Go's review never reached the agent.
+  const typed = service.enqueue(service.prepare("doc-a", registration.agentId, "typed", "{}", seen));
+  service.update("local", "host-a", lease.token, typed.signalId, "claim", { carries: false });
+  service.update("local", "host-a", lease.token, typed.signalId, "sent");
+  service.arrived("doc-a", registration.agentId);
+  service.update("local", "host-a", lease.token, typed.signalId, "completed");
+  expect(progress).toEqual([["accepted", undefined], ["completed", undefined]]);
+  progress.length = 0;
+  const carried = service.enqueue(service.prepare("doc-a", registration.agentId, "carried", "{}", seen));
+  service.update("local", "host-a", lease.token, carried.signalId, "claim");
+  service.update("local", "host-a", lease.token, carried.signalId, "accepted");
+  service.activity("local", "host-a", lease.token, registration.agentId, false);
+  expect(progress).toEqual([["accepted", seen], ["completed", seen]]);
+  db.close();
+});

@@ -8,6 +8,9 @@ import { acquireStartupLock, resolveConfig } from "../src/server/config";
 import { startDaemon } from "../src/server/server";
 import { StoreNeedsConversionError } from "../src/storage/conversion";
 import { STORE_FORMAT } from "../src/storage/schema";
+import { PrivateStore } from "../src/storage/private-store";
+import { bodyRevision } from "../src/core/index";
+import { restoreState } from "../src/cli/backup";
 
 const roots: string[] = [];
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -72,10 +75,10 @@ process.kill(process.pid, "SIGKILL");`);
   if (!keepIndex) await rm(join(source, "tether.sqlite-shm"));
 }
 
-async function writeManifest(dir: string) {
+async function writeManifest(dir: string, format = "tether-backup-v1") {
   const names = [...new Bun.Glob("**/*").scanSync({ cwd: dir })].filter(name => name !== "manifest.json");
   const pairs = await Promise.all(names.map(async name => [name, hash(await readFile(join(dir, name)))]));
-  await writeFile(join(dir, "manifest.json"), JSON.stringify({ format: "tether-backup-v1", files: Object.fromEntries(pairs) }));
+  await writeFile(join(dir, "manifest.json"), JSON.stringify({ format, files: Object.fromEntries(pairs) }));
 }
 
 async function verifyManifest(dir: string, format: string) {
@@ -624,4 +627,91 @@ test("the rebuilt CLI restores the conversion and the daemon serves the old Foli
       expect(JSON.parse(result.content[0].text).thread).toMatchObject({ id, status });
     }
   } finally { await daemon.stop(); }
+});
+
+/**
+ * A store as the first rebuild left it, format 2: today's schema without the tables format 3
+ * added, holding a document, a conversation and two body versions, in WAL mode as the service runs it.
+ */
+async function formatTwo() {
+  const root = await realpath(await mkdtemp("/tmp/tether-convert-test-"));
+  roots.push(root);
+  const source = join(root, "source");
+  await mkdir(source, { mode: 0o700 });
+  // Written by another process, as a stopped service leaves it: nothing in this one holds it open.
+  const script = join(root, "format-two.ts");
+  await writeFile(script, `import { Database } from "bun:sqlite";
+import { PrivateStore } from ${JSON.stringify(join(checkout, "src/storage/private-store"))};
+import { FORMAT_THREE_TABLES } from ${JSON.stringify(join(checkout, "src/storage/schema"))};
+const store = new PrivateStore(process.argv[2]);
+const document = store.ensureDocument("/fixture/first-rebuild.md");
+store.bodyRevisions.record(document.id, "# One\\n", null, 1);
+store.bodyRevisions.record(document.id, "# Two\\n", "human", 2);
+store.observe({ documentId: document.id }, "agent", 0, "sha256:x");
+store.close();
+const db = new Database(process.argv[2]);
+for (const table of FORMAT_THREE_TABLES) db.exec("DROP TABLE " + table);
+db.exec("PRAGMA user_version = 2");
+db.close();
+console.log(document.id);`);
+  const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite")]);
+  expect(made.stderr.toString()).toBe("");
+  const document = { id: made.stdout.toString().trim() };
+  await writeFile(join(source, "preferences.json"), "{}\n");
+  const counts = (path: string) => {
+    const db = new Database(path, { readonly: true });
+    try {
+      const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all();
+      return Object.fromEntries(tables.map(({ name }) => [name, (db.query(`SELECT count(*) AS n FROM ${name}`).get() as { n: number }).n]));
+    } finally { db.close(); }
+  };
+  return { root, source, documentId: document.id, counts };
+}
+
+test("converts a first-rebuild store (format 2) in place: a backup first, then format 3's tables and every row as it was", async () => {
+  const { root, source, documentId, counts } = await formatTwo();
+  const report = convert(root, "--config", source);
+  expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [] });
+  const before = counts(join(report.backup, "tether.sqlite"));
+  expect(before).not.toHaveProperty("body_baselines");
+  expect(before.body_revisions).toBe(2);
+  // A first-rebuild backup is the backup that release's `tether backup` writes.
+  expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
+  for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
+  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0 });
+  const store = new PrivateStore(join(source, "tether.sqlite"));
+  try {
+    expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
+    expect(store.bodyRevisions.since(documentId, bodyRevision("# One\n"))?.map(version => version.body)).toEqual(["# One\n", "# Two\n"]);
+  } finally { store.close(); }
+  expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "not_old_store" });
+});
+
+test("converts a first-rebuild backup to a format-3 backup that restores", async () => {
+  const { root, source, counts } = await formatTwo();
+  const backup = join(root, "first-rebuild-backup"), output = join(root, "converted");
+  await mkdir(backup);
+  // As the first rebuild's `tether backup` wrote it.
+  const live = new Database(join(source, "tether.sqlite"), { readonly: true });
+  live.query("VACUUM INTO ?").run(join(backup, "tether.sqlite"));
+  live.close();
+  await writeFile(join(backup, "preferences.json"), await readFile(join(source, "preferences.json")));
+  await writeManifest(backup, "tether-backup-v2");
+  const report = convert(root, "--backup", backup, "--output", output);
+  expect(report).toMatchObject({ exit: 0, ok: true, backup: null });
+  expect(await verifyManifest(output, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
+  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0 });
+  const restored = await restoreState(output, join(root, "restored"));
+  expect(restored.files).toBe(2);
+  new PrivateStore(join(restored.directory, "tether.sqlite")).close();
+});
+
+test("refuses a format-2 store whose tables differ from the first rebuild's", async () => {
+  const { root, source } = await formatTwo();
+  const db = new Database(join(source, "tether.sqlite"));
+  db.exec("CREATE TABLE stray (id TEXT)");
+  db.close();
+  const before = hash(await readFile(join(source, "tether.sqlite")));
+  expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "unknown_schema", unknown: ["table stray"] });
+  expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(before);
 });

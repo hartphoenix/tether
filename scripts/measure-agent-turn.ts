@@ -25,12 +25,15 @@ type Turn = { calls: string[]; bytes: number; textBytes: number; results: unknow
 /** Register the agent on a test host and press Go as the human; return the message the agent receives. */
 async function pressGo(daemon: any, path: string, operationId: string): Promise<{ text: string; review?: any }> {
   const { documentId, machineId } = await daemon.service.open(path);
+  const lease = daemon.hostTurns.lease("local", "measure-host", "measure");
   if (!daemon.hostTurns.subscriptions().some((s: any) => s.documentId === documentId)) {
-    daemon.hostTurns.lease("local", "measure-host", "measure");
     daemon.hostTurns.register({ documentId, machineId, path, agentId, recipientId: agentId, hostId: "measure-host", owner: "local", behavior: "steer" });
   }
   await daemon.turnOperation("send", { documentId, agentId, operationId }, true);
   const signal = daemon.hostTurns.snapshot("local", "measure-host").signals.find((s: any) => s.operationId === operationId);
+  // The host sends it; the agent's first call on the document proves it arrived.
+  daemon.hostTurns.update("local", "measure-host", lease.token, signal.signalId, "claim");
+  daemon.hostTurns.update("local", "measure-host", lease.token, signal.signalId, "sent");
   const carried = /<tether-review>([\s\S]*)<\/tether-review>/.exec(signal.text)?.[1];
   return { text: signal.text, ...(carried ? { review: JSON.parse(carried) } : {}) };
 }
@@ -59,7 +62,8 @@ async function run(encoding: "mcp" | "cli") {
       await cli(["reply", path, id, ...human, "--operation-id", `f${index}`], `Thanks; one more note on ${index}. ${"Consider this too. ".repeat(6)}`);
     }
     const seen = await cli(["pending", path, ...agent]);
-    await cli(["acknowledge", path, ...agent, "--cursor", seen.data.cursor, "--operation-id", "baseline"]);
+    // Code before the agent-surface build acknowledges a cursor; later code, the last review shown.
+    await cli(["acknowledge", path, ...agent, ...(seen.data.cursor ? ["--cursor", seen.data.cursor] : []), "--operation-id", "baseline"]);
     // The human's work since: three threads resolved, a new reply in the fourth, two distant edits.
     for (const [index, id] of threads.slice(0, 3).entries()) await cli(["resolve", path, id, ...human, "--operation-id", `r${index}`]);
     const open = threads[3]!;
@@ -91,17 +95,19 @@ async function run(encoding: "mcp" | "cli") {
       // Today's instructions: make each `next` call before acknowledging.
       const queue = [...(review.next ?? [])];
       while (queue.length) { const next = queue.shift(); queue.push(...((await call(next.tool, next.arguments)).next ?? [])); }
-      await call("read", { doc: path, mode: "diff", from: review.acknowledgedBodyRevision ?? review.pending?.acknowledgedBodyRevision });
+      // Later code carries the changed lines in the review as `changes`, with no revision to diff from.
+      const from = review.acknowledgedBodyRevision ?? review.pending?.acknowledgedBodyRevision;
+      if (from) await call("read", { doc: path, mode: "diff", from });
       await call("reply", { doc: path, actor, id: open, text: "Answered: paragraph 28 now matches.", operation_id: "turn-reply" });
-      await call("acknowledge", { doc: path, actor, cursor: review.cursor });
+      await call("acknowledge", { doc: path, actor, ...(review.cursor ? { cursor: review.cursor } : {}) });
     } else {
       const call = async (args: string[], body?: string) => { const response = await cli(args, body); count(args[0] === "document" ? `document ${args[1]}` : args[0]!, response, response.data); return response.data; };
       const review = go.review ?? await call(["pending", path, ...agent]);
       // Today's index carries no message text: read each thread with a new message once.
       if (review.events) for (const id of new Set<string>(review.events.filter((event: any) => ["comment", "reply", "edit"].includes(event.type)).map((event: any) => event.threadId))) await call(["thread", path, id]);
-      await call(["document", "diff", path, "--from-revision", review.acknowledgedBodyRevision]);
+      if (review.acknowledgedBodyRevision) await call(["document", "diff", path, "--from-revision", review.acknowledgedBodyRevision]);
       await call(["reply", path, open, ...agent, "--operation-id", "turn-reply"], "Answered: paragraph 28 now matches.");
-      await call(["acknowledge", path, ...agent, "--cursor", review.cursor, "--operation-id", "turn-ack"]);
+      await call(["acknowledge", path, ...agent, ...(review.cursor ? ["--cursor", review.cursor] : []), "--operation-id", "turn-ack"]);
     }
     if ((await cli(["pending", path, ...agent])).data[seen.data.events ? "events" : "threads"].length) throw new Error("The turn left work unacknowledged.");
     return { encoding, calls: turn.calls, bytes: turn.bytes, dataBytes: turn.textBytes, checks: checks(turn.results, threads.slice(0, 3)) };

@@ -40,6 +40,7 @@ const UNSETTLED = `json_extract(payload, '$.state') IN ('pending', 'dispatching'
  */
 export class HostTurns {
   private listeners = new Set<() => void>();
+  private progress = new Set<(signal: HostSignal) => void>();
   private leases = new Map<string, Lease>();
   private revision: number;
   private inventories = new Map<string, ReachInventory>();
@@ -55,6 +56,12 @@ export class HostTurns {
     return !!lease && lease.until > this.now();
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  /** Called with each Go that arrives (accepted) or whose turn finishes (completed). */
+  onProgress(listener: (signal: HostSignal) => void): () => void { this.progress.add(listener); return () => { this.progress.delete(listener); }; }
+  private progressed(signal: HostSignal): void {
+    if (signal.handoff || signal.state !== "accepted" && signal.state !== "completed") return;
+    for (const listener of this.progress) listener(signal);
+  }
   private changed(): void {
     this.db.query("UPDATE host_turn_meta SET revision=revision+1").run();
     this.revision++;
@@ -185,9 +192,9 @@ export class HostTurns {
   }
   /**
    * Build an invitation for a press; publishing it is a separate durable step. `review` is what the
-   * Go carries: the agent's review as review_start returns it.
+   * Go carries: the agent's review as review_start returns it; `seen`, what that review showed.
    */
-  prepare(documentId: string, agentId: string, operationId: string, review?: string): HostSignal {
+  prepare(documentId: string, agentId: string, operationId: string, review?: string, seen?: HostSignal["seen"]): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
@@ -199,7 +206,7 @@ export class HostTurns {
     const signalId = crypto.randomUUID();
     const marker = goMarker(subscription.path, documentId, signalId);
     return { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
-      text: review === undefined ? marker : `${goReview(review)}\n\n${marker}` };
+      text: review === undefined ? marker : `${goReview(review)}\n\n${marker}`, ...(review !== undefined && seen ? { seen } : {}) };
   }
   /**
    * Publish a prepared invitation once. A press is never refused: an earlier press of the same
@@ -279,7 +286,8 @@ export class HostTurns {
     return { revision: this.revision, subscriptions, signals: this.unsettled().filter(s => s.owner === owner && s.hostId === hostId && (s.handoff || live.has(key(s.documentId, s.agentId))))
       .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)) };
   }
-  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "requeue" | "sent" | "accepted" | "completed" | "failed", input: { position?: unknown; reason?: string } = {}): HostSignal {
+  /** `carries: false` on a claim: the route sends no review, so the Go shows the agent nothing. */
+  update(owner: string, hostId: string, token: string, signalId: string, action: "claim" | "requeue" | "sent" | "accepted" | "completed" | "failed", input: { position?: unknown; reason?: string; carries?: boolean } = {}): HostSignal {
     this.checkLease(owner, hostId, token);
     const signal = this.signal(signalId);
     if (!signal || signal.owner !== owner || signal.hostId !== hostId) throw fail("Signal does not belong to this host connection.", 403);
@@ -288,6 +296,7 @@ export class HostTurns {
     if (action === "claim") {
       if (signal.state !== "pending") throw fail("Signal was already claimed; inspect acceptance instead of sending again.");
       signal.state = "dispatching"; signal.position = input.position; delete signal.wait;
+      if (input.carries === false) delete signal.seen;
     } else if (action === "requeue") {
       // Only for a send proven not to have reached the agent: it may be sent again.
       if (signal.state !== "dispatching") throw fail("Only an unsent claim can be requeued.");
@@ -308,7 +317,7 @@ export class HostTurns {
       if (settled(signal.state)) return signal;
       signal.state = "failed"; signal.reason = input.reason?.slice(0, 400) ?? "The host could not deliver this Go.";
     }
-    this.saveSignal(signal); this.changed(); return signal;
+    this.saveSignal(signal); this.changed(); this.progressed(signal); return signal;
   }
   /**
    * The agent made a call on the document: any Go of its registration there that was sent but not
@@ -320,6 +329,7 @@ export class HostTurns {
     const at = new Date(this.now()).toISOString();
     for (const signal of proven) { signal.state = "accepted"; signal.sentAt ??= at; signal.acceptedAt = at; delete signal.reason; this.saveSignal(signal); }
     this.changed();
+    for (const signal of proven) this.progressed(signal);
   }
   private activityKey(owner: string, hostId: string, recipientId: string): string { return JSON.stringify([owner, hostId, recipientId]); }
   /**
@@ -332,6 +342,7 @@ export class HostTurns {
     const id = this.activityKey(owner, hostId, recipientId), was = this.activities.get(id)?.running;
     this.activities.set(id, { running });
     let changed = was !== running;
+    const ended: HostSignal[] = [];
     if (!running) {
       const at = input.at ?? this.now();
       for (const signal of this.unsettled()) {
@@ -341,10 +352,11 @@ export class HostTurns {
         } else if (signal.state === "sent" && Date.parse(signal.sentAt!) < at) {
           signal.state = "failed"; signal.reason = GO_REASONS.idleWithoutCall;
         } else continue;
-        this.saveSignal(signal); changed = true;
+        this.saveSignal(signal); changed = true; ended.push(signal);
       }
     }
     if (changed) this.changed();
+    for (const signal of ended) this.progressed(signal);
   }
   /** Fail each Go a host took but cannot look up, once the agent has not acted on it within the limit. */
   expire(): void {

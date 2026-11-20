@@ -29,12 +29,12 @@ test("CLI quote candidates, editing, bounded reads and moving preserve one conve
   const threadId = comment.mutation.appliedEventId;
   expect((await f.cli(["event", f.path, threadId])).event.id).toBe(threadId);
   const reply = await f.cli(["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "reply", "--body-file", "-"]);
-  await f.cli(["edit", f.path, threadId, reply.mutation.appliedEventId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "edit", "--expected-thread-sequence", "2", "--body-file", "-"], "Edited reply");
+  await f.cli(["edit", f.path, threadId, reply.mutation.appliedEventId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "edit", "--body-file", "-"], "Edited reply");
   const page = await f.cli(["thread", f.path, threadId, "--limit", "1", "--max-bytes", "2048"]);
   expect(page.messages).toHaveLength(1); expect(page.continuation).toBeTruthy();
   const next = await f.cli(["thread", f.path, threadId, "--limit", "1", "--continuation", page.continuation]);
   expect(next.messages[0].body).toBe("Edited reply");
-  await f.cli(["delete", f.path, threadId, reply.mutation.appliedEventId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "delete", "--expected-thread-sequence", "3"]);
+  await f.cli(["delete", f.path, threadId, reply.mutation.appliedEventId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "delete"]);
   expect((await f.cli(["thread", f.path, threadId])).messages).toHaveLength(1);
   expect((await f.cli(["operation", f.path, "--operation-id", "edit"])).outcome).toBe("applied");
   const outline = await f.cli(["document", "outline", f.path]); expect(outline.headings[0].title).toBe("Title");

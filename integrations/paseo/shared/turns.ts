@@ -22,6 +22,8 @@ export type HostSignal = HostSubscription & {
   /** A handoff sends a prompt without granting a Go registration. */
   handoff?: boolean;
   create?: { workspaceId: string; templateId?: string };
+  /** What the Go's review showed the agent, recorded as shown once the Go arrives. Absent when the Go carries no review. */
+  seen?: { through: number; bodyRevision: string; order: number };
 };
 export const settled = (state: InvitationState) => state === "completed" || state === "failed" || state === "cancelled";
 

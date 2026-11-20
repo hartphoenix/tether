@@ -2,10 +2,10 @@ import type { Database } from "bun:sqlite";
 
 /**
  * The private store's one schema. A store written by Tether 0.1.5 or earlier
- * has `user_version` 0 and is converted once by `scripts/convert-store.ts`,
- * which builds its output with this function too.
+ * has `user_version` 0, and one from the first rebuild has 2; each is converted
+ * once by `scripts/convert-store.ts`, which builds its output with this file too.
  */
-export const STORE_FORMAT = 2;
+export const STORE_FORMAT = 3;
 
 export function createSchema(db: Database): void {
   db.exec(`
@@ -185,5 +185,20 @@ export function createSchema(db: Database): void {
     CREATE TABLE chat_deleted (scope TEXT PRIMARY KEY);
     CREATE TABLE chat_accepted_drafts (scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(scope, id));
   `);
+  addFormatThree(db);
   db.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
+}
+
+/** The tables format 3 adds to format 2. */
+export const FORMAT_THREE_TABLES = ["body_baselines"];
+
+/** Format 3's addition to format 2. The conversion adds it to a format-2 store, and carries nothing else. */
+export function addFormatThree(db: Database): void {
+  db.exec(`
+    -- The text a reader save would have had with no edit: lines that differ only from it are respellings.
+    CREATE TABLE body_baselines (
+      seq INTEGER PRIMARY KEY REFERENCES body_revisions(seq) ON DELETE CASCADE,
+      baseline TEXT NOT NULL
+    );
+  `);
 }

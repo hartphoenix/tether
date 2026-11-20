@@ -48,7 +48,7 @@ import { anchorForQuote, quoteCandidates } from "./quote-anchor";
 import { AgentReads, selection } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
-import { AnnotationLedgerError, type CommentEvent } from "../core/index";
+import { AnnotationLedgerError, bodyRevision, type CommentEvent } from "../core/index";
 import { markdownTitle } from "../core/markdown-title";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
@@ -355,7 +355,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     deletePrivateData: async (path: string, onlyWithoutConversation?: boolean, documentId?: string) => {
     const reference = documentId ? { documentId } : path;
     const deleted = documentId ?? privateStore.documentForPath(path)?.id;
-    agentReads.forget(reference);
     await service.deleteConversation(reference, onlyWithoutConversation);
     // Views and unused tickets follow the record; the reference cascade removes the views.
     if (deleted) for (const [ticket, pending] of tickets) if (pending.documentId === deleted) tickets.delete(ticket);
@@ -365,6 +364,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const hostTurns = new HostTurns(privateStore.db, now);
   const turnRoutes = registerTurnRoutes(hostTurns, config, options, signal =>
     captureTurnAnnotations(chatStore, { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) }, signal.signalId, signal.text).text);
+  const stopGoProgress = hostTurns.onProgress(signal => goProgress(signal));
   const localTurns = turnRoutes.local;
   localTurns.start();
   const turnHandoffs = new TurnHandoffs(privateStore.db, now);
@@ -643,7 +643,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (body.confirmed !== true) throw Object.assign(new Error("Confirm deleting the selected conversations."), { code: "confirmation_required" });
       if (action === "delete") return recents.delete(selected, target);
       const records = await Promise.all(selected.map(reference => folioRecord(reference)));
-      for (const record of records) { const reference = {documentId:record.id}; agentReads.forget(reference); await service.deleteConversation(reference); }
+      for (const record of records) { await service.deleteConversation({documentId:record.id}); }
       await recents.refresh();
       return { cleared: records.map(record => record.path), documentIds:records.map(record => record.id) };
     }
@@ -902,13 +902,31 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /**
    * A press, carrying the agent's review: every new comment with its passage, as review_start
    * returns it, with no size limit. A document that can't be read is no reason to refuse the press;
-   * the Go then carries no review and the agent reads it itself.
+   * the Go then carries no review and the agent reads it itself. The review counts as shown once
+   * the Go arrives (`goProgress`), in the order it was taken.
    */
   const hostPress = async (documentId: string, agentId: string, operationId: string) => {
-    const review = await readSource({ documentId }, (document, source) =>
-      JSON.stringify(agentReads.pending(document, source, { actor: agentId, consumer: agentId, whole: true }))).catch(() => undefined);
-    return turnRoutes.request(documentId, agentId, operationId, review);
+    const carried = await readSource({ documentId }, (document, source) => {
+      const { result, through, revision } = agentReads.review(document, source, { actor: agentId, consumer: agentId, whole: true });
+      return { review: JSON.stringify(result), seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
+    }).catch(() => undefined);
+    return turnRoutes.request(documentId, agentId, operationId, carried?.review, carried?.seen);
   };
+  /**
+   * A Go that arrived shows its agent the review it carried; when its turn finishes, Tether
+   * acknowledges that review for the agent. A Go whose route carried no review leaves both to the agent.
+   */
+  function goProgress(signal: HostSignal): void {
+    if (!signal.seen) return;
+    const document = { documentId: signal.documentId };
+    try {
+      const { cursor } = privateStore.observe(document, signal.agentId, signal.seen.through, signal.seen.bodyRevision, now(), { order: signal.seen.order, cursor: `r-go-${signal.signalId}` });
+      if (signal.state === "completed") privateStore.acknowledge(document, signal.agentId, signal.agentId, cursor, now());
+    } catch (cause) {
+      // The agent already acknowledged a later review, or the document is gone: nothing to record.
+      if (!(cause instanceof PrivateStoreConflictError || cause instanceof PrivateStoreDocumentNotFoundError)) throw cause;
+    }
+  }
   /** Name a new role after its document; explicit names fail on collision, generated ones get a deterministic suffix. */
   function claimDocumentRole(roleId: string, title: string, name?: string, icon?: string): void {
     const cleanTitle = title.replace(/[\p{Cc}]/gu, "").trim().slice(0, 44);
@@ -946,6 +964,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return true;
         }).immediate();
         if (changed) await bodyAttribution.sync();
+        await reviewedAsAdded(grant.documentId, roleId);
         await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
         const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, grant.path, identity.name);
@@ -954,6 +973,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     } catch (cause) {
       return refuse((cause as { code?: string }).code ?? "go_registration_failed", diagnosticText(cause instanceof Error ? cause.message : String(cause)));
     }
+  }
+  /** A document counts as reviewed by the agent that adds it, as of the add: its body, not its threads. */
+  async function reviewedAsAdded(documentId: string, agentId: string): Promise<void> {
+    const revision = bodyRevision(await service.source(documentId));
+    privateStore.bodyRevisions.publish(documentId, revision);
+    privateStore.reviewedBody({ documentId }, agentId, revision, now());
   }
   /** Go results for each added document, in selection order. */
   async function agentGoEach(references: Array<string | { documentId: string }>, caller: Record<string, unknown>) {
@@ -1033,7 +1058,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         instructions: [
           recipientInstruction(recipientId),
           `Use ${JSON.stringify(identity.name)} for --actor and keep your own session identity.`,
-          "Read `context`: the document and its review. Handle each thread, then acknowledge the review's cursor; a `continuation` gives the rest with `pending --continuation`, and a cut body is whole in `document read`. Use the same CLI and profile. Acknowledgement records review, not registration.",
+          "Read `context`: the document and its review. Handle each thread, then acknowledge; a `continuation` gives the rest with `pending --continuation`, and a cut body is whole in `document read`. Use the same CLI and profile. Acknowledgement records review, not registration.",
           `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
         ] };
       try {
@@ -1154,6 +1179,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId, recipientId, hostId, owner: "local",
             label: body.label as string | undefined });
           await bodyAttribution.sync();
+          await reviewedAsAdded(grant.documentId!, agentId);
           return { registration: hostTurns.agents(grant.documentId!).find(s => s.agentId === agentId), identity: privateStore.identities.resolve([agentId], now())[0] };
         });
       });
@@ -1224,13 +1250,17 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * the control routes and so the CLI and the agent tools are encodings of these.
    */
 
-  /** A review event: comment, reply, resolve, reopen, edit, delete, reanchor or acknowledge. */
-  async function appendReview(documentId: string, body: Record<string, unknown>, action: string, requestFingerprint?: unknown): Promise<MutationDocumentSnapshot> {
+  /**
+   * A review event: comment, reply, resolve, reopen, edit, delete, reanchor or acknowledge.
+   * `acknowledgesThrough`, for an agent's reply, is how far it acknowledges its thread.
+   */
+  async function appendReview(documentId: string, body: Record<string, unknown>, action: string, requestFingerprint?: unknown, acknowledgesThrough?: number): Promise<MutationDocumentSnapshot> {
     const type = action === "acknowledge" ? "ack" : action;
     const result = await service.appendEvent({
       documentId, requestFingerprint,
       expectedBodyRevision: expectedBodyRevision(body), evidenceData: body.evidenceData, currentVisualRevision: body.currentVisualRevision,
       event: selectEvent({ ...body, type, ...(type === "edit" || type === "reply" ? { body: textBody(body) } : {}) }, type),
+      acknowledgesThrough,
       cursor: typeof body.cursor === "string" ? body.cursor : undefined,
       consumer: typeof body.consumer === "string" ? body.consumer : undefined,
       operationId: typeof body.operationId === "string" ? body.operationId : undefined,
@@ -1244,9 +1274,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /** Save a whole body. `baseline` is the text a reader would have saved with no edit, so an agent's diff leaves out what the save only respelled. */
   async function saveDocument(documentId: string, input: { body: string; expectedBodyRevision: string; expectedLocationVersion: number; authorId: string | null; baseline: string | null }) {
     await bodyAttribution.flush();
-    const saved = await service.saveBody({ documentId, body: input.body, authorId: input.authorId, expectedBodyRevision: input.expectedBodyRevision, expectedLocationVersion: input.expectedLocationVersion });
-    agentReads.saved({ documentId }, input.expectedBodyRevision, input.body, input.baseline);
-    return saved;
+    return service.saveBody({ documentId, body: input.body, authorId: input.authorId, expectedBodyRevision: input.expectedBodyRevision, expectedLocationVersion: input.expectedLocationVersion, baseline: input.baseline });
   }
 
   /** Move a document's file; its record keeps its ID, so views, Go registrations and conversation follow. */
@@ -1300,10 +1328,23 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const saved = await appendReview(grant.documentId, { actor: body.actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision, operationId: body.operationId }, "comment", requestFingerprint);
       return { ...mutationSummary(saved), selection: selection(anchor, saved.body) };
     }),
-    "/control/review/reply": review("reply"),
+    "/control/review/reply": body => withControlDocument(body, async ({ documentId }) => {
+      const document = { documentId }, actor = body.actor as string;
+      // The call itself proves any Go sent here arrived, so its review counts as shown.
+      hostTurns.arrived(documentId, actor);
+      const shown = privateStore.shownThrough(document, actor, body.threadId);
+      const saved = await appendReview(documentId, body, "reply", undefined, shown);
+      const unseen = agentReads.unseen(document, saved.mutation.appliedEventId!);
+      return { ...mutationSummary(saved), ...(unseen.length ? { messages: unseen } : {}) };
+    }),
     "/control/review/resolve": review("resolve"),
     "/control/review/reopen": review("reopen"),
-    "/control/review/acknowledge": review("acknowledge"),
+    "/control/review/acknowledge": async body => {
+      const { documentId } = await controlDocument(body);
+      // A Go that arrived counts as the last review shown.
+      hostTurns.arrived(documentId, body.actor);
+      return mutationSummary(await appendReview(documentId, body, "acknowledge"));
+    },
   };
 
   async function unsignedOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
@@ -1330,6 +1371,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         const registration = await recents.record(path);
         if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "agent_session_required", message: sessionRequirements.creation }, hostSynchronized: registration.hostSynchronized };
         const assigned = await handoffOperation("assign", { ...body, handoff });
+        await reviewedAsAdded(document.documentId, (assigned as { identity: { id: string } }).identity.id);
         return { ...document, ...assigned, created: true, go: { registered: true }, hostSynchronized: registration.hostSynchronized };
       } catch (cause) {
         return { path, created: true, outcome: "partially_applied", go: { registered: false },
@@ -2148,6 +2190,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       chatStore.close();
       stopping = (async () => {
       stopBodyHost();
+      stopGoProgress();
       stopReaderDocuments(); stopReaderIdentities(); stopReaderHostTurns();
       readerEvents.closeAll(); observer.close();
       await bodyAttribution.flush();

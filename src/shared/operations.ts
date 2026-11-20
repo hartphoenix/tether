@@ -67,7 +67,6 @@ export const operationArguments: Record<string, OperationArgument> = {
   text: { schema: string("Markdown text."), field: "body", cli: "--body-file", kind: "file" },
   resolve: { schema: { type: "boolean", description: "Resolve the thread after replying." } },
   status: { schema: { type: "string", enum: ["open", "resolved"], description: "New thread status." } },
-  expected_sequence: { schema: integer("Fail if the thread has moved past this sequence."), field: "expectedThreadSequence", cli: "--expected-thread-sequence", kind: "integer" },
   operation_id: { schema: string("Reuse to retry a mutation safely; generated when absent."), field: "operationId", cli: "--operation-id" },
   quote: { schema: string("Exact passage text to anchor the comment to."), field: "quote", cli: "--quote" },
   prefix: { schema: string("Text just before the quote, to choose among repeats."), field: "prefix", cli: "--prefix" },
@@ -78,7 +77,6 @@ export const operationArguments: Record<string, OperationArgument> = {
   from: { schema: string("Body revision to diff from."), field: "fromRevision", cli: "--from-revision" },
   event: { schema: string("Event ID, for event."), field: "eventId", cli: 1 },
   offset: { schema: integer("Start offset, for a body page, outline or a cut event.", 0), field: "offset", cli: "--offset", kind: "integer" },
-  cursor: { schema: string("The cursor review_start returned."), field: "cursor", cli: "--cursor" },
   caller: { kind: "caller" },
   paths: { schema: { type: "array", items: { type: "string" }, minItems: 1, description: "Markdown paths to add to Folio." }, field: "paths", cli: 0, kind: "paths" },
   // CLI-only: fragment paging and consumer selection.
@@ -112,7 +110,7 @@ export const operations: readonly Operation[] = [
       name: "pending", httpRoute: "/control/review/pending",
       usage: "tether pending <file> --actor <name> [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
       arguments: ["doc", "actor", "agent_id", "consumer", "limit", "max_bytes", "continuation"], required: ["doc", "actor"],
-      result: value => Array.isArray(value.threads) && isString(value.cursor) && isString(value.bodyRevision) && ["never_reviewed", "current", "changed"].includes(value.reviewState as string) && (value.reviewState !== "changed" || isString(value.acknowledgedBodyRevision)),
+      result: value => Array.isArray(value.threads) && (value.changes === undefined || isString(value.changes)),
     }],
   },
   {
@@ -125,28 +123,28 @@ export const operations: readonly Operation[] = [
       name: "thread", httpRoute: "/control/review/thread",
       usage: "tether thread <file> <thread-id> [--before-sequence <seq>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
       arguments: ["doc", "id", "before", "limit", "max_bytes", "continuation"], required: ["doc", "id"],
-      result: value => isString(value.bodyRevision) && isObject(value.thread) && isString(value.thread.id) && typeof value.thread.sequence === "number" && Array.isArray(value.messages),
+      result: value => isObject(value.thread) && isString(value.thread.id) && Array.isArray(value.messages),
     }],
   },
   {
     name: "reply",
-    description: "Reply in a thread, optionally resolving it; the reply acknowledges the thread.",
+    description: "Reply in a thread, optionally resolving it; returns any messages there you hadn't seen.",
     readOnly: false,
-    arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "expected_sequence", "operation_id"],
+    arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "operation_id"],
     required: ["doc", "actor", "id", "text"],
-    commands: [mutation("reply", "tether reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]",
-      [...review, "text", "operation_id", "expected_sequence"], ["doc", "id", "actor", "text", "operation_id"])],
+    commands: [mutation("reply", "tether reply <file> <thread-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id>",
+      [...review, "text", "operation_id"], ["doc", "id", "actor", "text", "operation_id"])],
   },
   {
     name: "set_status",
     description: "Resolve or reopen a thread.",
     readOnly: false,
-    arguments: ["doc", "actor", "agent_id", "id", "status", "expected_sequence", "operation_id"],
+    arguments: ["doc", "actor", "agent_id", "id", "status", "operation_id"],
     required: ["doc", "actor", "id", "status"],
     commands: (["resolved", "open"] as const).map(status => {
       const name = status === "resolved" ? "resolve" : "reopen";
-      return mutation(name, `tether ${name} <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]`,
-        [...review, "operation_id", "expected_sequence"], ["doc", "id", "actor", "operation_id"], { status });
+      return mutation(name, `tether ${name} <file> <thread-id> --actor <name> [--agent-id <id>] --operation-id <id>`,
+        [...review, "operation_id"], ["doc", "id", "actor", "operation_id"], { status });
     }),
   },
   {
@@ -206,12 +204,12 @@ export const operations: readonly Operation[] = [
   },
   {
     name: "acknowledge",
-    description: "Record that you handled the review up to a cursor: body changes, threads not replied to.",
+    description: "Record that you handled the last review Tether showed you.",
     readOnly: false,
-    arguments: ["doc", "actor", "agent_id", "cursor"],
-    required: ["doc", "actor", "cursor"],
-    commands: [mutation("acknowledge", "tether acknowledge <file> --actor <name> [--agent-id <id>] --cursor <cursor> --operation-id <id> [--consumer <consumer>]",
-      ["doc", "actor", "agent_id", "cursor", "operation_id", "consumer"], ["doc", "actor", "cursor", "operation_id"])],
+    arguments: ["doc", "actor", "agent_id"],
+    required: ["doc", "actor"],
+    commands: [mutation("acknowledge", "tether acknowledge <file> --actor <name> [--agent-id <id>] --operation-id <id> [--consumer <consumer>]",
+      ["doc", "actor", "agent_id", "operation_id", "consumer"], ["doc", "actor", "operation_id"])],
   },
   {
     name: "folio_add",

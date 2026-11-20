@@ -33,7 +33,7 @@ export type ParsedCommand = {
 const focusFlags = { "--focus": {}, "--no-focus": {}, "--host": { value: true } } as const;
 const budgetFlags = { "--max-bytes": { value: true }, "--continuation": { value: true } } as const;
 const mutationActorFlags = { "--actor": { value: true }, "--agent-id": { value: true } } as const;
-const operationFlags = { "--operation-id": { value: true }, "--expected-thread-sequence": { value: true } } as const;
+const operationFlags = { "--operation-id": { value: true } } as const;
 // Commands for agent-facing operations come from the operation table.
 const tableSpec = (name: string): CommandSpec => cliSpec(operationCommand(name)!);
 export const commandSpecs: Record<string, CommandSpec> = {
@@ -80,8 +80,8 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "document.outline": tableSpec("document.outline"),
   "document.context": tableSpec("document.context"),
   "document.diff": tableSpec("document.diff"),
-  edit: { name: "edit", usage: "tether edit <file> <thread-id> <target-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id> [--expected-thread-sequence <seq>]", min: 3, max: 3, flags: { ...mutationActorFlags, ...operationFlags, "--body-file": { value: true } }, required: ["--actor", "--body-file", "--operation-id"] },
-  delete: { name: "delete", usage: "tether delete <file> <thread-id> <target-id> --actor <name> [--agent-id <id>] --operation-id <id> [--expected-thread-sequence <seq>]", min: 3, max: 3, flags: { ...mutationActorFlags, ...operationFlags }, required: ["--actor", "--operation-id"] },
+  edit: { name: "edit", usage: "tether edit <file> <thread-id> <target-id> --actor <name> [--agent-id <id>] --body-file <file|-> --operation-id <id>", min: 3, max: 3, flags: { ...mutationActorFlags, ...operationFlags, "--body-file": { value: true } }, required: ["--actor", "--body-file", "--operation-id"] },
+  delete: { name: "delete", usage: "tether delete <file> <thread-id> <target-id> --actor <name> [--agent-id <id>] --operation-id <id>", min: 3, max: 3, flags: { ...mutationActorFlags, ...operationFlags }, required: ["--actor", "--operation-id"] },
   "quote-candidates": tableSpec("quote-candidates"),
   operation: { name: "operation", usage: "tether operation <file> --operation-id <id>", min: 1, max: 1, flags: { "--operation-id": { value: true } }, required: ["--operation-id"] },
   event: tableSpec("event"),
@@ -177,7 +177,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
     if (view !== undefined && view !== "active" && view !== "archive" && view !== "all") usage("--view must be active, archive, or all.");
     const sort = flags.get("--sort");
     if (typeof sort === "string" && !["opened", "modified", "activity", "added", "created", "name"].includes(sort)) usage("--sort must be opened, modified, activity, added, created, or name.");
-    for (const name of ["--before-sequence", "--limit", "--expected-thread-sequence", "--max-bytes", "--radius"] as const) {
+    for (const name of ["--before-sequence", "--limit", "--max-bytes", "--radius"] as const) {
       const value = flags.get(name);
       if (typeof value === "string") positiveInteger(value, name);
     }

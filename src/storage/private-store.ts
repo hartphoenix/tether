@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { STORE_FORMAT, createSchema } from "./schema";
 import { resolveConfig, type TetherConfig } from "../server/config";
-import { isPreRebuildStore, StoreNeedsConversionError } from "./conversion";
+import { isOlderStore, StoreNeedsConversionError } from "./conversion";
 import { dirname, join } from "node:path";
 import {
   appendAnnotationEvent,
@@ -102,7 +102,7 @@ export class PrivateStore {
   /** Create a new store, open one in the current format, or refuse anything else. */
   private open(config?: TetherConfig): void {
     const format = (this.db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (isPreRebuildStore(this.db)) throw new StoreNeedsConversionError({ config: config ?? resolveConfig({ configDir: dirname(this.path) }) });
+    if (isOlderStore(this.db)) throw new StoreNeedsConversionError({ config: config ?? resolveConfig({ configDir: dirname(this.path) }) });
     if (format !== 0 && format !== STORE_FORMAT) throw Object.assign(new Error(`This Tether data has an unsupported format (${format}).`), { code: "store_format_unsupported", status: 409 });
     this.db.exec("PRAGMA foreign_keys = ON");
     if (this.path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");
@@ -203,6 +203,8 @@ export class PrivateStore {
     payloadHash: string;
     expectedConversationRevision?: string;
     expectedThreadSequence?: number;
+    /** For a reply: how far it acknowledges its thread, the most of it its author had been shown. */
+    acknowledgesThrough?: number;
     now?: number;
   }): MutationReceipt {
     const transact = this.db.transaction((): MutationReceipt => {
@@ -231,7 +233,8 @@ export class PrivateStore {
           documentId: document.id, seq: event.seq, id: event.id, type: event.type, actor: event.actor, createdAt: event.createdAt,
           threadId: "threadId" in event ? event.threadId : null, targetId: "targetId" in event ? event.targetId : null,
           body: "body" in event ? event.body : null, anchorJson: "anchor" in event ? JSON.stringify(event.anchor) : null,
-          throughSeq: event.type === "ack" ? event.throughSeq : null, bodyRevision: event.type === "ack" ? event.bodyRevision : null,
+          throughSeq: event.type === "ack" ? event.throughSeq : event.type === "reply" ? input.acknowledgesThrough ?? null : null,
+          bodyRevision: event.type === "ack" ? event.bodyRevision : null,
           payloadJson: JSON.stringify(event),
         });
       const receipt: MutationReceipt = { operationId: input.operationId, appliedEventId: event.id, appliedSequence: event.seq, eventId: event.id, sequence: event.seq, replayed: false };
@@ -267,15 +270,57 @@ export class PrivateStore {
     transact.immediate();
   }
 
-  observe(path: DocumentReference, consumer: string, throughSequence: number, bodyRevision: string, now = Date.now()): ReviewObservation {
+  /** The next place in the order reviews are taken; a Go takes one when pressed and is recorded as shown later. */
+  observationOrder(): number {
+    return (this.db.query("UPDATE observation_clock SET value=value+1 WHERE id=1 RETURNING value").get() as { value: number }).value;
+  }
+
+  /**
+   * Record a review shown to `consumer`. A Go's review passes the order it took when pressed and
+   * its own cursor, so recording it again changes nothing.
+   */
+  observe(path: DocumentReference, consumer: string, throughSequence: number, bodyRevision: string, now = Date.now(), taken?: { order: number; cursor: string }): ReviewObservation {
     const document = this.requireDocument(path);
-    const cursor = `r-${crypto.randomUUID()}`;
+    const cursor = taken?.cursor ?? `r-${crypto.randomUUID()}`;
     this.db.query("DELETE FROM review_observations WHERE created_at < ?").run(now - REVIEW_CURSOR_LIFETIME_MS);
     this.db.query("DELETE FROM agent_continuations WHERE created_at < ?").run(now - REVIEW_CURSOR_LIFETIME_MS);
-    const order = this.db.query("UPDATE observation_clock SET value=value+1 WHERE id=1 RETURNING value").get() as {value:number};
-    this.db.query("INSERT INTO review_observations(cursor,document_id,consumer,through_seq,body_revision,created_at,observation_order) VALUES (?,?,?,?,?,?,?)")
-      .run(cursor, document.id, consumer, throughSequence, bodyRevision, now, order.value);
-    return { cursor, documentId: document.id, consumer, throughSequence, bodyRevision, observationOrder: order.value };
+    const order = taken?.order ?? this.observationOrder();
+    this.db.query("INSERT OR IGNORE INTO review_observations(cursor,document_id,consumer,through_seq,body_revision,created_at,observation_order) VALUES (?,?,?,?,?,?,?)")
+      .run(cursor, document.id, consumer, throughSequence, bodyRevision, now, order);
+    return { cursor, documentId: document.id, consumer, throughSequence, bodyRevision, observationOrder: order };
+  }
+
+  /** The cursor of the last review shown to `consumer`, or null when none was. */
+  lastObservation(path: DocumentReference, consumer: string, now = Date.now()): string | null {
+    const document = this.document(path);
+    const row = document && this.db.query("SELECT cursor FROM review_observations WHERE document_id=? AND consumer=? AND created_at>=? ORDER BY observation_order DESC LIMIT 1")
+      .get(document.id, consumer, now - REVIEW_CURSOR_LIFETIME_MS) as { cursor: string } | null;
+    return row?.cursor ?? null;
+  }
+
+  /**
+   * How far `consumer` has been shown a thread: every event up to this sequence was in a review
+   * it was shown, or before its acknowledgement, or before its own latest reply in the thread,
+   * whose result returned what it hadn't seen.
+   */
+  shownThrough(path: DocumentReference, consumer: string, threadId: string): number {
+    const document = this.requireDocument(path);
+    return (this.db.query(`SELECT MAX(
+        COALESCE((SELECT through_seq FROM acknowledgements WHERE document_id=?1 AND consumer=?2),0),
+        COALESCE((SELECT MAX(through_seq) FROM review_observations WHERE document_id=?1 AND consumer=?2),0),
+        COALESCE((SELECT MAX(seq) FROM annotation_events WHERE document_id=?1 AND actor=?2 AND type='reply' AND thread_id=?3),0)) AS seq`)
+      .get(document.id, consumer, threadId) as { seq: number }).seq;
+  }
+
+  /**
+   * A document an agent adds counts as reviewed by it as of the add: its acknowledged body becomes
+   * the current one. Its acknowledged threads stay as they were.
+   */
+  reviewedBody(path: DocumentReference, consumer: string, bodyRevision: string, now = Date.now()): void {
+    const document = this.requireDocument(path);
+    this.db.query(`INSERT INTO acknowledgements(document_id,consumer,actor,cursor,through_seq,body_revision,updated_at,observation_order)
+      VALUES (?,?,?,'added',0,?,?,0) ON CONFLICT(document_id,consumer) DO UPDATE SET body_revision=excluded.body_revision,updated_at=excluded.updated_at`)
+      .run(document.id, consumer, consumer, bodyRevision, now);
   }
 
   observation(path: DocumentReference, consumer: string, cursor: string, now = Date.now()): ReviewObservation {
@@ -318,8 +363,9 @@ export class PrivateStore {
     return observation;
   }
 
+  /** Acknowledge a review; without a cursor, the last one shown to `consumer`. */
   acknowledgeWithReceipt(input: {
-    path: DocumentReference; consumer: string; actor: string; cursor: string;
+    path: DocumentReference; consumer: string; actor: string; cursor?: string;
     operationId: string; payloadHash: string; now?: number;
   }): MutationReceipt {
     const transact = this.db.transaction((): MutationReceipt => {
@@ -330,7 +376,9 @@ export class PrivateStore {
         if (prior.payload_hash !== input.payloadHash) throw new PrivateStoreConflictError("The operation ID was already used with a different payload.");
         return { ...(JSON.parse(prior.result_json) as MutationReceipt), replayed: true };
       }
-      const observation = this.acknowledge(input.path, input.consumer, input.actor, input.cursor, input.now);
+      const cursor = input.cursor ?? this.lastObservation(input.path, input.consumer, input.now);
+      if (!cursor) throw new PrivateStoreConflictError("Nothing to acknowledge: no review was shown. Run pending first.");
+      const observation = this.acknowledge(input.path, input.consumer, input.actor, cursor, input.now);
       const receipt: MutationReceipt = { operationId: input.operationId, appliedEventId: null, appliedSequence: observation.throughSequence, eventId: null, sequence: observation.throughSequence, replayed: false };
       this.db.query("INSERT INTO mutations(document_id,operation_id,payload_hash,result_json,created_at) VALUES (?,?,?,?,?)")
         .run(document.id, input.operationId, input.payloadHash, JSON.stringify(receipt), input.now ?? Date.now());

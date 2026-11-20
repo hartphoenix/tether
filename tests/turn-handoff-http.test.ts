@@ -46,14 +46,14 @@ test("one copied assignment command creates identity, retrieves review context, 
     expect(applied.data.identity.colorSlot).toBeGreaterThan(0);
     expect(applied.data.context.document.body).toContain("# Garden editor");
     expect(applied.data.context.review.threads).toHaveLength(1);
-    expect(applied.data.context.review.reviewState).toBe("never_reviewed");
+    expect(applied.data.context.review).not.toHaveProperty("changes");
     expect((await f.cli(["turn", "assign", handoff])).data.identity).toEqual(applied.data.identity);
     expect((await f.cli(["turn", "assign", handoff], "other")).error.code).toBe("handoff_used");
     await f.restart();
     // A read-only resume works even before the host reconnects.
     const resumed = await f.cli(["turn", "resume", handoff]);
     expect(resumed.ok).toBe(true);
-    expect(resumed.data.context.review.reviewState).toBe("never_reviewed");
+    expect(resumed.data.context.review).not.toHaveProperty("changes");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
   } finally { await f.close(); }
 });
@@ -147,7 +147,7 @@ test("a lost mutation response is retried once using its durable receipt", async
     expect(applied.ok).toBe(true);
     expect(requests).toBe(2);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
-    expect(applied.data.context.review.reviewState).toBe("never_reviewed");
+    expect(applied.data.context.review).not.toHaveProperty("changes");
   } finally { globalThis.fetch = originalFetch; await f.close(); }
 });
 
@@ -357,7 +357,7 @@ test("assignment and takeover recipient IDs keep MCP review under the Go role", 
       expect(start.isError).toBeUndefined();
       const reply = await call("reply", { ...signature, id: threadId, text: "Reviewed" });
       expect(reply.isError).toBeUndefined();
-      const ack = await call("acknowledge", { ...signature, cursor: start.structuredContent.cursor });
+      const ack = await call("acknowledge", signature);
       expect(ack.isError).toBeUndefined();
       const thread = await call("thread", { id: threadId });
       expect(thread.structuredContent.messages.at(-1).actor).toBe(role);

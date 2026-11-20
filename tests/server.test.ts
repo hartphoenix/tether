@@ -585,7 +585,7 @@ describe("browser launch authorization", () => {
     await daemon.ready;
     const token = await ensureControlToken(file.config);
     const control = (route: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path: file.path, ...body }) }).then(response => response.json() as Promise<any>);
-    const seen = await control("review/pending", { actor: "assistant" });
+    const seen = { bodyRevision: bodyRevision(source) };
     const session = await exchange(daemon, file.path);
     const baseline = "- one\n- two\n\nKeep this.\n";
     const saved = await sessionFetch(daemon, session.location, session.cookie, "api/file", {

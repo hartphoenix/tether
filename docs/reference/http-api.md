@@ -56,13 +56,13 @@ An `initialize` request:
 
 | Tool | Read-only | Does | `/control/*` route |
 | --- | --- | --- | --- |
-| `review_start` | yes | Returns each thread with new activity, `reviewState` and a `cursor`, as the CLI's `pending` | `/control/review/pending` |
-| `thread` | yes | Returns one thread's whole history: status, sequence, selection and messages | `/control/review/thread` |
-| `reply` | no | Replies in a thread, resolving it when `resolve` is true; the reply acknowledges the thread up to itself | `/control/review/reply` |
+| `review_start` | yes | Returns `changes` others made to the body and each thread with new activity, as the CLI's `pending` | `/control/review/pending` |
+| `thread` | yes | Returns one thread's whole history: status, selection and messages | `/control/review/thread` |
+| `reply` | no | Replies in a thread, resolving it when `resolve` is true; the reply acknowledges the thread as far as the agent was shown it, and returns messages it hadn't seen | `/control/review/reply` |
 | `set_status` | no | Resolves or reopens a thread | `/control/review/resolve`, `/control/review/reopen` |
 | `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats | `/control/review/comment` |
 | `read` | yes | Reads the body, outline, a thread's context, a diff or one event | `/control/document/read`, `/control/document/outline`, `/control/document/context`, `/control/document/diff`, `/control/review/event` |
-| `acknowledge` | no | Records that the review up to a cursor was handled: a body change, and threads not replied to | `/control/review/acknowledge` |
+| `acknowledge` | no | Records that the last review shown to the agent was handled: its changes, and threads not replied to | `/control/review/acknowledge` |
 | `folio_add` | no | Adds Markdown files to Folio | `/control/folio/add` |
 
 No tool sends a turn: only the human can press Go.
@@ -79,7 +79,7 @@ No tool sends a turn: only the human can press Go.
 
 Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`. A successful response is the result data as JSON. The CLI wraps that data in its protocol-v1 envelope, described in [protocol details](protocol.md#responses-and-diagnostics). An error response has an HTTP error status and `{error: {code, message, details}}`. Every error's `details` carries `outcome`, whether the change applied (`applied`, `not_applied`, `partially_applied` or `outcome_unknown`), and `retrySafe`, whether repeating the identical request is harmless. A failed read is always `not_applied`. A change whose outcome is unknown is safe to retry only with its operation ID. The reader's `/s/<view>/api/*` errors carry the same fields.
 
-Request bodies name the document with `path` or `documentId`, and the caller with `actor` and `agentId`. Each agent-facing route takes the fields of the CLI command it serves, in camel case: `--expected-thread-sequence` becomes `expectedThreadSequence`, and a `--body-file` becomes `body`. The routes the MCP tools use are listed in the tool table above. The other route groups:
+Request bodies name the document with `path` or `documentId`, and the caller with `actor` and `agentId`. Each agent-facing route takes the fields of the CLI command it serves, in camel case: `--operation-id` becomes `operationId`, and a `--body-file` becomes `body`. The routes the MCP tools use are listed in the tool table above. The other route groups:
 
 | Routes | Serve |
 | --- | --- |

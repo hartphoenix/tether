@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
-import { createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { addFormatThree, createSchema, FORMAT_THREE_TABLES, STORE_FORMAT } from "../src/storage/schema";
 
 const databaseName = "tether.sqlite";
 const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
@@ -386,6 +386,40 @@ function carryState(source: Database, target: Database, schema: Schema, recentFi
   return { counts, notCarried, notes };
 }
 
+/**
+ * The format of a store to convert: 0, from before the rebuild, or 2, from the first rebuild.
+ * A format-2 store must hold exactly format 3's tables without the ones format 3 added.
+ */
+function sourceFormat(db: Database): 0 | 2 {
+  const format = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
+  if (format === 0) return 0;
+  if (format !== 2) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
+  const columns = (target: Database) => new Map(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
+    .map(({ name }) => [name, target.query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)").all(name).map(column => column.name).sort().join(" ")]));
+  const expected = withDatabase(new Database(":memory:"), fresh => { createSchema(fresh); return columns(fresh); });
+  for (const table of FORMAT_THREE_TABLES) expected.delete(table);
+  const actual = columns(db);
+  const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort().map(name => `table ${name}`);
+  if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown });
+  return 2;
+}
+
+/** Format 2 to 3: the copied store gains format 3's tables, and every row it held stays as it was. */
+function addTables(source: Database, target: Database, progress: Progress) {
+  const tables = source.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(({ name }) => name);
+  const count = (db: Database) => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(db, table)]));
+  const before = count(source);
+  addFormatThree(target);
+  target.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
+  progress.step = "counts";
+  const after = count(target);
+  for (const table of FORMAT_THREE_TABLES) { before[`rows.${table}`] = 0; after[`rows.${table}`] = rowCount(target, table); }
+  const counts = Object.fromEntries(Object.keys(before).sort().map(key => [key, { before: before[key]!, after: after[key]! }]));
+  const differences = compareCounts(before, after);
+  if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${differences.join(", ")}.`, counts });
+  return { counts, notCarried: {}, notes: [] as string[] };
+}
+
 function fileInfo(path: string) {
   return lstatSync(path, { throwIfNoEntry: false });
 }
@@ -400,19 +434,19 @@ function readBackup(directory: string): Map<string, Buffer> {
   if (!fileInfo(path)?.isFile()) refuse("invalid_backup", "Invalid backup manifest.");
   const manifest = parseBackupJson(readFileSync(path, "utf8"), "Invalid backup manifest.") as
     { format?: unknown; files?: Record<string, unknown> } | null;
-  if (manifest?.format !== "tether-backup-v1" || !manifest.files || typeof manifest.files !== "object"
-    || Array.isArray(manifest.files) || !Object.hasOwn(manifest.files, databaseName)) {
+  if (manifest?.format !== "tether-backup-v1" && manifest?.format !== "tether-backup-v2" || !manifest?.files || typeof manifest.files !== "object"
+    || Array.isArray(manifest!.files) || !Object.hasOwn(manifest!.files, databaseName)) {
     refuse("invalid_backup", "Invalid backup manifest.");
   }
   const files = new Map<string, Buffer>();
-  for (const name of Object.keys(manifest.files).sort()) {
+  for (const name of Object.keys(manifest!.files!).sort()) {
     if (name.includes("..") || !(name === databaseName || stateFiles.includes(name) || managedDocument(name))) {
       refuse("invalid_backup", "Invalid backup file path.");
     }
     const path = join(directory, name);
     if (!fileInfo(path)?.isFile()) refuse("invalid_backup", "Backup files must be regular files.");
     const data = readFileSync(path);
-    if (digest(data) !== manifest.files[name]) refuse("invalid_backup", `Backup checksum mismatch: ${name}.`);
+    if (digest(data) !== manifest!.files![name]) refuse("invalid_backup", `Backup checksum mismatch: ${name}.`);
     files.set(name, data);
   }
   return files;
@@ -483,14 +517,12 @@ function liveBackup(configDir: string, backup: string, progress: Progress): Map<
     if (fingerprints.get(databaseName) === null) sourceChanged();
 
     const snapshot = join(partial, databaseName);
-    withDatabase(new Database(join(source, databaseName), { readonly: true }), db => {
+    const format = withDatabase(new Database(join(source, databaseName), { readonly: true }), db => {
       progress.step = "check";
-      if (db.query("PRAGMA user_version").values()[0]?.[0] !== 0) {
-        refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
-      }
-      inspectSchema(db);
+      const format = sourceFormat(db);
       progress.step = "backup";
       db.query("VACUUM INTO ?").run(snapshot);
+      return format;
     });
     rmSync(source, { recursive: true });
     chmodSync(snapshot, 0o600);
@@ -504,7 +536,8 @@ function liveBackup(configDir: string, backup: string, progress: Progress): Map<
       writeBackupFile(partial, name, part.bytes);
       files[name] = part.checksum;
     }
-    writeManifest(partial, "tether-backup-v1", files);
+    // A first-rebuild store's backup is the backup that release's `tether backup` writes.
+    writeManifest(partial, format === 0 ? "tether-backup-v1" : "tether-backup-v2", files);
     renameSync(partial, backup);
     return fingerprints;
   } catch (error) {
@@ -527,7 +560,8 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
   // Read the exact verified snapshot, isolated from SQLite sidecars beside it.
   const source = Database.deserialize(files.get(databaseName)!, { readonly: true, safeIntegers: true });
   return withDatabase(source, () => {
-    const schema = inspectSchema(source);
+    const format = sourceFormat(source);
+    const schema = format === 0 ? inspectSchema(source) : new Map();
     if (source.query("PRAGMA integrity_check").values()[0]?.[0] !== "ok") {
       refuse("invalid_backup", "Backup database integrity check failed.");
     }
@@ -536,12 +570,14 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
     mkdirSync(partial, { mode: 0o700 });
     try {
       const output = join(partial, databaseName);
+      if (format === 2) writeFileSync(output, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
       const result = withDatabase(new Database(output, { safeIntegers: true }), target => {
+        target.exec("PRAGMA journal_mode = DELETE");
         target.exec("PRAGMA foreign_keys = ON");
         return target.transaction(() => {
-          createSchema(target);
+          const result = format === 2 ? addTables(source, target, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
-          return carryState(source, target, schema, files.get("recent-files.json"), progress);
+          return result;
         })();
       });
       progress.step = "copy";

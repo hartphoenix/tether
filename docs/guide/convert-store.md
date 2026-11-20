@@ -2,7 +2,7 @@
 
 This page is for an agent helping someone upgrade Tether, and for the person.
 
-This version of Tether stores its private data in a new form. The first time it starts on data from an earlier version, it stops and prints one command. That command converts the data once. Your Markdown files are not read or changed by it.
+This version of Tether stores its private data in a new form. The first time it starts on data from an earlier version, it stops and prints one command. That command converts the data once. It converts data from Tether 0.1.5 and earlier, and from the first rebuilt version. Your Markdown files are not read or changed by it.
 
 1. Quit Tether: `tether daemon stop`.
 2. Run the command Tether printed, exactly as printed.

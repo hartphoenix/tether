@@ -21,7 +21,11 @@ export class BodyRevisions {
   latest(documentId: string): Row | null {
     return this.db.query("SELECT * FROM body_revisions WHERE document_id=? ORDER BY seq DESC LIMIT 1").get(documentId) as Row | null;
   }
-  record(documentId: string, body: string, authorId: string | null, savedAt: number, turn: string | null = null): void {
+  /**
+   * Record a body Tether observed or saved. `baseline`, for a reader save, is the text the reader
+   * would have saved with no edit; lines that differ only between the replaced body and it are respellings.
+   */
+  record(documentId: string, body: string, authorId: string | null, savedAt: number, turn: string | null = null, baseline: string | null = null): void {
     this.db.transaction(() => {
       const previous = this.latest(documentId), revision = bodyRevision(body);
       if (previous?.revision === revision) return;
@@ -30,8 +34,9 @@ export class BodyRevisions {
         this.db.query("UPDATE body_revisions SET revision=?,body=?,saved_at=? WHERE seq=?").run(revision, body, savedAt, previous.seq);
       } else {
         this.finish(documentId);
-        this.db.query("INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body,turn) VALUES(?,?,?,?,?,?,?)")
-          .run(documentId, revision, previous?.revision ?? null, previous ? authorId : null, savedAt, body, previous ? turn : null);
+        const inserted = this.db.query("INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body,turn) VALUES(?,?,?,?,?,?,?) RETURNING seq")
+          .get(documentId, revision, previous?.revision ?? null, previous ? authorId : null, savedAt, body, previous ? turn : null) as { seq: number };
+        if (previous && baseline !== null) this.db.query("INSERT INTO body_baselines VALUES(?,?)").run(inserted.seq, baseline);
       }
       if (previous && (authorId === null || !isHumanId(authorId))) {
         this.db.query(`INSERT INTO document_body_activity VALUES(?,?) ON CONFLICT(document_id)
@@ -52,6 +57,16 @@ export class BodyRevisions {
     if (!base) return { base: null, revisions: [] };
     const rows = this.db.query("SELECT * FROM body_revisions WHERE document_id=? AND seq>? ORDER BY seq").all(documentId, base.seq) as Row[];
     return { base: { bodyRevision: base.revision, body: base.body }, revisions: rows.map(present) };
+  }
+  /**
+   * The latest kept version with this revision and every version after it, oldest first, with
+   * each one's author and, for a reader save, its baseline. Null when that version wasn't kept.
+   */
+  since(documentId: string, revision: string): Array<{ body: string; author: string | null; baseline: string | null }> | null {
+    const base = this.db.query("SELECT seq FROM body_revisions WHERE document_id=? AND revision=? ORDER BY seq DESC LIMIT 1").get(documentId, revision) as { seq: number } | null;
+    if (!base) return null;
+    return this.db.query(`SELECT r.body, r.author, b.baseline FROM body_revisions r LEFT JOIN body_baselines b ON b.seq=r.seq
+      WHERE r.document_id=? AND r.seq>=? ORDER BY r.seq`).all(documentId, base.seq) as Array<{ body: string; author: string | null; baseline: string | null }>;
   }
   reviewed(documentId: string, revision: string): boolean {
     const row = this.db.query("SELECT seq FROM body_revisions WHERE document_id=? AND revision=? ORDER BY seq DESC LIMIT 1").get(documentId, revision) as { seq: number } | null;

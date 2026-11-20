@@ -26,7 +26,7 @@ Each OS user and Tether profile gets one local daemon. The CLI and the browser c
 
 ## State and authorization
 
-Markdown stays at the path the user chose. Tether's private SQLite store holds comments, acknowledgement cursors, Folio state and reader recovery data. Its schema has one home, [`src/storage/schema.ts`](../../src/storage/schema.ts). The service creates a store or opens one in the current format; it refuses an older store with the command that converts it, and carries no migration code. The document body and its conversation carry separate revisions. Opening or commenting on a document never changes its Markdown bytes; a save checks the expected body revision, then replaces the file atomically.
+Markdown stays at the path the user chose. Tether's private SQLite store holds comments, acknowledgement cursors, Folio state and reader recovery data. Its schema has one home, [`src/storage/schema.ts`](../../src/storage/schema.ts). The service creates a store or opens one in the current format; it refuses an older store with the command that converts it. Within the current format it only adds tables, which older code ignores. Each body version Tether reads or saves is stored with who wrote it, so an agent's `changes` survive a restart. The document body and its conversation carry separate revisions. Opening or commenting on a document never changes its Markdown bytes; a save checks the expected body revision, then replaces the file atomically.
 
 Each document has one identity, its ID, and one record that holds its location: the `documents` row, with the machine, the path and a locator generation. Reader views, Go registrations and review progress refer to the ID, and every operation reads the path from that record when it runs. Nothing about a file is remembered between operations: each read or save checks the file it opens within that call. So a move with `tether document move` keeps a document's views, Go buttons and conversation, and a folder replaced by a Git checkout opens as before.
 
@@ -40,7 +40,11 @@ Run `bun run check:lifecycle` to check reader authorization, reconnection and dr
 
 ## Agent and host boundaries
 
-Agents start from pending state, fetch individual threads, and read bounded context, outlines or diffs, with the full body available when they need it. Changes must preserve the pagination, operation receipts and stale-write checks described in [protocol details](../reference/protocol.md), and changes to public contracts need compatible versioning.
+Agents start from pending state, fetch individual threads, and read bounded context or outlines, with the full body available when they need it. Changes must preserve the pagination and operation receipts described in [protocol details](../reference/protocol.md), and changes to public contracts need compatible versioning. Tether does the comparing and remembering:
+
+* **A Go carries what is new for that agent:** each new comment with its passage, and the lines that anyone else changed in the body. An agent can begin its turn without a call. When the turn ends, Tether records that the agent has seen what the Go carried.
+* **A reply marks its own thread handled,** up to what Tether last showed that agent.
+* **Whose change a line is, is an inference.** A save from the reader is the user's. A change Tether finds only on disk is attributed to the agent whose turn was running, when exactly one was.
 
 Every error says whether its change applied and whether a retry is safe. [`src/shared/errors.ts`](../../src/shared/errors.ts) holds those rules and the table of what each error means to the reader and Folio; only an unanswered request reads as a lost connection.
 

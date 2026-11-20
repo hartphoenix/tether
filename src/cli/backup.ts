@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { acquireStartupLock, type TetherConfig } from "../server/config";
 import { ControlRequestError, statusDaemon } from "../server/lifecycle";
 import { STORE_FORMAT } from "../storage/schema";
-import { StoreNeedsConversionError } from "../storage/conversion";
+import { isOlderStore, StoreNeedsConversionError } from "../storage/conversion";
 
 const storeFormat = (db: Database) => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 
@@ -81,6 +81,7 @@ export async function restoreState(source: string, destination: string): Promise
   try {
     const check = snapshot.query("PRAGMA integrity_check").get() as { integrity_check: string };
     if (check.integrity_check !== "ok") throw new Error("Backup database integrity check failed.");
+    if (isOlderStore(snapshot)) throw new StoreNeedsConversionError({ backup: resolve(source) });
     if (storeFormat(snapshot) !== STORE_FORMAT) throw new Error("Invalid backup database format.");
   } finally { snapshot.close(); }
   await mkdir(directory, { mode: 0o700 }).catch(cause => {

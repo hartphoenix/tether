@@ -14,7 +14,7 @@ Start with `tether --help` to find a command group, then use focused help such a
 
 ## Review comments
 
-`pending` is the review: each thread with events you have not acknowledged, in the order those events began. Your reply in a thread acknowledges it, up to and including the reply. An open thread carries its passage once and its new messages, after the one message they follow; `earlier` counts the older messages, which `thread` returns. A resolved or deleted thread is one line: `{id, status, sequence}`. Read nearby text or an outline only when a message needs it, before reading the full document.
+`pending` is the review: the lines others changed since you last acknowledged, as `changes`, and each thread with events you have not acknowledged, in the order those events began. An open thread carries its passage once and its new messages, after the one message they follow; `earlier` counts the older messages, which `thread` returns. A resolved or deleted thread is one line: `{id, status}`. Read nearby text or an outline only when a message needs it, before reading the full document.
 
 Document and review commands accept either a Markdown path or `id:UUID` for an existing document, including the ID in a Go turn message. `document move` and `document create` require paths.
 
@@ -25,9 +25,9 @@ tether document context /path/to/doc.md THREAD_ID
 tether document outline /path/to/doc.md
 ```
 
-A page holds whole threads. `continuation` appears only when threads did not fit; `pending --continuation TOKEN` returns the rest. Each page has its own `cursor`, which covers only the threads shown so far. Acknowledge the cursor of the last page you handled; don't start a fresh pending read just to get a newer cursor.
+A page holds whole threads. `continuation` appears only when threads did not fit; `pending --continuation TOKEN` returns the rest.
 
-Handle every thread or assign a clear next owner. A reply acknowledges its own thread; acknowledge a cursor for a body change and for threads you didn't reply to. A Go's review has a cursor too. Check `reviewState` even when `threads` is empty. `changed` comes with `acknowledgedBodyRevision`, for `document diff --from-revision`; if that revision is unavailable, inspect relevant body content. `never_reviewed` requires inspecting relevant document content before acknowledging.
+Handle every thread or assign a clear next owner. A reply acknowledges its thread as far as Tether had shown it to you; a message you hadn't seen comes back in the reply's result as `messages` and stays new. When a Go's turn finishes, Tether acknowledges what the Go carried. After a `pending` you ran yourself, `acknowledge` records the changes and the threads you didn't reply to: it acknowledges the last review Tether showed you, so acknowledge after the last page you handled. The [protocol reference](protocol.md#acknowledging) gives the rules.
 
 A message longer than 4 KiB arrives cut, with `truncated: true` and an `offset`. `event FILE ID --offset OFFSET` returns the rest, from `event` when the message was edited, else from its `id`.
 
@@ -36,8 +36,8 @@ Use `event FILE EVENT_ID` for immutable historical details when current thread t
 Acknowledgement records what the agent has reviewed. Resolution records whether the human still needs to read or act on a thread.
 
 ```sh
-tether reply /path/to/doc.md THREAD_ID --actor "Go button review" --agent-id AGENT_ID --body-file /tmp/reply.txt --operation-id UNIQUE_ID --expected-thread-sequence THREAD_SEQUENCE
-tether acknowledge /path/to/doc.md --actor "Go button review" --agent-id AGENT_ID --cursor REVIEWED_CURSOR --operation-id ANOTHER_UNIQUE_ID
+tether reply /path/to/doc.md THREAD_ID --actor "Go button review" --agent-id AGENT_ID --body-file /tmp/reply.txt --operation-id UNIQUE_ID
+tether acknowledge /path/to/doc.md --actor "Go button review" --agent-id AGENT_ID --operation-id ANOTHER_UNIQUE_ID
 ```
 
 `AGENT_ID` is the `agent.id` your first command returned; an agent session's own ID needs no flag (see [Agent identity](#agent-identity)).
@@ -50,13 +50,13 @@ tether comment /path/to/doc.md --actor "Go button review" --agent-id AGENT_ID --
 
 If the quote is still ambiguous, the error lists candidates, each with up to 120 characters before and after it as `prefix` and `suffix`. Either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`.
 
-If you retry an annotation change, keep the same operation ID and identical inputs. Look up its receipt with `tether operation <file> --operation-id <id>`. A missing receipt means `outcome_unknown`; the change may still have happened. A replayed receipt's `appliedSequence` is historical; refresh the thread before another guarded write.
+If you retry an annotation change, keep the same operation ID and identical inputs. Look up its receipt with `tether operation <file> --operation-id <id>`. A missing receipt means `outcome_unknown`; the change may still have happened. A replayed receipt's `appliedSequence` is historical.
 
-Use `--expected-thread-sequence` to reject stale replies, edits, deletions, resolutions, or reopenings. Both `edit` and `delete` take a thread ID and the original comment or reply ID. They append private review events; `delete` leaves the Markdown file alone.
+Both `edit` and `delete` take a thread ID and the original comment or reply ID. They append private review events; `delete` leaves the Markdown file alone.
 
 ### Selected passages
 
-`pending` threads, `threads` summaries and `thread.thread` include `selection: {text, truncated, status, projectionStart, projectionEnd, lastKnown}`. `text` is the saved selected text, excerpted to 240 JSON-encoded bytes in these compact views. `status` is `located`, `orphaned`, `ambiguous`, or `unavailable` (history without the current body). A text selection is found by its words: if its passage is deleted while the same words remain exactly once elsewhere, it reports `located` at that copy. When the same words occur more than once, the selection is told apart by the text around it, so an edit near it can make it `ambiguous`. Current offsets are null unless located; otherwise they are UTF-16 offsets into the rendered text projection, not Markdown source offsets. `lastKnown`, present when the selection is not located, retains the stored `{bodyRevision, projectionStart, projectionEnd}`. Orphaned selections retain their last-known text.
+`pending` threads, `threads` summaries and `thread.thread` include `selection: {text, truncated, status, projectionStart, projectionEnd, lastKnown}`. `text` is the saved selected text, excerpted to 240 JSON-encoded bytes in these compact views. `status` is `located`, `orphaned`, `ambiguous`, or `unavailable` (history without the current body). A text selection is found by its words: if its passage is deleted while the same words remain exactly once elsewhere, it reports `located` at that copy. When the same words occur more than once, the selection is told apart by the text around it, so an edit near it can make it `ambiguous`. Current offsets are null unless located; otherwise they are UTF-16 offsets into the rendered text projection, not Markdown source offsets. `lastKnown`, present when the selection is not located, retains the stored `{projectionStart, projectionEnd}`. Orphaned selections retain their last-known text.
 
 Each describes the latest anchor. For the whole of a long selection, read the passage with `document context`, or the comment's stored `anchor` with `event`. Visual anchors add their visual retrieval fields.
 
@@ -116,7 +116,7 @@ For a pulled turn, `turn wait` returns a `pull:` cursor and the Go's `review`. R
 
 Takeover retires outstanding invitations without replaying them. It does not stop work already begun by the previous session or transfer that session's private memory. Future mention tokens can continue to target the unchanged role ID.
 
-`assign` and handoff-based `takeover` require a connected Paseo turn adapter. Assignment atomically checks the empty slot, preserves an existing caller identity or creates one using the document title, available icon and color rotation. Optional `--name` and `--icon` apply to new identities. Both commands return identity, registrations and `context`: `document`, a page of the body (whole with `document read`), and `review`, the result of `pending`. Use the same executable and profile for its continuation. Review the content before acknowledging its cursor.
+`assign` and handoff-based `takeover` require a connected Paseo turn adapter. Assignment atomically checks the empty slot, preserves an existing caller identity or creates one using the document title, available icon and color rotation. Optional `--name` and `--icon` apply to new identities. Both commands return identity, registrations and `context`: `document`, a page of the body (whole with `document read`), and `review`, the result of `pending`. Use the same executable and profile for its continuation. Review the content before acknowledging.
 
 The daemon stores the mutation and handoff receipt together. Repeating the same command verifies the current receiver and retrieves context without repeating assignment. The CLI automatically retries once after an uncertain response. If setup succeeds but context retrieval fails, the result reports `outcome: applied`, an `onboarding_incomplete` warning and `resume` arguments. `turn resume` only verifies the receipt and reads context. A different caller, expired reference or subsequently changed assignment is refused.
 

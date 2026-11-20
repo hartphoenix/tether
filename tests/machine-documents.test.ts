@@ -86,7 +86,6 @@ test("body-free history retains bounded pagination for large review messages", a
   expect("messages" in first && first.messages).toEqual([expect.objectContaining({truncated:true})]);
   expect(first.continuation).toBeString();
   const second = service.history(session.documentId,{threadId,maxBytes:2048,limit:1,continuation:first.continuation!});
-  expect(second.bodyRevision).toBeNull();
   expect("messages" in second && second.messages).not.toEqual("messages" in first && first.messages);
   service.store.close();
 });

@@ -12,11 +12,11 @@ const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 export const mcpInstructions = [
   "Tether review tools. `doc` is a Markdown path or id:UUID. Tools that take `actor` need the same role name every time. Pass the agent_id that turn assign or takeover returned (recipientId). When a result includes `agent` with `issued: true`, pass `agent.id` as `agent_id` on later calls; when `agent.name` differs from your actor, the human renamed you: use that name.",
   "Start with review_start. It returns each thread with new activity: an open thread with its passage and new messages, after the one message they follow; a resolved or deleted thread as one line. `earlier` counts older messages; read them with thread only if you need them. A `continuation` means more threads did not fit: call review_start with it.",
-  "When `reviewState` is `changed`, read `diff` from `acknowledgedBodyRevision`; when `never_reviewed`, read the content you need (`outline`, `context`, or `body`). A message or body cut short carries `truncated`; read the rest with `read`.",
-  "reply, set_status and comment take `operation_id`: choose a unique one, and if the result is lost or uncertain, retry with the same ID and arguments. Pass `expected_sequence` (the thread's `sequence`) to refuse a stale reply. folio_add and acknowledge are safe to repeat.",
+  "`changes` holds the lines others changed since you last acknowledged; with none, there is no field. A message or body cut short carries `truncated`; read the rest with `read`.",
+  "reply, set_status and comment take `operation_id`: choose a unique one, and if the result is lost or uncertain, retry with the same ID and arguments. folio_add and acknowledge are safe to repeat.",
   "comment: `quote` is exact rendered text, without Markdown syntax. If it repeats, add the few words just before it as `prefix` or after it as `suffix`; on `quote_ambiguous`, use a returned candidate's prefix and suffix.",
   "A Go message ends with `<tether-turn ... />`. When `<tether-review>` precedes it, that is your review, as review_start returns it: work from it without calling review_start.",
-  "A reply acknowledges its own thread. For a body change and threads you didn't reply to, acknowledge with the `cursor` of the last review you handled, from review_start or a Go. Reading never acknowledges.",
+  "A reply acknowledges its thread as far as Tether had shown it to you; messages you hadn't seen come back with the reply. When a Go's turn ends, Tether acknowledges what the Go carried. After a review_start, acknowledge to record the changes and threads you didn't reply to. Reading never acknowledges.",
   "Errors set `isError` and `error.code`; `error.details.outcome` says whether anything applied, and `error.details.retrySafe` whether repeating the identical call is harmless.",
 ].join("\n");
 export const mcpTools = operations.map(operation => ({
@@ -55,7 +55,7 @@ async function callTool(name: string, input: unknown, caller: string | null, dis
   const result = await run(command.httpRoute, { ...body, ...(command.name === "document.read" ? { pageMode: "whole" } : {}) });
   if (!command.result(result)) throw new Error("Operation returned an invalid result.");
   if (name === "reply" && args.resolve) {
-    const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, expectedThreadSequence: undefined, operationId: `resolve:${createHash("sha256").update(body.operationId).digest("hex")}` });
+    const status = await run("/control/review/resolve", { ...body, agentId: result.agent?.id ?? body.agentId, issueAgentId: false, operationId: `resolve:${createHash("sha256").update(body.operationId).digest("hex")}` });
     return { ...result, status };
   }
   return name === "folio_add" ? folioEntryResult(result) : result;
