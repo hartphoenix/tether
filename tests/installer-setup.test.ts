@@ -1,75 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readdir, readFile, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, writeFile, symlink, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { installAgentSkill, installSelectedAgentSkills, updateAgentSkills, selectedAgentSkills, listAgentSkillReviews, readAgentSkillReview, decideAgentSkillReview } from "../src/cli/agent-skills";
 import { discoverHosts, type HostInventory } from "../src/cli/host-discovery";
 import { setupPaseo, removeManagedPaseo } from "../src/cli/paseo-setup";
 import { resolveConfig } from "../src/server/config";
-import { parseCommand } from "../src/cli/commands";
 
 const directories: string[] = [];
 afterEach(async () => { for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }); });
 async function temporary() { const path = await mkdtemp("/tmp/tether-installer-test-"); directories.push(path); return path; }
-
-test("named skills migrate legacy registrations and preserve independent review decisions", async () => {
-  const base = await temporary(), root = join(base, "release"), config = resolveConfig({ configDir: join(base, "config") });
-  const sources = ["tether-review", "tetherball"].map(id => join(root, "integrations/agents", id, "SKILL.md"));
-  for (const source of sources) { await mkdir(join(source, ".."), { recursive: true }); await writeFile(source, `old ${source}`); }
-  const review = await installAgentSkill(join(base, "skills"), config, root);
-  const ball = await installAgentSkill(join(base, "skills"), config, root, "tetherball");
-  const registry = join(config.configDir, "agent-skills.json");
-  const entries = JSON.parse(await readFile(registry, "utf8")); delete entries[0].skill;
-  await writeFile(registry, JSON.stringify(entries));
-  await writeFile(ball.path, "My inquiry practice");
-  await writeFile(sources[0]!, "new review"); await writeFile(sources[1]!, "new tetherball");
-  expect(await updateAgentSkills(config, root)).toHaveLength(1);
-  expect(await readFile(review.path, "utf8")).toBe("new review");
-  expect(await readFile(ball.path, "utf8")).toBe("My inquiry practice");
-  const pending = await listAgentSkillReviews(config);
-  expect(pending).toHaveLength(1);
-  const proposal = await readAgentSkillReview(config, pending[0]!.id);
-  expect(proposal.proposed).toBe("new tetherball");
-  await decideAgentSkillReview(config, { id: proposal.id, revision: proposal.revision, action: "keep" });
-  expect(await updateAgentSkills(config, root)).toEqual([]);
-  expect(await listAgentSkillReviews(config)).toEqual([]);
-  expect(JSON.parse(await readFile(registry, "utf8"))[0].skill).toBe("tether-review");
-  await rm(ball.path); await writeFile(sources[1]!, "third tetherball");
-  await updateAgentSkills(config, root);
-  expect(await Bun.file(ball.path).exists()).toBe(false);
-});
-
-test("Tetherball selection includes its dependency and validates before setup", () => {
-  expect(selectedAgentSkills()).toEqual(["tether-review"]);
-  expect(selectedAgentSkills("tetherball")).toEqual(["tether-review", "tetherball"]);
-  expect(() => selectedAgentSkills("../other")).toThrow();
-  expect(() => parseCommand(["setup", "--skills", "tetherball"])).toThrow("requires --agent-directory");
-});
-
-test("adding Tetherball preserves a registered customized dependency and its pending proposal", async () => {
-  const base = await temporary(), config = resolveConfig({ configDir: join(base, "config") }), skills = join(base, "skills");
-  const review = await installAgentSkill(skills, config);
-  await writeFile(review.path, "My customized review workflow");
-  const path = join(config.configDir, "agent-skills.json");
-  const entries = JSON.parse(await readFile(path, "utf8"));
-  entries[0].sha256 = "0".repeat(64); await writeFile(path, JSON.stringify(entries));
-  await updateAgentSkills(config);
-  const before = await listAgentSkillReviews(config);
-  expect(before).toHaveLength(1);
-  const installed = await installSelectedAgentSkills(skills, config, "tetherball");
-  expect(installed.map(entry => entry.installed)).toEqual([false, true]);
-  expect(await readFile(review.path, "utf8")).toBe("My customized review workflow");
-  expect(await listAgentSkillReviews(config)).toEqual(before);
-  const unregistered = join(base, "unregistered");
-  await mkdir(join(unregistered, "tether-review"), { recursive: true });
-  const unregisteredReview = join(unregistered, "tether-review/SKILL.md");
-  const unregisteredTetherball = join(unregistered, "tetherball/SKILL.md");
-  await writeFile(unregisteredReview, "Unrelated instructions");
-  expect(await installSelectedAgentSkills(unregistered, config, "tetherball")).toEqual([
-    { skill: "tether-review", path: unregisteredReview, installed: false, differs: true },
-    { skill: "tetherball", path: unregisteredTetherball, installed: true },
-  ]);
-  expect(await readFile(unregisteredReview, "utf8")).toBe("Unrelated instructions");
-});
 
 test("host inventory distinguishes installed applications from active connections without opening them", async () => {
   const base = await temporary();
@@ -113,32 +51,6 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   await expect(setupPaseo({ ...host, version: "0.11.1" }, options)).rejects.toThrow("0.11.2 or later");
 });
 
-test("Tetherball offer uses registered destinations, preserves customizations, and rejects stale or arbitrary choices", async () => {
-  const { tetherballOffer, decideTetherballOffer } = await import("../src/cli/agent-skills");
-  const base = await temporary(), root = join(base, "release"), config = resolveConfig({ configDir: join(base, "config") });
-  await mkdir(config.configDir, { recursive: true });
-  for (const skill of ["tether-review", "tetherball"]) {
-    const path = join(root, "integrations/agents", skill); await mkdir(path, { recursive: true }); await writeFile(join(path, "SKILL.md"), skill);
-  }
-  expect(await tetherballOffer(config)).toBeNull();
-  expect((await tetherballOffer(config, root))!.destinations).toEqual([]);
-  const review = await installAgentSkill(join(base, "skills"), config, root);
-  await writeFile(review.path, "My custom review instructions");
-  const offer = (await tetherballOffer(config, root))!;
-  await expect(decideTetherballOffer(config, root, { action: "install", revision: offer.revision, destination: "/arbitrary" })).rejects.toThrow("registered");
-  await expect(decideTetherballOffer(config, root, { action: "install", revision: "stale", destination: offer.destinations[0]!.id })).rejects.toThrow("changed");
-  await decideTetherballOffer(config, root, { action: "install", revision: offer.revision, destination: offer.destinations[0]!.id });
-  expect(await readFile(review.path, "utf8")).toBe("My custom review instructions");
-  expect(await readFile(join(base, "skills/tetherball/SKILL.md"), "utf8")).toBe("tetherball");
-  expect(await tetherballOffer(config, root)).toBeNull();
-  await rm(join(base, "skills/tetherball/SKILL.md"));
-  expect(await tetherballOffer(config, root)).toBeNull();
-  const other = resolveConfig({ configDir: join(base, "other") }); await mkdir(other.configDir);
-  const empty = (await tetherballOffer(other, root))!;
-  await decideTetherballOffer(other, root, { action: "dismiss", revision: empty.revision });
-  expect(await tetherballOffer(resolveConfig({ configDir: other.configDir }), root)).toBeNull();
-});
-
 test("bare CLI reads the saved default profile, with explicit and environment overrides", async () => {
   const home = await temporary();
   const root = process.platform === "darwin" ? join(home, "Library/Application Support/tether/config") : join(home, ".config/tether");
@@ -148,14 +60,13 @@ test("bare CLI reads the saved default profile, with explicit and environment ov
 });
 
 test("a fresh agent reaches the saved default profile with bare tether pending, and agent prompts omit only that profile", async () => {
-  const home = await temporary(), file = join(home, "review.md"), skills = join(home, "package/integrations/agents/tether-review");
+  const home = await temporary(), file = join(home, "review.md");
   const root = process.platform === "darwin" ? join(home, "Library/Application Support/tether/config") : join(home, ".config/tether");
   await mkdir(root, { recursive: true }); await writeFile(join(root, "default-profile.json"), '{"profile":"saved"}'); await writeFile(file, "Review\n");
-  await mkdir(skills, { recursive: true }); await writeFile(join(skills, "SKILL.md"), "Bundled one\n");
   // The daemon resolves its profile the same way, so the CLI must find it without any profile or directory override.
   const script = `import { chmod, writeFile } from 'node:fs/promises'; import { join } from 'node:path';
     import { resolveConfig, profileCommandPrefix, defaultProfilePath } from './src/server/config'; import { createDaemon } from './src/server/server'; import { runCli } from './src/cli/main';
-    import { controlRecentsLaunch } from './src/server/lifecycle'; import { installAgentSkill, updateAgentSkills, listAgentSkillReviews, readAgentSkillReview } from './src/cli/agent-skills';
+    import { controlRecentsLaunch } from './src/server/lifecycle';
     const home = process.env.HOME, config = resolveConfig(), daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
     try {
       await runCli(['recents', 'add', ${JSON.stringify(file)}]);
@@ -163,13 +74,10 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
       const documentId = (await runCli(['folio', 'list'])).response.data.files[0].id;
       const launch = await controlRecentsLaunch(config);
       const prompt = async () => (await (await fetch(new URL('api/turn-prompt?documentId=' + documentId + '&add=1', launch.url))).json()).prompt;
-      const installed = await installAgentSkill(join(home, 'skills'), config, join(home, 'package'));
-      await writeFile(installed.path, 'Mine\\n'); await writeFile(join(home, 'package/integrations/agents/tether-review/SKILL.md'), 'Bundled two\\n'); await updateAgentSkills(config, join(home, 'package'));
-      const merge = async () => (await readAgentSkillReview(config, (await listAgentSkillReviews(config))[0].id)).mergePrompt;
-      const bare = { prompt: await prompt(), merge: await merge() };
+      const bare = { prompt: await prompt() };
       const otherDirectories = [profileCommandPrefix(resolveConfig({ configDir: join(home, 'elsewhere') })), profileCommandPrefix(resolveConfig({ runtimeDir: join(home, 'elsewhere') }))], explicit = profileCommandPrefix(config);
       await writeFile(defaultProfilePath(), '{');
-      const malformed = { prefix: profileCommandPrefix(config), prompt: await prompt(), merge: await merge() };
+      const malformed = { prefix: profileCommandPrefix(config), prompt: await prompt() };
       await writeFile(defaultProfilePath(), '{"profile":"saved"}'); await chmod(defaultProfilePath(), 0);
       const unreadable = profileCommandPrefix(config); await chmod(defaultProfilePath(), 0o600);
       console.log(JSON.stringify({ pending: pending.response, profile: config.profile, reached: status.response.data.pid === process.pid, bare, otherDirectories, explicit, malformed, unreadable, home }));
@@ -182,7 +90,6 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   expect(result.pending).toMatchObject({ ok: true, command: "pending" });
   expect([result.profile, result.reached]).toEqual(["saved", true]);
   expect(result.bare.prompt).toMatch(/\n\n'[^']+\/tether' turn assign 'handoff:/);
-  expect(result.bare.merge).toMatch(/\n'[^']+\/tether' skills merge /);
   expect(JSON.stringify(result.bare)).not.toContain("TETHER_");
   expect(result.explicit).toBe("");
   // Anything bare tether might not reach gets the profile and both directories, in every agent prompt.
@@ -192,7 +99,6 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   expect(result.unreadable).toBe(result.malformed.prefix);
   expect(result.malformed.prefix).toMatch(/^env TETHER_PROFILE='saved' TETHER_CONFIG_DIR='[^']+' TETHER_RUNTIME_DIR='[^']+' $/);
   expect(result.malformed.prompt).toContain(`\n\n${result.malformed.prefix}'`);
-  expect(result.malformed.merge).toContain(`\n${result.malformed.prefix}'`);
 });
 
 test("saved-port collision reports the same notice to status and Folio", async () => {

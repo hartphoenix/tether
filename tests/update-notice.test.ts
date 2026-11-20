@@ -99,93 +99,6 @@ test("reader update waits for draft persistence before asking the daemon to inst
   } finally { f.dom.window.close(); }
 });
 
-test("customized skill review remains visible after an application update", async () => {
-  const p = page(); await Bun.sleep(0);
-  p.state({ managed: true, available: null, agentSkillReviewNeeded: true });
-  p.refresh(); await Bun.sleep(0);
-  expect(p.notice.hidden).toBe(false);
-  expect(p.notice.textContent).toContain("Review agent instructions");
-  p.dom.window.close();
-});
-
-async function reviewFixture() {
-  const dom = new JSDOM('<p id="notice" hidden></p><button id="menu-check" hidden>Check for updates</button>', { runScripts: "outside-only", url: "http://127.0.0.1/r/test/", pretendToBeVisual: true });
-  const calls: Array<{ path: string; body?: any }> = [], copied: string[] = [];
-  let hasReview = true, reject = false;
-  const review = { id: "registered-id", path: "/skills/tether-review/SKILL.md", current: "My <custom> instructions", proposed: "Updated instructions", candidate: null as string | null, revision: "snapshot-one", mergePrompt: "Prepare a candidate without changing the installed skill." };
-  dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
-  dom.window.HTMLDialogElement.prototype.close = function () { this.dispatchEvent(new dom.window.Event("close")); };
-  Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text: string) => { copied.push(text); } } });
-  Object.assign(dom.window, { setInterval: () => 0, fetch: async (path: string, init?: RequestInit) => {
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined; calls.push({ path, body });
-    if (path.endsWith("/skills")) return Response.json(hasReview ? [{ id: review.id, path: review.path }] : []);
-    if (path.endsWith("/skills/read")) return Response.json(review);
-    if (path.endsWith("/skills/decide")) {
-      if (reject) return Response.json({ error: { message: "The skill changed. Refresh the comparison." } }, { status: 409 });
-      hasReview = false; return Response.json({ ok: true });
-    }
-    return Response.json({ managed: true, available: null, agentSkillReviewNeeded: hasReview });
-  } });
-  dom.window.eval(`(${mountUpdateNotice.toString()})(document.querySelector('#notice'),'./api',undefined,undefined,true,document.querySelector('#menu-check'))`);
-  const settle = () => new Promise(resolve => setTimeout(resolve, 10)); await settle();
-  const button = (label: string) => [...dom.window.document.querySelectorAll("button")].find(node => (node.textContent === label || node.getAttribute("aria-label") === label))!;
-  return { dom, calls, copied, review, settle, button, reject: () => { reject = true; } };
-}
-
-test("skill review compares text safely and copies a merge prompt without approving", async () => {
-  const f = await reviewFixture();
-  try {
-    f.button("Review agent instructions").click(); await f.settle();
-    const dialog = f.dom.window.document.querySelector("dialog")!;
-    expect(dialog.textContent).toContain("My <custom> instructions");
-    expect(dialog.querySelector("custom")).toBeNull();
-    f.button("Ask my agent to merge").click(); await f.settle();
-    expect(f.copied).toEqual([f.review.mergePrompt]);
-    expect(f.calls.some(call => call.path.endsWith("/decide"))).toBe(false);
-    expect(f.button("Approve merged instructions")).toBeUndefined();
-    const copiedButton = f.button("Prompt copied — paste in agent chat");
-    expect(copiedButton.dataset.copied).toBe("true");
-    copiedButton.click(); await f.settle();
-    expect(f.copied).toEqual([f.review.mergePrompt, f.review.mergePrompt]);
-    expect([...dialog.querySelectorAll(".review-actions button")].map(node => node.textContent)).toEqual(["Accept new version", "Keep old version", "Prompt copied — paste in agent chat"]);
-    expect(f.calls.some(call => call.path.endsWith("/decide"))).toBe(false);
-  } finally { f.dom.window.close(); }
-});
-
-test("skill approval reports a stale comparison and leaves review available", async () => {
-  const f = await reviewFixture();
-  try {
-    f.button("Review agent instructions").click(); await f.settle(); f.reject();
-    f.button("Accept new version").click(); await f.settle();
-    expect(f.dom.window.document.querySelector("dialog")?.textContent).toContain("The skill changed.");
-    expect(f.button("Accept new version").disabled).toBe(false);
-    expect(f.button("Review agent instructions")).toBeDefined();
-    f.button("Close").click();
-    expect(f.dom.window.document.querySelector("dialog")).toBeNull();
-  } finally { f.dom.window.close(); }
-});
-
-test("keeping a skill records a decision and clears its review notice", async () => {
-  const f = await reviewFixture();
-  try {
-    f.button("Review agent instructions").click(); await f.settle();
-    f.button("Keep old version").click(); await f.settle();
-    expect(f.calls.find(call => call.path.endsWith("/decide"))?.body.action).toBe("keep");
-    expect(f.dom.window.document.querySelector("#notice")?.textContent).not.toContain("Review agent instructions");
-  } finally { f.dom.window.close(); }
-});
-
-test("dismissing an app update does not dismiss an outstanding skill review", async () => {
-  const p = page(); await Bun.sleep(0);
-  p.state({ managed: true, agentSkillReviewNeeded: true, available: { tag: "v0.2.0", version: "0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" } });
-  p.refresh(); await Bun.sleep(0);
-  [...p.notice.querySelectorAll("button")].find(button => button.textContent === "Dismiss")!.click(); await Bun.sleep(0);
-  expect(p.notice.hidden).toBe(false);
-  expect(p.notice.textContent).toContain("Review agent instructions");
-  expect(p.notice.textContent).not.toContain("Install |");
-  p.dom.window.close();
-});
-
 test("Folio menu checks package updates while the idle notification stays hidden", async () => {
   const p = page(); await Bun.sleep(0);
   try {
@@ -280,46 +193,6 @@ test("a manual check during a background check is queued, not dropped", async ()
   } finally { p.dom.window.close(); }
 });
 
-test("Tetherball offer survives a hidden update popover and sends explicit scoped actions", async () => {
-  const p = page(true); await Bun.sleep(0);
-  const offer = { revision: "offered", destinations: [{ id: "one", directory: "/skills/one" }, { id: "two", directory: "/skills/two" }] };
-  p.state({ managed: true, available: null, tetherballOffer: offer }); p.refresh(); await Bun.sleep(0);
-  const card = p.dom.window.document.querySelector<HTMLElement>("[data-tetherball-offer]")!;
-  expect(card.textContent).toContain("An agent skill for developing ideas together in a shared document that gets clearer, not longer, as you progress.");
-  expect(p.notice.hidden).toBe(true);
-  card.querySelector<HTMLAnchorElement>("a")!.click(); await Bun.sleep(0);
-  expect(p.requests).toContainEqual({ endpoint: "./api/updates/tetherball/open", body: {} });
-  card.querySelector("select")!.value = "two";
-  p.state({ managed: true, available: null });
-  card.querySelector("button")!.click(); await Bun.sleep(0);
-  expect(p.requests).toContainEqual({ endpoint: "./api/updates/tetherball/decide", body: { action: "install", revision: "offered", destination: "two" } });
-  expect(card.textContent).toContain("Tetherball is installed");
-  p.refresh(); await Bun.sleep(0);
-  const done = card.querySelector<HTMLButtonElement>("button")!;
-  expect(done.textContent).toBe("Done");
-  done.click();
-  expect(p.dom.window.document.querySelector("[data-tetherball-offer]")).toBeNull();
-  expect(p.dom.window.document.body.textContent).not.toContain("Tetherball is installed");
-  p.state({ managed: true, available: null, tetherballOffer: { revision: "empty", destinations: [] } }); p.refresh(); await Bun.sleep(0);
-  const empty = p.dom.window.document.querySelector<HTMLElement>("[data-tetherball-offer]")!;
-  expect(empty.querySelector("button")!.textContent).toBe("Copy setup prompt");
-  p.state({ managed: true, available: null });
-  empty.querySelectorAll("button")[1]!.click(); await Bun.sleep(0);
-  expect(p.requests).toContainEqual({ endpoint: "./api/updates/tetherball/decide", body: { action: "dismiss", revision: "empty", destination: "" } });
-  p.dom.window.close();
-});
-
-test("Tetherball offer follows the reader notice when the canvas remounts", async () => {
-  const p = page(); await Bun.sleep(0);
-  p.state({ managed: true, available: null, tetherballOffer: { revision: "same", destinations: [] } }); p.refresh(); await Bun.sleep(0);
-  const card = p.dom.window.document.querySelector("[data-tetherball-offer]")!;
-  const shell = p.dom.window.document.createElement("div"); p.dom.window.document.body.append(shell);
-  shell.append(p.notice);
-  p.notice.dispatchEvent(new p.dom.window.Event("tether-notice-mounted"));
-  expect(p.notice.nextElementSibling === card).toBe(true);
-  p.dom.window.close();
-});
-
 test("pending release notes are requested once per view", async () => {
   const p = page(); await Bun.sleep(0);
   p.state({ managed: true, available: null, releaseNotesPending: true });
@@ -337,15 +210,5 @@ test("unmounting the update notice removes its wake listeners", async () => {
   p.dom.window.document.querySelector<HTMLButtonElement>("#menu-check")!.click();
   await Bun.sleep(0);
   expect(p.reads.length).toBe(reads);
-  p.dom.window.close();
-});
-
-test("disposed notices do not reattach offers on a canvas mount event", async () => {
-  const p = page(); await Bun.sleep(0);
-  p.state({ managed: true, available: null, tetherballOffer: { revision: "same", destinations: [] } }); p.refresh(); await Bun.sleep(0);
-  const card = p.dom.window.document.querySelector("[data-tetherball-offer]")!;
-  p.dispose(); card.remove();
-  p.notice.dispatchEvent(new p.dom.window.Event("tether-notice-mounted"));
-  expect(card.isConnected).toBe(false);
   p.dom.window.close();
 });

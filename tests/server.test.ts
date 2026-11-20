@@ -202,7 +202,7 @@ test("Folio updates require a scoped cookie and same-origin installation or dism
   const file = await fixture();
   const actions: string[] = [];
   const daemon = createDaemon({ config: file.config, updates: {
-    status: async () => ({ managed: true, agentSkillReviewNeeded: false, checkFailed: false, prolongedFailure: false, unavailableReason: null, checkError: null, version: "0.1.0", available: { version: "0.2.0", tag: "v0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" }, installing: false, failed: false }),
+    status: async () => ({ managed: true, checkFailed: false, prolongedFailure: false, unavailableReason: null, checkError: null, version: "0.1.0", available: { version: "0.2.0", tag: "v0.2.0", notes: "https://github.com/hartphoenix/tether/releases/tag/v0.2.0" }, installing: false, failed: false }),
     install: async tag => { actions.push(`install:${tag}`); }, dismiss: async tag => { actions.push(`dismiss:${tag}`); },
   } });
   daemons.push(daemon); await daemon.ready;
@@ -948,39 +948,6 @@ test("Folio protects conversation history, locates stale records and reports mix
 });
 
 
-test("reader and Folio skill reviews require scoped access and same-origin decisions", async () => {
-  const { installAgentSkill, updateAgentSkills, readAgentSkillReview, listAgentSkillReviews } = await import("../src/cli/agent-skills");
-  const file = await fixture(), root = join(file.directory, "package");
-  const source = join(root, "integrations/agents/tether-review/SKILL.md");
-  await mkdir(join(root, "integrations/agents/tether-review"), { recursive: true });
-  await writeFile(source, "Original bundle");
-  const installed = await installAgentSkill(join(file.directory, "skills"), file.config, root);
-  await writeFile(installed.path, "Personal instructions"); await writeFile(source, "Updated bundle");
-  await updateAgentSkills(file.config, root);
-  const daemon = createDaemon({ config: file.config, opener: async () => {} }); daemons.push(daemon); await daemon.ready;
-  const reader = await exchange(daemon, file.path), folio = await exchangeRecents(daemon, file.config);
-  const [entry] = await listAgentSkillReviews(file.config);
-  for (const view of [reader, folio]) {
-    const url = new URL("api/updates/skills", `${daemon.origin}${view.location}`);
-    expect((await fetch(url)).status).toBe(401);
-    const response = await fetch(url, { headers: { cookie: view.cookie } });
-    expect(await response.json()).toEqual([{ id: entry!.id, path: installed.path }]);
-    for (const suffix of ["read", "decide"]) {
-      expect((await fetch(`${url}/${suffix}`, { method: "POST", headers: { cookie: view.cookie, origin: "https://unrelated.invalid" }, body: JSON.stringify({ id: entry!.id }) })).status).toBe(403);
-    }
-    const read = await fetch(`${url}/read`, { method: "POST", headers: { cookie: view.cookie, origin: daemon.origin }, body: JSON.stringify({ id: entry!.id }) });
-    expect((await read.json() as { current: string }).current).toBe("Personal instructions");
-    expect((await fetch(`${url}/decide`, { method: "POST", headers: { cookie: view.cookie, origin: daemon.origin }, body: JSON.stringify({ id: entry!.id, revision: "stale", action: "replace" }) })).status).toBe(409);
-  }
-  const review = await readAgentSkillReview(file.config, entry!.id);
-  const response = await fetch(new URL("api/updates/skills/decide", `${daemon.origin}${folio.location}`), {
-    method: "POST", headers: { cookie: folio.cookie, origin: daemon.origin }, body: JSON.stringify({ id: entry!.id, revision: review.revision, action: "replace" }),
-  });
-  expect(response.status).toBe(200);
-  expect(await readFile(installed.path, "utf8")).toBe("Updated bundle");
-  expect(await listAgentSkillReviews(file.config)).toEqual([]);
-});
-
 test('appearance preview reaches ordinary readers without persistence and cancel restores the latest commit', async () => {
   const file = await fixture();
   const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
@@ -1075,24 +1042,22 @@ test("the reader socket refuses another site's page and a request without the vi
   expect((await sessionFetch(daemon, session.location, session.cookie, "api/events")).status).toBe(426);
 });
 
-test("only the current release notes reader receives the Tetherball offer", async () => {
+test("reader and Folio update endpoints no longer serve external skill actions", async () => {
   const file = await fixture();
-  const offer = { revision: "offered", destinations: [] };
-  const status = async () => ({ tetherballOffer: offer, agentSkillReviewNeeded: false, managed: true, available: null, installing: false, failed: false, checkFailed: false, prolongedFailure: false, unavailableReason: null, checkError: null, version: "0.1.4" });
-  const daemon = createDaemon({ config: file.config, updates: { status, install: async () => {}, dismiss: async () => {} } as any });
+  const daemon = createDaemon({ config: file.config });
   daemons.push(daemon); await daemon.ready;
-  const notes = (await seedReleaseNotes(file.config))!;
-  expect(await readFile(notes, "utf8")).toContain("](assets/tether-light-paseo.png)");
-  expect(await readFile(notes, "utf8")).toContain("[[Getting started with Tether.md|");
-  const guide = await readFile(join(file.config.configDir, "documents/Tether in Paseo.md"), "utf8");
-  expect(guide).toContain(`](https://github.com/hartphoenix/tether/blob/v${packageVersion}/docs/README.md)`);
-  expect(guide).toContain(`](https://github.com/hartphoenix/tether/blob/v${packageVersion}/docs/guide/hosts.md)`);
-  expect(guide).toContain("](#install)");
-  for (const banner of ["dark", "light"]) expect(await readFile(join(file.config.configDir, `documents/assets/tether-banner-${banner}.webp`))).toBeTruthy();
-  const read = async (view: { location: string; cookie: string }) => (await (await fetch(new URL("api/updates", `${daemon.origin}${view.location}`), { headers: { cookie: view.cookie } })).json() as any).tetherballOffer;
-  expect(await read(await exchange(daemon, file.path))).toBeNull();
-  expect(await read(await exchangeRecents(daemon, file.config))).toBeNull();
-  expect(await read(await exchange(daemon, notes))).toEqual(offer);
+  const reader = await exchange(daemon, file.path), folio = await exchangeRecents(daemon, file.config);
+  for (const view of [reader, folio]) {
+    const url = new URL("api/updates", `${daemon.origin}${view.location}`);
+    const headers = { cookie: view.cookie, origin: daemon.origin };
+    const status = await (await fetch(url, { headers })).json();
+    expect(status).not.toHaveProperty("agentSkillReviewNeeded");
+    expect(status).not.toHaveProperty("tetherballOffer");
+    expect((await fetch(`${url}/skills`, { headers })).status).toBe(404);
+    for (const route of ["skills/read", "skills/decide", "tetherball/decide", "tetherball/open"]) {
+      expect((await fetch(`${url}/${route}`, { method: "POST", headers, body: "{}" })).status).toBe(404);
+    }
+  }
 });
 
 test("the first view after an update opens the new release notes once", async () => {
@@ -1114,28 +1079,6 @@ test("the first view after an update opens the new release notes once", async ()
   expect(await (await open()).json()).toEqual({ opened: false });
   expect(opened).toHaveLength(1);
   expect((await updates.status()).releaseNotesPending).toBe(false);
-});
-
-test("reader and Folio open only the bundled Tetherball skill through authenticated same-origin requests", async () => {
-  const file = await fixture();
-  const opened: string[] = [];
-  const daemon = createDaemon({ config: file.config, opener: async url => { opened.push(url); } });
-  daemons.push(daemon); await daemon.ready;
-  const reader = await exchange(daemon, file.path), folio = await exchangeRecents(daemon, file.config);
-  for (const view of [reader, folio]) {
-    const url = new URL("api/updates/tetherball/open", `${daemon.origin}${view.location}`);
-    expect((await fetch(url, { method: "POST" })).status).toBe(401);
-    expect((await fetch(url, { method: "POST", headers: { cookie: view.cookie, origin: "http://other.invalid" } })).status).toBe(403);
-    const before = opened.length;
-    expect((await fetch(url, { method: "POST", headers: { cookie: view.cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ path: file.other }) })).status).toBe(200);
-    expect(opened.length).toBe(before + 1);
-    const launch = await fetch(opened.at(-1)!, { redirect: "manual" });
-    const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
-    const bootstrap = await fetch(new URL("api/bootstrap", `${daemon.origin}${launch.headers.get("location")}`), { headers: { cookie } });
-    expect(await bootstrap.text()).toContain("tetherball/SKILL.md");
-    const decide = new URL("api/updates/tetherball/decide", `${daemon.origin}${view.location}`);
-    expect((await fetch(decide, { method: "POST", headers: { cookie: view.cookie, origin: "http://other.invalid" } })).status).toBe(403);
-  }
 });
 
 test('interface scale migration commits atomically before launch and survives restart without changing size', async () => {

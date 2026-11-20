@@ -426,28 +426,6 @@ button.tether-badge { cursor: pointer; }
 :is(#update-notice,[data-folio-id="update-notice"])[data-update-popover]:not([hidden]){position:fixed;z-index:32;top:40px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);max-height:calc(100dvh - 52px);overflow:auto;margin:0}
 :is(#update-notice,[data-folio-id="update-notice"])[data-update-popover] :is(button,a){cursor:pointer}
 
-.tether-skill-review{--review-bg:var(--wm-page-background,var(--bg,Canvas));--review-text:var(--wm-page-color,var(--text,CanvasText));--review-panel:var(--wm-color-surface,var(--panel,Canvas));--review-line:var(--wm-color-outline,var(--line,GrayText));--review-accent:var(--wm-color-primary,var(--accent,Highlight));width:min(880px,90vw);max-height:85vh;overflow:auto;box-sizing:border-box;}
-.tether-skill-review h2{font-family:var(--wm-font-heading,inherit);font-size:20px;margin:0 32px 12px 0}.tether-skill-review h3{font-size:14px;margin:0 0 8px}.tether-skill-review p{margin:8px 0 16px}
-.tether-skill-review button:hover{border-color:var(--review-accent)}.tether-skill-review button:focus-visible{outline:2px solid var(--review-accent);outline-offset:2px}.tether-skill-review button:disabled{opacity:.55;cursor:default}
-.tether-skill-review button[data-copied]{background:color-mix(in srgb,var(--review-accent) 30%,var(--review-bg));border-color:var(--review-accent);color:var(--review-text)}
-.tether-skill-review .review-close{position:absolute;right:16px;top:16px;padding:2px 9px;background:transparent;border:0;font-size:20px}
-.tether-skill-review .review-card + .review-card{border-top:1px solid var(--review-line);margin-top:20px;padding-top:20px}
-.tether-skill-review .review-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.tether-skill-review summary{cursor:pointer;color:var(--review-accent)}
-.tether-skill-review .review-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px;margin-top:12px}
-.tether-skill-review pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;font:12px/1.5 ui-monospace,monospace;padding:12px;border:1px solid var(--review-line);border-radius:7px;background:var(--review-panel)}
-
-.tether-offer{--offer-scale:var(--wm-ui-scale,1);--offer-text:var(--wm-color-on-surface,var(--wm-page-color,var(--text,CanvasText)));--offer-line:color-mix(in srgb,var(--wm-color-outline,var(--line,GrayText)),transparent 35%);--offer-accent:var(--wm-color-primary,var(--accent,Highlight));box-sizing:border-box;width:calc(100% - calc(32px * var(--offer-scale)));max-width:calc(660px * var(--offer-scale));max-height:45vh;overflow:auto;flex-shrink:0;margin:calc(12px * var(--offer-scale)) auto;padding:calc(18px * var(--offer-scale)) calc(22px * var(--offer-scale));text-align:left;white-space:normal}
-.tether-offer h2{margin:0 0 .5em;font:600 calc(18px * var(--offer-scale))/1.3 var(--wm-font-heading,inherit);color:var(--wm-color-on-background,inherit)}
-.tether-offer p{margin:.5em 0}.tether-offer p:empty{display:none}
-.tether-offer code{overflow-wrap:anywhere;font:.9em var(--wm-font-code,ui-monospace,monospace);color:var(--wm-color-inline-code,inherit)}
-.tether-offer .offer-actions{display:flex;gap:calc(10px * var(--offer-scale));align-items:center;flex-wrap:wrap;margin-top:calc(14px * var(--offer-scale))}
-.tether-offer button:hover{background:var(--wm-color-hover,var(--hover,transparent))}
-.tether-offer button:focus-visible,.tether-offer a:focus-visible{outline:2px solid var(--offer-accent);outline-offset:2px}
-.tether-offer button:disabled{opacity:.55;cursor:default}
-.tether-offer button[data-primary]{background:var(--offer-accent);border-color:var(--offer-accent);color:var(--wm-color-background,var(--bg,Canvas))}
-.tether-offer button[data-primary]:hover{background:color-mix(in srgb,var(--offer-accent),var(--offer-text) 12%)}
-.tether-offer a{color:var(--offer-accent)}
-
 .tether-relaunch { position: fixed; inset: 0; margin: auto; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; z-index: 1000; }
 
 /* Native visibility wins over component layout, including hidden menu actions.

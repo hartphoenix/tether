@@ -19,10 +19,7 @@ export function createCanvas(view: EditorView, notice?: HTMLElement, updateButto
   scene.append(view.dom);
   const header = shell.querySelector<HTMLElement>('.milkdown-top-bar');
   if (updateButton && header) header.append(updateButton);
-  if (notice) {
-    header ? header.after(notice) : scroller.before(notice);
-    notice.dispatchEvent(new win.Event("tether-notice-mounted"));
-  }
+  if (notice) header ? header.after(notice) : scroller.before(notice);
   const reviewBar = document.querySelector<HTMLElement>('#conflict');
   const stopHeaderOverlay = overlayScrollHeader(scroller, ...[header, reviewBar].filter((node): node is HTMLElement => node !== null));
   let scale = 1;

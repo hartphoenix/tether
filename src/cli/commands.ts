@@ -43,10 +43,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "startup.status": { name: "startup.status", usage: "tether startup status", min: 0, max: 0 },
   "startup.enable": { name: "startup.enable", usage: "tether startup enable", min: 0, max: 0 },
   "startup.disable": { name: "startup.disable", usage: "tether startup disable", min: 0, max: 0 },
-  setup: { name: "setup", usage: "tether setup [--host auto|browser|cmux|paseo] [--agent-directory <skills-directory> [--skills tether-review|tetherball|tether-review,tetherball]]", min: 0, max: 0, flags: { "--host": { value: true }, "--skills": { value: true }, "--agent-directory": { value: true } } },
-  "skills.list": { name: "skills.list", usage: "tether skills list", min: 0, max: 0 },
-  "skills.read": { name: "skills.read", usage: "tether skills read <id>", min: 1, max: 1 },
-  "skills.merge": { name: "skills.merge", usage: "tether skills merge <id> --expected-revision <source-revision> --body-file <file> --confirm", min: 1, max: 1, flags: { "--expected-revision": { value: true }, "--body-file": { value: true }, "--confirm": {} }, required: ["--expected-revision", "--body-file", "--confirm"] },
+  setup: { name: "setup", usage: "tether setup [--host auto|browser|cmux|paseo]", min: 0, max: 0, flags: { "--host": { value: true } } },
   doctor: { name: "doctor", usage: "tether doctor", min: 0, max: 0 },
   backup: { name: "backup", usage: "tether backup --output <new-directory>", min: 0, max: 0, flags: { "--output": { value: true } }, required: ["--output"] },
   restore: { name: "restore", usage: "tether restore --source <backup-directory> --directory <new-directory>", min: 0, max: 0, flags: { "--source": { value: true }, "--directory": { value: true } }, required: ["--source", "--directory"] },
@@ -118,7 +115,7 @@ for (const spec of Object.values(commandSpecs)) {
 
 export function commandPrefix(argv: string[]): { name: string; start: number } {
   const [first, second] = argv;
-  if (["daemon", "cmux", "wave", "paseo", "document", "skills", "startup", "turn"].includes(first ?? "")) return { name: `${first}.${second ?? ""}`, start: 2 };
+  if (["daemon", "cmux", "wave", "paseo", "document", "startup", "turn"].includes(first ?? "")) return { name: `${first}.${second ?? ""}`, start: 2 };
   if (first === "recents" && second === "add") return { name: "recents.add", start: 2 };
   if (first === "folio" && second && commandSpecs[`folio.${second}`]) return { name: `folio.${second}`, start: 2 };
   return { name: first ?? "unknown", start: 1 };
@@ -155,7 +152,6 @@ export function parseCommand(argv: string[]): ParsedCommand {
     }
     if (positionals.length < spec.min || positionals.length > spec.max) usage(spec.usage);
     for (const name of spec.required ?? []) if (!flags.has(name)) usage(`${name} is required. ${spec.usage}`);
-    if (flags.has("--skills") && !flags.has("--agent-directory")) usage("--skills requires --agent-directory.");
     if (flags.has("--check") && flags.has("--version")) usage("--check and --version cannot be used together.");
     if (flags.has("--focus") && flags.has("--no-focus")) usage("--focus and --no-focus cannot be used together.");
     if (flags.has("--candidate-id") && !flags.has("--expected-body-revision")) usage("--candidate-id requires --expected-body-revision.");

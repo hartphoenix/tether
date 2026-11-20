@@ -30,14 +30,11 @@ const html = `<!doctype html><link rel="stylesheet" href="/components-fixture.cs
 </section>
 <div id="variants" style="position:absolute;left:-10000px">
 <div class="tether-dialog"><button class="primary">Primary</button></div>
-<div class="tether-offer tether-notice"><button data-primary>Offer</button></div>
-<div class="tether-skill-review tether-dialog"><button class="review-close">Close</button></div>
 <div class="wm-thread-sizing-menu tether-menu tether-menu--compound"></div>
 <div class="tether-menu tether-menu--list tether-menu--theme"><button class="tether-menu-edit">Edit</button></div>
 <span class="tether-badge tether-badge--pending is-selected">Selected</span>
 <span class="tether-pill tether-pill--filter active"><button>Filter</button></span>
 <span id="selected-color" style="background:var(--tether-selected)"></span>
-<span id="primary-color" style="background:var(--tether-primary)"></span>
 </div><div id="scroll"><div>Scroll motion</div></div></div></main><div id="notice" class="wm-notice tether-notice tether-notice--compact">Role takeover prompt copied.</div><script type="module" src="/components-fixture.js"></script>`;
 const folioAssets = await createWebBundleResponder();
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
@@ -96,12 +93,10 @@ try {
           // Sample settled colors: the selected pending badge transitions background-color.
           await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {})));
           const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
-          const close = style('.review-close'), pending = style('.wm-pending-badge');
+          const pending = style('.wm-pending-badge');
           return {
             primary: style('.tether-dialog .primary').backgroundColor,
-            offer: style('.tether-offer [data-primary]').backgroundColor,
-            selected: style('#selected-color').backgroundColor, accent: style('#primary-color').backgroundColor,
-            close: [close.borderTopWidth, close.padding, close.fontSize],
+            selected: style('#selected-color').backgroundColor,
             compound: style('.tether-menu--compound').padding,
             pending: [pending.fontSize, pending.padding, pending.minHeight],
             selectedBadge: style('.tether-badge--pending.is-selected').backgroundColor,
@@ -110,8 +105,6 @@ try {
           };
         });
         assert.equal(variants.primary, variants.selected, `${name}: dialog primary`);
-        assert.equal(variants.offer, variants.accent, `${name}: offer primary`);
-        assert.deepEqual(variants.close, ['0px', '2px 9px', '20px'], `${name}: review close`);
         assert.equal(variants.compound, '12px', `${name}: compound menu`);
         assert.deepEqual(variants.pending, ['11px', '2px 7px', '20px'], `${name}: pending badge`);
         assert.equal(variants.selectedBadge, variants.selected, `${name}: selected badge`);

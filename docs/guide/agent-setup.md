@@ -43,33 +43,19 @@ Agents in Paseo, cmux or a plain terminal all use the plugin. Claude agents in P
 
 ## Other agents
 
-An agent without plugin support can still use Tether through the `tether` CLI, described in the [CLI reference](../reference/cli.md). Give it the skills by copying them into its skills directory. Ask your agent to do this; with your agreement, it finds its skills directory and runs:
+An agent without plugin support can still use Tether through the `tether` CLI, described in the [CLI reference](../reference/cli.md).
 
-```sh
-tether setup --agent-directory /absolute/path/to/skills --skills tetherball
-```
-
-`--skills tetherball` copies both bundled skills; `--skills tether-review` copies the review skill alone, which is also the default. Agents: if you can't determine your skills directory, ask the user. Setup won't overwrite a copy that differs from the bundled one; it lists the copy under "Not done:" and finishes the rest.
+Tether doesn't install skills for it. The skills sit in Tether's installation: under `~/.local/share/tether/current/integrations/agents/` in a packaged installation, or `integrations/agents/` in a source checkout, one folder per skill (`tether-review`, `tetherball`). Copy or link them into the agent's skills directory. A link follows each update; a copy stays as you made it.
 
 ## Tetherball
 
 [Tetherball](../../integrations/agents/tetherball/SKILL.md) (`/tetherball`) helps your agent develop a shared document with you over a long inquiry, such as research, learning, diagnosis or planning. It depends on the review skill. Claude Code and Codex get both in the plugin.
 
-For an agent that uses a skills directory, Tether offers Tetherball at the top of the release notes it opens after you install or update. **Read the SKILL.md** opens the bundled instructions in a new reader tab. **Install Tetherball** installs it in a skills directory you've already registered with Tether, and lets you choose when you've registered several; your review skill and its customizations stay as they are. If no directory is registered, **Copy setup prompt** copies a prompt you can give your agent so it can choose a destination. **Not now** dismisses the offer, and you can still install the skill later with the command above.
-
 ## Skill updates
 
 The skills inside the plugin are Tether's files, and each update replaces them, as any plugin's update does. To give your agent different instructions, write them in its own instruction files.
 
-For a copy in a skills directory, setup records each skill's identity, path and content hash. Each package update refreshes any copy you haven't edited. If you've customized a copy, the update leaves it in place.
-
-When a skill needs your review, readers and Folio show **Review agent instructions**. Choose it to compare your installed copy with the proposed instructions, then pick one:
-
-- **Accept new version** replaces your copy with the version you reviewed. The copy then updates automatically again.
-- **Keep old version** leaves your copy alone and dismisses this proposal. Tether asks again only when the bundled instructions change.
-- **Ask my agent to merge** copies a prompt for your agent. Paste it into your agent chat; the agent reads the release notes, compares the two versions and asks about any preferences it needs to understand. You review and approve the merge in that conversation, and the agent installs it and clears the notice.
-
-Before applying your choice, Tether checks that both files still match what you reviewed. It then records the decision and clears the notice, so you don't need to find or delete proposal files. Tether continues to protect the customizations in a merged copy during later updates. To decide later, close the comparison.
+Tether doesn't update, record or check skills outside the plugin.
 
 ## Start a review
 

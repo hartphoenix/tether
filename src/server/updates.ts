@@ -1,4 +1,3 @@
-import { pendingAgentSkillReviews, tetherballOffer, type TetherballOffer } from "../cli/agent-skills";
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { TetherConfig } from "./config";
@@ -11,7 +10,7 @@ const prolonged = 48 * 60 * 60 * 1000;
 export type AvailableUpdate = { version: string; tag: string; notes: string };
 /** `releaseNotesShown` names the last version whose release notes opened for the user. */
 type UpdateState = { dismissed?: string | null; failed?: boolean; lastAttempt?: number; lastSuccess?: number; failureSince?: number | null; releaseNotesShown?: string | null };
-export type UpdateStatus = { tetherballOffer?: TetherballOffer | null; releaseNotesPending?: boolean; agentSkillReviewNeeded: boolean; managed: boolean; available: AvailableUpdate | null; installing: boolean; failed: boolean; lastAttempt?: number; lastSuccess?: number; checkFailed: boolean; prolongedFailure: boolean;
+export type UpdateStatus = { releaseNotesPending?: boolean; managed: boolean; available: AvailableUpdate | null; installing: boolean; failed: boolean; lastAttempt?: number; lastSuccess?: number; checkFailed: boolean; prolongedFailure: boolean;
   /** Why this installation cannot check at all; not a failure that retrying fixes. */
   unavailableReason: string | null; checkError: string | null; version: string | null };
 const writes = new Map<string, Promise<void>>();
@@ -82,7 +81,7 @@ export class UpdateService {
     const saved = await state(this.options.config), version = await this.version();
     // After an update, the running release's notes are pending until a view opens them.
     const releaseNotesPending = Boolean(this.options.root && version && saved.releaseNotesShown !== version && await Bun.file(join(this.options.root, "docs/releases", `${version}.md`)).exists());
-    return { releaseNotesPending, tetherballOffer: await tetherballOffer(this.options.config, this.options.root), agentSkillReviewNeeded: (await pendingAgentSkillReviews(this.options.config)).length > 0, managed: Boolean(this.options.root), available: saved.dismissed === this.available?.tag ? null : this.available, installing: this.installing, failed: saved.failed === true,
+    return { releaseNotesPending, managed: Boolean(this.options.root), available: saved.dismissed === this.available?.tag ? null : this.available, installing: this.installing, failed: saved.failed === true,
       lastAttempt: saved.lastAttempt, lastSuccess: saved.lastSuccess, checkFailed: saved.failureSince != null,
       prolongedFailure: saved.failureSince != null && (this.options.now ?? Date.now)() - saved.failureSince >= prolonged,
       unavailableReason: this.unavailableReason, checkError: saved.failureSince != null ? this.checkError ?? "Tether couldn't check for updates." : null, version };

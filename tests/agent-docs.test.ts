@@ -20,6 +20,7 @@ const removedTerms = [
   /(?<![\w-])--yes\b/i,
   /path-scoped/i,
   /Phosphor/i,
+  /skills merge/i,
 ];
 
 const roots: string[] = [], daemons: TetherDaemon[] = [];
