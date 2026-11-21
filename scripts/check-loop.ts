@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Database } from "bun:sqlite";
 import { chromium, type Browser } from "playwright";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { controlRequest, discoverDaemon } from "../src/server/lifecycle";
@@ -240,6 +241,14 @@ try {
   // The Go stays underway through the agent's turn; it ends when the test host reports the agent idle.
   assert.equal(await underway.count(), 1, "The Go left underway before the host reported the turn finished");
   await adapter("availability", { token, agentId, running: false });
+  // The host stream only includes unsettled signals. Read the fixture's settled state directly.
+  const db = new Database(join(configDir, "tether.sqlite"), { readonly: true });
+  try {
+    const settled = db.query<{ state: string }, [string]>(
+      "SELECT json_extract(payload, '$.state') AS state FROM host_turn_signals WHERE id = ?",
+    ).get(signal.signalId);
+    assert.equal(settled?.state, "completed", "The idle report did not complete the Go signal");
+  } finally { db.close(); }
   assert.equal((await agents(path)).find(agent => agent.agentId === agentId)?.state, "ready");
   await ready.waitFor({ state: "attached" });
   // The turn's end acknowledged what the Go carried, so the next review holds only the user's edit.
