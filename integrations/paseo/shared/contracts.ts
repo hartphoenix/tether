@@ -22,7 +22,7 @@ export const folioEntrySchema = z.object({
   attentionCount: z.number(),
   view: z.enum(["active", "archive"]).optional(),
   hasConversation: z.boolean().optional(),
-  agents: z.array(z.object({ agentId: idSchema, receiverId: idSchema, name: z.string(), icon: z.string().nullable(), colorSlot: z.number().nullable(), state: z.string(), label: z.string().optional(), reason: z.string().optional() })).optional(),
+  agents: z.array(z.object({ agentId: idSchema, receiverId: idSchema, name: z.string(), icon: z.string().nullable(), colorSlot: z.number().nullable(), state: z.string(), reason: z.string().optional() })).optional(),
   seen: z.object({ bodyRevision: z.string(), threadSequence: z.number().int().min(0) }).nullable().optional(),
   unread: z.boolean().optional(),
   openedAt: z.number(),

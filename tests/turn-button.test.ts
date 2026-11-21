@@ -95,7 +95,7 @@ test('compact dots open menus immediately, double-click sends once, and names st
     });
     const other = createTurnControls({ identity, notice() {}, request: async () => { throw Error('Unexpected send'); } });
     document.body.append(controls.root, other.root);
-    controls.update([{ agentId: 'paseo:shared', label: 'Old document label', state: 'ready' }]);
+    controls.update([{ agentId: 'paseo:shared', state: 'ready' }]);
     other.update([{ agentId: 'paseo:shared', state: 'ready' }]);
     const captions = () => [...document.querySelectorAll('.wm-turn-agent:not([hidden]) .wm-turn-caption')].map(node => node.textContent);
     expect(captions()).toEqual(['Shared name', 'Shared name']);

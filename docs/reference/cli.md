@@ -188,7 +188,7 @@ See [recovery](../guide/recovery.md) for limits and host constraints.
 
 ## Folio reader metadata
 
-Folio snapshot entries include `agents` (each Go button's stable role `agentId`, current session `receiverId`, `name`, `icon`, `colorSlot`, Go `state`, and optional `label`/`reason`), `seen` (`{bodyRevision, threadSequence}` or null), and `unread`. `folio list --agent-id <session-id>` returns documents whose roles currently deliver to that session, including all roles it holds. After takeover, the new session gains those memberships and the previous session loses them. `--role-id <role-id>` separately filters by stable role, which survives takeover; `--view all` includes archived documents.
+Folio snapshot entries include `agents` (each Go button's stable role `agentId`, current session `receiverId`, `name`, `icon`, `colorSlot`, Go `state`, and an optional `reason`), `seen` (`{bodyRevision, threadSequence}` or null), and `unread`. `folio list --agent-id <session-id>` returns documents whose roles currently deliver to that session, including all roles it holds. After takeover, the new session gains those memberships and the previous session loses them. `--role-id <role-id>` separately filters by stable role, which survives takeover; `--view all` includes archived documents.
 
 `unread` means another author changed the body or added thread activity after the reader's marker. Human edits and acknowledgements do not count. The first body observation establishes a baseline; later unattributed filesystem writes count as other-author changes. Reader focus and visibility advance the marker independently of pending acknowledgements and change-review controls.
 

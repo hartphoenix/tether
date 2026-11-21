@@ -212,13 +212,16 @@ test("moved follows a file with the same text, refuses a different one, and neve
   const f = await fixture();
   const thread = await humanComment(f, "unique passage", "Keep me.");
   await f.tool("review", { doc: f.path, name: "Mover" });
+  const before = f.store().documentForPath(f.path)!;
   const to = join(f.root, "renamed.md");
   await rename(f.path, to);
   expect((await f.tool("moved", { doc: f.path, to })).text).toBe("ok");
   expect(await readFile(to, "utf8")).toContain("A unique passage.");
   expect(await Bun.file(f.path).exists()).toBe(false);
   const record = f.store().documentForPath(to)!;
-  expect(record).toBeTruthy();
+  // A recorded move keeps the record and its locator generation (requirement change 15).
+  expect(record.id).toBe(before.id);
+  expect(record.location_version).toBe(before.location_version);
   expect(f.data((await f.tool("thread", { doc: to, thread })).text).messages[0].body).toBe("Keep me.");
   // A different text is refused, and nothing moves or changes.
   const different = join(f.root, "different.md");

@@ -9,7 +9,7 @@ import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
  * reports the turn finished; it does not mean the work is done. `failed`: the latest Go failed,
  * with `reason`. A press is accepted in every state.
  */
-export type TurnAgent = { agentId: string; /** How Go reaches the agent. */ delivery?: 'paseo' | 'cmux' | 'pull'; label?: string; state: 'ready' | 'busy' | 'underway' | 'failed' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; cancellable?: boolean };
+export type TurnAgent = { agentId: string; /** How Go reaches the agent. */ delivery?: 'paseo' | 'cmux' | 'pull'; state: 'ready' | 'busy' | 'underway' | 'failed' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; cancellable?: boolean };
 export type TurnPress = { signalId: string; agentId: string; state?: TurnAgent['state']; reason?: string };
 
 /** Why a Go in flight has not reached the agent yet, when its host says. */

@@ -1,6 +1,6 @@
 export type HostSubscription = {
   documentId: string; path: string; machineId: string; agentId: string; hostId: string;
-  owner: string; availability?: string; label?: string; signalId?: string;
+  owner: string; availability?: string; signalId?: string;
   /** Host session receiving this role's invitations; absent in legacy registrations. */
   recipientId?: string;
 };

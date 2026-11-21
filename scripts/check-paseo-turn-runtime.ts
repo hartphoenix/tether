@@ -229,7 +229,7 @@ async function checkRuntime(): Promise<string> {
   assert.ok(added, "New agent was created");
   assert.equal(added.workspaceId, workspaceId);
   assert.equal(added.provider, "tether-go-fixture"); assert.equal(added.model, "fixture");
-  assert.equal(messages.length, 1); assert.match(messages[0].text, /turn assign/);
+  assert.equal(messages.length, 1); assert.match(messages[0].text, / join .handoff:/);
   assert.equal(messages[0].clientMessageId ?? messages[0].messageId, invitation.signalId);
   assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: creatorPath })).agents.length, 1, "Delivery does not register the created agent");
   return version;

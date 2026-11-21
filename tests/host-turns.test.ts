@@ -5,7 +5,7 @@ import { HostTurns, UNCONFIRMED_GO_LIMIT_MS, carriedReview, turnEventStream } fr
 const registration = { documentId: "doc-a", machineId: "machine-a", path: "/a.md", agentId: "paseo:agent-a", hostId: "host-a", owner: "local" };
 test("role takeover moves every registration, cancels unsent invitations, and fences stale receivers", () => {
   const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db);
-  service.register({ ...registration, label: "Build" });
+  service.register(registration);
   service.register({ ...registration, documentId: "doc-b" });
   const old = service.enqueue(service.prepare("doc-a", registration.agentId, "old"));
   expect(() => service.takeOver(registration.agentId, "paseo:new", "host-b", "other", registration.agentId)).toThrow("connection");
@@ -14,7 +14,6 @@ test("role takeover moves every registration, cancels unsent invitations, and fe
   expect(service.snapshot("local", "host-a").subscriptions).toHaveLength(0);
   expect(service.snapshot("local", "host-b").subscriptions).toHaveLength(2);
   expect(service.subscriptions().every(s => s.agentId === registration.agentId && s.recipientId === "paseo:new")).toBe(true);
-  expect(service.agents("doc-a")[0]?.label).toBe("Build");
   expect(() => service.takeOver(registration.agentId, "paseo:third", "host-b", "local", registration.agentId)).toThrow("changed");
   const next = service.enqueue(service.prepare("doc-a", registration.agentId, "new"));
   expect(next.recipientId).toBe("paseo:new");

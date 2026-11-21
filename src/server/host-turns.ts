@@ -73,13 +73,12 @@ export class HostTurns {
    * have one home. A participant with no host endpoint (a session that pulls its Go with `tether wait`) is pulled.
    */
   subscriptions(): HostSubscription[] {
-    return (this.db.query(`SELECT r.document_id, r.participant_id, r.label, r.invitation_id, r.availability,
+    return (this.db.query(`SELECT r.document_id, r.participant_id, r.invitation_id, r.availability,
         e.receiver_id, COALESCE(e.host_id, '${LOCAL_HOSTS.terminal}') AS host_id, COALESCE(e.owner, 'local') AS owner, d.path, d.machine_id
       FROM registrations r LEFT JOIN endpoints e ON e.participant_id=r.participant_id
       JOIN documents d ON d.id=r.document_id ORDER BY r.rowid`).all() as Array<Record<string, string | null>>).map(row => {
       const subscription: HostSubscription = { documentId: row.document_id!, path: row.path!, machineId: row.machine_id!, agentId: row.participant_id!,
         recipientId: row.receiver_id ?? row.participant_id!, hostId: row.host_id!, owner: row.owner! };
-      if (row.label) subscription.label = row.label;
       if (row.invitation_id) subscription.signalId = row.invitation_id;
       if (row.availability) subscription.availability = row.availability;
       return subscription;
@@ -95,9 +94,9 @@ export class HostTurns {
         ON CONFLICT(participant_id) DO UPDATE SET host_id=excluded.host_id, owner=excluded.owner,
         receiver_id=COALESCE(excluded.receiver_id, endpoints.receiver_id)`)
         .run(s.agentId, recipient(s) === s.agentId ? null : recipient(s), s.hostId, s.owner);
-      this.db.query(`INSERT INTO registrations(document_id,participant_id,label,invitation_id,availability) VALUES(?,?,?,?,?)
-        ON CONFLICT(document_id,participant_id) DO UPDATE SET label=excluded.label, invitation_id=excluded.invitation_id, availability=excluded.availability`)
-        .run(s.documentId, s.agentId, s.label ?? null, s.signalId ?? null, s.availability ?? null);
+      this.db.query(`INSERT INTO registrations(document_id,participant_id,invitation_id,availability) VALUES(?,?,?,?)
+        ON CONFLICT(document_id,participant_id) DO UPDATE SET invitation_id=excluded.invitation_id, availability=excluded.availability`)
+        .run(s.documentId, s.agentId, s.signalId ?? null, s.availability ?? null);
     })();
   }
   signal(id: string): HostSignal | undefined {
@@ -254,7 +253,7 @@ export class HostTurns {
       const state: AgentState = underway ? "underway" : unavailable ? "unavailable" : signal?.state === "failed" ? "failed" : busy ? "busy" : "ready";
       // A Go underway says what holds it: first the host's own unavailability, since nothing moves until it returns.
       const reason = state === "unavailable" ? unavailable : state === "underway" ? unavailable ?? signal!.reason : state === "failed" ? signal!.reason : undefined;
-      return { agentId: s.agentId, delivery: deliveryOf(s.hostId), ...(s.label ? { label: s.label } : {}), state,
+      return { agentId: s.agentId, delivery: deliveryOf(s.hostId), state,
         ...(reason ? { reason } : {}), ...(signal ? { signalId: signal.signalId } : {}),
         ...(signal?.state === "pending" ? { cancellable: true } : {}),
         ...(underway && !unavailable && signal!.wait ? { wait: signal!.wait } : {}) };

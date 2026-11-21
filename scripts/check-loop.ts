@@ -274,9 +274,15 @@ try {
   await cli(["add", moved], "loop");
   assert(!await archived(), "Adding through the CLI did not restore the document");
 
-  // The agent leaves; its Go button goes.
+  // The agent leaves through the tools, comes back with add, and leaves through the CLI; each time its Go button goes.
+  const hasButton = () => runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId);
   assert.equal(await tool("leave", { doc: moved }, "loop"), "ok");
-  assert(!runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "leave did not remove the Go button");
+  assert(!hasButton(), "leave through the tools did not remove the Go button");
+  // The CLI names the session's Paseo host; this fixture's host reports no inventory for the tools to find it by.
+  await cli(["add", moved], "loop");
+  assert(hasButton(), "add did not give the Go button back");
+  assert.equal(await cli(["leave", moved], "loop"), "");
+  assert(!hasButton(), "leave through the CLI did not remove the Go button");
 
   // Chromium reported no page errors throughout.
   assert.deepEqual(errors, []);
