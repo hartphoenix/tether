@@ -153,12 +153,13 @@ function watchFailure(cause: unknown): string {
 
 /**
  * The folder, or its nearest existing ancestor. Its identity changes when the folder is replaced,
- * so a watch that a platform ties to the old folder is renewed.
+ * so a watch that a platform ties to the old folder is renewed. Linux can give a folder recreated
+ * at once the old one's inode, so the identity includes its birth time.
  */
 async function existing(folder: string): Promise<{ path: string; identity: string } | undefined> {
   for (let path = folder; ; path = dirname(path)) {
-    const info = await stat(path).catch(() => null);
-    if (info?.isDirectory()) return { path, identity: `${info.dev}:${info.ino}` };
+    const info = await stat(path, { bigint: true }).catch(() => null);
+    if (info?.isDirectory()) return { path, identity: `${info.dev}:${info.ino}:${info.birthtimeNs}` };
     if (dirname(path) === path) return undefined;
   }
 }

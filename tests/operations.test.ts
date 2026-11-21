@@ -5,6 +5,7 @@ import { runCli } from "../src/cli/main";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { verbs, words } from "../src/shared/operations";
+import { macAccountCheck } from "./mac-account";
 
 const roots: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => {
@@ -28,7 +29,7 @@ test("a verb returns the same through its route, the CLI and the agent tools", a
   const path = join(root, "review.md");
   await writeFile(path, "# Review\n\nA unique passage to discuss.\n\n## Later\n\nMore text.\n");
   const config = resolveConfig({ profile: "operations-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
   const token = await readControlToken(config);
   const http = async (verb: string, body: Record<string, unknown>) => {
     const response = await fetch(`${daemon.origin}/control/${verb}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -65,7 +66,7 @@ test("a route refuses a body without a word its verb needs, naming what the verb
   const root = await realpath(await mkdtemp("/tmp/tether-operations-")); roots.push(root);
   const path = join(root, "review.md"); await writeFile(path, "# Review\n");
   const config = resolveConfig({ profile: "operations-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
   const token = await readControlToken(config);
   const post = (body: object) => fetch(`${daemon.origin}/control/reply`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   const missing = await post({ doc: path, body: "Hi" });
@@ -80,7 +81,7 @@ test("removed document edit command and route reject requests without changing t
   const path = join(root, "review.md"), source = "# Review\r\n";
   await writeFile(path, source);
   const config = resolveConfig({ profile: "no-edit-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
   const cli = await runCli(["document", "edit", path, "--old", "Review", "--new", "Changed"], { config, env: {} });
   expect(cli.response.ok).toBe(false);
   expect(cli.exitCode).not.toBe(0);

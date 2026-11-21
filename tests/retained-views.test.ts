@@ -6,6 +6,7 @@ import { resolveConfig } from "../src/server/config";
 import { ViewStore } from "../src/server/view-store";
 import { LocalFileAccess } from "../src/documents/file-access";
 import { controlLaunch, controlRequest } from "../src/server/lifecycle";
+import { macAccountCheck } from "./mac-account";
 
 const directories: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -13,7 +14,7 @@ async function fixture() {
   const directory = await realpath(await mkdtemp("/tmp/tether-retained-")); directories.push(directory);
   const path = join(directory, "doc.md"); await writeFile(path, "# Retained\n");
   const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
-  const start = async (extra = {}) => { const daemon = await startDaemon({ config, keepAlive: true, web: () => new Response("reader"), ...extra }); daemons.push(daemon); return daemon; };
+  const start = async (extra = {}) => { const daemon = await startDaemon({ ...macAccountCheck, config, keepAlive: true, web: () => new Response("reader"), ...extra }); daemons.push(daemon); return daemon; };
   return { path, config, start };
 }
 async function launch(daemon: TetherDaemon, path: string) {

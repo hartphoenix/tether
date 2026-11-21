@@ -10,6 +10,8 @@ async function fixture() {
   const mock = join(dir, "mock"), app = join(dir, "app"), root = join(dir, "install with spaces");
   await mkdir(mock); await mkdir(join(app, "runtime"), { recursive: true });
   await writeFile(join(mock, "uname"), '#!/bin/bash\nif [ "$1" = -s ]; then echo "${TEST_PLATFORM:-Darwin}"; else echo "${TEST_ARCH:-arm64}"; fi\n', { mode: 0o755 });
+  // The installer checks the macOS version; a stand-in lets the suite run where sw_vers is absent.
+  await writeFile(join(mock, "sw_vers"), '#!/bin/bash\necho 15.0\n', { mode: 0o755 });
   await writeFile(join(mock, "curl"), '#!/bin/bash\nprintf "%s\\n" "$@" > "$TEST_CURL_LOG"\n[ "${TEST_DOWNLOAD_FAIL:-0}" = 0 ] || exit 22\nwhile [ "$#" -gt 0 ]; do if [ "$1" = --output ]; then cp "$TEST_ARCHIVE" "$2"; exit; fi; shift; done\nexit 2\n', { mode: 0o755 });
   const env = { PATH: `${mock}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: dir, TMPDIR: dir,
     TETHER_INSTALL_DIR: root, TETHER_BIN_DIR: join(dir, "bin"), TEST_ARCHIVE: join(dir, "release.tar.gz"),

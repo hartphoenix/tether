@@ -5,6 +5,7 @@ import { acquireStartupLock, prepareConfig, readDiscovery, removeStaleRuntime, r
 import { cancelLaunch, controlLaunch, controlRequest, discoverDaemon, ensureDaemon, statusDaemon, stopDaemon } from "../src/server/lifecycle";
 import { createDaemon } from "../src/server/server";
 import { runCli } from "../src/cli/main";
+import { macAccountCheck } from "./mac-account";
 
 const directories: string[] = [];
 const daemonPids = new Set<number>();
@@ -272,7 +273,7 @@ test("on macOS every lifecycle control path works with no control token", async 
   const config = resolveConfig({ runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const path = join(directory, "document.md");
   await writeFile(path, "# Tokenless\n");
-  const daemon = createDaemon({ config, accountCheck: { status: "checked" } });
+  const daemon = createDaemon({ config, ...macAccountCheck });
   try {
     await daemon.ready;
     expect(await Bun.file(config.controlPath).exists()).toBe(false);

@@ -5,6 +5,7 @@ import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlLaunch, controlRecentsLaunch, controlRequest } from "../src/server/lifecycle";
 import { ViewStore } from "../src/server/view-store";
+import { macAccountCheck } from "./mac-account";
 
 const directories: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
@@ -13,7 +14,7 @@ async function fixture() {
   const path = join(directory, "doc.md"), other = join(directory, "other.md");
   await writeFile(path, "# Original\n"); await writeFile(other, "# Other\n");
   const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
-  const options = { config, accountCheck: { status: "checked" as const }, connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: process.pid }) }, keepAlive: true, web: () => new Response("reader") };
+  const options = { config, ...macAccountCheck, keepAlive: true, web: () => new Response("reader") };
   const start = async () => { const daemon = await startDaemon(options); daemons.push(daemon); return daemon; };
   return { path, other, config, options, start };
 }

@@ -9,13 +9,14 @@ import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { handleMcp } from "../src/server/mcp";
 import { agentFailure } from "../src/server/server";
+import { macAccountCheck } from "./mac-account";
 const roots: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
   const root = await realpath(await mkdtemp("/tmp/tether-mcp-")); roots.push(root);
   const doc = join(root, "review.md"); await writeFile(doc, "# Review\n\nA unique passage. Repeat here. Repeat there.\n");
   const config = resolveConfig({ profile: "mcp-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600000 });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600000 });
   daemons.push(daemon); await daemon.ready;
   const rpc = async (method: string, params: any = {}, query = "", headers = {}) => {
     const response = await fetch(`${daemon.origin}/mcp${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });

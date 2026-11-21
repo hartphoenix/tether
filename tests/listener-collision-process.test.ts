@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const repository = join(import.meta.dir, "..");
@@ -11,6 +11,11 @@ function alive(pid: number): boolean {
 
 /** Files under `directory` that process `pid` holds open. */
 async function openFiles(pid: number, directory: string): Promise<string[]> {
+  if (process.platform === "linux") { // Linux lists them in /proc, and a stock install has no lsof.
+    const fds = await readdir(`/proc/${pid}/fd`).catch(() => []);
+    const paths = await Promise.all(fds.map(fd => readlink(`/proc/${pid}/fd/${fd}`).catch(() => "")));
+    return paths.filter(path => path.startsWith(directory));
+  }
   const lsof = Bun.spawn(["lsof", "-Fn", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
   const output = await new Response(lsof.stdout).text();
   await lsof.exited;

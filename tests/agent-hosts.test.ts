@@ -6,6 +6,8 @@ import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { controlLaunch, ensureDaemon, stopDaemon } from "../src/server/lifecycle";
 import { bundleDoctor, reconcileBundle, type BundleOptions } from "../src/cli/bundle";
 import { fakeAgentHosts } from "./fake-agent-hosts";
+import { macAccountCheck } from "./mac-account";
+import { enterView } from "./reader-launch";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
@@ -17,7 +19,7 @@ async function panel() {
   const config = resolveConfig({ profile: "panel", configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
   const hosts = fakeAgentHosts(join(home, ".codex"));
   const options: BundleOptions = { home, installRoot: null, which: name => name, run: hosts.run, hosts: async () => [] };
-  const daemon: TetherDaemon = createDaemon({ config, web: () => new Response("test"), agentHosts: options });
+  const daemon: TetherDaemon = createDaemon({ ...macAccountCheck, config, web: () => new Response("test"), agentHosts: options });
   cleanup.push(() => daemon.stop());
   await daemon.ready;
   await mkdir(join(home, "documents"));
@@ -111,7 +113,7 @@ test("a service started the way the installer starts it compares the same home a
   const doctor = (JSON.parse(output) as { data: { bundle: { differences: unknown[]; hosts: unknown[] } } }).data.bundle;
   expect(doctor.differences, errors).toEqual([]);
   await writeFile(join(home, "a.md"), "# A\n");
-  const view = await controlLaunch(config, join(home, "a.md"));
-  const panel = await (await fetch(new URL("api/agent-hosts?fresh", view.url))).json() as { hosts: unknown[] };
+  const view = await enterView((await controlLaunch(config, join(home, "a.md"))).url);
+  const panel = await (await fetch(`${view.base}api/agent-hosts?fresh`, { headers: view.cookie ? { cookie: view.cookie } : {} })).json() as { hosts: unknown[] };
   expect(panel.hosts).toEqual(doctor.hosts);
 }, 30_000);

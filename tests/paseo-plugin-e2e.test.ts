@@ -8,6 +8,7 @@ import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { Hub } from "../integrations/paseo/server/hub";
 import { createTetherRunner } from "../integrations/paseo/server/tether-cli";
 import type { DocumentIntent, PumpBatch } from "../integrations/paseo/shared/contracts";
+import { macAccountCheck } from "./mac-account";
 
 // The plugin hub against a real daemon through the real CLI; only Paseo is simulated.
 let root: string;
@@ -79,7 +80,7 @@ beforeAll(() => whileRunning(async () => {
   await writeFile(join(paseoHome, "server-id"), `tether-e2e-${crypto.randomUUID().replaceAll("-", "")}\n`);
   process.env.PASEO_HOME = paseoHome;
   config = resolveConfig({ profile, runtimeDir: dirs.TETHER_RUNTIME_DIR, configDir: dirs.TETHER_CONFIG_DIR });
-  daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("test") });
+  daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("test") });
   await daemon.ready;
   project = join(root, "project");
   await mkdir(project);

@@ -5,19 +5,23 @@ import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
+import { controlRequest } from "../src/server/lifecycle";
 
-/** An agent verb, as the agent's session calls it over HTTP. */
-const control = (daemon: { origin: string }, verb: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(JSON.stringify(value)); return value; });
 import { CONNECTION_MESSAGE, UNEXPECTED_MESSAGE } from "../src/shared/errors";
 
 const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
 const directory = await mkdtemp("/tmp/tether-reader-errors-");
 const folder = join(directory, "docs"), path = join(folder, "plan.md");
 await mkdir(folder); await writeFile(path, "# Plan\n\nThe first draft.\n");
-const daemon = await startDaemon({ config: resolveConfig({ profile: "reader-errors", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") }), keepAlive: true });
+const config = resolveConfig({ profile: "reader-errors", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+const daemon = await startDaemon({ config, keepAlive: true });
+/** An agent verb, as the agent's session calls it over HTTP. */
+const control = (verb: string, body: Record<string, unknown>) => controlRequest(config, `/control/${verb}`, body, { start: false });
 const browser = await chromium.launch();
 const notice = (page: Page) => page.locator("#notice");
 const shoot = async (page: Page, name: string) => { if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`) }); };
+/** What the reader offers for a file it can't read. Only macOS reveals a file in its folder. */
+const fileActions = process.platform === "darwin" ? ["Retry", "Show in Folder"] : ["Retry"];
 const shows = async (page: Page, text: string, buttons: string[]) => {
   await notice(page).filter({ hasText: text }).waitFor({ timeout: 10_000 });
   assert.deepEqual(await notice(page).getByRole("button").allTextContents(), buttons);
@@ -39,20 +43,22 @@ try {
 
   // A checkout deletes the folder: the reader says the file is gone and offers what helps.
   await rm(folder, { recursive: true });
-  await shows(page, "isn't at its saved location", ["Retry", "Show in Folder"]);
+  await shows(page, "isn't at its saved location", fileActions);
   await shoot(page, "file-missing");
   // The checkout recreates it: the service notices, and the reader shows the file again without being asked.
   await mkdir(folder); await writeFile(path, "# Plan\n\nThe checked-out draft.\n");
   await page.locator(".ProseMirror").filter({ hasText: "The checked-out draft." }).waitFor();
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
 
-  // No permission to read it.
-  await chmod(path, 0);
-  await shows(page, "doesn't have permission", ["Retry", "Show in Folder"]);
-  await shoot(page, "file-permission");
-  await chmod(path, 0o644);
-  // The service notices the permission change too.
-  await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
+  // No permission to read it. Root reads it anyway, as when the check runs in a container.
+  if (process.getuid!() !== 0) {
+    await chmod(path, 0);
+    await shows(page, "doesn't have permission", fileActions);
+    await shoot(page, "file-permission");
+    await chmod(path, 0o644);
+    // The service notices the permission change too.
+    await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
+  }
 
   // Leaving and returning to the page closes the socket and opens a new one.
   const reconnect = () => page.evaluate(() => {
@@ -116,8 +122,8 @@ try {
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes(" join "));
   const assignment = await page.evaluate(() => navigator.clipboard.readText());
   const handoff = /handoff:[a-f0-9-]{36}/.exec(assignment)![0];
-  await control(daemon, "join", { handoff, agent: "paseo:sol", hostId: "fixture-host" });
-  await control(daemon, "review", { doc: path, agent: "paseo:sol", name: "Sol" });
+  await control("join", { handoff, agent: "paseo:sol", hostId: "fixture-host" });
+  await control("review", { doc: path, agent: "paseo:sol", name: "Sol" });
   const go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await go.waitFor();
   // The press itself can fail before any host sees it; the host's own failures arrive on the socket.
@@ -138,6 +144,7 @@ try {
   await rm(goneLater);
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await fresh.goto((await daemon.launchView(goneGrant.documentId)).url);
+  // A reader that never loaded doesn't know whether its host reveals files, so it offers both.
   await shows(fresh, "isn't at its saved location", ["Retry", "Show in Folder"]);
   await shoot(fresh, "file-missing-on-open");
   // Retry opens it once it is back.

@@ -232,7 +232,8 @@ if [ "$1" = "--version" ]; then echo 'cmux 0.64.21 (${SUPPORTED_CMUX_BUILD + 1})
   expect(await readCmuxBridge(config)).toBeNull();
 });
 
-test.each([
+// macOS only: cmux is a macOS app, and the test follows macOS reader URLs.
+test.skipIf(process.platform !== "darwin").each([
   [MINIMUM_CMUX_VERSION, SUPPORTED_CMUX_BUILD, SUPPORTED_CMUX_COMMIT],
   ["0.64.24", 104, "f5da007dd"],
 ] as const)("runs detached callback placement on cmux %s", async (version, build, commit) => {

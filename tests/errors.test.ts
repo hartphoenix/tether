@@ -5,6 +5,7 @@ import { describeError, errorFacts, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_MESSAG
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlRequest } from "../src/server/lifecycle";
+import { openReader } from "./reader-launch";
 
 const directories: string[] = [];
 afterEach(async () => { for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
@@ -46,14 +47,17 @@ test("a file the reader can't read reaches it with cause, outcome and retry safe
   const { path, daemon } = await service();
   try {
     const grant = await daemon.service.open(path);
-    const base = (await daemon.launchView(grant.documentId)).url, cookie = "";
+    const { base, cookie } = await openReader(daemon, grant.documentId);
     const get = async (route: string) => { const response = await fetch(base + route, { headers: { cookie } }); return { status: response.status, body: await response.json() as any }; };
     await rm(path);
     expect(await get("api/bootstrap")).toMatchObject({ status: 404, body: { error: { code: "file_missing", details: { outcome: "not_applied", retrySafe: true } } } });
     await writeFile(path, "# Back\n"); await chmod(path, 0);
-    const denied = await get("api/file");
-    expect(denied).toMatchObject({ status: 403, body: { error: { code: "file_access_denied", details: { outcome: "not_applied", retrySafe: true } } } });
-    expect(describeError({ status: denied.status, code: denied.body.error.code }).category).toBe("file");
+    // Root reads a file whatever its permissions, as when the suite runs in a container.
+    if (process.getuid!() !== 0) {
+      const denied = await get("api/file");
+      expect(denied).toMatchObject({ status: 403, body: { error: { code: "file_access_denied", details: { outcome: "not_applied", retrySafe: true } } } });
+      expect(describeError({ status: denied.status, code: denied.body.error.code }).category).toBe("file");
+    }
     await chmod(path, 0o644);
     expect((await get("api/bootstrap")).body.document.body).toBe("# Back\n");
   } finally { await daemon.stop(); }

@@ -56,7 +56,8 @@ test("missing, failing and ambiguous ownership fail closed", async () => {
   expect(ownerFromTcpTable(valid, { ...connection, address: "127.0.0.2" })).toBeUndefined();
 });
 
-test.each([502, 248, 0])("one-human-account Mac refuses foreign UID %i before Host checking", async uid => {
+// A test run as root (as in a container) has no foreign UID 0.
+test.each([502, 248, 0].filter(uid => uid !== process.getuid!()))("one-human-account Mac refuses foreign UID %i before Host checking", async uid => {
   // Legacy one-account metadata must not disable the check, even if supplied by a caller.
   const accountCheck = { ...checkAccounts({ platform: "darwin" }), accounts: [{ name: "owner", uid: 501 }], several: false };
   const dir = await mkdtemp("/tmp/tether-owner-");

@@ -7,6 +7,7 @@ import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { PullQueue } from "../src/hosts/pull-queue";
 import { PaseoHostAdapter, paseoLaunchTarget } from "../src/hosts/paseo";
 import type { PullBatch, PullIntent } from "../src/hosts/pull-queue";
+import { macAccountCheck } from "./mac-account";
 
 describe("pull queue", () => {
   test("refuses intents until a consumer has waited", async () => {
@@ -85,7 +86,7 @@ describe("paseo host through the daemon", () => {
   beforeAll(async () => {
     root = await realpath(await mkdtemp("/tmp/tether-paseo-host-"));
     config = resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
-    daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("test") });
+    daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("test") });
     await daemon.ready;
     document = join(root, "doc.md");
     await writeFile(document, "# Paseo fixture\n\n[[other]]\n");

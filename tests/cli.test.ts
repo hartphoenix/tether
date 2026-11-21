@@ -7,6 +7,7 @@ import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import type { HostAdapter, OpenViewRequest } from "../src/hosts/host-adapter";
 import { CmuxHostAdapter, SUPPORTED_CMUX_BUILD, SUPPORTED_CMUX_COMMIT } from "../src/hosts/cmux";
+import { macAccountCheck } from "./mac-account";
 
 const directories: string[] = [];
 const daemons: TetherDaemon[] = [];
@@ -22,7 +23,7 @@ test("returns one versioned open result without exposing the launch ticket", asy
   const path = join(directory, "example.md");
   await writeFile(path, "Example\n");
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
   const opened: string[] = [];
@@ -99,7 +100,7 @@ test("captures one host target per launch and propagates view kind and focus", a
   const path = join(directory, "example.md");
   await writeFile(path, "Example\n");
   const config = resolveConfig({ profile: "host-operation", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
   const requests: OpenViewRequest[] = [];
@@ -393,7 +394,7 @@ test("accepts tokenless control and closes each command's temporary grant", asyn
   const path = join(directory, "private.md");
   await writeFile(path, "Private document\n");
   const config = resolveConfig({ profile: "control", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600_000, web: () => new Response("web") });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
 
@@ -511,7 +512,7 @@ test("folio and recents --url return reusable views without placing a view", asy
   const directory = await mkdtemp(join("/tmp", "tether-cli-folio-url-"));
   directories.push(directory);
   const config = resolveConfig({ profile: "folio-url", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000 });
   daemons.push(daemon);
   await daemon.ready;
   let captures = 0;

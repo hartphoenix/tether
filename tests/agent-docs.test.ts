@@ -9,6 +9,7 @@ import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { mcpInstructions, mcpTools } from "../src/server/mcp";
 import { verbNamed } from "../src/shared/operations";
+import { macAccountCheck } from "./mac-account";
 
 // Removed by the rebuild; add a term when a build removes a feature from public text.
 const removedTerms = [
@@ -54,8 +55,7 @@ test("the HTTP API's initialize example returns the documented result", async ()
   const example = /An `initialize` request:\n\n```json\n(.+)\n```/.exec(await httpApi())![1]!;
   const root = await realpath(await mkdtemp("/tmp/tether-agent-docs-")); roots.push(root);
   const daemon = createDaemon({
-    accountCheck: { status: "checked" },
-    connectionOwnerReader: { owner: () => ({ uid: process.getuid!(), pid: process.pid }) },
+    ...macAccountCheck,
     config: resolveConfig({ profile: "agent-docs-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") }),
     startupGraceMs: 600000,
   });

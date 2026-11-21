@@ -5,6 +5,7 @@ import { runCli } from "../src/cli/main";
 import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import type { HostAdapter } from "../src/hosts/host-adapter";
+import { macAccountCheck } from "./mac-account";
 
 // Establish actual committed state before checking the reporting contract. Setup opens nothing, so only open can fail this way.
 describe("open failure after completed work", () => {
@@ -18,7 +19,7 @@ describe("open failure after completed work", () => {
   beforeAll(async () => {
     root = await realpath(await mkdtemp("/tmp/tether-partial-outcome-"));
     const config = resolveConfig({ runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
-    daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("test") });
+    daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("test") });
     await daemon.ready;
     path = join(root, "document.md");
     await writeFile(path, "# Partial outcome fixture\n");
