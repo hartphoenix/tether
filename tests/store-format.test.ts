@@ -3,7 +3,8 @@ import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PrivateStore } from "../src/storage/private-store";
-import { createSchema, FORMAT_THREE_TABLES, STORE_FORMAT } from "../src/storage/schema";
+import { addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { formatTwoSchema } from "../scripts/convert-store";
 import { backupState, restoreState } from "../src/cli/backup";
 import { profileCommandPrefix, resolveConfig } from "../src/server/config";
 import { HostTurns } from "../src/server/host-turns";
@@ -22,14 +23,26 @@ function oldStore(path: string): void {
   db.close();
 }
 
-/** A store as the first rebuild (format 2) left it: format 3 without the tables format 3 added. */
+/** A store as the first rebuild (format 2) left it, from its frozen schema. */
 function formatTwoStore(path: string): void {
   const db = new Database(path, { create: true });
-  createSchema(db);
-  for (const table of FORMAT_THREE_TABLES) db.exec(`DROP TABLE ${table}`);
+  db.exec(formatTwoSchema);
   db.exec("PRAGMA user_version = 2");
   db.close();
 }
+
+/** Each table and index a store defines, as the conversion compares them. */
+function definitions(db: Database): Record<string, string> {
+  return Object.fromEntries((db.query("SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").all() as Array<{ type: string; name: string; sql: string | null }>)
+    .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
+}
+
+test("format 3 is format 2 plus its addition: an edit to a format-2 table needs a new format", () => {
+  const converted = new Database(":memory:"), created = new Database(":memory:");
+  converted.exec(formatTwoSchema); addFormatThree(converted); createSchema(created);
+  expect(definitions(converted)).toEqual(definitions(created));
+  converted.close(); created.close();
+});
 
 test("a new store is created in the current format with its library and machine identities", async () => {
   const path = join(await root(), "config", "tether.sqlite");

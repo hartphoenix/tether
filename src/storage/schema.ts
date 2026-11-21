@@ -189,9 +189,6 @@ export function createSchema(db: Database): void {
   db.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
 }
 
-/** The tables format 3 adds to format 2. */
-export const FORMAT_THREE_TABLES = ["body_baselines"];
-
 /** Format 3's addition to format 2. The conversion adds it to a format-2 store, and carries nothing else. */
 export function addFormatThree(db: Database): void {
   db.exec(`

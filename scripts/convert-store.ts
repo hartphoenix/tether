@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
-import { addFormatThree, createSchema, FORMAT_THREE_TABLES, STORE_FORMAT } from "../src/storage/schema";
+import { addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
 
 const databaseName = "tether.sqlite";
 const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
@@ -387,19 +387,201 @@ function carryState(source: Database, target: Database, schema: Schema, recentFi
 }
 
 /**
- * The format of a store to convert: 0, from before the rebuild, or 2, from the first rebuild.
- * A format-2 store must hold exactly format 3's tables without the ones format 3 added.
+ * Format 2's schema, frozen as the first rebuild (af3e1c3) created it. A format-2 store must match
+ * it exactly before it is converted; this describes the source, never the target.
  */
+export const formatTwoSchema = `
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE file_machines (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+      qualify_paths INTEGER NOT NULL DEFAULT 0 CHECK(qualify_paths IN (0,1))
+    );
+
+    -- Artifact, its locator (machine, path, generation) and its Folio membership.
+    CREATE TABLE documents (
+      id TEXT PRIMARY KEY,
+      path TEXT NOT NULL,
+      machine_id TEXT NOT NULL,
+      location_version INTEGER NOT NULL DEFAULT 1,
+      title TEXT,
+      added_at INTEGER NOT NULL,
+      opened_at INTEGER NOT NULL,
+      conversation_at INTEGER,
+      body_mtime_ms REAL,
+      created_at_ms REAL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+      archived_at INTEGER,
+      expires_at INTEGER,
+      UNIQUE(machine_id, path)
+    );
+    CREATE TABLE document_moves (
+      id TEXT PRIMARY KEY, document_id TEXT NOT NULL UNIQUE, source TEXT NOT NULL UNIQUE,
+      target TEXT NOT NULL UNIQUE, dev INTEGER NOT NULL, ino INTEGER NOT NULL
+    );
+
+    -- Versions.
+    CREATE TABLE body_revisions (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      revision TEXT NOT NULL, parent TEXT, author TEXT, saved_at INTEGER NOT NULL,
+      body TEXT NOT NULL, turn TEXT, published INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX body_revision_document ON body_revisions(document_id, seq);
+
+    -- Conversations, their image evidence, and operation receipts.
+    CREATE TABLE annotation_events (
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      id TEXT NOT NULL UNIQUE,
+      type TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      thread_id TEXT,
+      target_id TEXT,
+      body TEXT,
+      anchor_json TEXT,
+      through_seq INTEGER,
+      body_revision TEXT,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (document_id, seq)
+    );
+    CREATE INDEX annotation_events_thread ON annotation_events(document_id, thread_id, seq);
+    CREATE INDEX annotation_events_target ON annotation_events(document_id, target_id, seq);
+    CREATE TABLE visual_evidence (
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      hash TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY(document_id, hash)
+    );
+    CREATE TABLE mutations (
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      operation_id TEXT NOT NULL,
+      payload_hash TEXT NOT NULL,
+      result_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (document_id, operation_id)
+    );
+    CREATE TABLE package_import_receipts (
+      fingerprint TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL
+    );
+
+    -- Progress: handled by an agent, seen by the reader, changes reviewed.
+    CREATE TABLE acknowledgements (
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      consumer TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      cursor TEXT NOT NULL,
+      through_seq INTEGER NOT NULL,
+      body_revision TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      observation_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (document_id, consumer)
+    );
+    CREATE TABLE review_observations (
+      cursor TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      consumer TEXT NOT NULL,
+      through_seq INTEGER NOT NULL,
+      body_revision TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      observation_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX review_observations_expiry ON review_observations(created_at);
+    CREATE TABLE observation_clock (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);
+    INSERT INTO observation_clock VALUES (1, 0);
+    CREATE TABLE agent_continuations (
+      cursor TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      payload_json TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX agent_continuations_expiry ON agent_continuations(created_at);
+    CREATE TABLE document_seen (
+      document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+      body_revision TEXT NOT NULL, body_seq INTEGER NOT NULL, thread_seq INTEGER NOT NULL
+    );
+    CREATE TABLE body_reviews (
+      document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+      reviewed_seq INTEGER NOT NULL
+    );
+    CREATE TABLE document_body_activity (
+      document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+      other_seq INTEGER NOT NULL
+    );
+
+    -- Participants and the one place each receives.
+    CREATE TABLE identities (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, name_source TEXT NOT NULL CHECK(name_source IN ('agent','human')),
+      icon TEXT NOT NULL, color_slot INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'agent' CHECK(kind IN ('agent','human')),
+      created_at INTEGER NOT NULL, last_seen_at INTEGER
+    );
+    CREATE TABLE endpoints (
+      participant_id TEXT PRIMARY KEY,
+      receiver_id TEXT UNIQUE,
+      host_id TEXT,
+      owner TEXT
+    );
+    CREATE TABLE retired_role_sessions (session_id TEXT PRIMARY KEY);
+
+    -- Go: registrations link a participant to a document. Their invitation and
+    -- availability columns, and the tables after them, are working state that
+    -- the conversion does not carry.
+    CREATE TABLE registrations (
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      participant_id TEXT NOT NULL,
+      label TEXT,
+      invitation_id TEXT,
+      availability TEXT,
+      PRIMARY KEY (document_id, participant_id)
+    );
+    CREATE TABLE host_turn_signals (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL);
+    -- Go reads only unsettled invitations; settled ones accumulate as receipts.
+    CREATE INDEX host_turn_signals_state ON host_turn_signals(json_extract(payload, '$.state'));
+    CREATE TABLE host_turn_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+    INSERT INTO host_turn_meta VALUES (1, 0);
+    CREATE TABLE turn_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, payload TEXT NOT NULL);
+
+    -- Reader views, under IDs the client mints.
+    CREATE TABLE reader_views (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('document','folio')),
+      document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+      verifier TEXT NOT NULL, created_at INTEGER NOT NULL, target TEXT,
+      CHECK ((kind = 'document') = (document_id IS NOT NULL))
+    );
+    -- location_version: the locator generation the draft's base came from, so a draft never lands in a
+    -- newly chosen file after a relink. NULL for a draft carried from before the rebuild.
+    CREATE TABLE reader_drafts (
+      view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE,
+      body TEXT NOT NULL, base_revision TEXT NOT NULL, scroll REAL NOT NULL, updated_at INTEGER NOT NULL,
+      location_version INTEGER
+    );
+    CREATE TABLE reader_positions (view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, scroll REAL NOT NULL);
+    CREATE TABLE reader_table_layouts (view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, layouts TEXT NOT NULL);
+    CREATE TABLE reader_zoom (view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE, zoom REAL NOT NULL);
+
+    -- Paseo chat feedback: prepared messages and their delivery states.
+    CREATE TABLE chat_drafts (scope TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, ordinal INTEGER PRIMARY KEY AUTOINCREMENT, UNIQUE(scope, id));
+    CREATE TABLE chat_submissions (scope TEXT PRIMARY KEY, id TEXT NOT NULL, payload TEXT NOT NULL);
+    CREATE TABLE chat_local_batches (scope TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope, id));
+    CREATE TABLE chat_removed_drafts (scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(scope, id));
+    CREATE TABLE chat_deleted (scope TEXT PRIMARY KEY);
+    CREATE TABLE chat_accepted_drafts (scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(scope, id));
+  `;
+
+/** Each table and index a store defines, with its stored definition, whitespace collapsed. */
+function definitions(db: Database): Map<string, string> {
+  return new Map(db.query<{ type: string; name: string; sql: string | null }, []>("SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name").all()
+    .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
+}
+
+/** The format of a store to convert: 0, from before the rebuild, or 2, from the first rebuild. */
 function sourceFormat(db: Database): 0 | 2 {
   const format = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
   if (format === 0) return 0;
   if (format !== 2) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
-  const columns = (target: Database) => new Map(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
-    .map(({ name }) => [name, target.query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)").all(name).map(column => column.name).sort().join(" ")]));
-  const expected = withDatabase(new Database(":memory:"), fresh => { createSchema(fresh); return columns(fresh); });
-  for (const table of FORMAT_THREE_TABLES) expected.delete(table);
-  const actual = columns(db);
-  const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort().map(name => `table ${name}`);
+  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); return definitions(fresh); });
+  const actual = definitions(db);
+  const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort();
   if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown });
   return 2;
 }
@@ -412,8 +594,10 @@ function addTables(source: Database, target: Database, progress: Progress) {
   addFormatThree(target);
   target.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
   progress.step = "counts";
-  const after = count(target);
-  for (const table of FORMAT_THREE_TABLES) { before[`rows.${table}`] = 0; after[`rows.${table}`] = rowCount(target, table); }
+  const after = Object.fromEntries(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
+    .map(({ name }) => [`rows.${name}`, rowCount(target, name)]));
+  // Format 3's tables start empty.
+  for (const key of Object.keys(after)) before[key] ??= 0;
   const counts = Object.fromEntries(Object.keys(before).sort().map(key => [key, { before: before[key]!, after: after[key]! }]));
   const differences = compareCounts(before, after);
   if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${differences.join(", ")}.`, counts });
