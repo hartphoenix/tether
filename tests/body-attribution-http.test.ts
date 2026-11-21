@@ -37,11 +37,14 @@ test("reader revision API connects host turns, signed saves, role takeover and r
   try {
     let api = await reader();
     const initial = (await api("api/bootstrap")).document.bodyRevision;
-    const registration = await cli(["turn", "register", path, "--actor", "Alice"]);
-    const identity = registration.identity;
     const lease = await control({ action: "lease", hostId: "host", instance: "adapter" });
-    const signal = await api("api/turn", { agentId: identity.id, operationId: "attribution-turn" });
-    const receipt = (action: string) => control({ action, hostId: "host", token: lease.token, signalId: signal.signalId });
+    await cli(["add", path, "--name", "Alice"]);
+    const identity = daemon.service.store.identities.resolve(["paseo:alice"])[0]!;
+    const press = async (operationId: string) => {
+      const signal = await api("api/turn", { agentId: identity.id, operationId });
+      return (action: string) => control({ action, hostId: "host", token: lease.token, signalId: signal.signalId });
+    };
+    let receipt = await press("attribution-turn");
     await receipt("claim");
     await receipt("accepted");
     await writeFile(path, "# Alice first\n");
@@ -52,11 +55,15 @@ test("reader revision API connects host turns, signed saves, role takeover and r
     let chain = await api(`api/revisions?from=${initial}`);
     expect(chain.revisions).toHaveLength(1);
     expect(chain.revisions[0]).toMatchObject({ body: "# Alice final\n", authorId: identity.id, open: false });
-    await cli(["turn", "takeover", path, "--role-id", identity.id, "--expected-recipient", identity.id], "replacement");
-    const bodyFile = join(directory, "save.txt"); await writeFile(bodyFile, "# Replacement\n");
-    await cli(["document", "save", path, "--body-file", bodyFile, "--expected-body-revision", bodyRevision("# Alice final\n")], "replacement");
-    const retired = await runCli(["document", "save", path, "--body-file", bodyFile, "--expected-body-revision", bodyRevision("# Replacement\n")],
-      { config, env: { PASEO_AGENT_ID: "alice", TETHER_PASEO_HOST_ID: "host" } });
+    const { prompt } = await api(`api/turn-prompt?agentId=${encodeURIComponent(identity.id)}`);
+    await cli(["join", /'(handoff:[^']+)'/.exec(prompt)![1]!], "replacement");
+    // The new session's write, during its turn, is the role's.
+    receipt = await press("replacement-turn");
+    await receipt("claim");
+    await receipt("accepted");
+    await writeFile(path, "# Replacement\n");
+    await receipt("completed");
+    const retired = await runCli(["review", path], { config, env: { PASEO_AGENT_ID: "alice", TETHER_PASEO_HOST_ID: "host" } });
     expect(retired.exitCode).not.toBe(0);
     expect((retired.response as any).error.code).toBe("agent_role_reassigned");
     chain = await api(`api/revisions?from=${initial}`);

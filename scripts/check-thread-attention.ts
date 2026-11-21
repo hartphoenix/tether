@@ -86,8 +86,14 @@ try {
     await rail.getByRole('button', { name: 'Select threads', exact: true }).click();
   }
   const token = await readControlToken(daemon.config);
-  const armed = await fetch(`${daemon.origin}/control/turn/wait`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ path, actor: 'reviewer', timeoutMs: 20 }) });
-  assert(armed.ok);
+  /** An agent session that names itself, then waits briefly for Go: it gets a pull Go button. */
+  const watch = async (name: string) => {
+    for (const [verb, body] of [['review', { name }], ['wait', { timeout: 0.02 }]] as const) {
+      const response = await fetch(`${daemon.origin}/control/${verb}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ doc: path, agent: `codex:${name}`, ...body }) });
+      assert(response.ok);
+    }
+  };
+  await watch('reviewer');
   // The watcher's wait has ended, so its button says it isn't listening; a press is still accepted.
   await rail.getByRole('button', { name: /reviewer/ }).click();
   await attention(alpha!.id, false); await attention(gamma!.id, false);
@@ -100,10 +106,7 @@ try {
   await rail.getByRole('button', { name: 'Filter threads', exact: true }).click(); await rail.locator('[data-filter="all"]').click();
   await attention(gamma!.id, false);
   // Different Go slots can complete in reverse order; an older completion must not restore glow.
-  for (const actor of ['first', 'second']) {
-    const armed = await fetch(`${daemon.origin}/control/turn/wait`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ path, actor, timeoutMs: 20 }) });
-    assert(armed.ok);
-  }
+  for (const name of ['first', 'second']) await watch(name);
   let capture: (route: Route) => void;
   const nextRequest = () => new Promise<Route>(resolve => { capture = resolve; });
   await page.route('**/api/turn', route => capture(route));

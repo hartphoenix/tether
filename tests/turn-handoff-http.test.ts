@@ -8,6 +8,8 @@ import { runCli } from "../src/cli/main";
 import { TurnHandoffs } from "../src/server/turn-handoffs";
 import { nameYourself } from "../src/shared/agent-identity";
 
+const identity = (f: { daemon: { service: { store: { identities: { find(id: string): any } } } } }, id: string) => f.daemon.service.store.identities.find(id);
+
 async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}) {
   const directory = await mkdtemp("/tmp/tether-handoffs-"), path = join(directory, "doc.md");
   await writeFile(path, "# Garden editor\n\nReview this.\n");
@@ -29,132 +31,122 @@ async function fixture(options: Partial<Parameters<typeof createDaemon>[0]> = {}
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 
-test("one copied assignment command creates identity, retrieves review context, and resumes after restart", async () => {
+test("one copied join command gives the session its role and its review, and repeats after a restart", async () => {
   const f = await fixture();
   try {
     const { handoff, prompt } = await f.prompt();
-    expect(prompt).toContain("turn assign");
-    expect((await f.cli(["turn", "assign", handoff])).error.code).toBe("turn_host_unavailable");
+    expect(prompt).toEndWith(` join '${handoff}'`);
+    expect((await f.cli(["join", handoff])).error.code).toBe("turn_host_unavailable");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
     f.lease();
-    const note = join(f.directory, "note.txt"); await writeFile(note, "Please review.");
-    expect((await f.cli(["comment", f.path, "--actor", "human", "--quote", "Review this.", "--body-file", note, "--operation-id", "note"], "human")).ok).toBe(true);
-    const applied = await f.cli(["turn", "assign", handoff]);
+    expect((await f.cli(["comment", f.path, "--name", "human", "--quote", "Review this.", "--body", "Please review."], "human")).ok).toBe(true);
+    const applied = await f.cli(["join", handoff]);
     expect(applied.ok).toBe(true);
     // Not named after the document, and not told to pass the ID Tether already knows.
-    expect(applied.data.identity.name).toMatch(/^agent-[a-z0-9]{4}$/); expect(applied.data.identity.unnamed).toBe(true);
-    expect(applied.data.instructions).toContain(nameYourself(applied.data.identity.name));
-    expect(applied.data.instructions.join(" ")).not.toContain("agent_id");
-    expect(applied.data.identity.icon).toBeTruthy();
-    expect(applied.data.identity.colorSlot).toBeGreaterThan(0);
-    expect(applied.data.context.document.body).toContain("# Garden editor");
-    expect(applied.data.context.review.threads).toHaveLength(1);
-    expect(applied.data.context.review).not.toHaveProperty("changes");
-    expect((await f.cli(["turn", "assign", handoff])).data.identity).toEqual(applied.data.identity);
-    expect((await f.cli(["turn", "assign", handoff], "other")).error.code).toBe("handoff_used");
+    const role = identity(f, applied.data.role);
+    expect(role.name).toMatch(/^agent-[a-z0-9]{4}$/); expect(role.unnamed).toBe(true);
+    expect(applied.data.news).toContain(nameYourself(role.name));
+    expect(applied.data.news).not.toContain("agent ID");
+    expect(applied.data.review.threads).toHaveLength(1);
+    expect(applied.data.review).not.toHaveProperty("changes");
+    expect((await f.cli(["join", handoff])).data.role).toBe(applied.data.role);
+    expect((await f.cli(["join", handoff], "other")).error.code).toBe("handoff_used");
     await f.restart();
-    // A read-only resume works even before the host reconnects.
-    const resumed = await f.cli(["turn", "resume", handoff]);
-    expect(resumed.ok).toBe(true);
-    expect(resumed.data.context.review).not.toHaveProperty("changes");
+    // Joining again returns the same, even before the host reconnects.
+    const again = await f.cli(["join", handoff]);
+    expect(again.ok).toBe(true);
+    expect(again.data.review).not.toHaveProperty("changes");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
   } finally { await f.close(); }
 });
 
-test("competing empty-slot handoffs cannot replace each other and explicit names/icons work", async () => {
+test("competing empty-slot handoffs cannot replace each other", async () => {
   const f = await fixture();
   try {
     f.lease();
     const a = await f.prompt(), b = await f.prompt();
-    const outcomes = await Promise.all([
-      f.cli(["turn", "assign", a.handoff, "--name", "Builder", "--icon", "flame"], "a"),
-      f.cli(["turn", "assign", b.handoff, "--name", "Second", "--icon", "balloon"], "b"),
-    ]);
+    const outcomes = await Promise.all([f.cli(["join", a.handoff], "a"), f.cli(["join", b.handoff], "b")]);
     expect(outcomes.filter(r => r.ok)).toHaveLength(1);
     expect(outcomes.find(r => !r.ok).error.code).toBe("turn_slot_filled");
-    const winner = outcomes.find(r => r.ok);
-    expect(["Builder", "Second"]).toContain(winner.data.identity.name);
-    expect(["flame", "balloon"]).toContain(winner.data.identity.icon);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
   } finally { await f.close(); }
 });
 
-test("short takeover is global, preserves identity, and stale/replayed handoffs never restore a retired receiver", async () => {
+test("a takeover is global, preserves identity, and stale or replayed handoffs never restore a retired receiver", async () => {
   const f = await fixture();
   try {
     f.lease();
     const other = join(f.directory, "other.md"); await writeFile(other, "# Other\n");
-    await f.cli(["turn", "register", f.path, "--actor", "Original", "--icon", "flame"], "old");
-    await f.cli(["turn", "register", other, "--actor", "Original"], "old");
+    await f.cli(["add", f.path, other, "--name", "Original"], "old");
+    const before = identity(f, "paseo:old");
     const a = await f.prompt("paseo:old"), stale = await f.prompt("paseo:old");
-    expect(a.prompt).toContain("turn takeover");
-    const applied = await f.cli(["turn", "takeover", a.handoff], "new");
+    expect(a.prompt).toContain("Take over this agent's Go button");
+    const applied = await f.cli(["join", a.handoff], "new");
     expect(applied.ok).toBe(true);
-    expect(applied.data.identity.name).toBe("Original");
-    expect(applied.data.instructions.join(" ")).not.toContain("Pass agent_id");
-    expect(applied.data.identity.icon).toBe("flame");
-    expect(applied.data.registrations).toHaveLength(2);
-    expect((await f.cli(["turn", "takeover", a.handoff], "new")).ok).toBe(true);
-    expect((await f.cli(["turn", "takeover", stale.handoff], "third")).error.code).toBe("agent_role_changed");
+    expect(applied.data.news).toStartWith('You took over "Original" with its Go buttons;');
+    expect(identity(f, "paseo:old")).toEqual(before);
+    expect(f.daemon.hostTurns.subscriptions().map(s => s.recipientId)).toEqual(["paseo:new", "paseo:new"]);
+    expect((await f.cli(["join", a.handoff], "new")).ok).toBe(true);
+    expect((await f.cli(["join", stale.handoff], "third")).error.code).toBe("agent_role_changed");
     const next = await f.prompt("paseo:old");
-    expect((await f.cli(["turn", "takeover", next.handoff], "third")).ok).toBe(true);
-    expect((await f.cli(["turn", "takeover", a.handoff], "new")).error.code).toBe("agent_role_changed");
+    expect((await f.cli(["join", next.handoff], "third")).ok).toBe(true);
+    expect((await f.cli(["join", a.handoff], "new")).error.code).toBe("agent_role_changed");
     expect(f.daemon.hostTurns.subscriptions().every(s => s.recipientId === "paseo:third")).toBe(true);
   } finally { await f.close(); }
 });
 
-test("failed onboarding reports applied registration and resume retrieves context without another mutation", async () => {
+test("a review that can't be read leaves the role applied and says to call review", async () => {
   const f = await fixture();
   try {
     f.lease(); const { handoff } = await f.prompt();
-    const read = f.daemon.service.read.bind(f.daemon.service);
-    f.daemon.service.read = async () => { throw new Error("File temporarily unavailable"); };
-    const result = await f.cli(["turn", "assign", handoff, "--name", "Builder"]);
+    const source = f.daemon.service.source.bind(f.daemon.service);
+    f.daemon.service.source = async () => { throw new Error("File temporarily unavailable"); };
+    const result = await f.cli(["join", handoff]);
     expect(result.ok).toBe(true);
-    expect(result.data.outcome).toBe("applied");
-    expect(result.data.warnings[0].code).toBe("onboarding_incomplete");
-    expect(result.data.resume).toEqual(["turn", "resume", handoff]);
-    f.daemon.service.read = read;
-    expect((await f.cli(result.data.resume)).data.context.document.body).toContain("Garden editor");
+    expect(result.data).not.toHaveProperty("review");
+    expect(result.data.news).toContain("call `review` for your review");
+    f.daemon.service.source = source;
+    expect((await f.cli(["join", handoff])).data.review).toEqual({ threads: [] });
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
   } finally { await f.close(); }
 });
 
-test("expired handoffs and commands without a Paseo session fail before mutation", async () => {
+test("expired handoffs and joins without an agent session fail before anything changes", async () => {
   const f = await fixture();
   try {
     const doc = await f.daemon.service.open(f.path);
     const store = new TurnHandoffs(f.daemon.service.store.db, () => 0);
     const expired = store.create({ documentId: doc.documentId!, kind: "assign" });
-    expect((await f.cli(["turn", "assign", expired.id])).error.code).toBe("handoff_expired");
+    expect((await f.cli(["join", expired.id])).error.code).toBe("handoff_expired");
     const { handoff } = await f.prompt();
-    const result = await runCli(["turn", "assign", handoff], { config: f.config, env: { TETHER_PASEO_HOST_ID: "host" } });
+    const result = await runCli(["join", handoff], { config: f.config, env: { TETHER_PASEO_HOST_ID: "host" } });
     expect(result.exitCode).toBe(2);
+    expect((result.response as any).error.message).toBe("Run join from your own agent session: Paseo, Claude Code or Codex.");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
   } finally { await f.close(); }
 });
 
-test("a lost mutation response is retried once using its durable receipt", async () => {
+test("a lost join response is asked again once, and its durable receipt answers", async () => {
   const f = await fixture(), originalFetch = globalThis.fetch;
   try {
     f.lease(); const { handoff } = await f.prompt(); let requests = 0;
     globalThis.fetch = Object.assign(async (input: any, init?: any) => {
       const response = await originalFetch(input, init);
-      if (String(input).endsWith("/control/turn/assign") && ++requests === 1) {
+      if (String(input).endsWith("/control/join") && ++requests === 1) {
         await response.arrayBuffer();
-        return new Response('{"identity":', { status: 200 });
+        return new Response('{"news":', { status: 200 });
       }
       return response;
     }, { preconnect: originalFetch.preconnect }) as typeof fetch;
-    const applied = await f.cli(["turn", "assign", handoff]);
+    const applied = await f.cli(["join", handoff]);
     expect(applied.ok).toBe(true);
     expect(requests).toBe(2);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
-    expect(applied.data.context.review).not.toHaveProperty("changes");
+    expect(applied.data.review).not.toHaveProperty("changes");
   } finally { globalThis.fetch = originalFetch; await f.close(); }
 });
 
-test("blocked verification reports the permission boundary without claiming the daemon is down", async () => {
+test("a blocked connection is reported without claiming the service is down, and changes nothing", async () => {
   const f = await fixture(), originalFetch = globalThis.fetch;
   try {
     const { handoff } = await f.prompt();
@@ -162,64 +154,65 @@ test("blocked verification reports the permission boundary without claiming the 
       if (String(input).endsWith("/health")) throw Object.assign(new Error("Blocked socket"), { code: "EPERM" });
       return originalFetch(input, init);
     }, { preconnect: originalFetch.preconnect }) as typeof fetch;
-    const result = await f.cli(["turn", "assign", handoff]);
+    const result = await f.cli(["join", handoff]);
     expect(result.ok).toBe(false);
     expect(result.error.code).toBe("daemon_unreachable");
-    expect(result.error.details.outcome).toBe("not_applied");
-    expect(result.error.details.instructions[0]).toContain("daemon may still be healthy");
+    expect(result.error).not.toHaveProperty("details.outcome");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
   } finally { globalThis.fetch = originalFetch; await f.close(); }
 });
 
-test("failed verification after a lost response preserves outcome_unknown", async () => {
+test("an answer lost twice says the outcome is uncertain, and joining again settles it", async () => {
   const f = await fixture(), originalFetch = globalThis.fetch;
   try {
     f.lease(); const { handoff } = await f.prompt(); let applied = false;
     globalThis.fetch = Object.assign(async (input: any, init?: any) => {
       if (applied && String(input).endsWith("/health")) throw new Error("Connection interrupted");
       const response = await originalFetch(input, init);
-      if (String(input).endsWith("/control/turn/assign")) {
+      if (String(input).endsWith("/control/join")) {
         await response.arrayBuffer(); applied = true;
-        return new Response('{"identity":');
+        return new Response('{"news":');
       }
       return response;
     }, { preconnect: originalFetch.preconnect }) as typeof fetch;
-    const result = await f.cli(["turn", "assign", handoff]);
+    const result = await f.cli(["join", handoff]);
     expect(result.ok).toBe(false);
     expect(result.error.details.outcome).toBe("outcome_unknown");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(1);
     globalThis.fetch = originalFetch;
-    expect((await f.cli(["turn", "resume", handoff])).ok).toBe(true);
+    expect((await f.cli(["join", handoff])).ok).toBe(true);
   } finally { globalThis.fetch = originalFetch; await f.close(); }
 });
 
-test("assignment preserves a caller's existing identity on another document", async () => {
+test("joining keeps a caller's existing identity from another document", async () => {
   const f = await fixture();
   try {
     f.lease(); const other = join(f.directory, "other.md"); await writeFile(other, "# Other\n");
-    const original = await f.cli(["turn", "register", other, "--actor", "Named by agent", "--icon", "flame"]);
+    await f.cli(["add", other, "--name", "Named by agent"]);
+    const before = identity(f, "paseo:agent");
     const { handoff } = await f.prompt();
-    const applied = await f.cli(["turn", "assign", handoff, "--name", "Ignored", "--icon", "balloon"]);
-    expect(applied.data.identity).toEqual(original.data.identity);
+    const applied = await f.cli(["join", handoff]);
+    expect(applied.data.role).toBe("paseo:agent");
+    expect(identity(f, "paseo:agent")).toEqual(before);
   } finally { await f.close(); }
 });
 
-
-test("add-agent handoff creates a separate Go identity without replacing the existing role", async () => {
+test("an add-agent handoff creates a separate Go identity without replacing the existing role", async () => {
   const f = await fixture();
   try {
     f.lease();
-    const original = await f.cli(["turn", "register", f.path, "--actor", "Original", "--icon", "flame"]);
+    await f.cli(["add", f.path, "--name", "Original"]);
+    const original = identity(f, "paseo:agent");
     const { prompt, handoff } = await f.prompt(undefined, true);
     expect(prompt).toContain("another agent");
-    expect((await f.cli(["turn", "assign", handoff])).error.code).toBe("agent_already_registered");
-    const added = await f.cli(["turn", "assign", handoff], "second");
+    expect((await f.cli(["join", handoff])).error.code).toBe("agent_already_registered");
+    const added = await f.cli(["join", handoff], "second");
     expect(added.ok).toBe(true);
-    expect(added.data.identity.id).not.toBe(original.data.identity.id);
-    expect(added.data.identity.icon).not.toBe(original.data.identity.icon);
-    expect(f.daemon.service.store.identities.find(original.data.identity.id)).toEqual(original.data.identity);
+    expect(added.data.role).not.toBe(original.id);
+    expect(identity(f, added.data.role).icon).not.toBe(original.icon);
+    expect(identity(f, original.id)).toEqual(original);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(2);
-    expect((await f.cli(["turn", "assign", handoff], "second")).ok).toBe(true);
+    expect((await f.cli(["join", handoff], "second")).ok).toBe(true);
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(2);
   } finally { await f.close(); }
 });
@@ -244,10 +237,10 @@ test('reader handoffs require its Paseo host and only the recipient registers af
     expect(result.ok).toBe(true);
     const { signalId } = await result.json();
     const signal = f.daemon.hostTurns.signal(signalId)!;
-    expect(signal.text).toContain('turn assign');
+    expect(signal.text).toContain(' join ');
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
     const handoff = /handoff:[a-f0-9-]{36}/.exec(signal.text)![0];
-    expect((await f.cli(['turn', 'assign', handoff], 'receiver')).ok).toBe(true);
+    expect((await f.cli(['join', handoff], 'receiver')).ok).toBe(true);
     expect(f.daemon.hostTurns.subscriptions()[0]!.recipientId).toBe('paseo:receiver');
   } finally { await f.close(); }
 });
@@ -257,14 +250,14 @@ test('composer agent-menu bridge reuses document-scoped role actions', async () 
   try {
     f.lease();
     const handoff = await f.prompt();
-    const assigned = await f.cli(['turn', 'assign', handoff.handoff]);
-    const documentId = assigned.data.registrations[0].documentId;
-    const agentId = assigned.data.identity.id;
+    const assigned = await f.cli(['join', handoff.handoff]);
+    const documentId = f.daemon.hostTurns.subscriptions()[0]!.documentId;
+    const agentId = assigned.data.role;
     const menu = (input: object) => f.daemon.turnOperation('adapter', { action: 'agent-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }) as Promise<any>;
     const renamed = await menu({ action: 'rename', agentId, name: 'Composer builder' });
     expect(renamed.identity.name).toBe('Composer builder');
     const takeover = await menu({ action: 'prompt', agentId });
-    expect(takeover.prompt).toContain('turn takeover');
+    expect(takeover.prompt).toContain(' join ');
     const reach = await menu({ action: 'reach' });
     expect(reach.groups[0].agents[0].name).toBe('Composer builder');
     await expect(menu({ action: 'rename', agentId: 'paseo:unknown', name: 'Unknown' })).rejects.toThrow('not registered');
@@ -291,7 +284,7 @@ test('Go-docs document bridge allowlists actions and ignores client paths and ta
     openView: async () => {}, revealFile: async path => { revealed.push(path); }, openExternal: async path => { opened.push(path); },
   } });
   try {
-    expect((await runCli(['folio', 'add', f.path], { config: f.config })).response.ok).toBe(true);
+    expect((await runCli(['add', f.path], { config: f.config, env: {} })).response.ok).toBe(true);
     const listed = await f.cli(['folio', 'list', '--view', 'all']);
     const documentId = listed.data.files[0].id;
     const menu = (input: object) => f.daemon.turnOperation('adapter', { action: 'document-menu', hostId: 'host', input: { documentId, workspaceId: 'workspace', ...input } }) as Promise<any>;
@@ -323,7 +316,7 @@ test('Go-docs cannot remove a conversation and immediate archive requires confir
   const f = await fixture();
   try {
     const note = join(f.directory, 'note.txt'); await writeFile(note, 'Keep this conversation.');
-    expect((await f.cli(['comment', f.path, '--actor', 'human', '--quote', 'Review this.', '--body-file', note, '--operation-id', 'retained-note'], 'human')).ok).toBe(true);
+    expect((await f.cli(['comment', f.path, '--name', 'human', '--quote', 'Review this.', '--body-file', note], 'human')).ok).toBe(true);
     const documentId = (await f.cli(['folio', 'list', '--view', 'all'])).data.files[0].id;
     const menu = (action: string, confirmed = false) => f.daemon.turnOperation('adapter', { action:'document-menu', hostId:'host', input:{ documentId, workspaceId:'workspace', action, confirmed } });
     await expect(menu('remove-entry', true)).rejects.toThrow('conversation history');
@@ -336,45 +329,38 @@ test('Go-docs cannot remove a conversation and immediate archive requires confir
   } finally { await f.close(); }
 });
 
-test("assignment and takeover sessions keep MCP review under the Go role, known from the plugin URL", async () => {
+test("joined sessions keep MCP review under the Go role, known from the plugin URL", async () => {
   const f = await fixture();
   try {
     f.lease();
     const { handoff } = await f.prompt();
-    const assigned = await f.cli(["turn", "assign", handoff, "--name", "Doc agent"], "original");
+    const assigned = await f.cli(["join", handoff], "original");
     expect(assigned.ok).toBe(true);
-    const role = assigned.data.identity.id;
+    const role = assigned.data.role;
     const call = async (name: string, args: Record<string, unknown>, query = "") => {
       const response = await fetch(`${f.daemon.origin}/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc: f.path, ...args } } }) });
       const { result } = await response.json() as any;
-      return { isError: result.isError, structuredContent: JSON.parse(result.content[0].text) };
+      return { isError: result.isError, text: result.content[0].text as string };
     };
-    const note = await call("comment", { actor: "Human", agent_id: "human-note", quote: "Review this", text: "Please review" });
-    expect(note.isError).toBeUndefined();
-    const threadId = note.structuredContent.mutation.appliedEventId;
-    const missing = await call("review_start", { actor: "Doc agent" });
-    expect(missing.structuredContent.error).toMatchObject({ code: "agent_name_taken", message: 'Another agent is named "Doc agent". Choose a different name and pass it as actor.' });
-    const review = async (recipientId: string) => {
-      const signature = { actor: "Doc agent" }, plugin = `?callerAgentId=${recipientId.slice("paseo:".length)}`;
-      const start = await call("review_start", signature, plugin);
-      expect(start.isError).toBeUndefined();
-      const reply = await call("reply", { ...signature, id: threadId, text: "Reviewed" }, plugin);
-      expect(reply.isError).toBeUndefined();
-      const ack = await call("acknowledge", signature, plugin);
-      expect(ack.isError).toBeUndefined();
-      const thread = await call("thread", { id: threadId });
-      expect(thread.structuredContent.messages.at(-1).actor).toBe(role);
+    expect((await call("review", { name: "Doc agent" }, "?callerAgentId=original")).isError).toBeUndefined();
+    expect((await call("comment", { name: "human", quote: "Review this", body: "Please review" })).text).toBe("ok");
+    const threadId = JSON.parse((await call("review", { all: true }, "?callerAgentId=original")).text).threads[0].id;
+    const missing = await call("review", { name: "Doc agent" });
+    expect(JSON.parse(missing.text).error).toEqual({ code: "agent_name_taken", message: 'Another agent is named "Doc agent". Pass a different name.' });
+    const review = async (session: string) => {
+      const plugin = `?callerAgentId=${session}`;
+      expect((await call("review", {}, plugin)).isError).toBeUndefined();
+      expect((await call("reply", { thread: threadId, body: `Reviewed by ${session}` }, plugin)).isError).toBeUndefined();
+      expect((await call("acknowledge", {}, plugin)).isError).toBeUndefined();
+      expect(JSON.parse((await call("thread", { thread: threadId }, plugin)).text).messages.at(-1).author).toBe("Doc agent");
       const grant = await f.daemon.service.open(f.path);
       expect(f.daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });
     };
-    await review(assigned.data.recipientId);
+    await review("original");
     const takeover = await f.prompt(role);
-    const taken = await f.cli(["turn", "takeover", takeover.handoff], "replacement");
-    expect(taken.ok).toBe(true);
-    expect(taken.data.recipientId).not.toBe(role);
-    expect(taken.data.instructions.join(" ")).not.toContain("Pass agent_id");
-    await review(taken.data.recipientId);
-    const retired = await call("review_start", { actor: "Doc agent", agent_id: role });
-    expect(retired.structuredContent.error.code).toBe("agent_role_reassigned");
+    expect((await f.cli(["join", takeover.handoff], "replacement")).data.role).toBe(role);
+    await review("replacement");
+    const retired = await call("review", { agent: role });
+    expect(JSON.parse(retired.text).error.code).toBe("agent_role_reassigned");
   } finally { await f.close(); }
 });

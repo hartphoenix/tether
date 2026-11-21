@@ -69,8 +69,8 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
     import { controlRecentsLaunch } from './src/server/lifecycle';
     const home = process.env.HOME, config = resolveConfig(), daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
     try {
-      await runCli(['recents', 'add', ${JSON.stringify(file)}]);
-      const pending = await runCli(['pending', ${JSON.stringify(file)}, '--actor', 'assistant']), status = await runCli(['daemon', 'status']);
+      await runCli(['add', ${JSON.stringify(file)}], { env: {} });
+      const pending = await runCli(['review', ${JSON.stringify(file)}, '--name', 'assistant'], { env: {} }), status = await runCli(['daemon', 'status']);
       const documentId = (await runCli(['folio', 'list'])).response.data.files[0].id;
       const launch = await controlRecentsLaunch(config);
       const prompt = async () => (await (await fetch(new URL('api/turn-prompt?documentId=' + documentId + '&add=1', launch.url))).json()).prompt;
@@ -87,9 +87,9 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   const [output, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect(await child.exited, errors).toBe(0);
   const result = JSON.parse(output.trim().split("\n").at(-1)!);
-  expect(result.pending).toMatchObject({ ok: true, command: "pending" });
+  expect(result.pending).toMatchObject({ ok: true, command: "review" });
   expect([result.profile, result.reached]).toEqual(["saved", true]);
-  expect(result.bare.prompt).toMatch(/\n\n'[^']+\/tether' turn assign 'handoff:/);
+  expect(result.bare.prompt).toMatch(/\n\n'[^']+\/tether' join 'handoff:/);
   expect(JSON.stringify(result.bare)).not.toContain("TETHER_");
   expect(result.explicit).toBe("");
   // Anything bare tether might not reach gets the profile and both directories, in every agent prompt.

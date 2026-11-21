@@ -15,86 +15,60 @@ async function fixture() {
   const path = join(root, "review.md"); await writeFile(path, "# Review\n\nA unique passage to discuss.\n");
   const config = resolveConfig({ profile: "default-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
   const daemon = createDaemon({ config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
-  const run = (args: string[], body = "A question") => runCli(args, { config, readBody: async () => body });
+  const run = (args: string[], body = "A question") => runCli(args, { config, env: { CODEX_THREAD_ID: "assistant" }, readBody: async () => body });
   const call = async (args: string[], body?: string) => {
     const result = await run(args, body);
     if (!result.response.ok) throw new Error(JSON.stringify(result.response));
     return result.response.data as any;
   };
-  const comment = (id: string, body?: string) => call(["comment", path, "--actor", "hart", "--agent-id", "hart", "--quote", "unique passage", "--body-file", "-", "--operation-id", id], body);
+  /** A human comment; returns its thread ID. */
+  const comment = async (body = "A question") => (await call(["comment", path, "--name", "human", "--quote", "unique passage", "--body", body, "--json"])).thread as string;
   return { root, path, config, run, call, comment };
 }
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 test("ordinary help is focused and invalid arguments cause no body read", async () => {
   const help = await runCli(["--help"]);
-  expect(help.response).toMatchObject({ protocol: 1, ok: true, data: { commands: expect.arrayContaining(["pending", "document", "paseo", "cmux", "wave"]) } });
+  expect(help.response).toMatchObject({ protocol: 1, ok: true, data: { commands: expect.arrayContaining(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave", "join", "wait", "paseo", "cmux", "wave"]) } });
+  expect(JSON.stringify(help.response)).not.toContain('"pending"');
   expect(bytes(help.response)).toBeLessThan(1500);
   const focused = await runCli(["reply", "--help"]);
-  expect(focused.response).toMatchObject({ data: { command: "reply", usage: expect.stringContaining("--operation-id") } });
-  expect(focused.response).not.toHaveProperty("data.reporting");
+  expect(focused.response).toMatchObject({ data: { command: "reply", usage: "tether reply <doc> <thread> [--body <text> | --body-file <f>] [--resolve | --reopen]", description: expect.stringContaining("resolve") } });
   expect((await runCli(["setup", "--help"])).response).toHaveProperty("data.agentSetup");
-  expect((await runCli(["document", "--help"])).response).toHaveProperty("data.commands");
+  expect((await runCli(["folio", "--help"])).response).toHaveProperty("data.commands");
   let reads = 0;
-  for (const args of [["reply", "--help", "--unexpected"], ["--compact", "--help"], ["pending", "file", "--compact", "--actor", "assistant"]]) {
-    expect(await runCli(args, { readBody: async () => { reads++; return ""; } })).toMatchObject({
-      exitCode: 2, response: { ok: false, error: { code: "usage", details: { outcome: "not_applied", retrySafe: true } } },
-    });
+  for (const args of [["reply", "--help", "--unexpected"], ["--compact", "--help"], ["review", "file", "--compact"]]) {
+    const result = await runCli(args, { readBody: async () => { reads++; return ""; } });
+    expect(result).toMatchObject({ exitCode: 2, response: { ok: false, error: { code: "usage" } } });
+    expect(JSON.stringify(result.response)).not.toMatch(/outcome|retrySafe/);
   }
   expect(reads).toBe(0);
 });
 
-test("ordinary writes retain safe receipts, replay, conflicts, and file safety", async () => {
+test("ordinary changes print only news, and never touch the file", async () => {
   const f = await fixture(), original = await readFile(f.path, "utf8");
-  const seeded = await f.comment("seed"); const id = seeded.mutation.appliedEventId;
-  const pending = await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"]);
-  expect(pending).toEqual({ threads: [{ id, status: "open", selection: expect.any(Object), messages: [{ id, actor: "hart", body: "A question" }] }] });
-  const thread = await f.call(["thread", f.path, id]);
-  expect(thread.thread).toMatchObject({ id, status: "open" });
-  expect(thread.messages[0].body).toBe("A question");
-  const args = ["reply", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "reply"];
-  const reply = await f.call(args, "An answer");
-  expect(Object.keys(reply)).toEqual(["mutation"]);
-  expect(reply.mutation).toEqual({ operationId: "reply", appliedEventId: expect.any(String), appliedSequence: 2, replayed: false });
-  expect(await f.call(args, "An answer")).toMatchObject({ mutation: { appliedSequence: 2, replayed: true } });
-  expect(await f.call(["operation", f.path, "--operation-id", "reply"])).toEqual({ operationId: "reply", outcome: "applied", receipt: reply.mutation });
-  expect(await f.call(["operation", f.path, "--operation-id", "missing"])).toEqual({ operationId: "missing", outcome: "outcome_unknown", receipt: null });
-  // The stale-reply check is Tether's own; the agent passes no sequence.
-  expect((await f.run(["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "stale", "--expected-thread-sequence", "1"])).response).toMatchObject({ ok: false, error: { code: "usage" } });
-  expect((await f.call(["thread", f.path, id])).thread.status).toBe("open");
-  await f.call(["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve"]);
-  expect(await f.call(args, "An answer")).toEqual({ mutation: { ...reply.mutation, replayed: true } });
-  expect((await f.call(["thread", f.path, id])).thread).toMatchObject({ id, status: "resolved" });
+  const id = await f.comment();
+  const review = JSON.parse((await f.run(["review", f.path, "--name", "Assistant"])).output!);
+  expect(review).toEqual({ threads: [{ id, quote: "unique passage", messages: [{ author: "you", body: "A question" }] }] });
+  expect(JSON.parse((await f.run(["thread", f.path, id])).output!)).toEqual({ id, quote: "unique passage", messages: [{ author: "you", body: "A question" }] });
+  expect((await f.run(["reply", f.path, id, "--body", "An answer"])).output).toBe("");
+  expect((await f.run(["reply", f.path, id, "--body", "An answer"])).output).toBe("Your earlier identical reply landed; this one wasn't applied.");
+  expect((await f.run(["reply", f.path, id, "--resolve"])).output).toBe("");
+  expect(JSON.parse((await f.run(["thread", f.path, id])).output!)).toMatchObject({ id, status: "resolved", messages: [{ body: "A question" }, { author: "Assistant", body: "An answer" }] });
   expect(await readFile(f.path, "utf8")).toBe(original);
-  const read = await f.call(["document", "read", f.path]);
-  const saved = await f.call(["document", "save", f.path, "--expected-body-revision", read.bodyRevision, "--body-file", "-"], "New body\n");
-  expect(Object.keys(saved).sort()).toEqual(["bodyRevision", "documentId", "locationVersion", "machineId", "path"]);
-  expect((await f.run(["document", "save", f.path, "--expected-body-revision", read.bodyRevision, "--body-file", "-"], "Stale overwrite")).response).toMatchObject({ ok: false, error: { code: "conflict" } });
-  expect(await readFile(f.path, "utf8")).toBe("New body\n");
-  // The agent's reply acknowledged its own thread, up to the reply; its resolve is its own event.
-  expect((await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
+  // The agent's reply acknowledged its own thread; its resolve is its own event.
+  expect((await f.call(["review", f.path])).threads).toEqual([]);
 });
 
-test("oversized reply and save body files are refused before applying changes", async () => {
+test("an oversized reply body file is refused before anything applies", async () => {
   const f = await fixture();
-  const original = await readFile(f.path, "utf8");
-  const { bodyRevision } = await f.call(["document", "read", f.path]);
-  const { mutation: { appliedEventId: threadId } } = await f.comment("oversize-seed");
+  const threadId = await f.comment();
   const replyFile = join(f.root, "reply.txt");
-  const saveFile = join(f.root, "save.txt");
   await writeFile(replyFile, "r".repeat(300_000));
-  await writeFile(saveFile, "s".repeat(17 * 1024 * 1024));
-  const refused = {
-    exitCode: 1,
-    response: { ok: false, error: { code: "input_too_large", details: { outcome: "not_applied", retrySafe: true } } },
-  };
   // Use the actual file reader, which the fixture's body injection bypasses.
-  const run = (args: string[]) => runCli(args, { config: f.config });
-  const save = await run(["document", "save", f.path, "--expected-body-revision", bodyRevision, "--body-file", saveFile]);
-  const reply = await run(["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", replyFile, "--operation-id", "oversize-reply"]);
-  expect(await readFile(f.path, "utf8")).toBe(original);
+  const reply = await runCli(["reply", f.path, threadId, "--body-file", replyFile], { config: f.config });
+  expect(reply).toMatchObject({ exitCode: 1, response: { ok: false, error: { code: "input_too_large" } } });
   expect((await f.call(["thread", f.path, threadId])).messages).toHaveLength(1);
-  expect([save, reply]).toMatchObject([refused, refused]);
 });
 
 test("folio locate follows a symlinked parent to a missing document's conversation", async () => {
@@ -107,106 +81,62 @@ test("folio locate follows a symlinked parent to a missing document's conversati
   const destination = join(real, "other.md");
   const body = "A unique passage to discuss.\n";
   await writeFile(original, body);
-  await f.call(["folio", "add", original]);
-  const { documentId } = await f.call(["document", "read", original]);
-  const { mutation: { appliedEventId: threadId } } = await f.call(
-    ["comment", original, "--actor", "hart", "--agent-id", "hart", "--quote", "unique passage", "--body-file", "-", "--operation-id", "locate-seed"],
-  );
+  await f.call(["add", original]);
+  const { thread: threadId } = await f.call(["comment", original, "--name", "human", "--quote", "unique passage", "--body", "A question"]);
   await writeFile(destination, body);
   await rm(original);
-  expect(await f.call(["folio", "locate", join(alias, "doc.md"), "--new-path", destination])).toMatchObject({
-    id: documentId, path: destination,
-  });
+  expect(await f.call(["folio", "locate", join(alias, "doc.md"), "--new-path", destination])).toMatchObject({ path: destination });
   expect((await f.call(["thread", destination, threadId])).messages[0].body).toBe("A question");
 });
 
-test("review commands accept the document ID delivered by a Go press", async () => {
+test("agent commands accept the document ID delivered by a Go press", async () => {
   const f = await fixture();
-  const documentId = (await f.call(["document", "read", f.path])).documentId;
-  const reference = `id:${documentId}`;
-  const comment = await f.comment("id-seed");
-  const threadId = comment.mutation.appliedEventId;
-  const pending = await f.call(["pending", reference, "--actor", "assistant", "--agent-id", "assistant"]);
-  expect(pending.threads).toMatchObject([{ id: threadId }]);
-  expect((await f.call(["document", "read", reference])).path).toBe(f.path);
-  expect((await f.call(["thread", reference, threadId])).thread.id).toBe(threadId);
-  await f.call(["reply", reference, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "id-reply"], "Handled through ID.");
-  await f.call(["acknowledge", reference, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "id-ack"]);
-  expect((await f.call(["pending", reference, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
+  const threadId = await f.comment();
+  const reference = `id:${(await f.call(["folio", "list"])).files[0].id}`;
+  expect((await f.call(["review", reference])).threads).toMatchObject([{ id: threadId }]);
+  expect((await f.call(["thread", reference, threadId])).id).toBe(threadId);
+  await f.call(["reply", reference, threadId, "--body", "Handled through ID."]);
+  await f.call(["acknowledge", reference]);
+  expect((await f.call(["review", reference])).threads).toEqual([]);
 });
 
-async function reviewCycle(passage: boolean, count: number) {
+async function reviewCycle(count: number) {
   const f = await fixture();
-  await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"]);
-  await f.call(["document", "read", f.path]);
-  await f.call(["acknowledge", f.path, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "baseline"]);
-  for (let i = 0; i < count; i++) await f.comment(`seed-${i}`, `Question ${i}. ` + "Please consider this detail. ".repeat(20));
+  await f.call(["review", f.path]);
+  await f.call(["acknowledge", f.path]);
+  for (let i = 0; i < count; i++) await f.comment(`Question ${i}. ` + "Please consider this detail. ".repeat(20));
   let total = 0, calls = 0;
-  const measured = async (args: string[], text?: string) => {
-    const result = await f.run(args, text);
+  const measured = async (args: string[]) => {
+    const result = await f.run(args);
     if (!result.response.ok) throw new Error(JSON.stringify(result.response));
-    total += bytes(result.response); calls++;
-    return result.response.data as any;
+    total += Buffer.byteLength(result.output ?? ""); calls++;
+    return result.output?.startsWith("{") ? JSON.parse(result.output) : result.output;
   };
-  const pending = await measured(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"]);
+  const review = await measured(["review", f.path]);
   // The review carries each new message, so no thread read precedes a reply.
-  for (const thread of pending.threads) {
-    // Include surrounding passage context in workflows that need more than the selected text.
-    if (passage) await measured(["document", "context", f.path, thread.id]);
-    await measured(["reply", f.path, thread.id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", `answer-${thread.id}`, "--body-file", "-"], "Handled; ready for your review.");
-  }
-  await measured(["acknowledge", f.path, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "reviewed"]);
-  expect((await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
+  for (const thread of review.threads) await measured(["reply", f.path, thread.id, "--body", "Handled; ready for your review."]);
+  await measured(["acknowledge", f.path]);
+  expect((await f.call(["review", f.path])).threads).toEqual([]);
   expect(await readFile(f.path, "utf8")).toBe("# Review\n\nA unique passage to discuss.\n");
   return { bytes: total, calls };
 }
 
-test("ordinary review cycles stay below recorded verbose baselines including context-call costs", async () => {
+test("ordinary review cycles stay below recorded verbose baselines", async () => {
   // Baselines from the same fixtures before lean defaults, not a second runtime mode.
-  for (const [name, passage, count, baselineBytes, baselineCalls] of [
-    ["ordinary-eight", false, 8, 23369, 18], ["passage-eight", true, 8, 23369, 18],
-    ["short-one", false, 1, 3762, 4], ["empty", false, 0, 965, 2],
-  ] as const) {
-    const result = await reviewCycle(passage, count);
+  for (const [name, count, baselineBytes] of [["ordinary-eight", 8, 23369], ["short-one", 1, 3762], ["empty", 0, 965]] as const) {
+    const result = await reviewCycle(count);
     expect(result.bytes).toBeLessThan(baselineBytes * 0.7);
-    // The baseline read each thread before replying; the review now carries its messages.
-    expect(result.calls).toBe(baselineCalls - count + (passage ? count : 0));
+    // A review, one reply per thread, and an acknowledgement.
+    expect(result.calls).toBe(count + 2);
     console.log(JSON.stringify({ scenario: name, baselineBytes, ...result, reductionPercent: Math.round(100 * (1 - result.bytes / baselineBytes)) }));
   }
 });
 
-test("a long edited message is cut on its page and read whole from its edit event", async () => {
+test("a long message is cut in a review and whole in thread", async () => {
   const f = await fixture();
-  const seeded = await f.comment("long-seed", "Original"); const id = seeded.mutation.appliedEventId;
   const text = '😀 \\"\n'.repeat(3000);
-  await f.call(["edit", f.path, id, id, "--actor", "hart", "--agent-id", "hart", "--operation-id", "long-edit", "--body-file", "-"], text);
-  const page = await f.call(["thread", f.path, id, "--max-bytes", "2048"]);
-  expect(bytes(page)).toBeLessThanOrEqual(2048);
-  expect(page.thread).toMatchObject({ id, status: "open" });
-  const message = page.messages[0];
-  expect(message).toMatchObject({ id, edited: true, truncated: true }); expect(message.event).toStartWith("a-");
-  let joined = message.body, offset: number | null = message.offset, pages = 0;
-  while (offset !== null) {
-    const { event } = await f.call(["event", f.path, message.event, "--offset", String(offset), "--max-bytes", "2048"]);
-    joined += event.body; offset = event.truncated ? event.offset : null;
-    expect(++pages).toBeLessThan(200);
-  }
-  expect(joined).toBe(text);
-});
-
-test("an offset event read marks the remainder truncated only when it is cut", async () => {
-  const f = await fixture();
-  const { mutation: { appliedEventId: threadId } } = await f.comment("offset-seed");
-  const body = "a".repeat(10_000) + "z";
-  const { mutation: { appliedEventId: eventId } } = await f.call(
-    ["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "offset-reply"],
-    body,
-  );
-  const args = ["event", f.path, eventId, "--offset", "4094"];
-  const { event: cut } = await f.call([...args, "--max-bytes", "2048"]);
-  expect(cut).toMatchObject({ truncated: true, offset: expect.any(Number) });
-  const { event: complete } = await f.call(args);
-  expect(complete.body).toBe(body.slice(4094));
-  expect(complete).not.toHaveProperty("truncated");
-  expect(complete).not.toHaveProperty("offset");
+  const id = await f.comment(text);
+  const review = await f.call(["review", f.path]);
+  expect(review.threads[0].messages[0]).toMatchObject({ author: "you", truncated: true });
+  expect((await f.call(["thread", f.path, id])).messages[0]).toEqual({ author: "you", body: text });
 });

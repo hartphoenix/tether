@@ -156,11 +156,11 @@ export class Identities {
     const name = PLACEHOLDER_NAME.test(requested) ? "" : requested;
     return this.db.transaction((): AgentClaim => {
       const existing = this.row(id);
-      if (existing && requestedIcon !== undefined && existing.icon !== requestedIcon) fail("agent_icon_fixed", "An existing identity keeps its icon. Omit --icon.", 409);
+      if (existing && requestedIcon !== undefined && existing.icon !== requestedIcon) fail("agent_icon_fixed", "An existing identity keeps its icon.", 409);
       const naming = !!name && (!existing || unnamed(existing));
       if (naming) {
         const holder = this.conflict(name, id, now);
-        if (holder) fail("agent_name_taken", `Another agent is named "${holder.name}". Choose a different name and pass it as --actor.`, 409);
+        if (holder) fail("agent_name_taken", `Another agent is named "${holder.name}". Pass a different name.`, 409);
       }
       if (!existing) return { identity: toIdentity(this.insert(id, name || this.placeholder(), now, now, requestedIcon)), created: true, nameKept: false };
       if (naming) { this.db.query("UPDATE identities SET name=? WHERE id=?").run(name, id); this.bump(); }

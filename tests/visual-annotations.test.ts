@@ -1,4 +1,3 @@
-import { validateControlResponse } from "../src/server/lifecycle";
 import { test, expect } from 'bun:test';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -84,9 +83,7 @@ test('visual creation, retained evidence, receipts, reanchor conflicts, package 
         const overview = await service.visual(grant.documentId, thread.id);
         expect(overview.verification).toBe('unverified');
         expect(decodePng(Buffer.from(await readFile(overview.artifact))).width).toBe(30);
-        const context = new AgentReads(store).context(grant.path, body, thread.id);
-        expect(context).toMatchObject({ retrieval: 'visual', region: replacement.visual.region });
-        expect(validateControlResponse('/control/document/context', context)).toBe(true);
+        expect(new AgentReads(store).thread(grant.path, body, thread.id, { actor: 'assistant' })).toMatchObject({ visual: replacement.visual.kind });
         await service.deleteConversation(grant.path);
         expect(store.db.query('SELECT COUNT(*) AS n FROM visual_evidence WHERE document_id=?').get(created.annotations.header!.documentId!)).toEqual({ n: 0 });
     }
@@ -108,7 +105,7 @@ test('text reanchor preserves messages and resolution and agent context uses eff
         const updated = await service.appendEvent({ documentId: grant.documentId, type: 'reanchor', actor: 'human', threadId: t.id, anchor: createAnchor('Old and New', 8, 11, revision), expectedBodyRevision: revision, expectedThreadSequence: 2 });
         expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).status).toBe('resolved');
         expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).comment.anchor.exact).toBe('Old');
-        expect(new AgentReads(store).context(grant.path, 'Old and New', t.id).projectionStart).toBe(8);
+        expect(new AgentReads(store).thread(grant.path, 'Old and New', t.id, { actor: 'assistant' }).quote).toBe('New');
     }
     finally {
         store.close();

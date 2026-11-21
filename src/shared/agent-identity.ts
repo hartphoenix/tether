@@ -30,4 +30,4 @@ export const nameKey = (name: string) => name.trim().normalize("NFC").toLocaleLo
 /** An agent's name until it names itself: `agent-` and four characters, unique among identities. */
 export const PLACEHOLDER_NAME = /^agent-[a-z0-9]{4}$/i;
 /** Said to an agent that hasn't named itself, on each result until it does. */
-export const nameYourself = (placeholder: string) => `Tether shows you as "${placeholder}" until you name yourself. On your next Tether call, pass one or two words tied to your task as --actor. That stays your name.`;
+export const nameYourself = (placeholder: string) => `Tether shows you as "${placeholder}" until you name yourself: pass one or two words tied to your task as name on your next call. That stays your name.`;

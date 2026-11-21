@@ -6,7 +6,7 @@ import { errorFacts } from "../shared/errors";
 import type { AccountCheck } from "./account-check";
 import { readDiscovery, acquireStartupLock, prepareConfig, readControlToken, removeStaleRuntime, resolveConfig, type TetherConfig } from "./config";
 import { PROTOCOL_VERSION, SERVICE_ID, type DiscoveryRecord } from "../shared/contracts";
-import { commandReadsOnly, isMutationReceipt, operationRoute, operations } from "../shared/operations";
+import { verbRoute, verbs } from "../shared/operations";
 import { runtimeEntry } from "../runtime-paths";
 import { pickHostEnvironment } from "../cli/harness-config";
 import { exists } from "../cli/host-discovery";
@@ -275,29 +275,19 @@ export function validateControlResponse(pathname: string, payload: unknown): boo
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const value = payload as Record<string, unknown>;
   if ("error" in value) return false;
-  const table = operationRoute(pathname);
-  if (table) return table.command.result(value);
+  // A verb's result may be empty: a change with no news.
+  if (verbRoute(pathname)) return true;
   if (pathname === "/control/updates/check") return typeof value.managed === "boolean" && typeof value.checkFailed === "boolean" && typeof value.installing === "boolean";
   if (pathname.endsWith("/launch")) return typeof value.url === "string" && (value.expiresAt === undefined || typeof value.expiresAt === "number") && (pathname !== "/control/launch" || typeof value.path === "string");
-  if (pathname === "/control/review/threads") return Array.isArray(value.threads);
   if (pathname === "/control/folio/list") return Array.isArray(value.files);
   if (pathname === "/control/folio/export") return value.format === "tether-review" && value.version === 1 && Array.isArray(value.documents);
-  if (pathname === "/control/review/edit" || pathname === "/control/review/delete") return isMutationReceipt(value);
-  if (pathname === "/control/document/create") return typeof value.path === "string" && value.created === true && ["applied", "partially_applied"].includes(value.outcome as string);
-  if (pathname === "/control/document/save") return typeof value.bodyRevision === "string";
-  if (pathname === "/control/document/move") return typeof value.path === "string" && typeof value.previousPath === "string" && typeof value.documentId === "string" && value.outcome === "applied";
-  if (pathname === "/control/review/operation") return typeof value.operationId === "string" && (value.outcome === "applied" || value.outcome === "outcome_unknown") && (value.outcome !== "applied" || value.receipt !== null && typeof value.receipt === "object");
   if (pathname === "/control/folio/import") return value.cancelled === true || Array.isArray(value.completed) && Array.isArray(value.failed) && Array.isArray(value.paths) && ["applied", "partially_applied", "not_applied"].includes(value.outcome as string);
-  if (pathname === "/control/turn/wait") {
-    const turn = value.turn as Record<string, unknown> | null | undefined;
-    return turn === null ? typeof value.cursor === "string" || value.stopped === true : Boolean(turn && typeof turn.cursor === "string" && typeof turn.sequence === "number" && typeof turn.requestedAt === "string" && typeof turn.agentId === "string");
-  }
   if (pathname === "/control/folio/sync") return ["succeeded", "failed", "unsupported", "skipped"].includes(value.hostSyncStatus as string);
   return Object.keys(value).length > 0;
 }
 
-const readRoutes = new Set(["/control/updates/check", "/control/review/threads", "/control/review/operation", "/control/folio/list", "/control/folio/export", "/control/turn/wait",
-  ...operations.flatMap(operation => operation.commands.filter(commandReadsOnly).map(command => command.httpRoute))]);
+const readRoutes = new Set(["/control/updates/check", "/control/folio/list", "/control/folio/export",
+  ...verbs.filter(verb => verb.readOnly).map(verb => `/control/${verb.name}`)]);
 
 /** Bounded local control client; transport failure never implies rollback. */
 export async function controlRequest<T>(config: TetherConfig, pathname: string, body: Record<string, unknown>, options: { signal?: AbortSignal; timeoutMs?: number; start?: boolean; automatic?: boolean } = {}): Promise<T> {
@@ -355,7 +345,8 @@ export async function controlRequest<T>(config: TetherConfig, pathname: string, 
       typeof issue?.code === "string" ? issue.code : "control_failed",
       typeof issue?.message === "string" ? issue.message : "The daemon control request failed.",
       response.status,
-      { ...recoveryFor(response.status, details), ...details },
+      // An agent verb's answer already says whether anything applied: a refusal applied nothing.
+      verbRoute(pathname) ? details : { ...recoveryFor(response.status, details), ...details },
     );
   }
   if (!validateControlResponse(pathname, payload)) throw new ControlRequestError("invalid_response", "The daemon returned a malformed success response.", response.status, recovery);

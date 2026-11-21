@@ -620,10 +620,11 @@ test("the rebuilt CLI restores the conversion and the daemon serves the old Foli
     await daemon.service.open(path);
     for (const [id, status] of [["thread-a", "resolved"], ["thread-b", "open"]]) {
       const response = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call",
-        params: { name: "thread", arguments: { doc: path, id } } });
+        params: { name: "thread", arguments: { doc: path, thread: id } } });
       const { result } = await response.json();
       expect(result.isError ?? false).toBe(false);
-      expect(JSON.parse(result.content[0].text).thread).toMatchObject({ id, status });
+      // An open thread says nothing about its status; a resolved one says so.
+      expect(JSON.parse(result.content[0].text)).toMatchObject({ id, ...(status === "resolved" ? { status } : {}) });
     }
   } finally { await daemon.stop(); }
 });
@@ -677,7 +678,7 @@ test("converts a first-rebuild store (format 2) in place: a backup first, then f
   // A first-rebuild backup is the backup that release's `tether backup` writes.
   expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
   for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
-  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0 });
+  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0, thread_views: 0 });
   const store = new PrivateStore(join(source, "tether.sqlite"));
   try {
     expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
@@ -699,7 +700,7 @@ test("converts a first-rebuild backup to a format-3 backup that restores", async
   const report = convert(root, "--backup", backup, "--output", output);
   expect(report).toMatchObject({ exit: 0, ok: true, backup: null });
   expect(await verifyManifest(output, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
-  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0 });
+  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0, thread_views: 0 });
   const restored = await restoreState(output, join(root, "restored"));
   expect(restored.files).toBe(2);
   new PrivateStore(join(restored.directory, "tether.sqlite")).close();

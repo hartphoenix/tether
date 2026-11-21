@@ -110,16 +110,6 @@ describe("private review storage", () => {
     await expect(service.appendEvent({ type: "comment",  ...input, body: "Different." })).rejects.toBeInstanceOf(DocumentConflictError);
   });
 
-  test("finds a comment receipt from its stable caller payload before deriving a new anchor", async () => {
-    const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path); const initial = await service.read(session.documentId);
-    const request = { type: "comment", actor: "hart", body: "Once.", quote: "Hello" };
-    const first = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Once.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "quoted-comment", requestFingerprint: request });
-    await writeFile(file.path, "The original quote is gone.\n");
-    const replay = await service.mutationReceipt(session.documentId, "quoted-comment", request);
-    expect(replay?.mutation).toEqual({ ...first.mutation, replayed: true });
-    await expect(service.mutationReceipt(session.documentId, "quoted-comment", { ...request, quote: "different" })).rejects.toBeInstanceOf(DocumentConflictError);
-  });
-
   test("uses consumer-specific opaque cursors, including an empty observation", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path);
     const empty = await service.pending(session.documentId, "assistant", "worker-a"); expect(empty.events).toHaveLength(0); expect(empty.cursor).toMatch(/^r-/);

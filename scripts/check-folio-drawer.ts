@@ -30,14 +30,15 @@ const screenshots = process.env.TETHER_FOLIO_SCREENSHOTS;
 try {
   await daemon.ready;
   const paths = ['one', 'two'].map(name => join(directory, `${name}.md`));
+  // An agent gets a Go button by adding a document while its Paseo host is connected.
+  daemon.hostTurns.lease("local", "host", "fixture");
   for (const [index, path] of paths.entries()) {
     await writeFile(path, `# Document ${index + 1}\n\nA paragraph for review.\n`);
-    const result = await runCli(['turn', 'register', path, '--label', 'Legacy document label', '--actor', `Agent ${index + 1}`], { config, env: { PASEO_AGENT_ID: `agent-${index + 1}`, TETHER_PASEO_HOST_ID: 'host' } });
+    const result = await runCli(['add', path, '--name', `Agent ${index + 1}`], { config, env: { PASEO_AGENT_ID: `agent-${index + 1}`, TETHER_PASEO_HOST_ID: 'host' } });
     assert.equal(result.exitCode, 0);
   }
-  const extraAgent = await runCli(['turn', 'register', paths[0]!, '--actor', 'Agent 2'], { config, env: { PASEO_AGENT_ID: 'agent-2', TETHER_PASEO_HOST_ID: 'host' } });
+  const extraAgent = await runCli(['add', paths[0]!], { config, env: { PASEO_AGENT_ID: 'agent-2', TETHER_PASEO_HOST_ID: 'host' } });
   assert.equal(extraAgent.exitCode, 0);
-  daemon.hostTurns.lease("local", "host", "fixture");
   const grants = await Promise.all(paths.map(path => daemon.service.open(path)));
   const target = { host: 'paseo', workspaceId: 'workspace-one', hostId: 'host' };
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
@@ -295,7 +296,7 @@ try {
   await writeFile(paths[1]!, '# Document 2\n\nAn agent changed this paragraph.\n');
   const changed = await daemon.service.read(grants[1]!.documentId);
   await daemon.service.appendEvent({ type: "comment",  documentId: grants[1]!.documentId, actor: 'paseo:agent-2', body: 'Please review this change.', anchor: { exact: 'An agent changed this paragraph.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 43, bodyRevision: changed.bodyRevision }, expectedBodyRevision: changed.bodyRevision, operationId: 'folio-screenshot-comment' });
-  await runCli(["recents", "add", paths[1]!], { config });
+  await runCli(["add", paths[1]!], { config, env: {} });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await row.locator('.attention').waitFor();
   assert(await row.locator('.folio-threads').evaluate(node => node === node.parentElement!.lastElementChild), 'Threads badge follows agents at the row edge');
@@ -383,8 +384,9 @@ try {
   });
   await reopened.close();
   // A local Codex without a listener stays unavailable, but its full reason is readable on the dot.
-  const reason = 'The agent is not listening; run turn wait';
-  await daemon.agentGo({ documentId: grants[1]!.documentId }, { agentId: 'codex:reason-fixture', hostId: 'tether:terminal' });
+  const reason = 'The agent is not listening; run tether wait';
+  const added = await fetch(`${daemon.origin}/control/add`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ doc: `id:${grants[1]!.documentId}`, agent: 'codex:reason-fixture', hostId: 'tether:terminal' }) });
+  assert.equal(added.status, 200);
   await page.evaluate(() => dispatchEvent(new Event('online')));
   const unavailableDot = drawer.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button').last();
   await unavailableDot.waitFor();

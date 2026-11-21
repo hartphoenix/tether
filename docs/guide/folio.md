@@ -34,7 +34,7 @@ Right-click a document in Folio for these actions:
 
 When a document's file has been moved, renamed or deleted outside Tether, Folio marks its row with a file and question mark and shows its title in red. Folio shows the mark as soon as you open or reload it; a Folio left open shows it within 30 seconds. Click the row to see the Markdown files nearby that may be the same document, closest match first. A bar beside each shows how much of the text Tether last read it shares; a full bar means the same text. Click one to reconnect the document's conversation, views and agents to that file. Tether never reconnects a document by itself. When the document has a conversation, **Locate file** below the list lets you choose any file instead.
 
-Agents moving an active document should use `tether document move`, which carries the conversation with the file.
+An agent that moves an active document's file records the move with `tether moved`, and the conversation follows the file.
 
 ## Sharing
 

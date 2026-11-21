@@ -47,7 +47,7 @@ test("adds multiple Markdown paths atomically in selection order", async () => {
   const added = await registry.addMany([first, second, first]);
   expect(added.map((entry) => entry.path)).toEqual([await realpath(first), await realpath(second)]);
   expect(await registry.paths()).toEqual([await realpath(first), await realpath(second)]);
-  await expect(registry.addMany([second, invalid])).rejects.toThrow("Only .md and .markdown files");
+  await expect(registry.addMany([second, invalid])).rejects.toThrow("Tether adds only .md and .markdown files.");
   expect(await registry.paths()).toEqual([await realpath(first), await realpath(second)]);
 });
 

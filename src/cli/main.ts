@@ -1,13 +1,13 @@
 #!/usr/bin/env -S bun --no-env-file
 import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
-import { errorFacts, type ErrorFacts } from "../shared/errors";
+import { agentError, errorFacts, type ErrorFacts } from "../shared/errors";
 import { diagnosticText, errorDetails, operationError } from "../shared/diagnostics";
 import { commandResult } from "./results";
 import { realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
 import { readBoundedInput, writeExport } from "./io";
-import { operationArguments, operationCommand } from "../shared/operations";
+import { agentView, checkRequired, verbFlags, verbNamed, words, type Verb } from "../shared/operations";
 import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../../integrations/paseo/shared/plugin-version";
-import { usageText, commandSpecs, CliUsageError, parseCommand, requiredFlag, optionalFlag, readOptions, focusPreference, positiveInteger, usage } from "./commands";
+import { usageText, commandSpecs, commandPrefix, CliUsageError, parseCommand, requiredFlag, optionalFlag, focusPreference, positiveInteger, usage } from "./commands";
 import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
 import { resolveConfig, type TetherConfig } from "../server/config";
@@ -44,38 +44,29 @@ export type CliDependencies = {
   env?: Record<string, string | undefined>;
 };
 
-type AgentSignature = { agentId: string } | { issueAgentId: true };
-
 /**
- * The ID an agent signs with: `--agent-id`, then the host's agent ID, then one
- * the daemon issues and returns for the agent to pass back.
+ * The agent session running this command, from its host's environment: Paseo, Claude Code or
+ * Codex. Without one the service issues an ID, which the agent passes back as --agent.
  */
-export function agentSignature(agentId: string | undefined, env: Record<string, string | undefined> = process.env): AgentSignature {
-  if (agentId) return { agentId };
-  const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim();
-  if (paseo) return { agentId: `paseo:${paseo}` };
-  if (claude) return { agentId: `claude:${claude}` };
-  const codex = env.CODEX_THREAD_ID?.trim();
-  if (codex) return { agentId: `codex:${codex}` };
-  return { issueAgentId: true };
+export function sessionAgent(env: Record<string, string | undefined> = process.env): string | undefined {
+  const paseo = env.PASEO_AGENT_ID?.trim(), claude = env.CLAUDE_CODE_SESSION_ID?.trim(), codex = env.CODEX_THREAD_ID?.trim();
+  if (paseo) return `paseo:${paseo}`;
+  if (claude) return `claude:${claude}`;
+  if (codex) return `codex:${codex}`;
+  return undefined;
 }
 
-/** The session a handoff binds: Paseo or Claude Code by signature, or the running Codex thread. */
-function handoffSession(signature: AgentSignature, env: Record<string, string | undefined>): { agentId: string } | undefined {
-  if ("agentId" in signature) return isSessionIdentity(signature.agentId) ? { agentId: signature.agentId } : undefined;
-  const codex = env.CODEX_THREAD_ID?.trim();
-  return codex && isSessionIdentity(`codex:${codex}`) ? { agentId: `codex:${codex}` } : undefined;
+/** The host that delivers Go to an agent session: its Paseo daemon, or the cmux surface or terminal it runs in. */
+async function sessionHostId(agent: string, env: Record<string, string | undefined>): Promise<string | undefined> {
+  if (!agent.startsWith("paseo:")) return isSessionIdentity(agent) ? sessionHost(env) : undefined;
+  return env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined);
 }
 
 /** The local Paseo daemon's ID, which scopes Go registrations to this host. */
 async function paseoHostId(env: Record<string, string | undefined> = process.env): Promise<string> {
   const raw = env.PASEO_HOME ?? join(homedir(), ".paseo");
   const path = join(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw, "server-id");
-  try { return (await readFile(path, "utf8")).trim(); }
-  catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-    throw new ControlRequestError("paseo_session_required", `Only a Paseo session can do this, and Paseo's server ID isn't at ${path}. Other agents get a Go button from tether recents add, or by running turn wait.`, 400);
-  }
+  return (await readFile(path, "utf8")).trim();
 }
 
 function createPaseoHost(config: TetherConfig): PaseoHostAdapter {
@@ -153,63 +144,82 @@ async function bodyFile(path: string, dependencies: CliDependencies, limit = 256
   return readBoundedInput(path, limit);
 }
 
-type IssuedAgent = { agent?: { id: string; issued?: boolean } };
-type TurnWaitResult = IssuedAgent & { annotations?: string; annotationWarning?: string } & ({ turn: { signalId?: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string } } | { turn: null; cursor: string } | { turn: null; stopped: true });
-
-/** Chain bounded daemon long-polls until the human presses this agent's Go or the overall timeout elapses. */
-async function waitForTurn(config: TetherConfig, path: string, actor: string, signature: AgentSignature, label: string | undefined, after: string | undefined, timeoutMs: number, session?: string): Promise<TurnWaitResult> {
+/**
+ * `wait`: chain the service's bounded waits until the human presses this agent's Go, or the
+ * overall timeout passes. A daemon that restarts or a laptop that sleeps is a reconnect, not a failure.
+ */
+async function waitForGo(config: TetherConfig, input: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
   const deadline = Date.now() + timeoutMs;
-  let cursor = after, failures = 0, note: TurnWaitResult["agent"];
-  const finish = (result: TurnWaitResult): TurnWaitResult => note && !result.agent ? { ...result, agent: note } : result;
+  let after = input.after, failures = 0, issued: Record<string, unknown> = {};
+  type Waited = { turn: { signalId: string; cursor: string; path: string; agentId: string } | null; cursor?: string; stopped?: true; review?: unknown; agent?: string; news?: string };
   while (true) {
-    const pollMs = Math.max(0, Math.min(25_000, deadline - Date.now()));
-    let result: TurnWaitResult;
+    const seconds = Math.max(0, Math.min(25_000, deadline - Date.now())) / 1000;
+    let result: Waited;
     try {
-      result = await controlRequest<TurnWaitResult>(config, "/control/turn/wait", { path, actor, ...signature, ...(session && !("agentId" in signature) ? { session } : {}), ...(label ? { label } : {}), ...(cursor === undefined ? {} : { after: cursor }), timeoutMs: pollMs }, { timeoutMs: pollMs + 10_000 });
+      result = await controlRequest<Waited>(config, "/control/wait", { ...input, ...(after === undefined ? {} : { after }), timeout: seconds }, { timeoutMs: seconds * 1000 + 10_000 });
       failures = 0;
-      // Later polls sign with the ID the daemon issued on the first.
-      if (result.agent) { note = result.agent; if (result.agent.issued) signature = { agentId: result.agent.id }; }
+      // Later waits sign with the ID the service issued on the first.
+      if (result.agent) { input.agent = result.agent; issued = { agent: result.agent, news: result.news }; }
     } catch (cause) {
-      // `tether daemon stop` is deliberate: exit rather than start the daemon again.
-      if (cause instanceof ControlRequestError && cause.code === "service_stopped") return finish({ turn: null, stopped: true });
-      // A restarting daemon is a reconnect, not a failure; its new instance treats the old cursor as 0.
-      // A cut-off body is retried too: the poll changes nothing on the daemon. A body that
-      // parsed but fails validation won't change on retry, so it fails at once.
-      const code = cause instanceof ControlRequestError ? cause.code : undefined;
-      const transient = cause instanceof ControlRequestError && (cause.status === 503 || code === "transport_unavailable" || code === "daemon_unavailable" || cause.incomplete);
-      // A sleeping laptop can cut many polls in a row, so transient failures never exhaust the
-      // watcher; the backoff caps at 30 seconds instead.
+      // `tether daemon stop` is deliberate: exit rather than start the service again.
+      if (cause instanceof ControlRequestError && cause.code === "service_stopped") return { turn: null, stopped: true };
+      const transient = cause instanceof ControlRequestError && (cause.status === 503 || cause.code === "transport_unavailable" || cause.code === "daemon_unavailable" || cause.incomplete);
       if (!transient || Date.now() >= deadline) throw cause;
       failures += 1;
       await Bun.sleep(Math.min(1_000 * Math.min(failures, 30), deadline - Date.now()));
       continue;
     }
-    if (result.turn?.signalId) {
-      try {
-        const received = await controlRequest<{ received: boolean }>(config, "/control/turn/received", { path, agentId: result.turn.agentId, signalId: result.turn.signalId }, { start: false });
-        if (!received.received) throw new Error("The daemon did not recognize the signal.");
-      } catch {
-        // Deliver the parsed feedback even if its receipt is lost. Retain the
-        // saved batch for review instead of hiding the turn behind an error.
-        result.annotationWarning = "Watcher receipt unconfirmed; saved annotations may still need acceptance review. No resend attempted.";
-      }
+    if (result.stopped) return { turn: null, stopped: true };
+    const turn = result.turn;
+    if (turn) {
+      const received = await controlRequest<{ received: boolean }>(config, "/control/turn/received", { path: turn.path, agentId: turn.agentId, signalId: turn.signalId }, { start: false })
+        .then(value => value.received, () => false);
+      return { ...issued, turn: { doc: turn.path, cursor: turn.cursor }, ...(result.review === undefined ? {} : { review: result.review }),
+        ...(received ? {} : { news: [issued.news, "Tether couldn't confirm it delivered this turn, so it may come again."].filter(Boolean).join(" ") }) };
     }
-    if (result.turn || "stopped" in result) return finish(result);
-    cursor = result.cursor;
-    if (Date.now() >= deadline) return finish(result);
+    after = result.cursor;
+    if (Date.now() >= deadline) return { ...issued, turn: null, cursor: result.cursor };
   }
 }
 
-function commandName(argv: string[]): string {
-  if (argv[0] === "daemon") return `daemon.${argv[1] ?? ""}`;
-  if (argv[0] === "document") return `document.${argv[1] ?? ""}`;
-  if (argv[0] === "wave") return `wave.${argv[1] ?? ""}`;
-  if (argv[0] === "cmux") return `cmux.${argv[1] ?? ""}`;
-  if (argv[0] === "paseo") return `paseo.${argv[1] ?? ""}`;
-  if (argv[0] === "turn") return `turn.${argv[1] ?? ""}`;
-  if (argv[0] === "recents" && argv[1] === "add") return "recents.add";
-  if (["pending", "thread", "reply", "resolve", "reopen", "acknowledge"].includes(argv[0] ?? "")) return `review.${argv[0]}`;
-  return argv[0] ?? "unknown";
+/** What an agent verb prints: a read's data, a change's news as its sentence or as data, or nothing for `ok`. */
+function rendered(verb: Verb, result: unknown): string {
+  const view = agentView(verb, result);
+  return !view ? "" : "text" in view ? view.text : JSON.stringify(view.data);
+}
+
+/**
+ * A verb's route body from its command line: each word from its positional or flag, a document
+ * as an absolute path or id:UUID, `--body-file` read into `body`, and the calling session as `agent`.
+ */
+async function verbInput(verb: Verb, parsed: ReturnType<typeof parseCommand>, dependencies: CliDependencies, env: Record<string, string | undefined>): Promise<Record<string, unknown>> {
+  const input: Record<string, unknown> = {}, { positionals, flags } = verbFlags(verb);
+  const document = (value: string) => localDocumentId(value) ? value : resolve(value);
+  for (const [index, word] of positionals.entries()) {
+    const value = parsed.positionals[index]!;
+    input[word] = word === "doc" ? verb.name === "add" ? parsed.positionals.map(document) : document(value) : word === "to" ? resolve(value) : value;
+  }
+  for (const [flag, word] of flags) {
+    const value = parsed.flags.get(flag);
+    if (value === undefined) continue;
+    if (word === "body-file") {
+      if (parsed.flags.has("--body")) throw new CliUsageError(`Pass --body or --body-file, not both. Usage: ${verb.usage}`);
+      input.body = await bodyFile(value as string, dependencies);
+    } else if (word === "timeout") {
+      if (!Number.isFinite(Number(value)) || Number(value) < 0) throw new CliUsageError(`--timeout is a number of seconds. Usage: ${verb.usage}`);
+      input.timeout = Number(value);
+    } else input[word] = words[word]!.cli === "switch" ? true : value;
+  }
+  try { checkRequired(verb, input); }
+  catch (cause) { throw new CliUsageError(`${(cause as Error).message} Usage: ${verb.usage}`); }
+  input.agent ??= sessionAgent(env);
+  if (input.agent === undefined) delete input.agent;
+  if (verb.name === "join" && !isSessionIdentity(input.agent)) throw new CliUsageError("Run join from your own agent session: Paseo, Claude Code or Codex.");
+  if ((verb.name === "add" || verb.name === "join") && typeof input.agent === "string") {
+    const hostId = await sessionHostId(input.agent, env);
+    if (hostId) input.hostId = hostId;
+  }
+  return input;
 }
 
 function localDocumentId(value: string): string | undefined {
@@ -238,9 +248,13 @@ function requireCurrentPaseoPlugin(env: Record<string, string | undefined>): voi
   if (env[PASEO_PLUGIN_ENV] !== PASEO_PLUGIN_VERSION) throw new CliUsageError("Reload the Tether plugin in Paseo; it is older than this Tether.");
 }
 
-export async function runCli(argv = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<{ response: ProtocolResponse; exitCode: number }> {
-  let command = commandName(argv);
-  let replayable = false;
+/**
+ * `output` is what the command prints for an agent verb: a read's data, a change's news, or
+ * nothing for `ok`; `--json` prints the whole response instead. Other commands print the response.
+ */
+export async function runCli(argv = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<{ response: ProtocolResponse; exitCode: number; output?: string }> {
+  let command = commandPrefix(argv).name;
+  const verb = verbNamed(command), json = argv.includes("--json");
   const completed: Array<{ step: string; path?: string }> = [];
   try {
     if (argv.length === 1 && argv[0] === "--help") {
@@ -252,16 +266,15 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     const parsed = parseCommand(argv);
     command = parsed.spec.name;
-    replayable = parsed.flags.has("--operation-id");
-    if (parsed.help) return { response: success("help", { command, usage: parsed.spec.usage, ...(command === "setup" ? { agentSetup: agentSetupGuidance } : {}) }), exitCode: 0 };
+    if (parsed.help) return { response: success("help", { command, usage: parsed.spec.usage, ...(verb ? { description: verb.description } : {}), ...(command === "setup" ? { agentSetup: agentSetupGuidance } : {}) }), exitCode: 0 };
     const config = dependencies.config ?? resolveConfig();
-    const signature = agentSignature(optionalFlag(parsed, "--agent-id"), dependencies.env);
-    // The adding agent's own session, so the daemon can give it a Go button; humans send nothing.
-    const caller = async (): Promise<{ agentId?: string; hostId?: string }> => {
-      const env = dependencies.env ?? process.env;
-      if (!("agentId" in signature)) return {};
-      const hostId = signature.agentId.startsWith("paseo:") ? env.TETHER_PASEO_HOST_ID ?? await paseoHostId(env).catch(() => undefined) : sessionHost(env);
-      return { agentId: signature.agentId, ...(hostId ? { hostId } : {}) };
+    const env = dependencies.env ?? process.env;
+    // The calling agent's session and its host, so the service can give it a Go button; humans send nothing.
+    const caller = async (): Promise<{ agent?: string; hostId?: string }> => {
+      const agent = sessionAgent(env);
+      if (!agent) return {};
+      const hostId = await sessionHostId(agent, env);
+      return { agent, ...(hostId ? { hostId } : {}) };
     };
     const requestControl: typeof controlRequest = async (localConfig, route, input = {}, options) =>
       controlRequest(localConfig, route, input, { ...options, automatic: options?.automatic ?? (dependencies.env ?? process.env).TETHER_AUTOMATIC === "1" });
@@ -380,7 +393,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       }
       const guide = (await welcomeGuide(config)).path, firstRun = !await Bun.file(guide).exists();
       const { outcomes, defaultProfile } = await reconcileBundle(config, "setup", bundleOptions(Number(new URL(daemon.origin).port)));
-      if (await Bun.file(guide).exists()) await requestControl(config, "/control/folio/add", { paths: [guide] });
+      if (await Bun.file(guide).exists()) await requestControl(config, "/control/add", { doc: [guide] });
       // A newcomer starts with the guide; the release notes are for people updating.
       if (firstRun) await writeUpdateState(config, { releaseNotesShown: (await releaseNotesDocument(config))?.version ?? null });
       const release = await readFile(resolve(runtimeRoot(), "release.json"), "utf8").then(JSON.parse).catch(() => null);
@@ -426,28 +439,19 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       }
       return { response: success(argv[0], { path: launch.path, ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
     }
-    const operation = operationCommand(command);
-    if (operation) {
-      // The operation table encodes each argument's positional or flag and its HTTP route field.
-      const input: Record<string, unknown> = {};
-      for (const name of operation.arguments) {
-        const argument = operationArguments[name]!;
-        if (argument.kind === "identity") { Object.assign(input, signature); continue; }
-        if (argument.kind === "caller") { Object.assign(input, await caller()); continue; }
-        const value = typeof argument.cli === "number" ? parsed.positionals[argument.cli] : argument.cli ? optionalFlag(parsed, argument.cli) : undefined;
-        if (value === undefined) continue;
-        if (argument.kind === "document") Object.assign(input, documentReference(value));
-        else input[argument.field!] = argument.kind === "file" ? await bodyFile(value, dependencies) : argument.kind === "paths" ? [resolve(value)] : argument.kind === "integer" ? Number(value) : value;
+    if (verb) {
+      const input = await verbInput(verb, parsed, dependencies, env);
+      const send = () => requestControl<Record<string, unknown>>(config, `/control/${verb.name}`, input);
+      // A handoff's receipt is durable: when join's answer was lost, asking again returns it without assigning twice.
+      const result = verb.name === "wait" ? await waitForGo(config, input, input.timeout === undefined ? Infinity : Number(input.timeout) * 1000)
+        : verb.name === "join" ? await send().catch(cause => errorDetails(cause).outcome !== "outcome_unknown" ? Promise.reject(cause)
+          : send().catch(retry => { throw operationError(retry, { outcome: "outcome_unknown" }); }))
+        : await send();
+      // Inside Paseo, an agent's addition names the document on its workspace's Tether button.
+      if (verb.name === "add" && !dependencies.host && paseoLaunchTarget() !== undefined && await paseoConnected(config)) {
+        for (const path of result.added as string[]) await createPaseoHost(config).announce(path);
       }
-      const result = await requestControl<Record<string, unknown>>(config, operation.httpRoute, input);
-      const extra: Record<string, unknown> = {};
-      if (command === "recents.add") {
-        const path = resolve(parsed.positionals[0]!);
-        completed.push({ step: "registered", path });
-        // Inside Paseo, an agent's addition names the document on its workspace's Tether button.
-        if (!dependencies.host && paseoLaunchTarget() !== undefined && await paseoConnected(config) && await createPaseoHost(config).announce(await realpath(path))) extra.announced = true;
-      }
-      return { response: success(command, operation.present ? operation.present(result, extra) : result), exitCode: 0 };
+      return { response: success(command, result), exitCode: 0, ...(json ? {} : { output: rendered(verb, result) }) };
     }
     if (command === "recents" || command === "folio") {
       const focus = focusPreference(parsed);
@@ -499,51 +503,14 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       // Only an unchecked listener (Linux) takes the control token; on macOS the account check identifies the plugin.
       return { response: success(command, { origin: discovery.origin, ...(discovery.controlToken ? { credentialPath: config.controlPath } : {}) }), exitCode: 0 };
     }
-    if (command === "turn.send" && ((dependencies.env ?? process.env).PASEO_AGENT_ID || (dependencies.env ?? process.env).CLAUDE_CODE_SESSION_ID || (dependencies.env ?? process.env).CODEX_THREAD_ID)) usage("Agent sessions may register or inspect turns; sends require the human's CLI.");
-    if (["turn.register", "turn.unregister", "turn.status", "turn.send", "turn.cancel", "turn.takeover", "turn.assign", "turn.resume"].includes(command)) {
-      if (command === "turn.register" && !("agentId" in signature)) {
-        throw new ControlRequestError("paseo_session_required", "Only a Paseo session can register this way. Any other process registers on its first turn wait.", 400);
-      }
+    if (["turn.status", "turn.send", "turn.cancel"].includes(command)) {
+      if (command === "turn.send" && sessionAgent(env)) usage("Only the human presses Go. Run turn send from your own terminal, not an agent session.");
       const reference = parsed.positionals[0]!;
-      const handoff = reference.startsWith("handoff:");
-      if (["turn.assign", "turn.resume"].includes(command) && !handoff) usage("Use the handoff reference from a copied Go prompt.");
-      if (command === "turn.takeover" && !handoff && (!optionalFlag(parsed, "--role-id") || !optionalFlag(parsed, "--expected-recipient"))) usage("Explicit takeover requires --role-id and --expected-recipient.");
-      if (handoff && (optionalFlag(parsed, "--role-id") || optionalFlag(parsed, "--expected-recipient"))) usage("A handoff already records the role and expected recipient.");
-      const env = dependencies.env ?? process.env;
-      // A handoff accepts any agent session; its own host, never Paseo by default, delivers Go.
-      const session = handoff ? handoffSession(signature, env) : undefined;
-      if (handoff && !session) usage("Run this command from your own agent session (Paseo, Claude Code or Codex).");
-      let hostId = session && !session.agentId.startsWith("paseo:") ? sessionHost(env) : optionalFlag(parsed, "--host-id") ?? env.TETHER_PASEO_HOST_ID;
-      if (["turn.register", "turn.takeover", "turn.assign", "turn.resume"].includes(command) && !hostId) hostId = await paseoHostId(dependencies.env);
-      const input = {
-        ...(hostId ? { hostId } : {}), ...(optionalFlag(parsed, "--operation-id") ? { operationId: optionalFlag(parsed, "--operation-id") } : {}),
+      return { response: success(command, await requestControl(config, `/control/turn/${command.split(".")[1]}`, {
+        ...localDocumentId(reference) ? { documentId: localDocumentId(reference) } : { path: resolve(reference) },
+        ...(optionalFlag(parsed, "--agent") ? { agentId: optionalFlag(parsed, "--agent") } : {}),
         ...(optionalFlag(parsed, "--signal-id") ? { signalId: optionalFlag(parsed, "--signal-id") } : {}),
-        ...(handoff ? { handoff: reference } : localDocumentId(reference) ? { documentId: localDocumentId(reference) } : { path: resolve(reference) }),
-        ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor") } : {}), ...(session ?? signature),
-        ...(optionalFlag(parsed, "--name") ? { name: optionalFlag(parsed, "--name") } : {}),
-        ...(optionalFlag(parsed, "--icon") ? { icon: optionalFlag(parsed, "--icon") } : {}),
-        ...(parsed.flags.has("--if-empty") ? { ifEmpty: true } : {}),
-        ...(optionalFlag(parsed, "--role-id") ? { roleId: optionalFlag(parsed, "--role-id"), expectedRecipient: optionalFlag(parsed, "--expected-recipient") } : {}),
-        ...(optionalFlag(parsed, "--label") ? { label: optionalFlag(parsed, "--label")!.trim() } : {}),
-      };
-      const request = () => requestControl(config, `/control/turn/${command.split(".")[1]}`, input);
-      let result;
-      try { result = await request(); }
-      catch (cause) {
-        // Only handoffs have an atomic, durable receipt covering assignment and takeover.
-        // A single retry verifies that receipt and the current receiver before returning context.
-        const details = errorDetails(cause);
-        if (!handoff || details.outcome !== "outcome_unknown") throw cause;
-        try { result = await request(); }
-        catch (retry) { throw operationError(retry, { outcome: "outcome_unknown", recovery: "The first response was lost. Retry the identical handoff after restoring access; its durable receipt verifies the current receiver." }); }
-      }
-      return { response: success(command, result), exitCode: 0 };
-    }
-    if (command === "turn.wait") {
-      const timeout = optionalFlag(parsed, "--timeout");
-      const seconds = timeout === undefined ? Infinity : Number(timeout);
-      if (Number.isNaN(seconds) || seconds < 0) usage("--timeout must be a nonnegative number of seconds.");
-      return { response: success(command, await waitForTurn(config, resolve(parsed.positionals[0]!), requiredFlag(parsed, "--actor"), signature, optionalFlag(parsed, "--label")?.trim(), optionalFlag(parsed, "--after"), seconds * 1000, handoffSession(signature, dependencies.env ?? process.env)?.agentId)), exitCode: 0 };
+      })), exitCode: 0 };
     }
     if (command === "paseo.ack") {
       return { response: success(command, await requestControl(config, `/control/hosts/${PASEO_HOST}/ack`, { ids: parsed.positionals }, { automatic: true })), exitCode: 0 };
@@ -597,57 +564,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "wave.uninstall") return { response: success(command, await uninstallWave(config, dependencies.waveCleanup)), exitCode: 0 };
 
-    if (command === "document.move") {
-      return { response: success(command, await requestControl(config, "/control/document/move", { path: resolve(parsed.positionals[0]!), target: resolve(parsed.positionals[1]!) })), exitCode: 0 };
-    }
-    if (command === "operation") {
-      return { response: success(command, await requestControl(config, "/control/review/operation", { ...documentReference(parsed.positionals[0]!), operationId: requiredFlag(parsed, "--operation-id") })), exitCode: 0 };
-    }
-    if (command === "document.create") {
-      const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
-      let hostId = optionalFlag(parsed, "--host-id") ?? (dependencies.env ?? process.env).TETHER_PASEO_HOST_ID;
-      if ("agentId" in signature && signature.agentId.startsWith("paseo:") && !hostId) hostId = await paseoHostId(dependencies.env);
-      else if ("agentId" in signature && isSessionIdentity(signature.agentId) && !signature.agentId.startsWith("paseo:")) hostId = sessionHost(dependencies.env ?? process.env);
-      return { response: success(command, await requestControl(config, "/control/document/create", {
-        path: resolve(parsed.positionals[0]!), body, ...signature, ...(hostId ? { hostId } : {}),
-        ...(optionalFlag(parsed, "--name") ? { name: optionalFlag(parsed, "--name") } : {}),
-        ...(optionalFlag(parsed, "--icon") ? { icon: optionalFlag(parsed, "--icon") } : {}),
-      })), exitCode: 0 };
-    }
-    if (command === "document.save") {
-      const expectedBodyRevision = requiredFlag(parsed, "--expected-body-revision");
-      const location = optionalFlag(parsed, "--expected-location-version");
-      const body = await bodyFile(requiredFlag(parsed, "--body-file"), dependencies, 16 * 1024 * 1024);
-      return { response: success(command, await requestControl(config, "/control/document/save", { ...documentReference(parsed.positionals[0]!), body, expectedBodyRevision,
-        ...(location === undefined ? {} : { expectedLocationVersion: positiveInteger(location, "--expected-location-version") }),
-        ...(optionalFlag(parsed, "--actor") ? { actor: optionalFlag(parsed, "--actor"), ...signature } : "agentId" in signature ? { agentId: signature.agentId } : {}) })), exitCode: 0 };
-    }
-
-    if (command === "visual") {
-      return { response: success(command, await requestControl(config, "/control/review/visual", { ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1], mode: optionalFlag(parsed, "--mode") ?? "overview", ...(optionalFlag(parsed, "--history") ? { history: Number(optionalFlag(parsed, "--history")) } : {}), offset: Number(optionalFlag(parsed, "--offset") ?? 0) })), exitCode: 0 };
-    }
-    if (command === "threads") {
-      const beforeSequence = optionalFlag(parsed, "--before-sequence");
-      const limit = optionalFlag(parsed, "--limit");
-      return { response: success(command, await requestControl(config, "/control/review/threads", {
-        ...documentReference(parsed.positionals[0]!), ...readOptions(parsed),
-        ...(optionalFlag(parsed, "--status") ? { status: optionalFlag(parsed, "--status") } : {}),
-        ...(beforeSequence ? { beforeSequence: positiveInteger(beforeSequence, "--before-sequence") } : {}),
-        ...(limit ? { limit: positiveInteger(limit, "--limit") } : {}),
-      })), exitCode: 0 };
-    }
-    if (command === "edit" || command === "delete") {
-      const body = command === "edit" ? await bodyFile(requiredFlag(parsed, "--body-file"), dependencies) : undefined;
-      return {
-        response: success(command, await requestControl(config, `/control/review/${command}`, {
-          ...documentReference(parsed.positionals[0]!), threadId: parsed.positionals[1]!, actor: requiredFlag(parsed, "--actor"), ...signature,
-          targetId: parsed.positionals[2]!,
-          operationId: requiredFlag(parsed, "--operation-id"),
-          ...(body === undefined ? {} : { body }),
-        })),
-        exitCode: 0,
-      };
-    }
     if (command.startsWith("folio.")) {
       const action = command.slice("folio.".length);
       if (action === "sync") return { response: success(command, await requestControl(config, "/control/folio/sync", {})), exitCode: 0 };
@@ -664,8 +580,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           ...(optionalFlag(parsed, "--repository") ? { repository: optionalFlag(parsed, "--repository") } : {}),
         })), exitCode: 0 };
       }
-      if (["add", "archive", "restore"].includes(action)) {
-        return { response: success(command, await requestControl(config, `/control/folio/${action}`, { ...localFolioSelection(parsed.positionals), ...(parsed.flags.has("--confirm") ? { confirmed: true } : {}), ...(action === "archive" ? {} : await caller()) })), exitCode: 0 };
+      if (action === "archive") {
+        return { response: success(command, await requestControl(config, "/control/folio/archive", { ...localFolioSelection(parsed.positionals), ...(parsed.flags.has("--confirm") ? { confirmed: true } : {}) })), exitCode: 0 };
       }
       if (action === "pin") {
         return { response: success(command, await requestControl(config, "/control/folio/pin", { ...localFolioSelection(parsed.positionals), pinned: !parsed.flags.has("--off") })), exitCode: 0 };
@@ -707,22 +623,22 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     const failureCause = cause && typeof cause === "object" ? cause as { status?: unknown; details?: { outcome?: unknown } } : undefined;
     const status = usageError ? 400 : typeof failureCause?.status === "number" ? failureCause.status : 500;
     const uncertain = failureCause?.details?.outcome === "outcome_unknown";
-    let reported = completed.length ? operationError(cause, { outcome: uncertain ? "outcome_unknown" : "partially_applied", completed }) : cause;
-    if (["turn.takeover", "turn.assign", "turn.resume"].includes(command)) reported = operationError(reported, {
-      instructions: [code === "daemon_unreachable" || code === "transport_unavailable"
-        ? "The local connection could not be verified; the daemon may still be healthy. A network-restricted sandbox can block localhost. Use only an authorized connection or permission retry; do not change session permissions or replace the daemon to bypass this boundary. Retry the same handoff after restoring access."
-        : uncertain ? "The result is unconfirmed. Retry the identical handoff command; its receipt verifies the receiver without repeating assignment. For an explicit takeover, inspect turn status before retrying."
-        : "Stop and report this result. For a stale, used or expired handoff, copy a fresh prompt; never change the expected recipient to force takeover. For an unavailable host, restore the Tether plugin connection and retry the same command."],
-    });
+    const reported = completed.length ? operationError(cause, { outcome: uncertain ? "outcome_unknown" : "partially_applied", completed }) : cause;
     const details = reported && typeof reported === "object" ? (reported as { details?: unknown }).details : undefined;
-    const facts = errorFacts(status, details, { replayable });
-    return { response: failure(command, reported, code, facts), exitCode: usageError ? 2 : 1 };
+    const exitCode = usageError ? 2 : 1;
+    // An agent verb's refusal, or an unknown command's, which may be an old agent command: the refusal names the fix and nothing else.
+    if (verb || !commandSpecs[command]) {
+      const error = agentError(code, diagnosticText(cause instanceof Error ? cause.message : String(cause)), details);
+      return { response: { protocol: 1, ok: false, command, error }, exitCode, ...(verb && !json ? { output: JSON.stringify({ error }) } : {}) };
+    }
+    return { response: failure(command, reported, code, errorFacts(status, details)), exitCode };
   }
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const result = await runCli(argv);
-  process.stdout.write(`${JSON.stringify(result.response)}\n`);
+  const output = result.output ?? JSON.stringify(result.response);
+  if (output) process.stdout.write(`${output}\n`);
   return result.exitCode;
 }
 

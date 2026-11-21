@@ -251,7 +251,7 @@ describe("paseo host through the daemon", () => {
   test("Folio mutations wake a waiting consumer", async () => {
     const initial = await wait();
     const pending = wait(initial.cursor, initial.folio, 10);
-    await runCli(["recents", "add", document], { config });
+    await runCli(["add", document], { config, env: {} });
     const woke = await pending;
     expect(woke.folio).toBeGreaterThan(initial.folio);
   });

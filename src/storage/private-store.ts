@@ -190,11 +190,7 @@ export class PrivateStore {
   }
 
   /** Receipts remain available for the lifetime of this conversation. */
-  lookupMutation(path: DocumentReference, operationId: string): { operationId: string; outcome: "applied" | "outcome_unknown"; receipt: MutationReceipt | null } {
-    const document = this.requireDocument(path);
-    const row = this.db.query("SELECT result_json FROM mutations WHERE document_id=? AND operation_id=?").get(document.id,operationId) as {result_json:string}|null;
-    return { operationId, outcome: row ? "applied" : "outcome_unknown", receipt: row ? JSON.parse(row.result_json) as MutationReceipt : null };
-  }
+
 
   appendEvent(input: {
     path: DocumentReference;
@@ -301,15 +297,23 @@ export class PrivateStore {
   /**
    * How far `consumer` has been shown a thread: every event up to this sequence was in a review
    * it was shown, or before its acknowledgement, or before its own latest reply in the thread,
-   * whose result returned what it hadn't seen.
+   * whose result returned what it hadn't seen, or in the thread as it last read it whole.
    */
   shownThrough(path: DocumentReference, consumer: string, threadId: string): number {
     const document = this.requireDocument(path);
     return (this.db.query(`SELECT MAX(
         COALESCE((SELECT through_seq FROM acknowledgements WHERE document_id=?1 AND consumer=?2),0),
         COALESCE((SELECT MAX(through_seq) FROM review_observations WHERE document_id=?1 AND consumer=?2),0),
-        COALESCE((SELECT MAX(seq) FROM annotation_events WHERE document_id=?1 AND actor=?2 AND type='reply' AND thread_id=?3),0)) AS seq`)
+        COALESCE((SELECT MAX(seq) FROM annotation_events WHERE document_id=?1 AND actor=?2 AND type='reply' AND thread_id=?3),0),
+        COALESCE((SELECT shown_seq FROM thread_views WHERE document_id=?1 AND consumer=?2 AND thread_id=?3),0)) AS seq`)
       .get(document.id, consumer, threadId) as { seq: number }).seq;
+  }
+
+  /** Record that `consumer` read a thread whole, through `throughSequence`. */
+  viewThread(path: DocumentReference, consumer: string, threadId: string, throughSequence: number): void {
+    const document = this.requireDocument(path);
+    this.db.query(`INSERT INTO thread_views(document_id,consumer,thread_id,shown_seq) VALUES (?,?,?,?)
+      ON CONFLICT(document_id,consumer,thread_id) DO UPDATE SET shown_seq=MAX(shown_seq,excluded.shown_seq)`).run(document.id, consumer, threadId, throughSequence);
   }
 
   /**
@@ -377,9 +381,11 @@ export class PrivateStore {
         return { ...(JSON.parse(prior.result_json) as MutationReceipt), replayed: true };
       }
       const cursor = input.cursor ?? this.lastObservation(input.path, input.consumer, input.now);
-      if (!cursor) throw new PrivateStoreConflictError("Nothing to acknowledge: no review was shown. Run pending first.");
-      const observation = this.acknowledge(input.path, input.consumer, input.actor, cursor, input.now);
-      const receipt: MutationReceipt = { operationId: input.operationId, appliedEventId: null, appliedSequence: observation.throughSequence, eventId: null, sequence: observation.throughSequence, replayed: false };
+      // Threads the agent read whole are acknowledged as far as it read them.
+      const viewed = this.db.query("UPDATE thread_views SET acknowledged_seq=shown_seq WHERE document_id=? AND consumer=? AND acknowledged_seq<shown_seq").run(document.id, input.consumer).changes;
+      if (!cursor && !viewed) throw new PrivateStoreConflictError("Nothing to acknowledge: Tether hasn't shown you a review of this document. `review` shows one.");
+      const through = cursor ? this.acknowledge(input.path, input.consumer, input.actor, cursor, input.now).throughSequence : 0;
+      const receipt: MutationReceipt = { operationId: input.operationId, appliedEventId: null, appliedSequence: through, eventId: null, sequence: through, replayed: false };
       this.db.query("INSERT INTO mutations(document_id,operation_id,payload_hash,result_json,created_at) VALUES (?,?,?,?,?)")
         .run(document.id, input.operationId, input.payloadHash, JSON.stringify(receipt), input.now ?? Date.now());
       return receipt;

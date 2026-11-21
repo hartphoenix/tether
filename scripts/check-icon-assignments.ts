@@ -256,7 +256,8 @@ try {
         const result = await runCli(args, { config, env: { PASEO_AGENT_ID: name, TETHER_PASEO_HOST_ID: 'icon-host' } });
         assert.equal(result.exitCode, 0);
       };
-      await run(['turn', 'register', path, '--actor', `Builder ${name}`]);
+      daemon.hostTurns.lease('local', 'icon-host', 'icon-fixture');
+      await run(['add', path, '--name', `Builder ${name}`]);
       await run(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'icon-host']);
       await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId, { host: 'paseo', hostId: 'icon-host', workspaceId: 'workspace' })).url);
       await reader.locator('.ProseMirror').waitFor();

@@ -1,6 +1,6 @@
 import { openReader, readerSocket } from "./reader-launch";
 import { expect, setSystemTime, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
@@ -19,7 +19,7 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 3000) => {
 
 /** Disposable profile; agents are fixtures. Nothing reaches a real cmux or Paseo. */
 async function fixture() {
-  const directory = await mkdtemp("/tmp/tether-host-delivery-"), path = join(directory, "doc.md"), hooks = join(directory, "cmuxterm");
+  const directory = await realpath(await mkdtemp("/tmp/tether-host-delivery-")), path = join(directory, "doc.md"), hooks = join(directory, "cmuxterm");
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   await mkdir(hooks);
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
@@ -87,12 +87,12 @@ async function fixture() {
     async close() { await daemon.stop(); await rm(directory, { recursive: true, force: true }); } };
 }
 
-test("recents add for Codex exposes Go only while its actual delivery path can receive", async () => {
+test("add for Codex exposes Go only while its actual delivery path can receive", async () => {
   const f = await fixture();
   try {
     f.lease(); // A connected Paseo plugin must never receive a local Codex press.
-    const added = await f.agents.cmuxCodex("new-thread")(["recents", "add", f.path]);
-    expect(added.data.go).toMatchObject({ registered: true, delivery: { mode: "pull" } });
+    const added = await f.agents.cmuxCodex("new-thread")(["add", f.path]);
+    expect(added.data.go[0]).toMatchObject({ registered: true, delivery: "pull" });
     const r = await f.reader(CMUX);
     expect((await r.turns())[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("No cmux surface") });
     expect((await f.agents.codex("new-thread")(["folio", "list"])).data.files[0]?.agents[0]).toMatchObject({ state: "unavailable" });
@@ -120,29 +120,29 @@ test("recents add for Codex exposes Go only while its actual delivery path can r
   } finally { await f.close(); }
 });
 
-test("recents add for terminal Codex requires a live document-scoped turn wait", async () => {
+test("add for terminal Codex requires a live document-scoped tether wait", async () => {
   const f = await fixture();
   try {
     const cli = f.agents.codex("terminal-thread");
-    const added = await cli(["recents", "add", f.path]);
-    expect(added.data.go.delivery.mode).toBe("pull");
+    const added = await cli(["add", f.path]);
+    expect(added.data.go[0].delivery).toBe("pull");
     const r = await f.reader();
-    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("turn wait") });
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("tether wait") });
     const other = join(f.directory, "other.md");
     await writeFile(other, "# Other document\n");
-    await cli(["recents", "add", other]);
-    const wait = cli(["turn", "wait", f.path, "--actor", added.data.go.identity.name, "--timeout", "2"]);
+    await cli(["add", other]);
+    const wait = cli(["wait", f.path, "--timeout", "2"]);
     await until(async () => (await r.turns())[0]?.state === "ready");
     const otherId = f.subscriptions().find(s => s.path.endsWith("/other.md"))!.documentId;
     expect(f.daemon.hostTurns.agents(otherId)[0]?.state).toBe("unavailable");
     await r.press("codex:terminal-thread");
     const received = await wait;
-    expect(received.data.turn).toMatchObject({ agentId: "codex:terminal-thread" });
+    expect(received.data.turn).toMatchObject({ doc: f.path });
     expect((await r.turns())[0]?.state).toBe("underway");
-    await cli(["turn", "wait", f.path, "--actor", added.data.go.identity.name, "--after", received.data.turn.cursor, "--timeout", "0"]);
+    await cli(["wait", f.path, "--after", received.data.turn.cursor, "--timeout", "0"]);
     await until(async () => (await r.turns())[0]?.state === "unavailable");
     // A listener expiring without a press also withdraws readiness.
-    const expired = cli(["turn", "wait", f.path, "--actor", added.data.go.identity.name, "--timeout", "1"]);
+    const expired = cli(["wait", f.path, "--timeout", "1"]);
     await until(async () => (await r.turns())[0]?.state === "ready");
     expect((await expired).data.turn).toBeNull();
     await until(async () => (await r.turns())[0]?.state === "unavailable");
@@ -158,11 +158,11 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to i
     const r = await f.reader(CMUX);
     const prompt = await r.prompt();
     expect(prompt.host).toBe("cmux");
-    expect(prompt.prompt).toContain("turn assign");
-    const joined = await f.agents.cmux("alpha")(["turn", "assign", handoffOf(prompt.prompt), "--name", "cmux"]);
+    expect(prompt.prompt).toContain(" join 'handoff:");
+    const joined = await f.agents.cmux("alpha")(["join", handoffOf(prompt.prompt)]);
     expect(joined.ok).toBe(true);
-    expect(joined.data.identity).toMatchObject({ id: "claude:alpha", name: "cmux" });
-    expect(joined.data.delivery.mode).toBe("cmux");
+    expect(joined.data.role).toBe("claude:alpha");
+    expect(joined.data.delivery).toBe("cmux");
     expect(f.subscriptions()).toMatchObject([{ agentId: "claude:alpha", recipientId: "claude:alpha", hostId: "tether:cmux" }]);
     // cmux's hooks report it running: busy.
     await until(async () => (await r.turns())[0]?.state === "busy");
@@ -181,7 +181,7 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to i
     // cmux can't look the Go up: underway until the agent's first call on the document.
     await until(async () => f.daemon.hostTurns.signal(signalId)?.state === "sent");
     expect((await r.turns())[0]?.state).toBe("underway");
-    await f.agents.cmux("alpha")(["pending", f.path, "--actor", "cmux"]);
+    await f.agents.cmux("alpha")(["review", f.path]);
     expect(f.daemon.hostTurns.signal(signalId)?.state).toBe("accepted");
     // Completed once cmux records the agent idle again after the press.
     await Bun.sleep(30);
@@ -208,7 +208,7 @@ test("embedded Codex reports busy and draft together, waits for input clearance,
     f.setInputBlocker("draft");
     await codexHook("running");
     const r = await f.reader(CMUX);
-    await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.cmuxCodex("thread")(["join", handoffOf((await r.prompt()).prompt)]);
     await r.press("codex:thread");
     await until(async () => (await r.turns())[0]?.wait?.input === "draft");
     expect((await r.turns())[0]).toMatchObject({ state: "underway", wait: { agentWorking: true, input: "draft" } });
@@ -227,7 +227,7 @@ test("a cmux dialog holds Go until the agent answers it and becomes idle", async
     f.setInputBlocker("dialog");
     await f.hook("alpha", "needsInput");
     const r = await f.reader(CMUX);
-    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
     await r.press("claude:alpha");
     await until(async () => (await r.turns())[0]?.wait?.input === "dialog");
     expect((await r.turns())[0]?.wait).toEqual({ input: "dialog" });
@@ -247,9 +247,8 @@ test("Codex in cmux: queued through codex queue on Codex's shared daemon, otherw
   try {
     await codexHook("idle");
     const r = await f.reader(CMUX);
-    const joined = await f.agents.cmuxCodex("thread")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
-    expect(joined.data.delivery.mode).toBe("cmux");
-    expect(joined.data.instructions.join(" ")).toContain("codex queue");
+    const joined = await f.agents.cmuxCodex("thread")(["join", handoffOf((await r.prompt()).prompt)]);
+    expect(joined.data.delivery).toBe("cmux");
     // On the shared daemon: queued once on the session's own thread, nothing typed; completed when idle again.
     await codexHook("idle", Date.now() / 1000 - 5);
     await r.press("codex:thread");
@@ -259,15 +258,14 @@ test("Codex in cmux: queued through codex queue on Codex's shared daemon, otherw
     expect(f.queued[0]).toEqual({ threadId: "thread", text: f.daemon.hostTurns.signal(queued)!.text });
     expect(f.sent).toHaveLength(0);
     await until(async () => f.daemon.hostTurns.signal(queued)?.state === "sent");
-    await f.agents.cmuxCodex("thread")(["pending", f.path, "--actor", joined.data.identity.name, "--agent-id", "codex:thread"]);
+    await f.agents.cmuxCodex("thread")(["review", f.path]);
     await Bun.sleep(30);
     await codexHook("idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
     // Embedded (launch flags keep it off the daemon): told it is typed, and the bridge gets a typing ticket.
     f.setCodexDaemon(false);
-    const embedded = await f.agents.cmuxCodex("thread")(["turn", "takeover", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(joined.data.identity.id)}`)).prompt)]);
-    expect(embedded.data.delivery.mode).toBe("cmux");
-    expect(embedded.data.instructions.join(" ")).toContain("cmux reads your prompt as empty");
+    const embedded = await f.agents.cmuxCodex("thread")(["join", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(joined.data.role)}`)).prompt)]);
+    expect(embedded.data.delivery).toBe("cmux");
     await codexHook("idle", Date.now() / 1000 - 5);
     await r.press("codex:thread");
     await until(() => f.sent.length === 1);
@@ -275,7 +273,7 @@ test("Codex in cmux: queued through codex queue on Codex's shared daemon, otherw
     expect(f.sent[0]).toMatchObject({ target: { workspaceId: WORKSPACE, surfaceId: SURFACE }, via: "type", agent: "codex", text: await line(r) });
     expect(f.queued).toHaveLength(1);
     await until(async () => f.daemon.hostTurns.signal((await r.turns())[0]!.signalId!)?.state === "sent");
-    await f.agents.cmuxCodex("thread")(["pending", f.path, "--actor", joined.data.identity.name, "--agent-id", "codex:thread"]);
+    await f.agents.cmuxCodex("thread")(["review", f.path]);
     await Bun.sleep(30);
     await codexHook("idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
@@ -287,24 +285,24 @@ test("Codex in cmux: queued through codex queue on Codex's shared daemon, otherw
   } finally { await f.close(); }
 });
 
-test("cmux without a mapped surface or bridge falls back to turn wait and says so", async () => {
+test("cmux without a mapped surface or bridge falls back to tether wait and says so", async () => {
   const f = await fixture();
   try {
     await f.hook("other", "idle");
     const r = await f.reader(CMUX);
-    const joined = await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
-    expect(joined.data.delivery).toMatchObject({ mode: "pull", wait: ["turn", "wait", expect.stringMatching(/doc\.md$/), "--actor", expect.stringMatching(/^agent-[a-z0-9]{4}$/)] });
-    expect(joined.data.delivery.reason).toContain("cmux hooks setup");
+    const joined = await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
+    expect(joined.data.delivery).toBe("pull");
+    expect(joined.data.news).toContain(`tether wait ${f.path}`);
     await r.press("claude:alpha");
     await until(async () => /No cmux surface runs this agent/.test((await r.turns())[0]?.reason ?? ""));
-    const waited = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "2"]);
-    expect(waited.data.turn).toMatchObject({ agentId: "claude:alpha" });
+    const waited = await f.agents.cmux("alpha")(["wait", f.path, "--timeout", "2"]);
+    expect(waited.data.turn).toMatchObject({ doc: f.path });
     expect(waited.data.annotationWarning).toBeUndefined();
     expect(f.sent).toHaveLength(0);
     // Mapped and idle, but no bridge: still held for pull.
     await f.hook("alpha", "idle");
     f.setBridge(false);
-    await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", waited.data.turn.cursor, "--timeout", "0"]);
+    await f.agents.cmux("alpha")(["wait", f.path, "--after", waited.data.turn.cursor, "--timeout", "0"]);
     await r.press("claude:alpha");
     await until(async () => /cmux bridge is unavailable/.test((await r.turns())[0]?.reason ?? ""));
     expect(f.sent).toHaveLength(0);
@@ -315,7 +313,7 @@ test("retained tether:wave registrations persist and complete Go through the loc
   const f = await fixture();
   try {
     const r = await f.reader();
-    const joined = await f.agents.terminal("legacy")(["turn", "assign", handoffOf((await r.prompt()).prompt), "--name", "Legacy"]);
+    const joined = await f.agents.terminal("legacy")(["join", handoffOf((await r.prompt()).prompt)]);
     expect(joined.ok).toBe(true);
     const subscription = f.subscriptions()[0]!;
     f.daemon.hostTurns.unregister(subscription.documentId, subscription.agentId);
@@ -323,54 +321,53 @@ test("retained tether:wave registrations persist and complete Go through the loc
     const stored = f.daemon.service.store.db.query("SELECT host_id FROM endpoints WHERE participant_id=?").get(subscription.agentId) as { host_id: string };
     expect(stored.host_id).toBe("tether:wave");
     await r.press("claude:legacy");
-    // Until turn wait claims the press, the Go says what holds it: nobody is listening.
-    await until(async () => (await r.turns())[0]?.reason === "The agent is not listening; run turn wait");
+    // Until tether wait claims the press, the Go says what holds it: nobody is listening.
+    await until(async () => (await r.turns())[0]?.reason === "The agent is not listening; run tether wait");
     expect((await r.turns())[0]?.state).toBe("underway");
-    const received = await f.agents.terminal("legacy")(["turn", "wait", f.path, "--actor", "Legacy", "--timeout", "0"]);
-    expect(received.data.turn.agentId).toBe("claude:legacy");
+    const received = await f.agents.terminal("legacy")(["wait", f.path, "--timeout", "0"]);
+    expect(received.data.turn.doc).toBe(f.path);
     expect((await r.turns())[0]).toMatchObject({ state: "underway", delivery: "pull" });
-    await f.agents.terminal("legacy")(["turn", "wait", f.path, "--actor", "Legacy", "--after", received.data.turn.cursor, "--timeout", "0"]);
+    await f.agents.terminal("legacy")(["wait", f.path, "--after", received.data.turn.cursor, "--timeout", "0"]);
     await until(async () => (await r.turns())[0]?.state === "unavailable");
-    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("turn wait") });
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("tether wait") });
     expect(f.sent).toEqual([]);
     expect(f.queued).toEqual([]);
   } finally { await f.close(); }
 });
 
-test("plain terminals pull through turn wait, and rearming never replays", async () => {
+test("plain terminals pull through tether wait, and rearming never replays", async () => {
   const f = await fixture();
   try {
     const r = await f.reader();
     const prompt = await r.prompt();
     expect(prompt.host).toBe("browser");
-    const joined = await f.agents.terminal("plain")(["turn", "assign", handoffOf(prompt.prompt), "--name", "Plain"]);
-    expect(joined.data.delivery.mode).toBe("pull");
-    expect(joined.data.instructions.join(" ")).toContain("turn wait");
+    const joined = await f.agents.terminal("plain")(["join", handoffOf(prompt.prompt)]);
+    expect(joined.data.delivery).toBe("pull");
+    expect(joined.data.news).toContain(`tether wait ${f.path}`);
     expect(f.subscriptions()[0]!.hostId).toBe("tether:terminal");
-    const waiting = f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--timeout", "3"]);
+    const waiting = f.agents.terminal("plain")(["wait", f.path, "--timeout", "3"]);
     await Bun.sleep(50);
     await r.press("claude:plain");
     const got = await waiting;
     const cursor = got.data.turn.cursor;
     expect(cursor).toMatch(/^pull:/);
-    expect(got.data.turn.agentId).toBe("claude:plain");
     expect((await r.turns())[0]).toMatchObject({ state: "underway" });
     // A wait without the cursor returns the same unconfirmed turn to the same session; another session gets nothing.
-    expect((await f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--timeout", "0"])).data.turn.signalId).toBe(got.data.turn.signalId);
-    const rearmed = await f.agents.terminal("plain")(["turn", "wait", f.path, "--actor", "Plain", "--after", cursor, "--timeout", "0"]);
+    expect((await f.agents.terminal("plain")(["wait", f.path, "--timeout", "0"])).data.turn.cursor).toBe(cursor);
+    const rearmed = await f.agents.terminal("plain")(["wait", f.path, "--after", cursor, "--timeout", "0"]);
     expect(rearmed.data.turn).toBeNull();
     await until(async () => (await r.turns())[0]?.state === "unavailable");
-    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("turn wait") });
+    expect((await r.turns())[0]).toMatchObject({ state: "unavailable", delivery: "pull", reason: expect.stringContaining("tether wait") });
     await r.press("claude:plain");
     await until(async () => (await r.turns())[0]?.state === "underway");
-    expect((await r.turns())[0]).toMatchObject({ state: "underway", reason: "The agent is not listening; run turn wait" });
-    const terminal = await f.agents.codex("thread")(["turn", "assign", handoffOf((await r.prompt("?add=1")).prompt)]);
-    expect(terminal.data).toMatchObject({ identity: { id: "codex:thread" }, delivery: { mode: "pull" } });
+    expect((await r.turns())[0]).toMatchObject({ state: "underway", reason: "The agent is not listening; run tether wait" });
+    const terminal = await f.agents.codex("thread")(["join", handoffOf((await r.prompt("?add=1")).prompt)]);
+    expect(terminal.data).toMatchObject({ role: "codex:thread", delivery: "pull" });
     expect(f.subscriptions().find(s => s.recipientId === "codex:thread")!.hostId).toBe("tether:terminal");
-    const codexWait = f.agents.codex("thread")(["turn", "wait", f.path, "--actor", terminal.data.identity.name, "--timeout", "3"]);
+    const codexWait = f.agents.codex("thread")(["wait", f.path, "--timeout", "3"]);
     await Bun.sleep(50);
     await r.press("codex:thread");
-    expect((await codexWait).data.turn).toMatchObject({ agentId: "codex:thread" });
+    expect((await codexWait).data.turn).toMatchObject({ doc: f.path });
   } finally { await f.close(); }
 });
 
@@ -380,26 +377,27 @@ test("takeover rebinds a role across Paseo, Claude Code in cmux and Codex, keepi
     f.lease();
     await f.hook("beta", "idle");
     const r = await f.reader(CMUX);
-    const first = await f.agents.paseo("first")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
-    const role = first.data.identity;
-    const toCmux = await f.agents.cmux("beta")(["turn", "takeover", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role.id)}`)).prompt)]);
+    const first = await f.agents.paseo("first")(["join", handoffOf((await r.prompt()).prompt)]);
+    const role = { id: first.data.role as string, ...f.daemon.service.store.identities.find(first.data.role) };
+    const toCmux = await f.agents.cmux("beta")(["join", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role.id)}`)).prompt)]);
     expect(toCmux.ok).toBe(true);
-    expect(toCmux.data).toMatchObject({ identity: role, delivery: { mode: "cmux" } });
+    expect(toCmux.data).toMatchObject({ role: role.id, delivery: "cmux" });
     expect(f.subscriptions()).toMatchObject([{ agentId: role.id, recipientId: "claude:beta", hostId: "tether:cmux" }]);
-    expect((await f.agents.paseo("first")(["recents", "add", f.path])).data.go).toMatchObject({ registered: false, reason: "agent_role_reassigned" });
+    expect((await f.agents.paseo("first")(["add", f.path])).data.go).toMatchObject([{ registered: false, message: "This session's role was taken over. Stop using its identity; the new session owns it." }]);
     await r.press(role.id);
     await until(() => f.sent.length === 1);
-    await f.agents.cmux("beta")(["pending", f.path, "--actor", role.name]);
+    await f.agents.cmux("beta")(["review", f.path]);
     await Bun.sleep(30); await f.hook("beta", "idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
-    const toCodex = await f.agents.codex("gamma")(["turn", "takeover", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role.id)}`)).prompt)]);
-    expect(toCodex.data).toMatchObject({ identity: role, delivery: { mode: "pull" } });
+    const toCodex = await f.agents.codex("gamma")(["join", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role.id)}`)).prompt)]);
+    expect(toCodex.data).toMatchObject({ role: role.id, delivery: "pull" });
     const back = handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role.id)}`)).prompt);
-    const toPaseo = await f.agents.paseo("third")(["turn", "takeover", back]);
-    expect(toPaseo.data).toMatchObject({ identity: role, delivery: { mode: "paseo" } });
+    const toPaseo = await f.agents.paseo("third")(["join", back]);
+    expect(toPaseo.data).toMatchObject({ role: role.id, delivery: "paseo" });
+    expect(f.daemon.service.store.identities.find(role.id)).toEqual(f.daemon.service.store.identities.find(first.data.role));
     expect(f.subscriptions()).toMatchObject([{ agentId: role.id, recipientId: "paseo:third", hostId: "host" }]);
     // Single use and recipient identity hold for every identity kind.
-    expect((await f.agents.codex("intruder")(["turn", "takeover", back])).error.code).toBe("handoff_used");
+    expect((await f.agents.codex("intruder")(["join", back])).error.code).toBe("handoff_used");
   } finally { await f.close(); }
 });
 
@@ -417,13 +415,13 @@ test("mixed hosts on one daemon: prompts are host-neutral, readers report their 
     // No Paseo adapter connected: a Paseo session is refused; a cmux session still joins through cmux.
     const unknown = await f.reader({ host: "mystery" });
     const handoff = handoffOf((await unknown.prompt()).prompt);
-    expect((await f.agents.paseo("p")(["turn", "assign", handoff])).error.code).toBe("turn_host_unavailable");
+    expect((await f.agents.paseo("p")(["join", handoff])).error.code).toBe("turn_host_unavailable");
     await f.hook("c", "idle");
-    expect((await f.agents.cmux("c")(["turn", "assign", handoff])).data.delivery.mode).toBe("cmux");
+    expect((await f.agents.cmux("c")(["join", handoff])).data.delivery).toBe("cmux");
     // Paseo connects later; the Paseo session joins as another agent through its own daemon.
     f.lease();
-    const added = await f.agents.paseo("p")(["turn", "assign", handoffOf((await (await f.reader(CMUX)).prompt("?add=1")).prompt)]);
-    expect(added.data.delivery.mode).toBe("paseo");
+    const added = await f.agents.paseo("p")(["join", handoffOf((await (await f.reader(CMUX)).prompt("?add=1")).prompt)]);
+    expect(added.data.delivery).toBe("paseo");
     expect(f.subscriptions().map(s => s.hostId).sort()).toEqual(["host", "tether:cmux"]);
     expect(f.daemon.hostTurns.snapshot("local", "host").subscriptions.map(s => s.recipientId)).toEqual(["paseo:p"]);
   } finally { await f.close(); }
@@ -434,11 +432,11 @@ test("handoff protections hold for non-Paseo sessions", async () => {
   try {
     const r = await f.reader(CMUX);
     const { prompt } = await r.prompt();
-    const none = await runCli(["turn", "assign", handoffOf(prompt)], { config: resolveConfig({ profile: "test", runtimeDir: join(f.directory, "runtime"), configDir: join(f.directory, "config") }), env: {} });
+    const none = await runCli(["join", handoffOf(prompt)], { config: resolveConfig({ profile: "test", runtimeDir: join(f.directory, "runtime"), configDir: join(f.directory, "config") }), env: {} });
     expect(none.exitCode).toBe(2);
-    expect((await f.agents.codex("a")(["turn", "assign", handoffOf(prompt)])).ok).toBe(true);
-    expect((await f.agents.codex("a")(["turn", "assign", handoffOf(prompt)])).ok).toBe(true); // same recipient: idempotent receipt
-    expect((await f.agents.cmux("b")(["turn", "assign", handoffOf(prompt)])).error.code).toBe("handoff_used");
+    expect((await f.agents.codex("a")(["join", handoffOf(prompt)])).ok).toBe(true);
+    expect((await f.agents.codex("a")(["join", handoffOf(prompt)])).ok).toBe(true); // same recipient: idempotent receipt
+    expect((await f.agents.cmux("b")(["join", handoffOf(prompt)])).error.code).toBe("handoff_used");
     expect((await r.prompt()).status).toBe(400); // the empty slot is filled
   } finally { await f.close(); }
 });
@@ -469,8 +467,8 @@ test("hostile filenames never reach a typed line: what cmux types is built from 
       await writeFile(path, `# ${name}\n`);
       const grant = await f.daemon.service.open(path);
       await codexHook();
-      const assigned = await f.agents.cmuxCodex("hostile")(["recents", "add", path]);
-      expect(assigned.data.go).toMatchObject({ registered: true, delivery: { mode: "cmux" } });
+      const assigned = await f.agents.cmuxCodex("hostile")(["add", path]);
+      expect(assigned.data.go).toMatchObject([{ registered: true, delivery: "cmux" }]);
       const before = f.sent.length;
       const { cookie, base } = await openReader(f.daemon, grant.documentId, CMUX);
       const response = await fetch(new URL("api/turn", base), { method: "POST", headers: { cookie, origin: f.daemon.origin, "content-type": "application/json" }, body: JSON.stringify({ agentId: "codex:hostile", operationId: crypto.randomUUID() }) });
@@ -490,30 +488,30 @@ test("an agent that exited to its shell, a refused message, and a failure after 
   try {
     await f.hook("alpha", "idle");
     const r = await f.reader(CMUX);
-    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
     // Exited to the shell: the stale hook record still says idle, but the process is gone.
     f.setAlive(false);
     await r.press("claude:alpha");
     await until(async () => /cmux process is not running/.test((await r.turns())[0]?.reason ?? ""));
     expect(f.sent).toHaveLength(0);
-    const pulled = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
-    expect(pulled.data.turn.agentId).toBe("claude:alpha");
-    await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", pulled.data.turn.cursor, "--timeout", "0"]);
+    const pulled = await f.agents.cmux("alpha")(["wait", f.path, "--timeout", "1"]);
+    expect(pulled.data.turn.doc).toBe(f.path);
+    await f.agents.cmux("alpha")(["wait", f.path, "--after", pulled.data.turn.cursor, "--timeout", "0"]);
     // cmux refused the message (older cmux, messages off): back to pull, never uncertain.
     f.setAlive(true);
     f.setRefusal(new DeliveryError("Recipient has messages disabled.", false));
     await r.press("claude:alpha");
     await until(async () => /Not sent through a cmux message/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("underway");
-    const requeued = await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--timeout", "1"]);
-    expect(requeued.data.turn.agentId).toBe("claude:alpha");
-    await f.agents.cmux("alpha")(["turn", "wait", f.path, "--actor", "Garden editor", "--after", requeued.data.turn.cursor, "--timeout", "0"]);
+    const requeued = await f.agents.cmux("alpha")(["wait", f.path, "--timeout", "1"]);
+    expect(requeued.data.turn.doc).toBe(f.path);
+    await f.agents.cmux("alpha")(["wait", f.path, "--after", requeued.data.turn.cursor, "--timeout", "0"]);
     // The message may have been queued: sent, never resent; the agent's call or cmux's idle report settles it.
     f.setRefusal(new DeliveryError("bridge connection lost", true));
     const lost = await r.press("claude:alpha");
     await until(async () => f.daemon.hostTurns.signal(lost.signalId)?.state === "sent");
     expect((await r.turns())[0]?.state).toBe("underway");
-    await f.agents.cmux("alpha")(["pending", f.path, "--actor", "Garden editor"]);
+    await f.agents.cmux("alpha")(["review", f.path]);
     expect(f.daemon.hostTurns.signal(lost.signalId)?.state).toBe("accepted");
     await Bun.sleep(30); await f.hook("alpha", "idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
@@ -531,7 +529,7 @@ test("delivery tickets are single use, kind-bound, and the bridge routes accept 
     await expect(f.redeem(crypto.randomUUID(), "cmux-send")).rejects.toThrow("ticket refused");
     await f.hook("alpha", "idle");
     const r = await f.reader(CMUX);
-    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
     await r.press("claude:alpha");
     await until(() => f.sent.length === 1);
     // A token holder replaying the redeemed ticket, or using it for another kind, gets nothing.
@@ -574,8 +572,8 @@ test("a refreshed dead hook cannot hide the live Codex replacement on the same c
     expect(await cmuxSession(join(f.directory, "cmuxterm"), "codex:replacement", alive)).toBeUndefined();
     await write({ stale, current });
     f.setCodexDaemon(false);
-    const added = await f.agents.cmuxCodex("replacement")(["recents", "add", f.path]);
-    expect(added.data.go.delivery.mode).toBe("cmux");
+    const added = await f.agents.cmuxCodex("replacement")(["add", f.path]);
+    expect(added.data.go[0].delivery).toBe("cmux");
     const reader = await f.reader(CMUX);
     expect((await reader.turns())[0]?.state).toBe("ready");
     await reader.press("codex:replacement");
@@ -589,7 +587,7 @@ test("a refreshed dead hook cannot hide the live Codex replacement on the same c
 test("readiness shares observations across documents, uses no idle identity/queue probes, and watches atomic hook replacement", async () => {
   const f = await fixture();
   try {
-    await f.agents.cmux("idle-agent")(["recents", "add", f.path]);
+    await f.agents.cmux("idle-agent")(["add", f.path]);
     const r = await f.reader(CMUX);
     // Arm the watcher before publishing the first hook, then wait for it to observe the hook.
     await until(async () => (await r.turns())[0]?.reason?.startsWith("No cmux surface") === true);
@@ -618,7 +616,7 @@ test("queue capability loss updates readiness and is revalidated before delivery
     const hook = join(f.directory, "cmuxterm", "codex-hook-sessions.json");
     await writeFile(hook, JSON.stringify({ sessions: { q: { sessionId: "queue-agent", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: "idle", updatedAt: Date.now() / 1000, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
     f.setBridge(false);
-    await f.agents.cmuxCodex("queue-agent")(["recents", "add", f.path]);
+    await f.agents.cmuxCodex("queue-agent")(["add", f.path]);
     const r = await f.reader(CMUX);
     await until(async () => (await r.turns())[0]?.state === "ready");
     await Bun.sleep(100); // Let registration and its hook event settle before sampling steady idle.
@@ -642,7 +640,7 @@ test("the local Go route runs no timer with no cmux slot and no Go underway", as
     expect(snapshots()).toBe(0);
     // A terminal agent registered and waiting for nothing: still nothing on a timer.
     const r = await f.reader();
-    await f.agents.terminal("solo")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.terminal("solo")(["join", handoffOf((await r.prompt()).prompt)]);
     await Bun.sleep(100);
     const settled = snapshots();
     await Bun.sleep(300);
@@ -655,7 +653,7 @@ test("a cmux slot with no Go underway runs no timer; a reader's subscribe checks
   try {
     await f.hook("alpha", "idle");
     const r = await f.reader(CMUX);
-    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
     await until(async () => (await r.turns())[0]?.state === "ready");
     // The agent exits while the reader stays on screen: its button stays until the reader looks again.
     f.setAlive(false);
@@ -697,7 +695,7 @@ test("an expired delivery ticket is refused and dropped when presented", async (
   try {
     await f.hook("alpha", "idle");
     const r = await f.reader(CMUX);
-    await f.agents.cmux("alpha")(["turn", "assign", handoffOf((await r.prompt()).prompt)]);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
     f.holdTickets(true);
     await r.press("claude:alpha");
     await until(() => f.tickets.length === 1);

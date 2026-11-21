@@ -4,14 +4,14 @@ import type { TetherConfig } from "../../server/config";
 import type { HostSignal, HostTurns } from "../../server/host-turns";
 import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../cmux-bridge";
 import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "./codex-runtime";
-import { LocalTurnDelivery, LOCAL_HOSTS, cmuxSession, deliveryOf, isSessionIdentity, type LocalTurnOptions } from "./local";
+import { LocalTurnDelivery, LOCAL_HOSTS, cmuxSession, deliveryOf, type LocalTurnOptions } from "./local";
 import { PaseoRoute } from "./paseo";
+import { waitInstruction } from "./pull";
 
 /** Eligibility errors precede route selection; they are not delivery instructions. */
 export const sessionRequirements = {
-  registration: "Automatic Go delivery requires an agent session: Paseo, Claude Code or Codex.",
-  assignment: "Go assignment requires your own agent session: Paseo, Claude Code or Codex.",
-  creation: "Automatic Go delivery requires an agent session: Paseo, Claude Code or Codex. Use the document's assignment prompt to add one.",
+  registration: "A Go button needs an agent session that Tether can reach: Paseo, Claude Code or Codex.",
+  assignment: "Run join from your own agent session: Paseo, Claude Code or Codex.",
 };
 
 export type TurnRouteOptions = {
@@ -36,21 +36,16 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
       return turns.enqueue(signal);
     },
     prepareRestart: (instanceId: string) => prepareCmuxBridgeRestart(config, instanceId),
-    signedPullSession: (id: unknown): id is string => isSessionIdentity(id) && id.startsWith("codex:"),
-    async report(hostId: string, recipientId: string, reference: string, name: string) {
+    /** Where a Claude Code or Codex session that didn't say receives Go: its cmux surface, else a terminal it pulls from. */
+    async sessionHost(recipientId: string): Promise<string> {
+      return await cmuxSession(hookDir, recipientId) ? LOCAL_HOSTS.cmux : LOCAL_HOSTS.terminal;
+    },
+    /** How Go reaches this session. Only a session that must pull is told something: the command that waits. */
+    async report(hostId: string, recipientId: string, reference: string) {
       const mode = deliveryOf(hostId);
-      if (mode === "paseo") return { mode, instruction: paseo.instruction() };
-      const surface = mode === "cmux" ? await cmuxSession(hookDir, recipientId) : undefined;
-      if (surface) {
-        const queue = recipientId.startsWith("codex:") && surface.pid !== undefined && await codexReady(surface.pid);
-        const route = local.route(recipientId, hostId, queue);
-        return { mode: "cmux" as const, instruction: route.instruction() };
-      }
-      const wait = ["turn", "wait", reference, "--actor", name];
-      const pull = local.route(recipientId, LOCAL_HOSTS.terminal);
-      return { mode: "pull" as const, wait,
-        ...(mode === "cmux" ? { reason: "cmux has no surface recorded for this session; run `cmux hooks setup` for push delivery." } : {}),
-        instruction: pull.instruction(wait) };
+      if (mode === "paseo") return { mode };
+      if (mode === "cmux" && await cmuxSession(hookDir, recipientId)) return { mode };
+      return { mode: "pull" as const, instruction: waitInstruction(reference) };
     },
   };
 }

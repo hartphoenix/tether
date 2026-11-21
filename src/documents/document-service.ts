@@ -41,7 +41,6 @@ export type AppendEventInput = {
   /** For a reply: how far it acknowledges its thread. */
   acknowledgesThrough?: number;
   /** Stable caller payload used when validation derives transient fields such as an anchor. */
-  requestFingerprint?: unknown;
   type?: AnnotationEvent["type"]; actor?: string; body?: string; anchor?: AnnotationAnchor; threadId?: string; targetId?: string; throughSeq?: number; bodyRevision?: string;
   [key: string]: unknown;
 };
@@ -69,7 +68,7 @@ function sourceEvent(input: AppendEventInput): AnnotationEventInput {
   if (typeof candidate.actor !== "string" || !candidate.actor.trim()) throw invalidRequest("An asserted actor is required.");
   const event = { ...candidate, type: candidate.type as AnnotationEvent["type"], actor: candidate.actor } as AnnotationEventInput;
   if (event.body === undefined && typeof event.text === "string") event.body = event.text;
-  for (const key of ["id", "seq", "createdAt", "documentId", "event", "expectedBodyRevision", "expectedConversationRevision", "expectedLedgerRevision", "expectedThreadSequence", "expectedRevision", "operationId", "mutationId", "cursor", "reviewedCursor", "consumer", "acknowledgesThrough", "requestFingerprint", "evidenceData", "currentVisualRevision"]) delete event[key];
+  for (const key of ["id", "seq", "createdAt", "documentId", "event", "expectedBodyRevision", "expectedConversationRevision", "expectedLedgerRevision", "expectedThreadSequence", "expectedRevision", "operationId", "mutationId", "cursor", "reviewedCursor", "consumer", "acknowledgesThrough", "evidenceData", "currentVisualRevision"]) delete event[key];
   return event;
 }
 function fingerprint(value: unknown): string {
@@ -154,7 +153,7 @@ export class DocumentService {
     });
     return this.queue.run(`register:${machineId}:${inspection.path}`, async () => {
       const existing = this.store.documentForPath(inspection.path,machineId);
-      if (existing && !existing.active && !options.restoreArchived && !options.existingReader) throw new FileAccessError("restore_required", "This document has been archived. Restore it?", 409, {documentId:existing.id});
+      if (existing && !existing.active && !options.restoreArchived && !options.existingReader) throw new FileAccessError("restore_required", "This document is archived. Adding it again restores it.", 409, {documentId:existing.id});
       const document = this.store.ensureLocation(machineId,inspection.path,this.now());
       this.store.db.query("UPDATE documents SET body_mtime_ms=?,created_at_ms=COALESCE(created_at_ms,?) WHERE id=?")
         .run(inspection.mtimeMs,inspection.createdAtMs,document.id);
@@ -166,7 +165,7 @@ export class DocumentService {
     const document = this.store.documentById(documentId);
     if (!document) throw new DocumentNotFoundError("The document record no longer exists.");
     if (!document.active) {
-      if (!options.restoreArchived && !options.existingReader) throw new FileAccessError("restore_required", "This document has been archived. Restore it?", 409, {documentId});
+      if (!options.restoreArchived && !options.existingReader) throw new FileAccessError("restore_required", "This document is archived. Adding it again restores it.", 409, {documentId});
       if (options.restoreArchived) this.store.db.query("UPDATE documents SET active=1,archived_at=NULL,expires_at=NULL WHERE id=?").run(documentId);
     }
     return this.opened(documentId);
@@ -277,14 +276,6 @@ export class DocumentService {
     const resolved = await this.fileAccess(location.machineId).resolveLink(location, target, format);
     return this.openLocation(location.machineId, resolved.path, options);
   }
-  /** Historical reviews do not imply that a current body or anchor context was read. */
-  history(documentId: string, options: AgentPageOptions & {threadId?:string} = {}) {
-    const document = this.store.documentById(documentId);
-    if (!document) throw new DocumentNotFoundError("The document record no longer exists.");
-    const reads = new AgentReads(this.store), reference = {documentId};
-    const page = options.threadId ? reads.thread(reference,null,options.threadId,options) : reads.threads(reference,null,options);
-    return {...page, documentId, machineId:document.machine_id, anchorContext:"unavailable" as const};
-  }
   /** Point the record at a different file. The locator generation changes, so a save aimed at the old file is refused. */
   async relink(documentId: string, machineId: string, path: string): Promise<OpenedDocument> {
     return this.run(documentId, async () => {
@@ -298,6 +289,25 @@ export class DocumentService {
         throw error;
       }
       return this.opened(documentId);
+    });
+  }
+  /**
+   * Follow a file an agent moved itself: the record points at `path` only when that file holds the
+   * text Tether last read for the document. Nothing on disk changes, and the locator generation
+   * stays, since the file is the same one: an edit aimed at it before the move belongs at its new path.
+   */
+  async follow(documentId: string, path: string): Promise<void> {
+    return this.run(documentId, async () => {
+      const record = this.store.documentById(documentId);
+      if (!record) throw new DocumentNotFoundError("The document record no longer exists.");
+      const target = await this.fileAccess(record.machine_id).inspect(path);
+      if (target.path === record.path) return;
+      const collision = this.store.documentForPath(target.path, record.machine_id);
+      if (collision) throw new DocumentConflictError(`${target.path} is already a separate document in Tether. Nothing changed.`);
+      const last = this.store.bodyRevisions.latest(documentId)?.body;
+      const text = await this.fileAccess(record.machine_id).read({ documentId, machineId: record.machine_id, path: target.path, version: record.location_version });
+      if (last === undefined || text.source !== last) throw new DocumentConflictError(`${target.path} doesn't hold the text Tether last read from ${record.path}, so Tether didn't follow it. To review it as a new document, run add ${target.path}.`);
+      this.store.db.query("UPDATE documents SET path=? WHERE id=?").run(target.path, documentId);
     });
   }
   async read(documentId: string): Promise<DocumentSnapshot> {
@@ -351,7 +361,7 @@ export class DocumentService {
       const {source} = await this.readSource(documentId, true);
       const revision = bodyRevision(source);
       const expectedBody = input.expectedBodyRevision ?? (typeof input.expectedRevision === "string" ? input.expectedRevision : undefined);
-      const payloadHash = input.requestFingerprint !== undefined ? fingerprint(input.requestFingerprint) : eventInput.type === "ack"
+      const payloadHash = eventInput.type === "ack"
         ? fingerprint({ type: "ack", actor: eventInput.actor, consumer: input.consumer ?? eventInput.actor, cursor: input.cursor ?? input.reviewedCursor })
         : fingerprint({ event: eventInput, expectedBody, expectedConversationRevision: input.expectedConversationRevision ?? input.expectedLedgerRevision, expectedThreadSequence: input.expectedThreadSequence });
       try {
@@ -406,13 +416,7 @@ export class DocumentService {
       }
     });
   }
-  async mutationReceipt(documentId: string, operationId: string, requestFingerprint: unknown): Promise<MutationDocumentSnapshot | null> {
-    const { source, reference } = await this.readSource(documentId);
-    try {
-      const mutation = this.store.mutationReceipt(reference, operationId, fingerprint(requestFingerprint));
-      return mutation ? { ...this.snapshot(reference, source), mutation } : null;
-    } catch (error) { if (error instanceof PrivateStoreConflictError) throw new DocumentConflictError(error.message); throw error; }
-  }
+
 
   async pending(documentId: string, actor = "assistant", consumer = actor): Promise<PendingRead> {
     const { path, source, reference } = await this.readSource(documentId);

@@ -3,19 +3,19 @@ name: tether-review
 description: Use Tether to create or revise Markdown documents, respond to document comments, and register/edit files for review. Use whenever Tether is requested, but not when a brief chat answer suffices.
 ---
 
-Tether's tools (`review_start`, `thread`, `reply`, `set_status`, `comment`, `read`, `acknowledge`, `folio_add`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account. The CLI also handles document creation and moves and Go registration, which have no tools. `tether --help` gives its syntax. This skill covers judgment.
+Tether's tools (`review`, `thread`, `reply`, `comment`, `acknowledge`, `add`, `moved`, `leave`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account: the same commands, with the same words. `tether --help` gives its syntax. This skill covers judgment.
 
-Name yourself for your role, such as `"Go button design"`, and keep that name for the session. If Tether refuses it as taken, choose one that's easy to tell apart. Check every result for warnings; partial success can accompany an error.
+On your first call, pass `name`: one or two words tied to your task, such as `"Go button design"`. That stays your name. If Tether refuses it as taken, choose one that's easy to tell apart.
 
 ## Documents and attention
 
 Use Tether for work the human may discuss, decide or track in separate parts; use chat for brief answers and status. Reuse the relevant document and its threads. Start a linked companion only when the material has a separate purpose. Keep proposals visibly distinct from accepted decisions.
 
-After substantive revisions to a private working document, replace the short "Current review" section near the top: the changed sections, linked, and the decisions that remain. Never add review status to public or shipped documentation. Preserve unresolved content and active anchors.
+After substantive revisions to a private working document, replace the short "Current review" section near the top: the changed sections, linked, and the decisions that remain. Never add review status to public or shipped documentation. Preserve unresolved content.
 
-Create a new document through Tether's CLI rather than writing the file yourself, so it gets your Go button. Add finished documents to Folio with `folio_add`. Never steal focus or bypass agent-origin safeguards. In chat, give the document link and where to look; don't restate the document.
+To make a document, write the file with your own tools, then `add` it: that puts it in the human's Folio and gives you its Go button. Never steal focus. In chat, give the document link and where to look; don't restate the document.
 
-Edit Markdown directly with your file tools. Review data is private: never edit it or add annotation footers. Move an active document through Tether's CLI so its conversation follows.
+Edit a document with your own file tools; nothing in it needs preserving. Review data is private: never edit it or add annotation footers. If you move an active document's file, record it with `moved` so its conversation follows.
 
 ## Review comments
 
@@ -35,9 +35,9 @@ Documents render Mermaid and math; escape literal dollar signs (`\$20`). Use a d
 
 The human starts your next turn by pressing your Go button. You can't press it.
 
-- **Paseo, or a handed-off role:** Go arrives as a message ending in `<tether-turn path="..." />`, with your review before it, or in a cmux terminal as a `tether-turn:` line naming the document. Take your next turn on that document as the document and your instructions direct. Chat annotations staged with it are part of the request. Don't arm a watcher.
-- **Elsewhere:** keep the CLI's turn watcher running in the background so Go reaches you. When a turn ends, re-arm it with the returned cursor. After a timeout, re-arm without messaging the human; after `stopped: true`, don't re-arm until asked.
+- **Paseo, or a handed-off role:** Go arrives as a message ending in `<tether-turn path="..." />`, with your review before it, or in a cmux terminal as a `tether-turn:` line naming the document. Take your next turn on that document as the document and your instructions direct. Chat annotations staged with it are part of the request. Don't start a wait.
+- **Elsewhere:** when Tether says Go reaches you by waiting, keep that wait running in the background. When a turn ends, run it again with the returned cursor. After a timeout, run it again without messaging the human; after `stopped: true`, don't run it again until asked.
 
-To join a document in Paseo, register your role on it once through the CLI. Remove your button when you're finished with the document.
+Adding a document gives you its Go button there; a copied prompt from the human gives you one with `join`. Use `leave` when you're finished with the document.
 
 Read this skill once per session. Reread it only when it has left your context, such as after compaction.

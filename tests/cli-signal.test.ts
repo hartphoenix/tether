@@ -26,8 +26,8 @@ async function fixture(withDaemon = true) {
 test("ordinary registration is compact and explicit sync remains diagnostic", async () => {
   const { root, config } = await fixture();
   const path = join(root, "one.md"); await writeFile(path, "One");
-  const result = await runCli(["recents", "add", path], { config });
-  expect(result).toEqual({ exitCode: 0, response: { protocol: 1, ok: true, command: "recents.add", data: { added: [{ path: await import("node:fs/promises").then(fs => fs.realpath(path)) }] } } });
+  const result = await runCli(["add", path, "--json"], { config, env: {} });
+  expect(result).toEqual({ exitCode: 0, response: { protocol: 1, ok: true, command: "add", data: { news: "Edit the file with your own tools; nothing in it needs preserving.", added: [await import("node:fs/promises").then(fs => fs.realpath(path))] } } });
   expect((await runCli(["folio", "sync"], { config })).response).toMatchObject({ data: { hostSyncStatus: "unsupported" } });
 });
 
@@ -41,10 +41,10 @@ test("import projection preserves per-item and registration failures without reg
 test("missing and invalid registration inputs report not-applied with the original cause", async () => {
   const { root, config } = await fixture();
   const path = join(root, "absent.md");
-  const missing = await runCli(["recents", "add", path], { config });
-  expect(JSON.stringify(missing.response)).not.toContain("Inspect current state before retrying");
-  expect(missing.response).toMatchObject({ error: { code: "path_not_found", details: { outcome: "not_applied", diagnostic: { code: "ENOENT", path } } } });
-  expect((await runCli(["folio", "add", join(root, "wrong.txt")], { config })).response).toMatchObject({ error: { code: "invalid_document_type", details: { outcome: "not_applied" } } });
+  const missing = await runCli(["add", path], { config, env: {} });
+  expect(JSON.stringify(missing.response)).not.toMatch(/Inspect current state before retrying|outcome|diagnostic/);
+  expect(missing.response).toMatchObject({ error: { code: "path_not_found" } });
+  expect((await runCli(["add", join(root, "wrong.txt")], { config, env: {} })).response).toMatchObject({ error: { code: "invalid_document_type", message: "Tether adds only .md and .markdown files." } });
   expect((await runCli(["folio", "list"], { config })).response).toMatchObject({ data: { files: [] } });
 });
 
@@ -60,7 +60,7 @@ test("corrupt host preferences fail host launches but cannot block registration"
   const { root, config } = await fixture();
   const path = join(root, "one.md"); await writeFile(path, "One");
   await writeFile(join(config.configDir, "launch.json"), "not json");
-  expect((await runCli(["recents", "add", path], { config })).exitCode).toBe(0);
+  expect((await runCli(["add", path], { config, env: {} })).exitCode).toBe(0);
   expect((await runCli(["open", path], { config })).exitCode).toBe(1);
   expect((await runCli(["daemon", "status"], { config })).response).toMatchObject({ data: { running: true } });
 });
@@ -152,11 +152,11 @@ test("launch cleanup failure is secondary to the original placement error", asyn
 
 
 test("group help lists subcommands without launching a service", async () => {
-  for (const group of ["document", "daemon", "wave", "cmux", "folio", "recents"]) {
+  for (const group of ["daemon", "wave", "cmux", "folio", "turn"]) {
     const result = await runCli([group, "--help"]);
     expect(result).toMatchObject({ exitCode: 0, response: { command: "help", data: { command: group, commands: expect.any(Array) } } });
   }
-  expect((await runCli(["document", "--help"])).response).toMatchObject({ data: { commands: expect.arrayContaining([expect.objectContaining({ name: "document.save" })]) } });
+  expect((await runCli(["document", "--help"])).response).toMatchObject({ error: { code: "usage", message: "Tether has no such command. Run tether --help for its commands." } });
   expect((await runCli(["unknown", "--help"])).exitCode).toBe(2);
   expect((await runCli(["document", "--help", "extra"])).exitCode).toBe(2);
 });

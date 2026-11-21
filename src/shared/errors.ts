@@ -76,3 +76,20 @@ export function withErrorFacts(status: number, details: unknown, request: { read
   const base = details && typeof details === "object" && !Array.isArray(details) ? details as Record<string, unknown> : details === undefined ? {} : { detail: details };
   return { ...base, ...errorFacts(status, details, request) };
 }
+
+/** A refusal or failure as an agent verb reports it, on both surfaces. */
+export type AgentError = { code: string; message: string; details?: Record<string, unknown> };
+/** Details an agent can act on: the candidates for an ambiguous quote, and what a change that partly applied completed. */
+const agentDetails = ["candidates", "completed"];
+
+/**
+ * An agent verb's error. A refusal applied nothing and its message names the fix, so it carries no
+ * outcome or retry advice; details come only when they carry news. An outcome is said only when a
+ * change partly applied or may have.
+ */
+export function agentError(code: string, message: string, details: unknown): AgentError {
+  const value = details && typeof details === "object" && !Array.isArray(details) ? details as Record<string, unknown> : {};
+  const kept: Record<string, unknown> = Object.fromEntries(agentDetails.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
+  if (value.outcome === "partially_applied" || value.outcome === "outcome_unknown") kept.outcome = value.outcome;
+  return { code, message, ...(Object.keys(kept).length ? { details: kept } : {}) };
+}

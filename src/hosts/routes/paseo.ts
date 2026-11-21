@@ -12,5 +12,4 @@ export class PaseoRoute implements TurnRoute {
   async deliver(signal: HostSignal): Promise<Receipt> {
     return receiptOf(this.turns.signal(signal.signalId) ?? this.turns.enqueue(signal, this.capture));
   }
-  instruction(): string { return "A message ending in <tether-turn ... /> requests your next turn on that document; the <tether-review> before it is your review."; }
 }

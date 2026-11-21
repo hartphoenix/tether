@@ -5,7 +5,7 @@ import { bodyRevision } from "../src/core/index";
 import { PrivateStore } from "../src/storage/private-store";
 
 // The reader's own serializer supplies the baseline, as a save from the reader does.
-test("a reader save's diff shows the user's edit and none of the reader's respelling", async () => {
+test("a reader save's changes show the user's edit and none of the reader's respelling", async () => {
   const path = "/tmp/agent-read-respelling.md";
   const written = [
     "# Notes", "",
@@ -25,14 +25,14 @@ test("a reader save's diff shows the user's edit and none of the reader's respel
   const reads = new AgentReads(store);
   store.bodyRevisions.record(id, written, null, Date.now());
   store.bodyRevisions.record(id, saved, "human", Date.now(), null, baseline);
-  const result = reads.diff(path, saved, bodyRevision(written)) as { status: string; diff: string };
-  expect(result.status).toBe("changed");
-  expect(result.diff.split("\n").filter(line => /^[-+]/.test(line))).toEqual(["-The paragraph the user edits.", "+The paragraph the user edited."]);
+  // The agent last acknowledged the written text; its next review carries what changed since.
+  const changes = (doc: string, text: string) => { store.reviewedBody(doc, "assistant", bodyRevision(written)); return reads.review(doc, text, { actor: "assistant" }).result.changes; };
+  expect(changes(path, saved)!.split("\n").filter(line => /^[-+]/.test(line))).toEqual(["-The paragraph the user edits.", "+The paragraph the user edited."]);
 
   // With no edit, a save that only respelled shows nothing.
   const other = "/tmp/agent-read-respelling-2.md", otherId = store.ensureDocument(other).id;
   store.bodyRevisions.record(otherId, written, null, Date.now());
   store.bodyRevisions.record(otherId, baseline, "human", Date.now(), null, baseline);
-  expect(reads.diff(other, baseline, bodyRevision(written)).status).toBe("unchanged");
+  expect(changes(other, baseline)).toBeUndefined();
   store.close();
 });

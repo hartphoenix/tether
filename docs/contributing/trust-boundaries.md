@@ -33,9 +33,11 @@ Tether does not limit what a same-account program may do. It may open any Markdo
 
 The Folio and the list of open views record what the user is working on. Tether does not consult them to decide whether a caller may open a document.
 
-**An agent's identity is a label, not a permission.** Tether works out which agent conversation is calling, so that a reply shows its author and a Go reaches the right agent. When it can't, it issues an ID that the agent passes back as `agent_id`. Codex sends its thread ID with each call, and inside Paseo the plugin sends Paseo's agent ID. For Claude Code, Tether finds the process that owns the connection and reads that process's session ID from Claude Code's own session record. It reads there and writes nothing. Tether never uses an identity or a name to decide what a caller may do; a same-account program could claim either. Refusing a name that another agent holds is not a security check. It keeps two agents from looking the same to the user. Nor is refusing the user's own ID or name to an agent; it keeps an agent's words from showing as the user's.
+**An agent's identity is a label, not a permission.** Tether works out which agent conversation is calling, so that a reply shows its author and a Go reaches the right agent. When it can't, it issues an ID that the agent passes back as `agent`. Codex sends its thread ID with each call, and inside Paseo the plugin sends Paseo's agent ID. For Claude Code, Tether finds the process that owns the connection and reads that process's session ID from Claude Code's own session record. It reads there and writes nothing. Tether never uses an identity or a name to decide what a caller may do; a same-account program could claim either. Refusing a name that another agent holds is not a security check. It keeps two agents from looking the same to the user. Nor is refusing the user's own ID or name to an agent; it keeps an agent's words from showing as the user's.
 
-**Agents are the one exception.** A harness such as Claude Code or Codex asks the user before an agent edits certain files. Installing Tether lets its own tools run without that question: through one rule in Claude Code's settings, and through an approval setting in the plugin for Codex. A Tether tool must therefore not do for an agent what the harness would have asked the user about. For example, Tether offers agents no tool that writes a document's body, because an agent could use one to change a file its harness protects.
+**Agents are the one exception.** A harness such as Claude Code or Codex asks the user before an agent edits certain files, and a sandbox may refuse the edit outright. Installing Tether lets its own tools run without that question: through one rule in Claude Code's settings, and through an approval setting in the plugin for Codex. A user may also let an agent run the `tether` command freely. So Tether writes no file for an agent, through a tool or through a command. It does not save a document's body, create a document or move a file. The agent does each with its own tools, where its harness sees the edit and can refuse it, and Tether then reads the result. `moved` records a move the agent has already made, and only when the file at the new place holds the same text. Saving a body is left to the reader, for the user's own edits.
+
+This limits what Tether offers an agent, not what a program can do. A program that imitates the reader's requests can still save a body. That takes deliberate imitation, which is the malicious same-account program Tether does not claim to contain.
 
 ### Web pages
 
@@ -64,11 +66,13 @@ A document may contain HTML, links and images written by someone else. The reade
 Some checks exist to stop lost work, and need no attacker to justify them:
 
 * A save states the revision it expects, and Tether refuses it when the file has changed since.
-* A save states the locator generation it was aimed at, and Tether refuses it after the document has been pointed at a different file. A move keeps the generation.
+* A save states the locator generation it was aimed at, and Tether refuses it after the document has been pointed at a different file. A recorded move keeps the generation.
 * A save replaces the file in one step.
 * Changes to one path run one at a time.
 * Within a single read or save, Tether confirms that the file it opened is the file it acts on.
+* A reply or comment repeated within ten minutes is recognized by its content and applied once.
 * A reply marks as handled only what Tether has shown that agent. A message the agent has not seen comes back with the reply's result.
+* `moved` follows a file only when the file at the new place holds the same text.
 
 "Same-account programs are trusted" is no reason to remove any of these.
 

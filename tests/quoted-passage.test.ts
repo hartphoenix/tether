@@ -62,7 +62,7 @@ test('unmatched quote context supplies unfiltered candidates for retry', () => {
   }
 });
 
-test('continued ambiguity supplies bounded, reusable context without removing legacy candidates', () => {
+test('continued ambiguity supplies bounded, reusable context', () => {
   for (const context of [{}, { prefix: 'two words ' }, { prefix: '', suffix: '' }]) {
     try {
       anchorForQuote(repeatedBody, 'shared phrase', bodyRevision(repeatedBody), context);
@@ -71,30 +71,28 @@ test('continued ambiguity supplies bounded, reusable context without removing le
       expect(error.code).toBe('quote_ambiguous');
       expect(error.details.candidates).toHaveLength(2);
       for (const candidate of error.details.candidates) {
-        expect(candidate.prefix).toBe(candidate.before);
-        expect(candidate.suffix).toBe(candidate.after);
+        expect(Object.keys(candidate)).toEqual(['prefix', 'suffix']);
         expect(candidate.prefix.length).toBeLessThanOrEqual(120);
         expect(candidate.suffix.length).toBeLessThanOrEqual(120);
-        const anchor = anchorForQuote(repeatedBody, 'shared phrase', bodyRevision(repeatedBody), { prefix: candidate.prefix, suffix: candidate.suffix });
-        const legacy = anchorForQuote(repeatedBody, 'shared phrase', bodyRevision(repeatedBody), { candidateId: candidate.candidateId });
-        expect(anchor).toEqual(legacy);
+        expect(anchorForQuote(repeatedBody, 'shared phrase', bodyRevision(repeatedBody), candidate).exact).toBe('shared phrase');
       }
     }
   }
-  const bounded = quoteCandidates('a shared phrase b '.repeat(100), 'shared phrase', { maxBytes: 2048 });
+  const bounded = quoteCandidates('a shared phrase b '.repeat(100), 'shared phrase');
   expect(bounded.omitted).toBe(true);
-  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(2048);
-  expect(() => anchorForQuote(repeatedBody, 'shared phrase', bodyRevision(repeatedBody), { candidateId: 'stale' })).toThrow(expect.objectContaining({ code: 'quote_candidate_stale' }));
+  expect(bounded.candidates).toHaveLength(10);
 });
 
 test('continued ambiguity filters context before limiting candidates', () => {
   const body = 'skip shared phrase rejected.\n\n'.repeat(12)
     + 'keep shared phrase rejected.\n\nskip shared phrase accepted.\n\n'
     + 'keep shared phrase accepted one.\n\nkeep shared phrase accepted two.\n';
-  const all = quoteCandidates(body, 'shared phrase', { limit: 100, maxBytes: 65536 }).candidates;
+  const projection = markdownProjection(body), quote = 'shared phrase', all: Array<{ prefix: string; suffix: string }> = [];
+  for (let start = projection.indexOf(quote); start >= 0; start = projection.indexOf(quote, start + 1)) all.push({ prefix: projection.slice(Math.max(0, start - 120), start), suffix: projection.slice(start + quote.length, start + quote.length + 120) });
+  expect(all.length).toBeGreaterThan(10);
   for (const context of [{ prefix: 'keep ' }, { suffix: ' accepted' }, { prefix: 'keep ', suffix: ' accepted' }]) {
-    const expected = all.filter(candidate => (context.prefix === undefined || candidate.before.endsWith(context.prefix))
-      && (context.suffix === undefined || candidate.after.startsWith(context.suffix)));
+    const expected = all.filter(candidate => (context.prefix === undefined || candidate.prefix.endsWith(context.prefix))
+      && (context.suffix === undefined || candidate.suffix.startsWith(context.suffix)));
     expect(expected.length).toBeGreaterThanOrEqual(2);
     try {
       anchorForQuote(body, 'shared phrase', bodyRevision(body), context);
@@ -109,12 +107,12 @@ test('continued ambiguity filters context before limiting candidates', () => {
 
 test('quote context is validated as bounded text and retains whitespace', () => {
   for (const key of ['prefix', 'suffix']) {
-    for (const value of [12, null, {}, 'x'.repeat(65537)]) expect(() => validateControlInput({ [key]: value }, '/control/review/comment')).toThrow();
-    for (const value of ['', ' ', '\n']) expect(() => validateControlInput({ [key]: value }, '/control/review/comment')).not.toThrow();
+    for (const value of [12, null, {}, 'x'.repeat(65537)]) expect(() => validateControlInput({ [key]: value }, '/control/comment')).toThrow();
+    for (const value of ['', ' ', '\n']) expect(() => validateControlInput({ [key]: value }, '/control/comment')).not.toThrow();
   }
 });
 
-test('CLI comments resolve repeats in one call and preserve replay, candidate IDs, and body bytes', async () => {
+test('CLI comments resolve repeats in one call and keep the body bytes', async () => {
   const root = await realpath(await mkdtemp('/tmp/tether-quote-context-'));
   const path = join(root, 'review.md');
   const config = resolveConfig({ profile: 'quote-test', configDir: join(root, 'config'), runtimeDir: join(root, 'runtime') });
@@ -122,36 +120,27 @@ test('CLI comments resolve repeats in one call and preserve replay, candidate ID
   try {
     await daemon.ready;
     await writeFile(path, repeatedBody);
-    const call = async (args: string[]) => {
-      const result = await runCli(args, { config, readBody: async () => 'A note' });
-      if (!result.response.ok) throw new Error(JSON.stringify(result.response));
-      return result.response.data as any;
-    };
-    const comment = (operation: string, extra: string[] = [], quote = 'shared phrase') => ['comment', path, '--actor', 'hart', '--agent-id', 'hart', '--quote', quote, '--body-file', '-', '--operation-id', operation, ...extra];
+    const run = (args: string[]) => runCli(args, { config, env: { CODEX_THREAD_ID: 'quoter' }, readBody: async () => 'A note' });
+    const comment = (extra: string[] = [], quote = 'shared phrase', body = 'A note') => ['comment', path, '--quote', quote, '--body', body, ...extra];
     for (const [index, context] of [['--prefix', 'Other two words '], ['--suffix', ' after sunset.']].entries()) {
-      const args = comment(`context-${index}`, context);
-      const result = await call(args);
-      const thread = await call(['thread', path, result.mutation.appliedEventId]);
-      expect(thread.thread.selection).toMatchObject({ status: 'located', projectionStart: markdownProjection(repeatedBody).lastIndexOf('shared phrase') });
-      expect((await call(args)).mutation.replayed).toBe(true);
+      const result = await run([...comment(context, 'shared phrase', `Note ${index}`), '--json']);
+      expect(result.response.ok).toBe(true);
+      const thread = JSON.parse((await run(['thread', path, (result.response as any).data.thread])).output!);
+      expect(thread).toMatchObject({ quote: 'shared phrase' });
+      expect(thread).not.toHaveProperty('orphaned');
+      // The same comment again is recognized, not applied twice.
+      expect((await run(comment(context, 'shared phrase', `Note ${index}`))).output).toStartWith("Your earlier identical comment landed; this one wasn't applied.");
     }
-    const mismatch = await runCli(comment('context-0', ['--prefix', 'First two words ']), { config, readBody: async () => 'A note' });
-    expect(mismatch.response).toMatchObject({ ok: false, error: { code: 'conflict' } });
-    const ambiguous = await runCli(comment('ambiguous'), { config, readBody: async () => 'A note' });
-    expect(ambiguous.response).toMatchObject({ ok: false, error: { code: 'quote_ambiguous', details: { outcome: 'not_applied', retrySafe: true, candidates: [{ prefix: expect.any(String), suffix: expect.any(String) }, { prefix: expect.any(String), suffix: expect.any(String) }] } } });
+    const ambiguous = await run(comment());
+    expect(ambiguous.response).toMatchObject({ ok: false, error: { code: 'quote_ambiguous', details: { candidates: [{ prefix: expect.any(String), suffix: expect.any(String) }, { prefix: expect.any(String), suffix: expect.any(String) }] } } });
+    expect(JSON.stringify(ambiguous.response)).not.toMatch(/outcome|retrySafe|candidateId/);
     for (const [operation, args] of [
-      ['missing-quote', comment('missing-quote', [], 'missing phrase')],
-      ['missing-context', comment('missing-context', ['--prefix', 'missing context'])],
+      ['missing-quote', comment([], 'missing phrase')],
+      ['missing-context', comment(['--prefix', 'missing context'])],
     ] as const) {
-      const { response } = await runCli(args, { config, readBody: async () => 'A note' });
-      expect(response, operation).toMatchObject({ ok: false, error: {
-        code: 'quote_not_found', details: { outcome: 'not_applied', retrySafe: true },
-      } });
+      const { response } = await run(args);
+      expect(response, operation).toMatchObject({ ok: false, error: { code: 'quote_not_found' } });
     }
-    const candidates = await call(['quote-candidates', path, '--quote', 'shared phrase']);
-    await call(comment('candidate', ['--candidate-id', candidates.candidates[0].candidateId, '--expected-body-revision', candidates.bodyRevision]));
-    const stale = await runCli(comment('stale', ['--prefix', 'Other two words ', '--expected-body-revision', bodyRevision('old')]), { config, readBody: async () => 'A note' });
-    expect(stale.response).toMatchObject({ ok: false, error: { code: 'conflict' } });
     expect(await readFile(path, 'utf8')).toBe(repeatedBody);
   } finally {
     await daemon.stop();

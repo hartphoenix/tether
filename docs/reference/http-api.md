@@ -52,46 +52,46 @@ An `initialize` request:
 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
 ```
 
-`instructions` tells agents how to page, retry, quote and acknowledge, and how to read a Go message. Each tool has a one-line description and a `readOnlyHint` annotation:
+`instructions` says four things: what a Go is, to answer each comment by its thread ID, to edit a document with the agent's own file tools, and that `quote` is rendered text. Each tool has a short description and a `readOnlyHint` annotation. The tools are the [agent commands](cli.md#agent-commands) other than `join` and `wait`, with the same words:
 
-| Tool | Read-only | Does | `/control/*` route |
-| --- | --- | --- | --- |
-| `review_start` | yes | Returns `changes` others made to the body and each thread with new activity, as the CLI's `pending` | `/control/review/pending` |
-| `thread` | yes | Returns one thread's whole history: status, selection and messages | `/control/review/thread` |
-| `reply` | no | Replies in a thread, resolving it when `resolve` is true; the reply acknowledges the thread as far as the agent was shown it, and returns messages it hadn't seen | `/control/review/reply` |
-| `set_status` | no | Resolves or reopens a thread | `/control/review/resolve`, `/control/review/reopen` |
-| `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats | `/control/review/comment` |
-| `read` | yes | Reads the body, outline, a thread's context, a diff or one event | `/control/document/read`, `/control/document/outline`, `/control/document/context`, `/control/document/diff`, `/control/review/event` |
-| `acknowledge` | no | Records that the last review shown to the agent was handled: its changes, and threads not replied to | `/control/review/acknowledge` |
-| `folio_add` | no | Adds Markdown files to Folio | `/control/folio/add` |
+| Tool | Read-only | Does |
+| --- | --- | --- |
+| `review` | yes | Returns `changes` others made to the body and each thread with new messages; `all` adds the rest |
+| `thread` | yes | Returns one thread with every message whole, and `image` for a visual comment |
+| `reply` | no | Replies in a thread; `resolve` or `reopen` sets its status, with or without `body` |
+| `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats |
+| `acknowledge` | no | Records that the agent handled the last review shown to it, and the threads it read whole |
+| `add` | no | Adds documents to the Folio, restoring an archived one, and gives the caller its Go button on each |
+| `moved` | no | Records that the agent moved a document's file to `to`, when that file holds the same text |
+| `leave` | no | Removes the caller's Go button from a document |
 
 No tool sends a turn: only the human can press Go.
 
-**Arguments.** `doc` is a Markdown path or `id:UUID`. `review_start`, `reply`, `set_status`, `comment` and `acknowledge` take `actor`, the agent's name, and `agent_id`, both optional, as the CLI's `--actor` and `--agent-id`. `reply`, `set_status` and `comment` take an optional `operation_id`; when it is absent, the daemon generates one and returns it in the receipt. A caller that may need to retry should supply its own, since a lost response also loses the generated ID. `acknowledge` generates its own operation ID. `folio_add` returns no receipt and is safe to repeat.
+**Arguments.** Each argument is one word, the same string as the CLI's flag: `doc`, `thread`, `body`, `quote`, `prefix`, `suffix`, `resolve`, `reopen`, `all`, `continuation`, `name`, `agent` and `to`. `doc` is a Markdown path or `id:UUID`; `add` also takes a list. `agent` is optional everywhere. An unknown argument, or a tool that doesn't exist, is refused with what the tool takes.
 
-**Identity.** The daemon identifies the calling conversation itself, as the ID the CLI would sign with for the same conversation, in this order:
+**Identity.** The service identifies the calling conversation itself, as the ID the CLI would sign with for the same conversation, in this order:
 
 1. A nonempty `callerAgentId` query parameter, or `Tether-Paseo-Agent-Id` header, signs as `paseo:ID`. The Claude Code plugin sets the parameter, and the Codex plugin the header, from `PASEO_AGENT_ID`, so both are empty outside Paseo.
 2. A `threadId` in the call's `params._meta`, which Codex sends with every call, signs as `codex:THREAD_ID`.
 3. On macOS, the process that owns the connection, found by the account check: when Claude Code keeps a session record for it at `~/.claude/sessions/PID.json`, its `sessionId` signs as `claude:SESSION_ID`. The record is read on every call, so `/clear` starts a new identity. Tether looks in its own `~/.claude`, so a Claude Code session that keeps its records elsewhere (`CLAUDE_CONFIG_DIR`) is issued an ID instead.
 
-An `agent_id` the agent passes wins over all three, so a Claude subagent that shares its parent's connection can keep the ID Tether issued it. When none applies, the call issues an ID, returned as `agent: {id, name, issued: true, next}`, which the agent passes as `agent_id` from then on. Each of these is a label, never a permission; see [trust boundaries](../contributing/trust-boundaries.md).
+An `agent` the agent passes wins over all three, so a Claude subagent that shares its parent's connection can keep the ID Tether issued it. When none applies, the call issues an ID, returned as `agent` with a sentence asking the agent to pass it from then on. Each of these is a label, never a permission; see [trust boundaries](../contributing/trust-boundaries.md).
 
-**Results.** Each result is one `text` item holding JSON, the same data the CLI returns. There is no `structuredContent`: clients that show both would show every result twice. A failure sets `isError: true` and returns `{error: {code, message, details}}`, with the same `details.outcome` and `details.retrySafe` as a `/control/*` error, described below.
+**Results.** Each result is one `text` item. A read returns its data as JSON. A change returns its news: one sentence, JSON when it carries data (`news`, and `messages` a reply's author hadn't seen), or `ok` when there is none. There is no `structuredContent`: clients that show both would show every result twice. A failure sets `isError: true` and returns `{error: {code, message}}`, as the [CLI](cli.md#agent-commands) prints it: a refusal names its fix and applied nothing, and `details` appears only with news, such as quote `candidates`, or `outcome` when a change partly applied or may have.
 
-**Paging.** Results hold whole items up to a byte budget. An item too large for the budget alone arrives cut, with `truncated: true` and an `offset` from which `read` continues it. A `continuation` appears only when items did not fit; pass it back to the same tool. Continuation tokens use the same `p-` format and bindings as the CLI's.
+**Paging.** Results hold whole items up to a byte budget. A message in a review longer than 4 KiB arrives cut, with `truncated: true`; `thread` returns it whole. A `continuation` appears only when items did not fit; pass it back to the same tool.
 
 ## `/control/*`
 
-Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`. A successful response is the result data as JSON. The CLI wraps that data in its protocol-v1 envelope, described in [protocol details](protocol.md#responses-and-diagnostics). An error response has an HTTP error status and `{error: {code, message, details}}`. Every error's `details` carries `outcome`, whether the change applied (`applied`, `not_applied`, `partially_applied` or `outcome_unknown`), and `retrySafe`, whether repeating the identical request is harmless. A failed read is always `not_applied`. A change whose outcome is unknown is safe to retry only with its operation ID. The reader's `/s/<view>/api/*` errors carry the same fields.
+Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`.
 
-Request bodies name the document with `path` or `documentId`, and the caller with `actor` and `agentId`. Each agent-facing route takes the fields of the CLI command it serves, in camel case: `--operation-id` becomes `operationId`, and a `--body-file` becomes `body`. The routes the MCP tools use are listed in the tool table above. The other route groups:
+**Agent commands.** Each is `POST /control/<command>`, from `/control/review` to `/control/wait`, and its body is the tool's arguments as JSON, the same words. A successful response is the whole result: a read's data, or a change's news (`news`, `messages`, `review`) with its details, such as the new thread of a comment or each document's Go registration from `add`. The CLI and the agent tools both use these routes, and show the agent only the news. A refusal has a 4xx status and `{error: {code, message, details?}}`, with no outcome or retry advice. Three fields are not tool arguments: `limit` and `maxBytes` on `review` and `thread`, and `beforeSequence` on `thread`, page by count and size, for tests; `hostId` on `add` and `join` names the host that delivers Go to the caller's session, which the CLI finds and the tools look up. `wait` holds at most 25 seconds; the CLI repeats it.
+
+**Other routes.** A successful response is the result data as JSON. The CLI wraps that data in its protocol-v1 envelope, described in [protocol details](protocol.md#responses-and-diagnostics). An error response has an HTTP error status and `{error: {code, message, details}}`. Every error's `details` carries `outcome`, whether the change applied (`applied`, `not_applied`, `partially_applied` or `outcome_unknown`), and `retrySafe`, whether repeating the identical request is harmless. A failed read is always `not_applied`. The reader's `/s/<view>/api/*` errors carry the same fields.
 
 | Routes | Serve |
 | --- | --- |
-| `/control/review/threads`, `operation`, `quote-candidates`, `edit`, `delete`, `visual` | The matching CLI review commands |
-| `/control/document/save`, `create`, `move` | Body saves, creation and moves |
-| `/control/turn/*` | Go registration, assignment, takeover, waits and sends |
+| `/control/turn/status`, `send`, `cancel`, `received`, `adapter`, `events` | Go status, the human's presses and cancels, a pulled turn's receipt, and host adapters |
 | `/control/folio/*`, `/control/recents/*` | Folio entries and launch URLs; `folio/candidates` lists a lost document's relink candidates and changes nothing, `folio/locate` relinks to `target` |
 | `/control/hosts/*`, `/control/launch` | Terminal-host integration and reader views |
 | `/control/recovery/views` | Reader view lookup after a restart |
@@ -104,7 +104,7 @@ Request bodies name the document with `path` or `documentId`, and the caller wit
 
 ## Reader routes
 
-Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. A view stores its document's ID, host target and presentation state; every request reads the document's path from its record, so a view keeps working across restarts and after `tether document move`. Folio views live under `/r/VIEW_ID/`.
+Each reader view has a URL `/s/VIEW_ID/`, and its API lives under `/s/VIEW_ID/api/`. A view stores its document's ID, host target and presentation state; every request reads the document's path from its record, so a view keeps working across restarts and after a recorded move. Folio views live under `/r/VIEW_ID/`.
 
 On macOS (account check `checked`), `/control/launch` and `/control/recents/launch` return `{url, viewId}`, where `url` is the view itself; no ticket, cookie or expiry exists, and `/launch` is not served. On Linux (`not_applicable`) they return `{url, ticket, expiresAt}`: a one-use ticket at `/launch` or `/recents/launch`, valid for 30 seconds, whose redirect sets the view's cookie, which every later request needs. Clients must preserve a view launched with `resumeId` when placement fails or goes unused.
 
@@ -112,7 +112,7 @@ Every request is limited to the view's document. The routes below are stable; ot
 
 ### Saves
 
-`PUT api/file` with `{content, expectedBodyRevision, expectedLocationVersion, baseline?}` saves the body. `expectedLocationVersion` is the `locationVersion` the reader's text came from. A move keeps it; pointing the document at a different file changes it, and a save naming an older one is refused with `409 stale_location`, `outcome: not_applied`. An image upload (`POST api/image`) names the same value in its `x-tether-location-version` header, and so does a recovery draft (`POST api/draft`), so a draft made before a relink reopens held for review instead of saving into the new file.
+`PUT api/file` with `{content, expectedBodyRevision, expectedLocationVersion, baseline?}` saves the body. `expectedLocationVersion` is the `locationVersion` the reader's text came from. A recorded move keeps it; pointing the document at a different file changes it, and a save naming an older one is refused with `409 stale_location`, `outcome: not_applied`. An image upload (`POST api/image`) names the same value in its `x-tether-location-version` header, and so does a recovery draft (`POST api/draft`), so a draft made before a relink reopens held for review instead of saving into the new file.
 
 ### Events
 
@@ -133,9 +133,9 @@ A Folio's `api/events` (under `/r/VIEW_ID/` or a reader's `/s/VIEW_ID/folio/`) w
 
 `GET api/revisions?from=BODY_REVISION` returns `{base, revisions}`. `base` contains `bodyRevision` and `body`. Each later revision contains `bodyRevision`, `parentRevision`, `authorId`, `savedAt` (Unix milliseconds), `body` and `open`. Revisions run oldest first through the current disk body. An unavailable base returns `{base: null, revisions: []}`, and the reader shows the change without attribution.
 
-The private database keeps body history across restarts and document moves. Signed saves record the caller's stable role ID, including after takeover; reader saves record the human. A direct disk change is attributed to the only active Go turn on that document. This is an inference from turn activity, not proof of which process wrote the file. Overlapping turns, writes outside a turn and changes first seen after a restart get no author.
+The private database keeps body history across restarts and document moves. Reader saves record the human. A direct disk change is attributed to the only active Go turn on that document. This is an inference from turn activity, not proof of which process wrote the file. Overlapping turns, writes outside a turn and changes first seen after a restart get no author.
 
-Disk changes seen within one turn coalesce into one open revision, which turn completion closes with the final body. A body already returned to a reader stays available as a base, so a turn can hold more than one retained checkpoint. Explicit saves are separate revisions. The daemon reads disk bodies on reads, on turn transitions and when it sees a change to a file an open reader shows; it doesn't keep every intermediate write.
+Disk changes seen within one turn coalesce into one open revision, which turn completion closes with the final body. A body already returned to a reader stays available as a base, so a turn can hold more than one retained checkpoint. Reader saves are separate revisions. The daemon reads disk bodies on reads, on turn transitions and when it sees a change to a file an open reader shows; it doesn't keep every intermediate write.
 
 `POST api/reviewed` with `{bodyRevision}` marks a completed reader review. The daemon then keeps that version, its 50 predecessors and every later revision. `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in the reader's events tells it to refresh cached identities after a rename.
 
@@ -147,7 +147,7 @@ A thread is `unreceived` when the human wrote its root comment, nobody has repli
 
 ### Go
 
-- `POST api/turn` with `{agentId, operationId}` presses an agent's Go button, in any state. It returns `{signalId, agentId, state, reason?}`. Repeating an operation ID returns the original signal; using it for a different agent is refused.
+- `POST api/turn` with `{agentId, operationId}` presses an agent's Go button, in any state. It returns `{signalId, agentId, state, reason?}`. The reader names each press with its own operation ID; repeating one returns the original signal, and using it for a different agent is refused.
 - `POST api/turn-cancel` cancels a press before a host takes it.
 - `GET api/turns` returns each agent's `state` (`ready`, `busy`, `underway`, `failed` or `unavailable`, as in the [CLI reference](cli.md#turn-signals)), `reason`, `wait`, `cancellable` and the latest signal ID. The reader's events carry the same snapshots.
 - `GET api/turn-prompt` returns `{prompt, host}`: an assignment prompt for an empty Go slot, or with `?agentId=ROLE_ID` a takeover prompt for that role. `?add=1` returns a prompt that adds another agent. `host` is `paseo`, `cmux`, `browser` or `unknown`. Each prompt is one sentence and a command with a handoff reference that expires after seven days.

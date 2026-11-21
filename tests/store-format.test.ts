@@ -150,7 +150,7 @@ test("registrations, endpoints and views written as the conversion writes them a
     INSERT INTO reader_views(id,kind,document_id,verifier,created_at) VALUES ('view','document','${hosted.id}','',1),('folio','folio',NULL,'',2);`);
   // A converted turn-wait registration has no host endpoint: it is pulled from the terminal host.
   expect(new HostTurns(store.db).subscriptions()).toEqual([{ documentId: hosted.id, path: "/notes/hosted.md", machineId: store.localMachineId,
-    agentId: "role-1", recipientId: "paseo:session", hostId: "paseo-daemon", owner: "local", label: "Reviewer" },
+    agentId: "role-1", recipientId: "paseo:session", hostId: "paseo-daemon", owner: "local" },
   { documentId: waiting.id, path: "/notes/waiting.md", machineId: store.localMachineId, agentId: "terminal-agent", recipientId: "terminal-agent",
     hostId: "tether:terminal", owner: "local" }]);
   expect(store.identities.signingId("paseo:session")).toBe("role-1");

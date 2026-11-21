@@ -91,7 +91,7 @@ test("startup filesystem failures retain their code in CLI responses", async () 
   const target = join(directory, "lock-target");
   await writeFile(target, "", { mode: 0o600 });
   await symlink(target, config.lockPath);
-  const result = await runCli(["recents", "add", join(directory, "document.md")], { config });
+  const result = await runCli(["add", join(directory, "document.md")], { config, env: {} });
   expect(result.exitCode).toBe(1);
   expect(result.response).toMatchObject({ ok: false, error: { code: "ELOOP" } });
 });
@@ -185,19 +185,10 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
     expect(await readFile(config.discoveryPath, "utf8")).not.toContain(await readFile(config.controlPath, "utf8"));
   }
 
-  const agentRead = await command(["mdreview", "document", "read", path], env);
+  const agentRead = await command(["mdreview", "review", path, "--json"], env);
   expect(agentRead.stderr).toBe("");
   expect(agentRead.stdout.trim().split("\n")).toHaveLength(1);
-  const readPayload = JSON.parse(agentRead.stdout) as { data: { bodyRevision: string } };
-  const agentSave = await command([
-    "mdreview", "document", "save", path,
-    "--expected-body-revision", readPayload.data.bodyRevision,
-    "--body-file", "-",
-  ], env, "# Revised through stdin\n\nSecond line.\n");
-  expect(agentSave.exitCode).toBe(0);
-  expect(agentSave.stderr).toBe("");
-  expect(JSON.parse(agentSave.stdout)).toMatchObject({ protocol: 1, ok: true, command: "document.save" });
-  expect(await readFile(path, "utf8")).toBe("# Revised through stdin\n\nSecond line.\n");
+  expect(JSON.parse(agentRead.stdout)).toMatchObject({ protocol: 1, ok: true, command: "review", data: { threads: [] } });
   expect((await discoverDaemon(config))?.instanceId).toBe(discovery!.instanceId);
 
   const recentOne = join(directory, "recent-one.md");
@@ -205,8 +196,8 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
   await writeFile(recentOne, "One\n");
   await writeFile(recentTwo, "Two\n");
   const recentAdds = await Promise.all([
-    command(["mdreview", "recents", "add", recentOne], env),
-    command(["mdreview", "recents", "add", recentTwo], env),
+    command(["mdreview", "add", recentOne], env),
+    command(["mdreview", "add", recentTwo], env),
   ]);
   expect(recentAdds.every((result) => result.exitCode === 0)).toBe(true);
   const recentList = await command(["mdreview", "folio", "list"], env);
@@ -287,7 +278,7 @@ test("on macOS every lifecycle control path works with no control token", async 
     expect(await Bun.file(config.controlPath).exists()).toBe(false);
     const clientConfig = config;
     expect(await statusDaemon(clientConfig)).toMatchObject({ running: true, instanceId: daemon.instanceId });
-    expect(await controlRequest(clientConfig, "/control/document/read", { path })).toMatchObject({ body: "# Tokenless\n" });
+    expect(await controlRequest(clientConfig, "/control/review", { doc: path })).toMatchObject({ threads: [] });
     const launch = await controlLaunch(clientConfig, path);
     await cancelLaunch(clientConfig, launch.url);
     expect((await fetch(new URL("api/bootstrap", launch.url))).status).toBe(401);

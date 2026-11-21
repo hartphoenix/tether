@@ -69,7 +69,7 @@ export class PaseoHostAdapter implements HostAdapter {
     return origin === "user" ? { launchConsumed: true } : { launchConsumed: false, notified: true };
   }
 
-  /** An agent's `recents add` names its document on the workspace's Tether button. */
+  /** An agent's `add` names its document on the workspace's Tether button. */
   async announce(path: string, target = this.launchTarget()): Promise<boolean> {
     if (!target) return false;
     await this.options.enqueue({ path, kind: "document", origin: "agent", target });

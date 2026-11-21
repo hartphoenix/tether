@@ -25,7 +25,7 @@ export type SavedFilter = { text: string; active: boolean };
 export type FolioSort = "opened" | "modified" | "activity" | "added" | "created" | "name";
 export type FolioRetention = { mode: "days"; days: number } | { mode: "forever" } | { mode: "immediate" };
 
-export type FolioAgent = { agentId: string; receiverId: string; name: string; icon: string | null; colorSlot: number | null; state: string; signalId?: string; cancellable?: boolean; label?: string; reason?: string; delivery?: "paseo" | "cmux" | "pull" };
+export type FolioAgent = { agentId: string; receiverId: string; name: string; icon: string | null; colorSlot: number | null; state: string; signalId?: string; cancellable?: boolean; reason?: string; delivery?: "paseo" | "cmux" | "pull" };
 
 export type FolioEntry = RecentEntry & {
   machine?: FileMachine;
@@ -256,7 +256,7 @@ export class RecentsRegistry {
       const createdAt = this.now();
       for (const requestedPath of requestedPaths) {
         const requested = resolve(requestedPath);
-        if (!isMarkdown(requested)) throw Object.assign(new Error("Only .md and .markdown files can be added to Recents."), { code: "invalid_document_type", details: { outcome: "not_applied", path: requested } });
+        if (!isMarkdown(requested)) throw Object.assign(new Error("Tether adds only .md and .markdown files."), { code: "invalid_document_type", details: { outcome: "not_applied", path: requested } });
         let canonical: string;
         try {
           if (!(await stat(requested)).isFile()) throw Object.assign(new Error("The requested Markdown path is not a file."), { code: "not_a_file", path: requested });
@@ -277,7 +277,7 @@ export class RecentsRegistry {
             body_mtime_ms=excluded.body_mtime_ms,created_at_ms=COALESCE(documents.created_at_ms,excluded.created_at_ms),active=1,archived_at=NULL,expires_at=NULL`);
         for (const entry of additions) {
           const previous = this.database.query("SELECT id,active FROM documents WHERE machine_id=? AND path=?").get(this.localMachineId,entry.path) as {id:string;active:number}|null;
-          if (previous && !previous.active) throw Object.assign(new Error("This document has been archived. Restore it?"), {code:"restore_required",status:409,details:{documentId:previous.id}});
+          if (previous && !previous.active) throw Object.assign(new Error("This document is archived. Adding it again restores it."), {code:"restore_required",status:409,details:{documentId:previous.id}});
         }
         const metadata = await Promise.all(additions.map(async (entry) => ({ entry, info: await stat(entry.path) })));
         this.database.transaction(() => {
@@ -312,7 +312,7 @@ export class RecentsRegistry {
     return this.mutate(async () => {
       const row = this.database!.query("SELECT * FROM documents WHERE id=?").get(documentId) as DocumentRow|null;
       if (!row) throw Object.assign(new Error("The Folio entry no longer exists."), {code:"folio_entry_missing",status:404});
-      if (!row.active) throw Object.assign(new Error("This document has been archived. Restore it?"), {code:"restore_required",status:409,details:{documentId}});
+      if (!row.active) throw Object.assign(new Error("This document is archived. Adding it again restores it."), {code:"restore_required",status:409,details:{documentId}});
       const createdAt = this.now();
       this.database!.query("UPDATE documents SET opened_at=? WHERE id=?").run(createdAt,documentId);
       return {path:row.path,id:row.id,machineId:row.machine_id,createdAt};

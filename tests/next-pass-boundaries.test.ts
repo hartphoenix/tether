@@ -7,9 +7,9 @@ import { controlLaunch, statusDaemon } from "../src/server/lifecycle";
 import { runCli } from "../src/cli/main";
 
 test("usage correction includes the recognized command without echoing unknown arguments", async () => {
-  const result = await runCli(["document", "context", "file.md", "--start-line", "private-value"]);
+  const result = await runCli(["thread", "file.md", "thread-1", "--start-line", "private-value"]);
   expect(result.exitCode).toBe(2);
-  expect(JSON.stringify(result.response)).toContain("tether document context <file> <thread-id>");
+  expect(JSON.stringify(result.response)).toContain("tether thread <doc> <thread>");
   expect(JSON.stringify(result.response)).not.toContain("private-value");
   expect(JSON.stringify(result.response)).not.toContain("--start-line");
 });

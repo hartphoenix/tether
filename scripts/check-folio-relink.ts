@@ -38,8 +38,9 @@ try {
   await daemon.service.read(opened.documentId);
   const commentBody = join(directory, "comment.txt");
   await writeFile(commentBody, "Which reader?\n");
-  assert.equal((await runCli(["comment", original, "--actor", "human", "--quote", "Ship the reader first.", "--body-file", commentBody, "--operation-id", "relink-comment"], { config })).exitCode, 0);
-  assert.equal((await runCli(["turn", "register", original, "--actor", "Reviewer"], { config, env: { PASEO_AGENT_ID: "agent-relink", TETHER_PASEO_HOST_ID: "host" } })).exitCode, 0);
+  assert.equal((await runCli(["comment", original, "--name", "human", "--quote", "Ship the reader first.", "--body-file", commentBody], { config, env: {} })).exitCode, 0);
+  daemon.hostTurns.lease("local", "host", "relink-check");
+  assert.equal((await runCli(["add", original, "--name", "Reviewer"], { config, env: { PASEO_AGENT_ID: "agent-relink", TETHER_PASEO_HOST_ID: "host" } })).exitCode, 0);
   const view = await openReader(daemon, opened.documentId);
   const api = (path: string, init: RequestInit = {}) => fetch(new URL(path, view.base), { ...init, headers: { cookie: view.cookie, origin: daemon!.origin, "content-type": "application/json", ...init.headers } });
   const before = await (await api("api/file")).json() as { bodyRevision: string; locationVersion: number };
@@ -101,7 +102,7 @@ try {
   assert.equal(after.path, renamed);
   assert.equal(after.bodyRevision, before.bodyRevision);
   assert.deepEqual(await agents(), registered);
-  const threads = await runCli(["pending", renamed, "--actor", "assistant"], { config });
+  const threads = await runCli(["review", renamed, "--name", "assistant"], { config, env: {} });
   assert.equal(threads.exitCode, 0);
   assert.match(JSON.stringify(threads.response), /Which reader\?/);
 

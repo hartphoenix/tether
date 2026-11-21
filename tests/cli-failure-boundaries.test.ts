@@ -122,10 +122,11 @@ test("a storage error during registration validation remains definitely not appl
     const {runCli}=await import(modulePath("src/cli/main.ts"));
     const config=resolveConfig({runtimeDir:join(root,"runtime"),configDir:join(root,"config")});
     const daemon=createDaemon({config,startupGraceMs:600000,web:()=>new Response("test")});
-    try {await daemon.ready;console.log(JSON.stringify(await runCli(["recents","add",path],{config})));}
+    try {await daemon.ready;console.log(JSON.stringify(await runCli(["add",path],{config})));}
     finally {await daemon.stop();}
   `);
-  expect(result.response).toMatchObject({ error: { code: "storage_unavailable", details: { outcome: "not_applied", diagnostic: { code: "EIO", syscall: "stat" } } } });
+  // A refusal applied nothing, so it says nothing about outcome, retries or diagnostics.
+  expect(result.response.error).toEqual({ code: "storage_unavailable", message: "Storage is unavailable. Inspect current state before retrying." });
 });
 
 test("fallible startup maintenance finishes before discovery is published", async () => {

@@ -6,7 +6,7 @@ import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { carriedReview } from "../src/server/host-turns";
-import { checkOperationArguments } from "../src/shared/operations";
+import { checkToolArguments } from "../src/shared/operations";
 
 /**
  * Tether does the comparing and remembering: a Go carries what others changed, the end of its
@@ -51,14 +51,15 @@ async function fixture(text: string) {
     const receipt = (action: string) => control({ action, hostId: "host", token: lease.token, signalId });
     return { signalId, review: carriedReview(daemon.hostTurns.signal(signalId)!.text) as any, receipt };
   };
-  let operations = 0;
   const comment = async (quote: string, text: string) =>
-    (await cli(["comment", path, "--actor", "human", "--quote", quote, "--body-file", "-", "--operation-id", `c-${++operations}`], "human", text)).mutation.appliedEventId as string;
-  const reply = (session: string, actor: string, thread: string, text: string) =>
-    cli(["reply", path, thread, "--actor", actor, "--body-file", "-", "--operation-id", `r-${++operations}`], session, text);
-  const pending = (session: string, actor: string) => cli(["pending", path, "--actor", actor], session);
+    (await cli(["comment", path, "--name", "human", "--quote", quote, "--body", text], "human")).thread as string;
+  const reply = (session: string, name: string, thread: string, text: string) =>
+    cli(["reply", path, thread, "--name", name, "--body-file", "-"], session, text);
+  const pending = (session: string, name: string) => cli(["review", path, "--name", name], session);
+  /** An agent session adds the document, which gives it a Go button; its role is its session. */
+  const register = async (session: string, name: string) => { await cli(["add", path, "--name", name], session); return `paseo:${session}`; };
   const close = async () => { await daemon.stop(); await rm(directory, { recursive: true, force: true }); };
-  return { get daemon() { return daemon; }, path, cli, run, control, lease, api, go, comment, reply, pending, restart, close };
+  return { get daemon() { return daemon; }, path, cli, run, control, lease, api, go, comment, reply, pending, register, restart, close };
 }
 const changed = (changes: string | undefined) => (changes ?? "").split("\n").filter(line => /^[-+]/.test(line));
 const ids = (review: { threads: Array<{ id: string }> }) => review.threads.map(thread => thread.id);
@@ -66,7 +67,7 @@ const ids = (review: { threads: Array<{ id: string }> }) => review.threads.map(t
 test("a Go carries the user's edit and not the agent's own; its turn's end acknowledges what it carried", async () => {
   const f = await fixture("# Plan\n\nFirst line.\n\nSecond line.\n");
   try {
-    const { identity } = await f.cli(["turn", "register", f.path, "--actor", "Alice"], "alice");
+    const identity = { id: await f.register("alice", "Alice") };
     const first = await f.comment("First line", "Please expand.");
     // A registered document counts as reviewed by its agent: the first Go has no changes.
     const press = await f.go(identity.id);
@@ -97,8 +98,7 @@ test("a Go carries the user's edit and not the agent's own; its turn's end ackno
 test("a failed Go acknowledges nothing; acknowledge takes the last review shown", async () => {
   const f = await fixture("# Plan\n\nA line.\n");
   try {
-    const { identity, registration } = await f.cli(["turn", "register", f.path, "--actor", "Alice"], "alice");
-    expect(registration).toBeDefined();
+    const identity = { id: await f.register("alice", "Alice") };
     const first = await f.comment("A line", "One.");
     const press = await f.go(identity.id);
     await press.receipt("claim");
@@ -109,33 +109,33 @@ test("a failed Go acknowledges nothing; acknowledge takes the last review shown"
     expect(ids(await f.pending("alice", "Alice"))).toEqual([first]);
     // A comment after the last review stays new when the agent acknowledges.
     const after = await f.comment("A line", "Two.");
-    await f.cli(["acknowledge", f.path, "--actor", "Alice", "--operation-id", "ack-1"], "alice");
+    await f.cli(["acknowledge", f.path], "alice");
     expect(ids(await f.pending("alice", "Alice"))).toEqual([after]);
     // The old spellings are refused like any unknown argument.
-    expect((await f.run(["acknowledge", f.path, "--actor", "Alice", "--cursor", "r-old", "--operation-id", "ack-2"], "alice")).response).toMatchObject({ ok: false, error: { code: "usage" } });
-    expect((await f.run(["reply", f.path, after, "--actor", "Alice", "--body-file", "-", "--operation-id", "r-old", "--expected-thread-sequence", "2"], "alice", "x")).response).toMatchObject({ ok: false, error: { code: "usage" } });
-    expect(() => checkOperationArguments("acknowledge", { doc: f.path, actor: "Alice", cursor: "r-old" })).toThrow("Unknown argument: cursor.");
-    expect(() => checkOperationArguments("reply", { doc: f.path, actor: "Alice", id: after, text: "x", expected_sequence: 2 })).toThrow("Unknown argument: expected_sequence.");
+    expect((await f.run(["acknowledge", f.path, "--cursor", "r-old"], "alice")).response).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect((await f.run(["reply", f.path, after, "--body", "x", "--expected-thread-sequence", "2"], "alice")).response).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect(() => checkToolArguments("acknowledge", { doc: f.path, cursor: "r-old" })).toThrow("acknowledge takes only doc, agent.");
+    expect(() => checkToolArguments("reply", { doc: f.path, thread: after, body: "x", expected_sequence: 2 })).toThrow("reply takes only doc, thread, body, resolve, reopen, name, agent.");
   } finally { await f.close(); }
 });
 
 test("a message that lands between the Go and the reply stays new and comes back with the reply", async () => {
   const f = await fixture("# Plan\n\nA line.\n");
   try {
-    const { identity } = await f.cli(["turn", "register", f.path, "--actor", "Alice"], "alice");
+    const identity = { id: await f.register("alice", "Alice") };
     const thread = await f.comment("A line", "Question.");
     const press = await f.go(identity.id);
     await press.receipt("claim");
     // Sent, not yet seen to arrive: the agent's reply is what proves it did.
     await press.receipt("sent");
-    const late = (await f.reply("human", "human", thread, "One more thing.")).mutation.appliedEventId;
+    await f.reply("human", "human", thread, "One more thing.");
     const answer = await f.reply("alice", "Alice", thread, "Answered.");
-    expect(answer.messages).toEqual([{ id: late, actor: "human", body: "One more thing." }]);
+    expect(answer.messages).toEqual([{ author: "you", body: "One more thing." }]);
     expect(f.daemon.hostTurns.signal(press.signalId)?.state).toBe("accepted");
     const review = await f.pending("alice", "Alice");
     // Only the late message is new; the question before it comes as context.
     expect(ids(review)).toEqual([thread]);
-    expect(review.threads[0].messages.map((message: { id: string }) => message.id)).toContain(late);
+    expect(review.threads[0].messages.map((message: { body: string }) => message.body)).toContain("One more thing.");
     expect(review.threads[0]).not.toHaveProperty("earlier");
     // Returned once, it counts as shown: the next reply acknowledges it and returns nothing.
     const second = await f.reply("alice", "Alice", thread, "And that too.");
@@ -147,8 +147,8 @@ test("a message that lands between the Go and the reply stays new and comes back
 test("a change found on disk while two turns run counts as neither agent's", async () => {
   const f = await fixture("# Plan\n\nA line.\n");
   try {
-    const alice = (await f.cli(["turn", "register", f.path, "--actor", "Alice"], "alice")).identity.id;
-    const bob = (await f.cli(["turn", "register", f.path, "--actor", "Bob"], "bob")).identity.id;
+    const alice = await f.register("alice", "Alice");
+    const bob = await f.register("bob", "Bob");
     const presses = [await f.go(alice), await f.go(bob)];
     for (const press of presses) { await press.receipt("claim"); await press.receipt("accepted"); }
     await writeFile(f.path, "# Plan\n\nA line.\n\nWritten while both ran.\n");
@@ -162,7 +162,7 @@ test("a change found on disk while two turns run counts as neither agent's", asy
 test("stored versions survive a restart: the next review still has its base", async () => {
   const f = await fixture("# Plan\n\nA line.\n");
   try {
-    await f.cli(["turn", "register", f.path, "--actor", "Alice"], "alice");
+    await f.register("alice", "Alice");
     await f.restart(() => writeFile(f.path, "# Plan\n\nA line, changed while Tether was down.\n"));
     expect(changed((await f.pending("alice", "Alice")).changes)).toEqual(["-A line.", "+A line, changed while Tether was down."]);
   } finally { await f.close(); }

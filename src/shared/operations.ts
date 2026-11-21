@@ -1,312 +1,150 @@
 import { invalidRequest } from "./control-input";
-import { diagnosticValue } from "./diagnostics";
 
 /**
- * The agent-facing contract. Each operation is defined once here; the CLI, the
- * `/control/*` HTTP routes and the MCP tools are encodings of it. Commands outside
- * this table (setup, terminal hosts, Folio management)
- * keep their own code.
+ * The agent surface: ten verbs, one vocabulary. Each verb is a CLI command, an MCP tool (except
+ * `join` and `wait`) and the route `POST /control/<verb>`, whose JSON body is the tool's arguments.
+ * A word is the same string as tool argument, CLI flag and route field.
  */
 
 export type JsonSchema = Record<string, unknown>;
-type Result = Record<string, unknown>;
 
-/**
- * One argument in its three encodings: the MCP argument (its key in `operationArguments`,
- * described by `schema`), the HTTP route body `field`, and the CLI positional index or flag.
- * An argument without `schema` is CLI-only; one without `field` only selects a command.
- */
-export type OperationArgument = {
+/** One word: its schema (absent for `body-file`, which the CLI reads into `body`) and its CLI encoding. */
+export type Word = {
   schema?: JsonSchema;
-  field?: string;
-  cli?: number | `--${string}`;
-  /**
-   * document: path or id:UUID. identity: the caller's agent signature, which the route verifies or issues.
-   * caller: the calling agent conversation and its terminal host, for a Go registration.
-   * file: the CLI reads the named file, or stdin for "-".
-   */
-  kind?: "document" | "identity" | "caller" | "file" | "paths" | "integer";
+  /** A positional index, a flag with a value, or a switch. */
+  cli: number | "value" | "switch";
+  /** document: a path or id:UUID; documents: one or more; file: the CLI reads the file, or stdin for "-". */
+  kind?: "document" | "documents" | "file";
 };
 
-/** One CLI command and the HTTP route it posts to. */
-export type OperationCommand = {
-  name: string;
-  usage: string;
-  httpRoute: string;
-  arguments: readonly string[];
-  required: readonly string[];
-  /** MCP argument values that select this command within its operation. */
-  select?: Record<string, string>;
-  /** Auxiliary CLI/HTTP commands are not direct MCP calls. */
-  mcp?: false;
-  readOnly?: boolean;
-  result: (value: Result) => boolean;
-  /** The CLI's rendering of the result, where it differs from the route's. */
-  present?: (result: Result, extra: Result) => Result;
+const text = (description: string): JsonSchema => ({ type: "string", description });
+const flag = (description: string): JsonSchema => ({ type: "boolean", description });
+
+export const words: Record<string, Word> = {
+  doc: { schema: text("Markdown path, or id:UUID."), cli: 0, kind: "document" },
+  thread: { schema: text("Thread ID."), cli: 1 },
+  body: { schema: text("Markdown text."), cli: "value" },
+  "body-file": { cli: "value", kind: "file" },
+  quote: { schema: text("The passage as rendered text, without Markdown syntax."), cli: "value" },
+  prefix: { schema: text("Words just before the quote, when the quote repeats."), cli: "value" },
+  suffix: { schema: text("Words just after the quote, when the quote repeats."), cli: "value" },
+  resolve: { schema: flag("Resolve the thread: the human needn't read or act on it."), cli: "switch" },
+  reopen: { schema: flag("Reopen a resolved thread."), cli: "switch" },
+  all: { schema: flag("Include threads with nothing new."), cli: "switch" },
+  continuation: { schema: text("The continuation a previous result returned."), cli: "value" },
+  name: { schema: text("Your name: one or two words tied to your task. Only your first call's name counts."), cli: "value" },
+  agent: { schema: text("The agent ID Tether issued you. Pass it only if Tether told you to."), cli: "value" },
+  to: { schema: text("Where the file is now."), cli: 1 },
+  handoff: { schema: text("The handoff a copied Go prompt names."), cli: 0 },
+  after: { schema: text("The cursor the previous wait returned."), cli: "value" },
+  timeout: { schema: { type: "number", minimum: 0, description: "Seconds to wait." }, cli: "value" },
 };
 
-export type Operation = {
+export type Verb = {
   name: string;
+  /** Tool description, and the line `tether <verb> --help` gives. */
   description: string;
   readOnly: boolean;
-  /** MCP arguments, in order. */
+  /** `join` and `wait` are CLI-only. */
+  tool: boolean;
+  /** In order, positionals first; `agent` is added to every verb. */
   arguments: readonly string[];
   required: readonly string[];
-  commands: readonly OperationCommand[];
+  usage: string;
 };
 
-const string = (description: string): JsonSchema => ({ type: "string", description });
-const integer = (description: string, minimum = 1): JsonSchema => ({ type: "integer", minimum, description });
+const verb = (name: string, readOnly: boolean, args: readonly string[], required: readonly string[], usage: string, description: string, tool = true): Verb =>
+  ({ name, description, readOnly, tool, arguments: [...args, "agent"], required, usage });
 
-export const operationArguments: Record<string, OperationArgument> = {
-  doc: { schema: string("Markdown path, or id:UUID for a registered document."), cli: 0, kind: "document" },
-  actor: { schema: string("Your role name on this document."), field: "actor", cli: "--actor" },
-  agent_id: { schema: string("The agent ID Tether issued you, when your harness does not identify you."), field: "agentId", cli: "--agent-id", kind: "identity" },
-  id: { schema: string("Thread ID."), field: "threadId", cli: 1 },
-  before: { schema: integer("Return messages before this thread sequence."), field: "beforeSequence", cli: "--before-sequence", kind: "integer" },
-  text: { schema: string("Markdown text."), field: "body", cli: "--body-file", kind: "file" },
-  resolve: { schema: { type: "boolean", description: "Resolve the thread after replying." } },
-  status: { schema: { type: "string", enum: ["open", "resolved"], description: "New thread status." } },
-  operation_id: { schema: string("Reuse to retry a mutation safely; generated when absent."), field: "operationId", cli: "--operation-id" },
-  quote: { schema: string("Exact passage text to anchor the comment to."), field: "quote", cli: "--quote" },
-  prefix: { schema: string("Text just before the quote, to choose among repeats."), field: "prefix", cli: "--prefix" },
-  suffix: { schema: string("Text just after the quote, to choose among repeats."), field: "suffix", cli: "--suffix" },
-  expected_revision: { schema: string("Fail if the body has changed from this revision."), field: "expectedBodyRevision", cli: "--expected-body-revision" },
-  mode: { schema: { type: "string", enum: ["body", "outline", "context", "diff", "event"], description: "What to read." } },
-  thread: { schema: string("Thread ID, for context."), field: "threadId", cli: 1 },
-  from: { schema: string("Body revision to diff from."), field: "fromRevision", cli: "--from-revision" },
-  event: { schema: string("Event ID, for event."), field: "eventId", cli: 1 },
-  offset: { schema: integer("Start offset, for a body page, outline or a cut event.", 0), field: "offset", cli: "--offset", kind: "integer" },
-  caller: { kind: "caller" },
-  paths: { schema: { type: "array", items: { type: "string" }, minItems: 1, description: "Markdown paths to add to Folio." }, field: "paths", cli: 0, kind: "paths" },
-  // CLI-only: fragment paging and consumer selection.
-  consumer: { field: "consumer", cli: "--consumer" },
-  limit: { field: "limit", cli: "--limit", kind: "integer" },
-  max_bytes: { field: "maxBytes", cli: "--max-bytes", kind: "integer" },
-  continuation: { schema: string("The continuation a previous page returned."), field: "continuation", cli: "--continuation" },
-  candidate_id: { field: "candidateId", cli: "--candidate-id" },
-};
-
-const isString = (value: unknown) => typeof value === "string";
-const isObject = (value: unknown): value is Result => value !== null && typeof value === "object" && !Array.isArray(value);
-
-export function isMutationReceipt(value: Result): boolean {
-  const mutation = value.mutation;
-  return isObject(mutation) && isString(mutation.operationId) && typeof mutation.appliedSequence === "number" && (mutation.appliedEventId === null || isString(mutation.appliedEventId)) && typeof mutation.replayed === "boolean";
-}
-
-const review = ["doc", "id", "actor", "agent_id"] as const;
-const mutation = (name: string, usage: string, args: readonly string[], required: readonly string[], select?: Record<string, string>): OperationCommand =>
-  ({ name, usage, httpRoute: `/control/review/${name}`, arguments: args, required, select, result: isMutationReceipt });
-
-export const operations: readonly Operation[] = [
-  {
-    name: "review_start",
-    description: "Review a document: threads with new activity, and whether the body changed.",
-    readOnly: true,
-    arguments: ["doc", "actor", "agent_id", "continuation"],
-    required: ["doc"],
-    commands: [{
-      name: "pending", httpRoute: "/control/review/pending",
-      usage: "tether pending <file> [--actor <name>] [--agent-id <id>] [--consumer <consumer>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
-      arguments: ["doc", "actor", "agent_id", "consumer", "limit", "max_bytes", "continuation"], required: ["doc"],
-      result: value => Array.isArray(value.threads) && (value.changes === undefined || isString(value.changes)),
-    }],
-  },
-  {
-    name: "thread",
-    description: "Read a thread's whole history: status, passage and messages.",
-    readOnly: true,
-    arguments: ["doc", "id", "before", "continuation"],
-    required: ["doc", "id"],
-    commands: [{
-      name: "thread", httpRoute: "/control/review/thread",
-      usage: "tether thread <file> <thread-id> [--before-sequence <seq>] [--limit <count>] [--max-bytes <bytes>] [--continuation <token>]",
-      arguments: ["doc", "id", "before", "limit", "max_bytes", "continuation"], required: ["doc", "id"],
-      result: value => isObject(value.thread) && isString(value.thread.id) && Array.isArray(value.messages),
-    }],
-  },
-  {
-    name: "reply",
-    description: "Reply in a thread, optionally resolving it; returns any messages there you hadn't seen.",
-    readOnly: false,
-    arguments: ["doc", "actor", "agent_id", "id", "text", "resolve", "operation_id"],
-    required: ["doc", "id", "text"],
-    commands: [mutation("reply", "tether reply <file> <thread-id> [--actor <name>] [--agent-id <id>] --body-file <file|-> --operation-id <id>",
-      [...review, "text", "operation_id"], ["doc", "id", "text", "operation_id"])],
-  },
-  {
-    name: "set_status",
-    description: "Resolve or reopen a thread.",
-    readOnly: false,
-    arguments: ["doc", "actor", "agent_id", "id", "status", "operation_id"],
-    required: ["doc", "id", "status"],
-    commands: (["resolved", "open"] as const).map(status => {
-      const name = status === "resolved" ? "resolve" : "reopen";
-      return mutation(name, `tether ${name} <file> <thread-id> [--actor <name>] [--agent-id <id>] --operation-id <id>`,
-        [...review, "operation_id"], ["doc", "id", "operation_id"], { status });
-    }),
-  },
-  {
-    name: "comment",
-    description: "Start a thread on an exact passage of the document.",
-    readOnly: false,
-    arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "expected_revision", "operation_id"],
-    required: ["doc", "quote", "text"],
-    commands: [
-      {
-        name: "comment", httpRoute: "/control/review/comment",
-        usage: "tether comment <file> [--actor <name>] [--agent-id <id>] --quote <exact text> [--prefix <text>] [--suffix <text>] --body-file <file|-> --operation-id <id> [--candidate-id <id> --expected-body-revision <revision>]",
-        arguments: ["doc", "actor", "agent_id", "quote", "text", "prefix", "suffix", "operation_id", "candidate_id", "expected_revision"], required: ["doc", "quote", "text", "operation_id"],
-        result: isMutationReceipt,
-      },
-      {
-        name: "quote-candidates", mcp: false, httpRoute: "/control/review/quote-candidates", readOnly: true,
-        usage: "tether quote-candidates <file> --quote <text> [--limit <count>] [--max-bytes <bytes>]",
-        arguments: ["doc", "quote", "limit", "max_bytes"], required: ["doc", "quote"],
-        result: value => isString(value.bodyRevision) && typeof value.omitted === "boolean" && Array.isArray(value.candidates) && value.candidates.every(item => isObject(item) && isString(item.candidateId) && isString(item.before) && isString(item.after)),
-      },
-    ],
-  },
-  {
-    name: "read",
-    description: "Read the document: a body page, outline, a thread's context, a diff from a revision, or one event.",
-    readOnly: true,
-    arguments: ["doc", "mode", "thread", "from", "event", "offset"],
-    required: ["doc", "mode"],
-    commands: [
-      {
-        name: "document.read", httpRoute: "/control/document/read", select: { mode: "body" },
-        usage: "tether document read <file>", arguments: ["doc", "offset"], required: ["doc"],
-        result: value => isString(value.path) && isString(value.body) && isString(value.bodyRevision),
-      },
-      {
-        name: "document.outline", httpRoute: "/control/document/outline", select: { mode: "outline" },
-        usage: "tether document outline <file> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "offset", "max_bytes"], required: ["doc"],
-        result: value => isString(value.bodyRevision) && Array.isArray(value.headings),
-      },
-      {
-        name: "document.context", httpRoute: "/control/document/context", select: { mode: "context" },
-        usage: "tether document context <file> <thread-id> [--max-bytes <bytes>]", arguments: ["doc", "thread", "max_bytes"], required: ["doc", "thread"],
-        result: value => isString(value.bodyRevision) && isString(value.anchorStatus) && isString(value.text),
-      },
-      {
-        name: "document.diff", httpRoute: "/control/document/diff", select: { mode: "diff" },
-        usage: "tether document diff <file> --from-revision <revision> [--max-bytes <bytes>]", arguments: ["doc", "from", "max_bytes"], required: ["doc", "from"],
-        result: value => isString(value.bodyRevision) && isString(value.status),
-      },
-      {
-        name: "event", httpRoute: "/control/review/event", select: { mode: "event" },
-        usage: "tether event <file> <event-id> [--offset <count>] [--max-bytes <bytes>]", arguments: ["doc", "event", "offset", "max_bytes"], required: ["doc", "event"],
-        result: value => isObject(value.event),
-      },
-    ],
-  },
-  {
-    name: "acknowledge",
-    description: "Record that you handled the last review Tether showed you.",
-    readOnly: false,
-    arguments: ["doc", "actor", "agent_id"],
-    required: ["doc"],
-    commands: [mutation("acknowledge", "tether acknowledge <file> [--actor <name>] [--agent-id <id>] --operation-id <id> [--consumer <consumer>]",
-      ["doc", "actor", "agent_id", "operation_id", "consumer"], ["doc", "operation_id"])],
-  },
-  {
-    name: "folio_add",
-    description: "Add Markdown files to Folio so the human can open them.",
-    readOnly: false,
-    arguments: ["paths"],
-    required: ["paths"],
-    commands: [{
-      name: "recents.add", httpRoute: "/control/folio/add",
-      usage: "tether recents add <file>", arguments: ["paths", "caller"], required: ["paths"],
-      result: value => Array.isArray(value.added),
-      // One path added, so the CLI reports its Go result directly rather than as a list.
-      present: ({ go: list, ...result }, extra) => {
-        const [go] = Array.isArray(list) ? list : [];
-        if (isObject(go)) delete go.path;
-        return folioEntryResult({ ...result, ...extra, ...(go ? { go } : {}) });
-      },
-    }],
-  },
+export const verbs: readonly Verb[] = [
+  verb("review", true, ["doc", "all", "continuation", "name"], ["doc"], "tether review <doc> [--all] [--continuation <c>]",
+    "What's new on a document since you last acknowledged it: the lines others changed, as `changes`, and each thread with messages you haven't seen. `all` adds the threads with nothing new."),
+  verb("thread", true, ["doc", "thread", "continuation"], ["doc", "thread"], "tether thread <doc> <thread> [--continuation <c>]",
+    "One thread, whole: its passage and every message. A comment on an image or diagram carries `image`, a PNG path to open with your image tool."),
+  verb("reply", false, ["doc", "thread", "body", "resolve", "reopen", "name"], ["doc", "thread"], "tether reply <doc> <thread> [--body <text> | --body-file <f>] [--resolve | --reopen]",
+    "Reply in a thread. `resolve` also resolves it and `reopen` reopens it; either works without `body`. Messages there you hadn't seen come back with the result."),
+  verb("comment", false, ["doc", "quote", "body", "prefix", "suffix", "name"], ["doc", "quote", "body"], "tether comment <doc> --quote <text> (--body <text> | --body-file <f>) [--prefix <p>] [--suffix <s>]",
+    "Start a thread on a passage. `quote` is the passage as rendered text, without Markdown syntax; when it repeats, add `prefix` or `suffix`."),
+  verb("acknowledge", false, ["doc"], ["doc"], "tether acknowledge <doc>",
+    "After a review you started yourself, record that you handled it: its changes, and the threads you didn't reply to. A Go's turn acknowledges itself."),
+  verb("add", false, ["doc", "name"], ["doc"], "tether add <doc>... [--name <n>]",
+    "Add documents to the human's Folio, with your Go button on each. An archived document is restored. `doc` may be a list."),
+  verb("moved", false, ["doc", "to"], ["doc", "to"], "tether moved <doc> <to>",
+    "Record that you moved a document's file, so its conversation follows. Move the file with your own tools first; Tether checks that `to` holds the same text."),
+  verb("leave", false, ["doc"], ["doc"], "tether leave <doc>",
+    "Remove your Go button from a document."),
+  verb("join", false, ["handoff"], ["handoff"], "tether join <handoff>",
+    "Take the Go button a copied handoff offers, on this agent session.", false),
+  verb("wait", true, ["doc", "after", "timeout"], ["doc"], "tether wait <doc> [--after <c>] [--timeout <s>]",
+    "Wait for the human to press your Go button on a document. Keep it running in the background; when a turn returns, take it, then rerun with --after and the returned cursor.", false),
 ];
 
-/** A Folio entry result without terminal-host sync internals; a failed sync becomes a warning. */
-export function folioEntryResult(payload: Result): Result {
-  const { entries, hostSynchronized, hostSyncStatus, hostSequence, hostIssue, ...result } = payload;
-  if (Array.isArray(result.added)) result.added = (result.added as Array<{ path: string }>).map(({ path }) => ({ path }));
-  if (hostSyncStatus === "failed") result.warnings = [{
-    code: "host_sync_failed",
-    message: "The document operation completed, but recent-document shortcuts could not be updated.",
-    details: diagnosticValue(hostIssue),
-  }];
-  return result;
+const byName = new Map(verbs.map(item => [item.name, item]));
+export const verbNamed = (name: string): Verb | undefined => byName.get(name);
+export const verbRoute = (pathname: string): Verb | undefined => pathname.startsWith("/control/") ? byName.get(pathname.slice("/control/".length)) : undefined;
+
+/** The CLI's view of a verb: its positionals, and its flags with whether each takes a value. */
+export function verbFlags(item: Verb): { positionals: string[]; variadic: boolean; flags: Map<string, string> } {
+  const args = item.arguments.includes("body") ? [...item.arguments, "body-file"] : item.arguments;
+  const positionals = args.filter(name => typeof words[name]!.cli === "number");
+  const flags = new Map(args.filter(name => typeof words[name]!.cli !== "number").map(name => [`--${name}`, name]));
+  return { positionals, variadic: item.name === "add", flags };
 }
 
-const commandEntries = operations.flatMap(operation => operation.commands.map(command => [command, operation] as const));
-const byCommand = new Map(commandEntries.map(([command, operation]) => [command.name, { command, operation }]));
-const byRoute = new Map(commandEntries.map(([command, operation]) => [command.httpRoute, { command, operation }]));
+/** The arguments a verb takes, as its refusals name them. */
+export const verbArguments = (item: Verb) => item.arguments.join(", ");
+/** The refusal of an argument a verb doesn't take, on both surfaces. It names the fix and doesn't repeat what was sent. */
+export const unknownArgument = (item: Verb) => `${item.name} takes only ${verbArguments(item)}.`;
 
-export function operationCommand(name: string): OperationCommand | undefined {
-  return byCommand.get(name)?.command;
+/** A tool call's arguments, checked: an unknown tool, an unknown argument and a wrong type are refused, naming what the verb takes. */
+export function checkToolArguments(name: string, args: unknown): Record<string, any> {
+  const item = byName.get(name);
+  if (!item?.tool) throw invalidRequest(`Tether has no such tool. Its tools are ${verbs.filter(v => v.tool).map(v => v.name).join(", ")}.`);
+  return checkArguments(item, args);
 }
 
-export function operationRoute(httpRoute: string): { command: OperationCommand; operation: Operation } | undefined {
-  return byRoute.get(httpRoute);
-}
-
-export function commandReadsOnly(command: OperationCommand): boolean {
-  return command.readOnly ?? byCommand.get(command.name)!.operation.readOnly;
-}
-
-/** Whether the command's HTTP route verifies or issues the caller's agent identity. */
-export function commandSigned(command: OperationCommand): boolean {
-  return command.arguments.some(name => operationArguments[name]!.kind === "identity");
-}
-
-/** The CLI parser's view of a command: positional counts, flags and required flags. */
-export function cliSpec(command: OperationCommand) {
-  const encoded = command.arguments.map(name => ({ name, cli: operationArguments[name]!.cli }));
-  const positionals = encoded.filter(argument => typeof argument.cli === "number").length;
-  const flags = encoded.filter((argument): argument is { name: string; cli: `--${string}` } => typeof argument.cli === "string");
-  return {
-    name: command.name, usage: command.usage, min: positionals, max: positionals,
-    flags: Object.fromEntries(flags.map(({ cli }) => [cli, { value: true as const }])),
-    required: flags.filter(({ name }) => command.required.includes(name)).map(({ cli }) => cli),
-  };
-}
-
-/** Rejects an HTTP route body that lacks a field the command requires, or gives it the wrong type. */
-export function checkOperationInput(command: OperationCommand, body: Record<string, unknown>): void {
-  for (const name of command.required) {
-    const { field, schema } = operationArguments[name]!;
-    if (!field) continue;
-    const value = body[field];
-    const valid = schema?.type === "array" ? Array.isArray(value) && value.length > 0
-      : schema?.type === "integer" ? Number.isSafeInteger(value)
-      : typeof value === "string" && value.trim() !== "";
-    if (!valid) throw invalidRequest(`${command.name} requires ${field}.`);
-  }
-}
-
-export function checkOperationArguments(name: string, args: unknown): Record<string, any> {
-  const operation = operations.find(item => item.name === name);
-  if (!operation) throw invalidRequest("Unknown tool.");
-  if (!isObject(args)) throw invalidRequest("Tool arguments must be an object.");
-  for (const required of operation.required) if (!(required in args)) throw invalidRequest(`${name} requires ${required}.`);
+/** A verb's arguments, on any surface; `extra` names route-only fields, which the route checks itself. */
+export function checkArguments(item: Verb, args: unknown, extra: readonly string[] = []): Record<string, any> {
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw invalidRequest(`${item.name} takes ${verbArguments(item)}.`);
   for (const [key, value] of Object.entries(args)) {
-    if (!operation.arguments.includes(key)) throw invalidRequest(`Unknown argument: ${key}.`);
-    const schema = operationArguments[key]!.schema!;
-    const valid = schema.type === "integer" ? Number.isSafeInteger(value) && Number(value) >= Number(schema.minimum)
-      : schema.type === "array" ? Array.isArray(value) && value.length > 0 && value.every(item => typeof item === "string" && item.trim())
-      : typeof value === schema.type;
-    if (!valid || Array.isArray(schema.enum) && !schema.enum.includes(value)) throw invalidRequest(`Invalid ${key}.`);
+    if (extra.includes(key)) continue;
+    if (!item.arguments.includes(key)) throw invalidRequest(unknownArgument(item));
+    const type = words[key]!.schema!.type, list = key === "doc" && item.name === "add";
+    const valid = list && Array.isArray(value) ? value.length > 0 && value.every(entry => typeof entry === "string" && entry.trim())
+      : type === "number" ? typeof value === "number" && Number.isFinite(value) && value >= 0 : typeof value === type;
+    if (!valid) throw invalidRequest(`${key} must be ${type === "boolean" ? "true or false" : type === "number" ? "a number of seconds" : list ? "text, or a list of text" : "text"}.`);
   }
-  return args;
+  checkRequired(item, args as Record<string, unknown>);
+  return args as Record<string, any>;
 }
 
-export function mcpCommand(operation: Operation, args: Record<string, unknown>): OperationCommand {
-  const command = operation.commands.find(item => item.mcp !== false && (!item.select || Object.entries(item.select).every(([key, value]) => args[key] === value)));
-  if (!command) throw invalidRequest("No command matches the operation arguments.");
-  return command;
+/** What a verb needs beyond each word's own type, on both surfaces. */
+export function checkRequired(item: Verb, args: Record<string, unknown>): void {
+  for (const required of item.required) if (args[required] === undefined || args[required] === "") throw invalidRequest(`${item.name} needs ${required}. It takes ${verbArguments(item)}.`);
+  if (args.resolve === true && args.reopen === true) throw invalidRequest("Pass resolve or reopen, not both.");
+  if (item.name === "reply" && args.body === undefined && args.resolve !== true && args.reopen !== true) throw invalidRequest("reply needs body, resolve or reopen.");
+}
+
+/** A tool's input schema; `add` takes one document or a list. */
+export function toolSchema(item: Verb): JsonSchema {
+  const schema = (name: string) => name === "doc" && item.name === "add"
+    ? { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1 }], description: "Markdown paths or id:UUIDs: one, or a list." }
+    : words[name]!.schema;
+  return { type: "object", properties: Object.fromEntries(item.arguments.map(name => [name, schema(name)])), required: item.required, additionalProperties: false };
+}
+
+/** The fields of a change's result that are news to the agent; the rest are details, which only `--json` shows. */
+const newsFields = ["news", "messages", "review"] as const;
+
+/**
+ * What the agent is shown of a verb's result: a read's data, whole; a change's news, as its
+ * sentence when that is all, as an object when it carries data, or nothing for `ok`.
+ */
+export function agentView(item: Verb, result: unknown): { text: string } | { data: Record<string, unknown> } | undefined {
+  const value = result && typeof result === "object" ? result as Record<string, unknown> : {};
+  if (item.readOnly) return { data: value };
+  const news = Object.fromEntries(newsFields.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
+  const keys = Object.keys(news);
+  if (!keys.length) return undefined;
+  return keys.length === 1 && typeof news.news === "string" ? { text: news.news } : { data: news };
 }

@@ -1,11 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runCli } from "../src/cli/main";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlRequest } from "../src/server/lifecycle";
-import { bodyRevision } from "../src/core/index";
 
 const roots: string[] = [], daemons: TetherDaemon[] = [];
 afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.stop(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -22,77 +21,49 @@ async function fixture() {
   return { root, path, config, daemon, cli };
 }
 
-test("CLI quote candidates, editing, bounded reads and moving preserve one conversation", async () => {
-  const f = await fixture(); const candidates = await f.cli(["quote-candidates", f.path, "--quote", "repeated phrase"]);
-  expect(candidates.candidates).toHaveLength(2);
-  const comment = await f.cli(["comment", f.path, "--actor", "assistant", "--agent-id", "assistant", "--quote", "repeated phrase", "--candidate-id", candidates.candidates[1].candidateId, "--expected-body-revision", candidates.bodyRevision, "--operation-id", "comment", "--body-file", "-"]);
-  const threadId = comment.mutation.appliedEventId;
-  expect((await f.cli(["event", f.path, threadId])).event.id).toBe(threadId);
-  const reply = await f.cli(["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "reply", "--body-file", "-"]);
-  await f.cli(["edit", f.path, threadId, reply.mutation.appliedEventId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "edit", "--body-file", "-"], "Edited reply");
-  const page = await f.cli(["thread", f.path, threadId, "--limit", "1", "--max-bytes", "2048"]);
-  expect(page.messages).toHaveLength(1); expect(page.continuation).toBeTruthy();
-  const next = await f.cli(["thread", f.path, threadId, "--limit", "1", "--continuation", page.continuation]);
-  expect(next.messages[0].body).toBe("Edited reply");
-  await f.cli(["delete", f.path, threadId, reply.mutation.appliedEventId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "delete"]);
-  expect((await f.cli(["thread", f.path, threadId])).messages).toHaveLength(1);
-  expect((await f.cli(["operation", f.path, "--operation-id", "edit"])).outcome).toBe("applied");
-  const outline = await f.cli(["document", "outline", f.path]); expect(outline.headings[0].title).toBe("Title");
-  expect((await f.cli(["document", "context", f.path, threadId])).anchorStatus).toBe("located");
+test("a comment picks a repeated passage by its words around it, and the conversation follows a recorded move", async () => {
+  const f = await fixture();
+  const ambiguous = await runCli(["comment", f.path, "--quote", "repeated phrase", "--body", "Which?"], { config: f.config });
+  expect(ambiguous.exitCode).toBe(1);
+  expect((ambiguous.response as any).error).toMatchObject({ code: "quote_ambiguous", details: { candidates: [expect.objectContaining({ prefix: expect.any(String) }), expect.objectContaining({ prefix: expect.any(String) })] } });
+  const comment = await f.cli(["comment", f.path, "--quote", "repeated phrase", "--prefix", "Second ", "--body", "This one."]);
+  const thread = comment.thread as string;
+  expect((await f.cli(["thread", f.path, thread])).quote).toBe("repeated phrase");
+  await f.cli(["reply", f.path, thread, "--body", "A reply."]);
+  expect((await f.cli(["review", f.path, "--all"])).threads.map((item: any) => item.id)).toEqual([thread]);
   await writeFile(f.path, "# Changed title\n\nSecond repeated phrase.\n");
-  expect((await f.cli(["document", "diff", f.path, "--from-revision", outline.bodyRevision])).status).toBe("changed");
-  const target = join(f.root, "moved.md"); const move = await f.cli(["document", "move", f.path, target]);
-  expect(move.path).toBe(target); expect((await f.cli(["thread", target, threadId])).thread.id).toBe(threadId);
-  expect(await Bun.file(f.path).exists()).toBe(false);
+  await f.cli(["review", f.path]);
+  const target = join(f.root, "moved.md");
+  await rename(f.path, target);
+  await f.cli(["moved", f.path, target]);
+  expect((await f.cli(["thread", target, thread])).messages.map((message: any) => message.body)).toEqual(["This one.", "A reply."]);
   expect((await f.cli(["folio", "list", "--open-threads"])).files.some((file: any) => file.path === target)).toBe(true);
   expect((await f.cli(["folio", "sync"])).hostSyncStatus).toBe("unsupported");
 });
 
-test("comment preconditions and invalid revision inputs fail before mutation", async () => {
-  const f = await fixture(); const args = ["comment", f.path, "--actor", "assistant", "--agent-id", "assistant", "--quote", "Title", "--body-file", "-", "--operation-id", "stale", "--expected-body-revision", bodyRevision("Old")];
-  expect((await runCli(args, { config: f.config, readBody: async () => "Body" })).response).toMatchObject({ ok: false, error: { code: "conflict" } });
-  const invalid = await runCli(["document", "diff", f.path, "--from-revision", "x".repeat(8192)], { config: f.config });
-  expect(invalid.exitCode).toBe(2);
-  await expect(controlRequest(f.config, "/control/document/diff", { path: f.path, fromRevision: "x".repeat(8192), maxBytes: 2048 })).rejects.toMatchObject({ code: "invalid_request" });
+test("a quote that isn't in the document is refused before anything is appended", async () => {
+  const f = await fixture();
+  const result = await runCli(["comment", f.path, "--quote", "absent words", "--body", "Hm"], { config: f.config });
+  expect((result.response as any).error.code).toBe("quote_not_found");
+  expect(f.daemon.service.store.db.query("SELECT COUNT(*) AS n FROM annotation_events").get()).toEqual({ n: 0 });
 });
 
-test("pending accepts 200 items and reports a larger limit as a usage error", async () => {
+test("review pages hold at most 200 threads; a larger limit is refused", async () => {
   const { path, config } = await fixture();
-  const args = ["pending", path, "--actor", "Audit reader", "--agent-id", "audit-reader", "--limit"];
-  const dependencies = { config, env: {} };
-  expect(await runCli([...args, "200"], dependencies)).toMatchObject({
-    exitCode: 0, response: { ok: true },
-  });
-  expect(await runCli([...args, "201"], dependencies)).toMatchObject({
-    exitCode: 2, response: { ok: false, error: { code: "usage" } },
-  });
+  expect(await controlRequest<any>(config, "/control/review", { doc: path, limit: 200 })).toMatchObject({ threads: [] });
+  await expect(controlRequest(config, "/control/review", { doc: path, limit: 201 })).rejects.toMatchObject({ code: "invalid_request" });
 });
 
-test("document create refuses a missing destination folder before writing", async () => {
-  const { root, config } = await fixture();
-  const folder = join(root, "missing");
-  const result = await runCli(["document", "create", join(folder, "new.md"), "--body-file", "-"], {
-    config, env: {}, readBody: async () => "New document",
-  });
-  expect(await Bun.file(join(folder, "new.md")).exists()).toBe(false);
-  expect(result).toMatchObject({
-    exitCode: 1,
-    response: { ok: false, error: { code: "path_not_found", details: { outcome: "not_applied", retrySafe: true } } },
-  });
-});
-
-test("document move refuses a missing destination folder and preserves the source", async () => {
-  const { root, path, config, cli } = await fixture();
+test("moved refuses a destination that isn't there and changes nothing", async () => {
+  const { root, path, config, cli, daemon } = await fixture();
   const original = await readFile(path, "utf8");
-  await cli(["document", "read", path]);
-  const target = join(root, "missing", "moved.md");
-  const result = await runCli(["document", "move", path, target], { config, env: {} });
-  expect(await Bun.file(target).exists()).toBe(false);
+  await cli(["review", path]);
+  const record = daemon.service.store.documentForPath(path)!;
+  const result = await runCli(["moved", path, join(root, "missing", "moved.md")], { config, env: {} });
+  expect(result.exitCode).toBe(1);
+  expect((result.response as any).error).toEqual({ code: "file_missing", message: "The Markdown file does not exist." });
+  expect(daemon.service.store.documentById(record.id)!.path).toBe(path);
   expect(await readFile(path, "utf8")).toBe(original);
-  expect(result).toMatchObject({
-    exitCode: 1,
-    response: { ok: false, error: { code: "path_not_found", details: { outcome: "not_applied", retrySafe: true } } },
-  });
 });
 
 test("setup reports a changed host preference once", async () => {

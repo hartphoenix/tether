@@ -18,7 +18,7 @@ Use [Lucide](https://lucide.dev) for interface icons, from the `lucide-static` d
 
 ## Reviewing documents
 
-When asked to handle Tether comments, use the [review skill](integrations/agents/tether-review/SKILL.md) and [CLI reference](docs/reference/cli.md). Use the reader's account and profile. Keep passage-specific responses in their threads; leave a thread open when the human still needs to read or act. Move known active documents through `document move` to preserve their conversations.
+When asked to handle Tether comments, use the [review skill](integrations/agents/tether-review/SKILL.md) and [CLI reference](docs/reference/cli.md). Use the reader's account and profile. Keep passage-specific responses in their threads; leave a thread open when the human still needs to read or act. After moving an active document's file, record the move with `tether moved` so its conversation follows.
 
 ## Verification and documentation
 

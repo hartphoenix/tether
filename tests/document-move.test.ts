@@ -32,7 +32,6 @@ test("move preserves conversation, receipts, acknowledgements, Folio state and l
   expect((await f.service.read(f.session.documentId)).path).toBe(f.target);
   expect(f.store.events(f.target)).toHaveLength(1);
   expect(f.store.acknowledgement(f.target, "assistant")).not.toBeNull();
-  expect(f.store.lookupMutation(f.target, "seed").outcome).toBe("applied");
   expect(views.list()[0]!.path).toBe(f.target); expect(views.draft("view")!.body).toBe("Unsaved");
   expect(await readFile(f.target, "utf8")).toBe("# Title\nBody\n");
   expect(await Bun.file(f.path).exists()).toBe(false); f.store.close();

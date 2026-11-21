@@ -15,5 +15,4 @@ export interface TurnRoute {
   readonly abilities: RouteAbilities;
   supports(recipientId: string, hostId: string, queue?: boolean): boolean;
   deliver(signal: HostSignal): Promise<Receipt>;
-  instruction(wait?: string[]): string;
 }
