@@ -359,7 +359,7 @@ export class LocalTurnDelivery {
       !await (this.options.alive ?? processAlive)(verified.pid!, verified.startedAt!)) return this.note(signal, "The cmux agent changed before delivery; waiting for its current session");
     const current = this.turns.signal(signal.signalId);
     if (current?.state !== "pending") return;
-    try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId } }); }
+    try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId }, carries: route.abilities.carries }); }
     catch { return; }
     const attempt = route.attempt({ session, signal, options: this.options, issue: value => this.issue(value) });
     const id = attempt.ticket;

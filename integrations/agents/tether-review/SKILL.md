@@ -19,7 +19,7 @@ Edit Markdown directly with your file tools. Review data is private: never edit 
 
 ## Review comments
 
-Handle every thread the review returns, or give it a clear next owner. A reply acknowledges its own thread; acknowledge the review's cursor only for a body change, which you review in the diff, and threads you didn't reply to.
+Handle every thread the review returns, or give it a clear next owner. A reply acknowledges its own thread, and the end of a Go's turn acknowledges what the Go carried. After a review you started yourself, acknowledge the changes it showed and threads you didn't reply to.
 
 Keep passage-specific responses in their threads and broader synthesis in the document. When a thread asks for a document change, make it and reply briefly with what changed.
 

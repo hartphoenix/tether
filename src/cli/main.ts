@@ -637,7 +637,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       })), exitCode: 0 };
     }
     if (command === "edit" || command === "delete") {
-      const expectedThreadSequence = optionalFlag(parsed, "--expected-thread-sequence");
       const body = command === "edit" ? await bodyFile(requiredFlag(parsed, "--body-file"), dependencies) : undefined;
       return {
         response: success(command, await requestControl(config, `/control/review/${command}`, {
@@ -645,7 +644,6 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           targetId: parsed.positionals[2]!,
           operationId: requiredFlag(parsed, "--operation-id"),
           ...(body === undefined ? {} : { body }),
-          ...(expectedThreadSequence ? { expectedThreadSequence: positiveInteger(expectedThreadSequence, "--expected-thread-sequence") } : {}),
         })),
         exitCode: 0,
       };

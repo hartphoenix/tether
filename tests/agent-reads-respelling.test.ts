@@ -21,16 +21,18 @@ test("a reader save's diff shows the user's edit and none of the reader's respel
   const saved = baseline.replace("The paragraph the user edits.", "The paragraph the user edited.");
   expect(saved).not.toBe(baseline);
 
-  const store = new PrivateStore(); store.ensureDocument(path);
+  const store = new PrivateStore(), id = store.ensureDocument(path).id;
   const reads = new AgentReads(store);
-  reads.pending(path, written);
-  reads.saved(path, bodyRevision(written), saved, baseline);
+  store.bodyRevisions.record(id, written, null, Date.now());
+  store.bodyRevisions.record(id, saved, "human", Date.now(), null, baseline);
   const result = reads.diff(path, saved, bodyRevision(written)) as { status: string; diff: string };
   expect(result.status).toBe("changed");
   expect(result.diff.split("\n").filter(line => /^[-+]/.test(line))).toEqual(["-The paragraph the user edits.", "+The paragraph the user edited."]);
 
   // With no edit, a save that only respelled shows nothing.
-  reads.saved(path, bodyRevision(written), baseline, baseline);
-  expect(reads.diff(path, baseline, bodyRevision(written)).status).toBe("unchanged");
+  const other = "/tmp/agent-read-respelling-2.md", otherId = store.ensureDocument(other).id;
+  store.bodyRevisions.record(otherId, written, null, Date.now());
+  store.bodyRevisions.record(otherId, baseline, "human", Date.now(), null, baseline);
+  expect(reads.diff(other, baseline, bodyRevision(written)).status).toBe("unchanged");
   store.close();
 });

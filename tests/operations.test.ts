@@ -98,8 +98,8 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
   const comment = await mutate("comment", ["comment", path, "--actor", "hart", "--agent-id", "hart", "--quote", "unique passage", "--body-file", "-", "--operation-id", "c1"],
     "/control/review/comment", { path, actor: "hart", agentId: "hart", quote: "unique passage", body: "A question", operationId: "c1" }, "A question");
   const thread = comment.mutation.appliedEventId as string;
-  await mutate("reply", ["reply", `id:${documentId}`, thread, ...agent, "--body-file", "-", "--operation-id", "r1", "--expected-thread-sequence", "1"],
-    "/control/review/reply", { documentId, threadId: thread, ...signature, body: "An answer", operationId: "r1", expectedThreadSequence: 1 }, "An answer");
+  await mutate("reply", ["reply", `id:${documentId}`, thread, ...agent, "--body-file", "-", "--operation-id", "r1"],
+    "/control/review/reply", { documentId, threadId: thread, ...signature, body: "An answer", operationId: "r1" }, "An answer");
   await mutate("resolve", ["resolve", path, thread, ...agent, "--operation-id", "s1"], "/control/review/resolve", { path, threadId: thread, ...signature, operationId: "s1" });
   await mutate("reopen", ["reopen", path, thread, ...agent, "--operation-id", "s2"], "/control/review/reopen", { path, threadId: thread, ...signature, operationId: "s2" });
 
@@ -114,7 +114,7 @@ test("each table command returns the same result through CLI, HTTP and MCP", asy
   await read("document.outline", ["document", "outline", path, "--offset", "1"], "/control/document/outline", { path, offset: 1 });
   await read("document.context", ["document", "context", path, thread], "/control/document/context", { path, threadId: thread });
   await read("document.diff", ["document", "diff", path, "--from-revision", document.bodyRevision], "/control/document/diff", { path, fromRevision: document.bodyRevision });
-  await mutate("acknowledge", ["acknowledge", path, ...agent, "--cursor", pending.cursor, "--operation-id", "a1"], "/control/review/acknowledge", { path, ...signature, cursor: pending.cursor, operationId: "a1" });
+  await mutate("acknowledge", ["acknowledge", path, ...agent, "--operation-id", "a1"], "/control/review/acknowledge", { path, ...signature, operationId: "a1" });
 
   expect([...covered].sort()).toEqual(operations.flatMap(operation => operation.commands.map(command => command.name)).sort());
 });

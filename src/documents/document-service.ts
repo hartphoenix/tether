@@ -31,12 +31,15 @@ export type DocumentServiceOptions = {
 };
 export type AnnotationEventInput = { type: AnnotationEvent["type"]; actor: string; body?: string; anchor?: AnnotationAnchor; threadId?: string; targetId?: string; throughSeq?: number; bodyRevision?: string; [key: string]: unknown };
 /** A save names the body revision it was edited from and the locator generation it was aimed at. */
-export type SaveBodyInput = { documentId: string; authorId?: string | null; body: string; expectedBodyRevision: string; expectedLocationVersion: number };
+/** `baseline`, from the reader, is the text it would have saved with no edit. */
+export type SaveBodyInput = { documentId: string; authorId?: string | null; body: string; expectedBodyRevision: string; expectedLocationVersion: number; baseline?: string | null };
 export type BodyTurn = { agentId: string; signalId: string };
 export type AppendEventInput = {
   documentId: string; event?: AnnotationEventInput;
   expectedBodyRevision?: string; expectedConversationRevision?: string; expectedLedgerRevision?: string; expectedThreadSequence?: number;
   operationId?: string; mutationId?: string; cursor?: string; reviewedCursor?: string; consumer?: string;
+  /** For a reply: how far it acknowledges its thread. */
+  acknowledgesThrough?: number;
   /** Stable caller payload used when validation derives transient fields such as an anchor. */
   requestFingerprint?: unknown;
   type?: AnnotationEvent["type"]; actor?: string; body?: string; anchor?: AnnotationAnchor; threadId?: string; targetId?: string; throughSeq?: number; bodyRevision?: string;
@@ -66,7 +69,7 @@ function sourceEvent(input: AppendEventInput): AnnotationEventInput {
   if (typeof candidate.actor !== "string" || !candidate.actor.trim()) throw invalidRequest("An asserted actor is required.");
   const event = { ...candidate, type: candidate.type as AnnotationEvent["type"], actor: candidate.actor } as AnnotationEventInput;
   if (event.body === undefined && typeof event.text === "string") event.body = event.text;
-  for (const key of ["id", "seq", "createdAt", "documentId", "event", "expectedBodyRevision", "expectedConversationRevision", "expectedLedgerRevision", "expectedThreadSequence", "expectedRevision", "operationId", "mutationId", "cursor", "reviewedCursor", "consumer", "requestFingerprint", "evidenceData", "currentVisualRevision"]) delete event[key];
+  for (const key of ["id", "seq", "createdAt", "documentId", "event", "expectedBodyRevision", "expectedConversationRevision", "expectedLedgerRevision", "expectedThreadSequence", "expectedRevision", "operationId", "mutationId", "cursor", "reviewedCursor", "consumer", "acknowledgesThrough", "requestFingerprint", "evidenceData", "currentVisualRevision"]) delete event[key];
   return event;
 }
 function fingerprint(value: unknown): string {
@@ -329,7 +332,7 @@ export class DocumentService {
         this.observeBody(documentId, before.source);
         const saved = await adapter.save(location, {body: input.body, expectedBodyRevision: input.expectedBodyRevision});
         this.store.bodyRevisions.finish(documentId);
-        this.store.bodyRevisions.record(documentId, saved.source, input.authorId ?? null, this.now());
+        this.store.bodyRevisions.record(documentId, saved.source, input.authorId ?? null, this.now(), null, input.baseline ?? null);
         this.observations.set(documentId, { bodyRevision: saved.bodyRevision });
         return this.snapshot({documentId}, saved.source);
       } catch (error) {
@@ -364,7 +367,6 @@ export class DocumentService {
       if (eventInput.type === "reanchor" && !eventInput.anchor?.visual && resolveAnchor(eventInput.anchor!, markdownProjection(source), revision).status !== "resolved") throw new DocumentConflictError("The replacement quote is missing or ambiguous.");
       if (eventInput.type === "ack") {
         const cursor = input.cursor ?? input.reviewedCursor;
-        if (!cursor) throw new DocumentConflictError("An acknowledgement requires the opaque cursor returned by pending.");
         const consumer = input.consumer ?? eventInput.actor;
         try {
           const mutation = this.store.acknowledgeWithReceipt({ path, actor: eventInput.actor, consumer, cursor, operationId, payloadHash, now: this.now() });
@@ -390,7 +392,7 @@ export class DocumentService {
           path, event, operationId,
           payloadHash,
           expectedConversationRevision: input.expectedConversationRevision ?? input.expectedLedgerRevision,
-          expectedThreadSequence: input.expectedThreadSequence, now: this.now(),
+          expectedThreadSequence: input.expectedThreadSequence, acknowledgesThrough: input.acknowledgesThrough, now: this.now(),
         });
         }).immediate();
         return { ...this.snapshot(path, source), mutation };

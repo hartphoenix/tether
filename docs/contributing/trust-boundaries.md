@@ -68,6 +68,7 @@ Some checks exist to stop lost work, and need no attacker to justify them:
 * A save replaces the file in one step.
 * Changes to one path run one at a time.
 * Within a single read or save, Tether confirms that the file it opened is the file it acts on.
+* A reply marks as handled only what Tether has shown that agent. A message the agent has not seen comes back with the reply's result.
 
 "Same-account programs are trusted" is no reason to remove any of these.
 

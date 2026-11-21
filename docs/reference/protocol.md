@@ -32,21 +32,35 @@ Ordinary review commands return the following bounded data inside the protocol-v
 
 | Command | Data |
 | --- | --- |
-| `pending` | `bodyRevision`, `reviewState`, `acknowledgedBodyRevision` when `changed`, `threads`, `cursor`, `continuation` when more |
-| `thread` | `bodyRevision`, `thread: {id, status, sequence, selection}`, `messages`, `continuation` when more |
+| `pending` | `changes` when others changed the body, `threads`, `continuation` when more |
+| `thread` | `thread: {id, status, selection}`, `messages`, `continuation` when more |
 | `threads` | `bodyRevision`, summaries in `threads`, `continuation` |
-| Annotation mutations | `mutation: {operationId, appliedEventId, appliedSequence, replayed}` |
+| Annotation mutations | `mutation: {operationId, appliedEventId, appliedSequence, replayed}`; a reply adds `messages` it hadn't been shown |
 | `operation` | `operationId`, `outcome`, canonical `receipt` or null |
 | `document save` | `path`, resulting `bodyRevision` |
 | `help` | Command names/groups at top level, group syntax, or focused syntax; no repeated reporting guidance |
 
 Warnings and additional outcome information are preserved. Other commands pass through unchanged, including `event`, document reads/context/diffs, host operations, launch results, diagnostics, and partial import outcomes. Stored receipts and browser snapshots remain unchanged; agent control responses use the canonical fields above.
 
-`pending` lists each thread with an event, other than the agent's own, since its acknowledgement and since the agent's latest reply in that thread, ordered by that thread's first such event. A Go carries the same result, whole, on one page. An open thread is `{id, status: "open", sequence, selection, earlier?, messages}`: `messages` starts at the message before the first new one, so a reply can be read in context, and `earlier` counts the messages before that. A resolved or deleted thread is `{id, status, sequence}`. A message is `{id, actor, body}`, with `edited: true` when its text was edited; `thread` adds `seq`. Timestamps and stored events remain available through `event`.
+`pending` lists each thread with an event, other than the agent's own, that the agent has not acknowledged, ordered by that thread's first such event. A Go carries the same result, whole, on one page. An open thread is `{id, status: "open", selection, earlier?, messages}`: `messages` starts at the message before the first new one, so a reply can be read in context, and `earlier` counts the messages before that. A resolved or deleted thread is `{id, status}`. A message is `{id, actor, body}`, with `edited: true` when its text was edited. Timestamps and stored events remain available through `event`.
 
 Pending continuations bind actor/consumer and document state; restart the read if a continuation is rejected.
 
-`reviewState` is `never_reviewed`, `current`, or `changed`, independently of whether threads are listed; `acknowledgedBodyRevision` accompanies `changed`. Review relevant body changes before acknowledging their revision. Thread reads can observe events newer than the pending snapshot; acknowledge only the pending cursor actually handled.
+### Changes
+
+`changes` holds the lines that anyone other than the agent changed since the body it last acknowledged, in unified-diff form (see [Diffs](#diffs)). It comes on a review's first page and in a Go, whole. When no one else changed anything, there is no field. When the version the agent acknowledged wasn't kept, `changes` is a sentence saying so instead of lines. With no acknowledgement yet, there is no field.
+
+Tether records each version of the body it reads or saves, with who wrote it. A save from the reader is the user's. A change found only on disk is the agent's whose Go turn was running then, when exactly one was; otherwise it counts as someone else's. The agent's own lines don't show, but a line someone else changed or removed afterward does, including one the agent wrote. A reader save's respellings are left out as in a diff.
+
+A document counts as reviewed by the agent that adds it (`recents add`, the `folio_add` tool, `folio add`, `document create` or `turn register`), as of the add: its acknowledged body becomes the current one. Threads already on the document stay new.
+
+### Acknowledging
+
+Acknowledging records how far an agent has handled the review, bounded by what Tether showed it. A review page, a Go once it arrives, and a reply's result count as shown.
+
+- When a Go's turn finishes, Tether acknowledges what that Go carried, for that agent. A comment that arrived after the Go stays new. A Go that failed acknowledges nothing, and a Go on a route that can't carry the review (a line typed into a cmux terminal) carries none, so the agent acknowledges itself.
+- `acknowledge` takes no cursor. It acknowledges the last review Tether showed that agent on that document, and is refused when there was none.
+- A reply acknowledges its thread as far as Tether had shown that agent the thread: the last review it was shown, or its own earlier reply there. A message from someone else that it hadn't been shown stays new and comes back in the reply's result as `messages`; once returned, it counts as shown.
 
 ### Pages
 
@@ -54,7 +68,7 @@ Pending continuations bind actor/consumer and document state; restart the read i
 
 The `threads` command returns summaries; `thread` returns current messages. To read another page, pass the returned `--continuation` with the same document and actor/consumer or thread/filter settings. The `--before-sequence` bound includes only sequences below the value you specify. Continuations keep the annotation snapshot from the original read and reject a read if the Markdown has changed.
 
-Review cursors (`r-…`) and continuation tokens (`p-…`) serve different purposes; both expire after 30 days. A page's review cursor never advances past a thread it did not show. Finish all pages before acknowledging the final reviewed cursor.
+Continuation tokens (`p-…`) expire after 30 days. A page counts as shown only through the threads it showed, so finish all pages before acknowledging.
 
 Pages hold whole items. A message longer than 4 KiB is cut, with `truncated: true` and an `offset`; an item still too large for the page alone is cut the same way. `event <file> <event-id> --offset <offset>` returns the stored event with its body from that offset, cut again with a new `offset` if it does not fit. A cut edited message names the edit as `event`.
 
@@ -64,7 +78,7 @@ Pages hold whole items. A message longer than 4 KiB is cut, with `truncated: tru
 
 The diff leaves out lines a reader save only respelled. A save from the reader sends `baseline`, the text it would have saved with no edit; the lines that differ between the replaced body and that baseline are respellings, and the rest are the user's changes. Across several saves since `revision`, a line shows unless every change to it came from a respelling. A write that is not a reader save, including a `document save` or a change to the file outside Tether, shows as it is. When only respellings changed the body, `status` is `unchanged`.
 
-Bodies and save records live in the process: at most 64 bodies or 32 MiB, with a 2 MiB limit per body. Restarting clears them; deleting a conversation clears its cached bodies. If a revision is unavailable, the result is `revision_unavailable` with a bounded outline instead of the full document. Context results describe anchors as located, ambiguous, or orphaned against the current rendered text. Use the returned `nextOffset` for another outline page.
+Diffs and `changes` follow the body versions Tether stores, which survive a restart. Tether keeps the version a reader marked reviewed, the 50 before it, and every later one; deleting a conversation deletes its versions. If a revision wasn't kept, the diff's `status` is `revision_unavailable`. Context results describe anchors as located, ambiguous, or orphaned against the current rendered text. Use the returned `nextOffset` for another outline page.
 
 When a quote repeats, pass `--prefix` or `--suffix` to `comment` with the text just before or after the occurrence you mean; two or three words usually suffice. If the quote is still ambiguous, the error lists candidates, each with up to 120 characters before and after it as `prefix` and `suffix`. Either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`. Alternatively, use `quote-candidates <file> --quote <text>` to get bounded surrounding text and candidate IDs tied to a body revision, then pass your chosen `--candidate-id` and `--expected-body-revision` to `comment`, without calculating rendered offsets. You can use a unique quote directly. Tether always enforces a body precondition if you supply one.
 

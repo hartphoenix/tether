@@ -48,24 +48,23 @@ test("ordinary writes retain safe receipts, replay, conflicts, and file safety",
   const f = await fixture(), original = await readFile(f.path, "utf8");
   const seeded = await f.comment("seed"); const id = seeded.mutation.appliedEventId;
   const pending = await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"]);
-  expect(pending).toMatchObject({ reviewState: "never_reviewed", threads: [{ id, status: "open", sequence: 1, messages: [{ id, body: "A question" }] }] });
-  expect(pending).not.toHaveProperty("documentId"); expect(pending).not.toHaveProperty("acknowledgedBodyRevision");
+  expect(pending).toEqual({ threads: [{ id, status: "open", selection: expect.any(Object), messages: [{ id, actor: "hart", body: "A question" }] }] });
   const thread = await f.call(["thread", f.path, id]);
-  expect(thread.thread).toMatchObject({ id, status: "open", sequence: 1 });
+  expect(thread.thread).toMatchObject({ id, status: "open" });
   expect(thread.messages[0].body).toBe("A question");
-  const args = ["reply", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "reply", "--expected-thread-sequence", "1"];
+  const args = ["reply", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "reply"];
   const reply = await f.call(args, "An answer");
   expect(Object.keys(reply)).toEqual(["mutation"]);
   expect(reply.mutation).toEqual({ operationId: "reply", appliedEventId: expect.any(String), appliedSequence: 2, replayed: false });
   expect(await f.call(args, "An answer")).toMatchObject({ mutation: { appliedSequence: 2, replayed: true } });
   expect(await f.call(["operation", f.path, "--operation-id", "reply"])).toEqual({ operationId: "reply", outcome: "applied", receipt: reply.mutation });
   expect(await f.call(["operation", f.path, "--operation-id", "missing"])).toEqual({ operationId: "missing", outcome: "outcome_unknown", receipt: null });
-  const stale = ["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "stale", "--expected-thread-sequence", "1"];
-  expect((await f.run(stale)).response).toMatchObject({ ok: false, error: { code: "conflict" } });
+  // The stale-reply check is Tether's own; the agent passes no sequence.
+  expect((await f.run(["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "stale", "--expected-thread-sequence", "1"])).response).toMatchObject({ ok: false, error: { code: "usage" } });
   expect((await f.call(["thread", f.path, id])).thread.status).toBe("open");
-  await f.call(["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve", "--expected-thread-sequence", "2"]);
+  await f.call(["resolve", f.path, id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve"]);
   expect(await f.call(args, "An answer")).toEqual({ mutation: { ...reply.mutation, replayed: true } });
-  expect((await f.call(["thread", f.path, id])).thread).toMatchObject({ id, status: "resolved", sequence: 3 });
+  expect((await f.call(["thread", f.path, id])).thread).toMatchObject({ id, status: "resolved" });
   expect(await readFile(f.path, "utf8")).toBe(original);
   const read = await f.call(["document", "read", f.path]);
   const saved = await f.call(["document", "save", f.path, "--expected-body-revision", read.bodyRevision, "--body-file", "-"], "New body\n");
@@ -92,9 +91,9 @@ test("oversized reply and save body files are refused before applying changes", 
   // Use the actual file reader, which the fixture's body injection bypasses.
   const run = (args: string[]) => runCli(args, { config: f.config });
   const save = await run(["document", "save", f.path, "--expected-body-revision", bodyRevision, "--body-file", saveFile]);
-  const reply = await run(["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", replyFile, "--operation-id", "oversize-reply", "--expected-thread-sequence", "1"]);
+  const reply = await run(["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", replyFile, "--operation-id", "oversize-reply"]);
   expect(await readFile(f.path, "utf8")).toBe(original);
-  expect((await f.call(["thread", f.path, threadId])).thread.sequence).toBe(1);
+  expect((await f.call(["thread", f.path, threadId])).messages).toHaveLength(1);
   expect([save, reply]).toMatchObject([refused, refused]);
 });
 
@@ -131,16 +130,16 @@ test("review commands accept the document ID delivered by a Go press", async () 
   expect(pending.threads).toMatchObject([{ id: threadId }]);
   expect((await f.call(["document", "read", reference])).path).toBe(f.path);
   expect((await f.call(["thread", reference, threadId])).thread.id).toBe(threadId);
-  await f.call(["reply", reference, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "id-reply", "--expected-thread-sequence", "1"], "Handled through ID.");
-  await f.call(["acknowledge", reference, "--actor", "assistant", "--agent-id", "assistant", "--cursor", pending.cursor, "--operation-id", "id-ack"]);
+  await f.call(["reply", reference, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "id-reply"], "Handled through ID.");
+  await f.call(["acknowledge", reference, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "id-ack"]);
   expect((await f.call(["pending", reference, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
 });
 
 async function reviewCycle(passage: boolean, count: number) {
   const f = await fixture();
-  const initial = await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"]);
+  await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"]);
   await f.call(["document", "read", f.path]);
-  await f.call(["acknowledge", f.path, "--actor", "assistant", "--agent-id", "assistant", "--cursor", initial.cursor, "--operation-id", "baseline"]);
+  await f.call(["acknowledge", f.path, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "baseline"]);
   for (let i = 0; i < count; i++) await f.comment(`seed-${i}`, `Question ${i}. ` + "Please consider this detail. ".repeat(20));
   let total = 0, calls = 0;
   const measured = async (args: string[], text?: string) => {
@@ -154,9 +153,9 @@ async function reviewCycle(passage: boolean, count: number) {
   for (const thread of pending.threads) {
     // Include surrounding passage context in workflows that need more than the selected text.
     if (passage) await measured(["document", "context", f.path, thread.id]);
-    await measured(["reply", f.path, thread.id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", `answer-${thread.id}`, "--expected-thread-sequence", String(thread.sequence), "--body-file", "-"], "Handled; ready for your review.");
+    await measured(["reply", f.path, thread.id, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", `answer-${thread.id}`, "--body-file", "-"], "Handled; ready for your review.");
   }
-  await measured(["acknowledge", f.path, "--actor", "assistant", "--agent-id", "assistant", "--cursor", pending.cursor, "--operation-id", "reviewed"]);
+  await measured(["acknowledge", f.path, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "reviewed"]);
   expect((await f.call(["pending", f.path, "--actor", "assistant", "--agent-id", "assistant"])).threads).toEqual([]);
   expect(await readFile(f.path, "utf8")).toBe("# Review\n\nA unique passage to discuss.\n");
   return { bytes: total, calls };
@@ -180,10 +179,10 @@ test("a long edited message is cut on its page and read whole from its edit even
   const f = await fixture();
   const seeded = await f.comment("long-seed", "Original"); const id = seeded.mutation.appliedEventId;
   const text = '😀 \\"\n'.repeat(3000);
-  await f.call(["edit", f.path, id, id, "--actor", "hart", "--agent-id", "hart", "--operation-id", "long-edit", "--expected-thread-sequence", "1", "--body-file", "-"], text);
+  await f.call(["edit", f.path, id, id, "--actor", "hart", "--agent-id", "hart", "--operation-id", "long-edit", "--body-file", "-"], text);
   const page = await f.call(["thread", f.path, id, "--max-bytes", "2048"]);
   expect(bytes(page)).toBeLessThanOrEqual(2048);
-  expect(page.thread).toMatchObject({ id, status: "open", sequence: 2 });
+  expect(page.thread).toMatchObject({ id, status: "open" });
   const message = page.messages[0];
   expect(message).toMatchObject({ id, edited: true, truncated: true }); expect(message.event).toStartWith("a-");
   let joined = message.body, offset: number | null = message.offset, pages = 0;
@@ -200,7 +199,7 @@ test("an offset event read marks the remainder truncated only when it is cut", a
   const { mutation: { appliedEventId: threadId } } = await f.comment("offset-seed");
   const body = "a".repeat(10_000) + "z";
   const { mutation: { appliedEventId: eventId } } = await f.call(
-    ["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "offset-reply", "--expected-thread-sequence", "1"],
+    ["reply", f.path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "offset-reply"],
     body,
   );
   const args = ["event", f.path, eventId, "--offset", "4094"];

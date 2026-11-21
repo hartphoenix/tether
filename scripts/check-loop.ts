@@ -36,10 +36,9 @@ type ReviewThread = {
 };
 
 type ToolResults = {
-  review_start: { threads: ReviewThread[]; bodyRevision: string };
+  review_start: { threads: ReviewThread[]; changes?: string };
   reply: { mutation: unknown };
   thread: { thread: { status: string } };
-  read: { status: string; diff: string };
 };
 
 try {
@@ -128,7 +127,6 @@ try {
     selection?.text.includes("first passage") && messages?.[0]?.body === "Loop comment");
   assert(anchored, "review_start did not return the comment on the selected passage");
   const threadId = anchored.id;
-  const baseRevision = review.bodyRevision;
 
   // Step 3. Assign Go from the clipboard and accept its signal as the test host.
   const railToggle = page.locator("#comment");
@@ -196,7 +194,7 @@ try {
   const resolved = await tool("thread", { doc: path, id: threadId });
   assert.equal(resolved.thread.status, "resolved");
 
-  // Step 7. Save an edit and read the diff from the original revision.
+  // Step 7. Save an edit during the agent's turn; its next review carries the edited line in `changes`.
   const line = editor.getByText("A second line to edit.", { exact: true });
   await line.click();
   const mac = process.platform === "darwin";
@@ -211,16 +209,16 @@ try {
     savedBody = await readFile(path, "utf8");
   }
   assert(savedBody.includes(editedLine), "The edited line did not reach disk");
-  const diff = await tool("read", { doc: path, mode: "diff", from: baseRevision });
-  assert.equal(diff.status, "changed");
-  const addedLines = diff.diff.split("\n").filter(line => line.startsWith("+"));
-  assert.deepEqual(addedLines, [`+${editedLine}`], "The diff did not show the single edited line");
 
   // The Go stays underway through the agent's turn; it ends when the test host reports the agent idle.
   assert.equal(await underway.count(), 1, "The Go left underway before the host reported the turn finished");
   runningDaemon.hostTurns.activity("local", hostId, lease.token, agentId, false);
   assert.equal(runningDaemon.hostTurns.signal(signal.signalId)?.state, "completed");
   await ready.waitFor({ state: "attached" });
+  // The turn's end acknowledged what the Go carried, so the next review holds only the user's edit.
+  const next = await tool("review_start", { doc: path, actor, agent_id: agentId });
+  const addedLines = (next.changes ?? "").split("\n").filter(line => line.startsWith("+"));
+  assert.deepEqual(addedLines, [`+${editedLine}`], "The agent's next review did not show the single edited line in changes");
 
   /** Wait until a file holds a line, as a save reaches disk. */
   async function onDisk(file: string, text: string): Promise<string> {
@@ -282,4 +280,4 @@ try {
   }
 }
 
-console.log("Loop check passed: open, comment, Go carrying the comment, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, edit and diff, a CLI save, a move the view follows, and archives from the reader and the CLI.");
+console.log("Loop check passed: open, comment, Go carrying the comment, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, a reader edit in the agent's next changes, a CLI save, a move the view follows, and archives from the reader and the CLI.");

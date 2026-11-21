@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { profileCommandPrefix, type TetherConfig } from "../server/config";
 import { runtimeRoot } from "../runtime-paths";
+import { STORE_FORMAT } from "./schema";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -17,7 +18,7 @@ export function conversionCommand(target: { config: TetherConfig } | { backup: s
     : `${runner} --backup ${quote(target.backup)} --output ${quote(`${target.backup}-converted`)}`;
 }
 
-/** Data from before the rebuild is refused; the new code reads only the new form. */
+/** Data in an earlier format is refused; the new code reads only the current one. */
 export class StoreNeedsConversionError extends Error {
   readonly code = "store_needs_conversion";
   readonly status = 409;
@@ -30,15 +31,17 @@ export class StoreNeedsConversionError extends Error {
   }
 }
 
-export function isPreRebuildStore(db: Database): boolean {
+/** A store from before the rebuild (format 0, with tables) or from an earlier rebuild format. */
+export function isOlderStore(db: Database): boolean {
   const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
-  return user_version === 0 && db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() !== null;
+  if (user_version > 0) return user_version < STORE_FORMAT;
+  return db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() !== null;
 }
 
 export function needsConversion(config: TetherConfig): boolean {
   const path = join(config.configDir, "tether.sqlite");
   if (!statSync(path, { throwIfNoEntry: false })) return false;
   const db = new Database(path, { readonly: true });
-  try { return isPreRebuildStore(db); }
+  try { return isOlderStore(db); }
   finally { db.close(); }
 }

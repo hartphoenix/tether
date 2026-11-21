@@ -81,7 +81,7 @@ test("Codex signs reviews and registers for Go with one session identity", async
   } } });
   const id = added.data.go.identity.id;
   // A known session doesn't need an issued ID in the pending response.
-  expect(daemon.service.store.observation(path, id, pending.data.cursor).consumer).toBe(id);
+  expect(daemon.service.store.lastObservation(path, id)).toStartWith("r-");
 });
 
 test("icons go least recently used to agents without one; an exhausted pool reuses the oldest with a new color", () => {
@@ -174,7 +174,7 @@ test("agents sign comments with their IDs; pending and acknowledgement key on th
   expect(pendingB.data.threads).toEqual([expect.objectContaining({ messages: [expect.objectContaining({ actor: "claude:session-a" })] })]);
   // Own events are excluded by ID.
   expect((await cli(["pending", path, "--actor", "Reviewer"], agentA)).data.threads).toEqual([]);
-  expect((await cli(["acknowledge", path, "--actor", "Editor", "--cursor", pendingB.data.cursor, "--operation-id", "ack-b"], agentB)).ok).toBe(true);
+  expect((await cli(["acknowledge", path, "--actor", "Editor", "--operation-id", "ack-b"], agentB)).ok).toBe(true);
   expect((await cli(["pending", path, "--actor", "Editor"], agentB)).data.threads).toEqual([]);
   // Hart renames agent A; A's own --actor no longer changes it, and every message shows the new name.
   const renamed = await (await api("api/identities/rename", { method: "POST", body: JSON.stringify({ id: "claude:session-a", name: "Security sweep" }) })).json() as { identity: { name: string } };
