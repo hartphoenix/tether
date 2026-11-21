@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser } from "playwright";
 import { readControlToken, resolveConfig } from "../src/server/config";
+import { controlRequest, discoverDaemon } from "../src/server/lifecycle";
 import { startDaemon, type TetherDaemon } from "../src/server/server";
+import { waitForDaemonStop } from "./wait-for-daemon-stop";
 
 for (const key of Object.keys(process.env)) {
   if (/^(PASEO_|CMUX_|TETHER_)/.test(key) || ["WAVETERM", "WAVETERM_JWT", "TERM_PROGRAM"].includes(key)) {
@@ -13,13 +15,15 @@ for (const key of Object.keys(process.env)) {
 }
 
 const args = process.argv.slice(2);
-if (args.length && (args.length !== 2 || args[0] !== "--config-dir" || !args[1] || args[1].startsWith("--"))) {
-  throw new Error("Usage: check-loop [--config-dir <dir>]");
+if (args.length && (args.length !== 2 || !["--config-dir", "--cli"].includes(args[0]) || !args[1] || args[1].startsWith("--"))) {
+  throw new Error("Usage: check-loop [--config-dir <dir> | --cli <installed-tether>]");
 }
 
-const directory = await mkdtemp("/tmp/tether-loop-");
+const installed = args[0] === "--cli" ? resolve(args[1]!) : undefined;
+const command = installed ? [installed] : [process.execPath, "src/cli/public.ts"];
+const directory = await mkdtemp(join(tmpdir(), "tether-loop-"));
 const home = join(directory, "home");
-const configDir = args[1] ? resolve(args[1]) : join(directory, "config");
+const configDir = args[0] === "--config-dir" ? resolve(args[1]!) : join(directory, "config");
 const runtimeDir = join(directory, "runtime");
 const path = join(directory, "document.md");
 const profile = "loop-check";
@@ -37,6 +41,24 @@ type ReviewThread = {
 };
 type Review = { threads: ReviewThread[]; changes?: string };
 
+const cliEnv = {
+  PATH: process.env.PATH, HOME: home, TMPDIR: directory, TETHER_PROFILE: profile,
+  TETHER_CONFIG_DIR: configDir, TETHER_RUNTIME_DIR: runtimeDir, TETHER_SUPPRESS_BROWSER: "1",
+};
+const config = resolveConfig({ profile, runtimeDir, configDir });
+
+/** The public CLI against this service, as the agent session `session` or the human, when none. */
+async function cli(args: string[], session?: string): Promise<string> {
+  const child = Bun.spawn([...command, ...args], {
+    cwd: installed ? directory : resolve(import.meta.dir, ".."),
+    env: { ...cliEnv, ...(session ? { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: hostId } : {}) },
+    stdout: "pipe", stderr: "pipe", timeout: 30_000,
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  assert.equal(exitCode, 0, `tether ${args[0]}: ${stderr || stdout}`);
+  return stdout.trim();
+}
+
 try {
   await mkdir(home);
   await writeFile(path, "# Loop\n\nThe first passage to discuss.\n\nA second line to edit.\n");
@@ -46,18 +68,25 @@ try {
   process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(browserCache, "ms-playwright");
   process.env.HOME = home;
 
-  const config = resolveConfig({ profile, runtimeDir, configDir });
-  const runningDaemon = await startDaemon({ config, keepAlive: true });
-  daemon = runningDaemon;
+  if (installed) await cli(["folio", "--url"]);
+  else daemon = await startDaemon({ config, keepAlive: true });
+  const discovery = await discoverDaemon(config);
+  assert(discovery, "The test service did not start");
+  const { origin } = discovery;
   const controlToken = await readControlToken(config);
+  const authorization: Record<string, string> = controlToken ? { authorization: `Bearer ${controlToken}` } : {};
+  const control = <T>(route: string, body: Record<string, unknown>) =>
+    controlRequest<T>(config, route, body, { start: false });
+  const adapter = <T>(action: string, body: Record<string, unknown>) =>
+    control<T>("/control/turn/adapter", { action, hostId, ...body });
 
   /** An agent tool call, as the Paseo agent `session` (Paseo's plugin names it in the URL), or an unknown caller. Returns its text. */
   async function tool(name: string, args: Record<string, unknown>, session?: string): Promise<string> {
-    const response = await fetch(`${runningDaemon.origin}/mcp${session ? `?callerAgentId=${session}` : ""}`, {
+    const response = await fetch(`${origin}/mcp${session ? `?callerAgentId=${session}` : ""}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(controlToken ? { authorization: `Bearer ${controlToken}` } : {}),
+        ...authorization,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     });
@@ -71,26 +100,15 @@ try {
   }
   const data = <T>(text: string) => JSON.parse(text) as T;
 
-  /** The public CLI against this service, as the agent session `session` or the human, when none; returns what it printed. */
-  async function cli(args: string[], session?: string): Promise<string> {
-    const child = Bun.spawn([process.execPath, "src/cli/public.ts", ...args], {
-      cwd: resolve(import.meta.dir, ".."),
-      env: { PATH: process.env.PATH, HOME: home, TETHER_PROFILE: profile, TETHER_CONFIG_DIR: configDir, TETHER_RUNTIME_DIR: runtimeDir,
-        ...(session ? { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: hostId } : {}) },
-      stdout: "pipe", stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    assert.equal(exitCode, 0, `tether ${args[0]}: ${stderr || stdout}`);
-    return stdout.trim();
-  }
-
   // Step 1. Open the document in Chromium.
-  const grant = await runningDaemon.service.open(path);
+  const { url, documentId } = await control<{ url: string; documentId: string }>("/control/launch", { path });
+  assert(documentId, "Opening did not return a document ID");
+  const agents = async (path: string) => (await control<{ agents: { agentId: string; state: string }[] }>("/control/turn/status", { path })).agents;
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto((await runningDaemon.launchView(grant.documentId)).url);
+  await page.goto(url);
   let navigations = 0;
   page.on("framenavigated", frame => {
     if (frame === page.mainFrame()) navigations++;
@@ -136,11 +154,11 @@ try {
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   const handoff = /handoff:[a-f0-9-]{36}/.exec(prompt)?.[0];
   assert(handoff, "The clipboard prompt did not contain a handoff");
-  const lease = runningDaemon.hostTurns.lease("local", hostId, profile);
+  const { token } = await adapter<{ token: string }>("lease", { instance: profile });
   const joined = data<{ review?: Review }>(await cli(["join", handoff], "loop"));
   assert(joined.review?.threads.some(({ id }) => id === threadId), "join did not carry the agent's review");
   const agentId = "paseo:loop";
-  assert(runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "join did not give the session its Go button");
+  assert((await agents(path)).some(agent => agent.agentId === agentId), "join did not give the session its Go button");
 
   const ready = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await ready.waitFor({ state: "attached" });
@@ -148,13 +166,27 @@ try {
   await ready.click();
   const underway = page.locator('.wm-turn-agent[data-state="underway"]');
   await underway.waitFor({ state: "attached" });
-  const [signal] = runningDaemon.hostTurns.snapshot("local", hostId).signals;
+  const stream = await fetch(`${origin}/control/turn/events?hostId=${hostId}`, { headers: authorization, signal: AbortSignal.timeout(10_000) });
+  assert(stream.ok && stream.body, "The test host could not read its turn stream");
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  let frame = "";
+  try {
+    while (!frame.includes("\n\n")) {
+      const { value, done } = await reader.read();
+      assert(!done, "The turn stream ended before its initial snapshot");
+      frame += value;
+    }
+  } finally { await reader.cancel(); }
+  const payload = frame.split("\n").find(line => line.startsWith("data: "))?.slice(6);
+  assert(payload, "The turn stream did not contain a snapshot");
+  const [signal] = data<{ signals: { signalId: string; documentId: string; recipientId: string; text: string }[] }>(payload).signals;
   assert(signal, "Go did not deliver a signal to the test host");
-  assert.equal(signal.documentId, grant.documentId);
+  assert.equal(signal.documentId, documentId);
   assert.equal(signal.recipientId, agentId);
-  runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "claim");
-  runningDaemon.hostTurns.update("local", hostId, lease.token, signal.signalId, "accepted");
-  runningDaemon.hostTurns.activity("local", hostId, lease.token, agentId, true);
+  const receipt = { token, signalId: signal.signalId };
+  await adapter("claim", receipt);
+  await adapter("accepted", receipt);
+  await adapter("availability", { token, agentId, running: true });
 
   // Step 4. The Go carries the review: the agent replies from it, through MCP and the public CLI, with no call first.
   const carried = /<tether-review>([\s\S]*)<\/tether-review>/.exec(signal.text)?.[1];
@@ -207,8 +239,8 @@ try {
 
   // The Go stays underway through the agent's turn; it ends when the test host reports the agent idle.
   assert.equal(await underway.count(), 1, "The Go left underway before the host reported the turn finished");
-  runningDaemon.hostTurns.activity("local", hostId, lease.token, agentId, false);
-  assert.equal(runningDaemon.hostTurns.signal(signal.signalId)?.state, "completed");
+  await adapter("availability", { token, agentId, running: false });
+  assert.equal((await agents(path)).find(agent => agent.agentId === agentId)?.state, "ready");
   await ready.waitFor({ state: "attached" });
   // The turn's end acknowledged what the Go carried, so the next review holds only the user's edit.
   for (const next of [data<Review>(await tool("review", { doc: path }, "loop")), data<Review>(await cli(["review", path], "loop"))]) {
@@ -249,7 +281,7 @@ try {
   }
   const moved = current;
   await page.locator('.wm-turn-agent[data-state="ready"]').waitFor({ state: "attached" });
-  assert(runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "The Go registration did not survive the move");
+  assert((await agents(moved)).some(agent => agent.agentId === agentId), "The Go registration did not survive the move");
   const afterMove = editor.getByText("A line the agent wrote.", { exact: true });
   await afterMove.click();
   await page.keyboard.press(mac ? "Meta+ArrowRight" : "End");
@@ -261,10 +293,10 @@ try {
 
   // Step 10. Archive once from the reader's Folio and once from the CLI; adding the document again,
   // through the tools and through the CLI, restores it.
-  const archived = async () => data<{ data: { files: { id: string }[] } }>(await cli(["folio", "list", "--view", "archive"])).data.files.some(file => file.id === grant.documentId);
+  const archived = async () => data<{ data: { files: { id: string }[] } }>(await cli(["folio", "list", "--view", "archive"])).data.files.some(file => file.id === documentId);
   const fromReader = await page.evaluate(async documentId => (await fetch("folio/api/action", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archive", documentId }),
-  })).status, grant.documentId);
+  })).status, documentId);
   assert.equal(fromReader, 200, "The reader could not archive the document");
   assert(await archived(), "The reader's archive did not reach Folio");
   await tool("add", { doc: moved }, "loop");
@@ -275,14 +307,14 @@ try {
   assert(!await archived(), "Adding through the CLI did not restore the document");
 
   // The agent leaves through the tools, comes back with add, and leaves through the CLI; each time its Go button goes.
-  const hasButton = () => runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId);
+  const hasButton = async () => (await agents(moved)).some(agent => agent.agentId === agentId);
   assert.equal(await tool("leave", { doc: moved }, "loop"), "ok");
-  assert(!hasButton(), "leave through the tools did not remove the Go button");
+  assert(!await hasButton(), "leave through the tools did not remove the Go button");
   // The CLI names the session's Paseo host; this fixture's host reports no inventory for the tools to find it by.
   await cli(["add", moved], "loop");
-  assert(hasButton(), "add did not give the Go button back");
+  assert(await hasButton(), "add did not give the Go button back");
   assert.equal(await cli(["leave", moved], "loop"), "");
-  assert(!hasButton(), "leave through the CLI did not remove the Go button");
+  assert(!await hasButton(), "leave through the CLI did not remove the Go button");
 
   // Chromium reported no page errors throughout.
   assert.deepEqual(errors, []);
@@ -291,7 +323,10 @@ try {
     await browser?.close();
   } finally {
     try {
-      await daemon?.stop();
+      if (installed) {
+        await cli(["daemon", "stop"]);
+        await waitForDaemonStop(command, { env: cliEnv });
+      } else await daemon?.stop();
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

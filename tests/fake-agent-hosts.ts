@@ -6,13 +6,16 @@ import { join } from "node:path";
  * (evidence/G1.md): installing or adding turns a disabled plugin back on, Claude Code reads the plugin from its folder,
  * Codex copies it into its own cache and refuses to run while its home folder is missing, and removing what is absent
  * fails except for `codex plugin remove`. */
-export function fakeAgentHosts(codexHome: string) {
-  const state = {
+function initialState() {
+  return {
     claude: { marketplace: null as string | null, installed: false, enabled: false },
     codex: { marketplace: null as string | null, installed: false, enabled: false, plugins: true, listFails: false, signedIn: false },
     calls: [] as string[][],
     failOn: null as string | null,
   };
+}
+
+export function fakeAgentHosts(codexHome: string, state = initialState()) {
   const run = async (exe: string, args: string[]) => {
     state.calls.push([exe, ...args]);
     const key = [exe, ...args].join(" ");

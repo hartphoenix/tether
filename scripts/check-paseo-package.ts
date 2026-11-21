@@ -1,4 +1,5 @@
-import { cp, mkdir, mkdtemp, readFile, symlink, writeFile, rename } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, symlink, writeFile, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { setupPaseo, removeManagedPaseo } from "../src/cli/paseo-setup";
@@ -6,14 +7,9 @@ import { waitForDaemonStop } from "./wait-for-daemon-stop";
 
 const candidate = resolve(process.argv[2] ?? ""), executable = process.argv[3];
 if (!process.argv[2] || !executable) throw new Error("Usage: bun scripts/check-paseo-package.ts <candidate-directory> <paseo-cli>");
-const base = await mkdtemp("/tmp/tether-paseo-package-"), home = join(base, "paseo"), root = join(base, "installation/releases/one");
-await mkdir(home, { recursive: true });
-await mkdir(join(base, "user"));
-await cp(candidate, root, { recursive: true });
-await symlink(root, join(base, "installation/current"));
-const env = { HOME: join(base, "user"), PATH: `${root}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: "/tmp", TETHER_PROFILE: "paseo-package-check", TETHER_CONFIG_DIR: join(base, "tether-config"), TETHER_RUNTIME_DIR: join(base, "tether-runtime"), TETHER_SUPPRESS_BROWSER: "1" };
+const base = await mkdtemp(join(tmpdir(), "paseo-pkg-")), home = join(base, "paseo"), root = join(base, "installation/releases/one");
+const env = { HOME: join(base, "user"), PATH: `${root}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: base, PASEO_HOME: home, TETHER_SETUP_SKIP: "login_item,paseo_plugin", TETHER_PROFILE: "paseo-package-check", TETHER_CONFIG_DIR: join(base, "tether-config"), TETHER_RUNTIME_DIR: join(base, "tether-runtime"), TETHER_SUPPRESS_BROWSER: "1" };
 const configPath = join(home, "config.json");
-await writeFile(configPath, JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: false }));
 async function run(exe: string, args: string[]) {
   const child = Bun.spawn([exe, ...args], { env, stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => child.kill(), 45_000);
@@ -25,8 +21,15 @@ async function run(exe: string, args: string[]) {
 }
 const daemon = (...args: string[]) => run(executable, ["daemon", ...args, "--home", home]);
 const host = { id: "paseo" as const, installed: true, cli: executable, version: "0.11.2", active: false, connected: false };
+let started = false;
 try {
+  await mkdir(home, { recursive: true });
+  await mkdir(join(base, "user"));
+  await cp(candidate, root, { recursive: true });
+  await symlink(root, join(base, "installation/current"));
+  await writeFile(configPath, JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: false }));
   assert.match(await run(executable, ["--version"]), /0\.11\.2/);
+  started = true;
   await daemon("start", "--timeout", "30");
   const first = await setupPaseo(host, { root, home, run });
   assert.equal(first.status, "disabled");
@@ -50,9 +53,16 @@ try {
   await run(executable, ["plugin", "disable", "tether", "--home", home, "--json"]);
   assert.equal((await setupPaseo(host, { root: next, home, run })).enabled, false);
   assert.equal(await removeManagedPaseo(host, { root: next, home, run }), true);
-  console.log(`Paseo 0.11.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed. Evidence: ${base}`);
+  console.log(`Paseo 0.11.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
 } finally {
-  await daemon("stop").catch(() => {});
-  await run(join(root, "tether"), ["daemon", "stop"]).catch(() => {});
-  await waitForDaemonStop([join(root, "tether")], { env }).catch(() => {});
+  try {
+    if (started) {
+      const tether = join(root, "tether");
+      try { await daemon("stop"); }
+      finally {
+        await run(tether, ["daemon", "stop"]);
+        await waitForDaemonStop([tether], { env });
+      }
+    }
+  } finally { await rm(base, { recursive: true, force: true }); }
 }
