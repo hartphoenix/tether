@@ -80,6 +80,7 @@ let startAttempted = false;
 async function checkRuntime(): Promise<string> {
   await mkdir(home, { recursive: true });
   await mkdir(join(scratch, "user"));
+  await mkdir(env.TETHER_CONFIG_DIR);
   await writeFile(join(home, "config.json"), JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: true }));
   await mkdir(join(home, "plugin-settings/tether"), { recursive: true });
   await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", buttons: true, readerPanels: true } }));
