@@ -54,7 +54,6 @@ for (const id of ids) {
         expect(other.supports(f.recipientId, f.hostId, id === "codex-queue")).toBe(false);
       }
       expect(f.route.supports(f.recipientId, "wrong-host")).toBe(id === "paseo");
-      expect(f.route.instruction()).toContain(id === "pull" ? "turn wait" : id === "paseo" ? "tether-turn" : "Go presses");
       const signal = f.signal();
       if (id !== "paseo") f.turns.enqueue(signal);
       const first = await f.route.deliver(signal);

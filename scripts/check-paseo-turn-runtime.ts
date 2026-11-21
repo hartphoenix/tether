@@ -98,21 +98,20 @@ async function checkRuntime(): Promise<string> {
   const agents: string[] = JSON.parse(await inspect(1, "create"));
   const creatorPath = join(scratch, "created.md"), creatorBody = join(scratch, "created-body.txt");
   await writeFile(creatorBody, "# Creator fixture\n");
-  const created = JSON.parse(await run(resolve("tether"), ["document", "create", creatorPath, "--body-file", creatorBody], { PASEO_AGENT_ID: agents[3], TETHER_PASEO_HOST_ID: first.hostId }));
+  // An agent writes its document with its own tools, then adds it, which gives it a Go button.
+  await writeFile(creatorPath, await Bun.file(creatorBody).text());
+  const created = JSON.parse(await run(resolve("tether"), ["add", creatorPath, "--name", "Creator fixture", "--json"], { PASEO_AGENT_ID: agents[3], TETHER_PASEO_HOST_ID: first.hostId }));
   assert.equal(created.ok, true);
-  assert.equal(created.data.go.registered, true);
-  assert.equal(created.data.recipientId, `paseo:${agents[3]}`);
-  assert.equal(created.data.identity.name, "Creator fixture");
-  assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: creatorPath })).agents[0].agentId, created.data.identity.id);
-  assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[3])), [], "Creation must not send a turn");
+  assert.equal(created.data.go[0].registered, true);
+  assert.equal(created.data.go[0].name, "Creator fixture");
+  assert.equal((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: creatorPath })).agents[0].agentId, `paseo:${agents[3]}`);
+  assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[3])), [], "Adding must not send a turn");
   const paths = [join(scratch, "one.md"), join(scratch, "two.md")];
   for (let i=0;i<2;i++) {
     await writeFile(paths[i]!, "# Disposable transport check\n");
-    await controlRequest(tetherConfig, "/control/turn/register", { path: paths[i], actor: `Transport fixture ${i}`, agentId: `paseo:${agents[i]}`, hostId: first.hostId });
+    await controlRequest(tetherConfig, "/control/add", { doc: paths[i], name: `Transport fixture ${i}`, agent: `paseo:${agents[i]}`, hostId: first.hostId });
   }
-  const signal = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}`, operationId: "runtime-one" });
-  const replay = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}`, operationId: "runtime-one" });
-  assert.equal(replay.signalId, signal.signalId);
+  const signal = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}` });
   let ready = false;
   for (let i=0;i<80;i++) {
     const state = await controlRequest<any>(tetherConfig, "/control/turn/status", { path: paths[0] });
@@ -130,8 +129,10 @@ async function checkRuntime(): Promise<string> {
     id: signal.signalId, messageId: signal.signalId, text, prose: "", state: "dispatching", attachments: [], draftIds: [],
     wire: JSON.stringify({ text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } }),
   }), true);
-  await controlRequest(tetherConfig, "/control/turn/takeover", { path: paths[0], roleId: `paseo:${agents[0]}`, expectedRecipient: `paseo:${agents[0]}`, agentId: `paseo:${agents[2]}`, hostId: first.hostId });
-  const replacement = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}`, operationId: "runtime-takeover" });
+  const firstDocument = (await controlRequest<any>(tetherConfig, "/control/folio/list", {})).files.find((file: { path: string }) => file.path.endsWith("/one.md")).id;
+  const takeover = await controlRequest<any>(tetherConfig, "/control/turn/adapter", { action: "agent-menu", hostId: first.hostId, input: { action: "prompt", documentId: firstDocument, agentId: `paseo:${agents[0]}`, workspaceId: "workspace" } });
+  await controlRequest(tetherConfig, "/control/join", { handoff: /handoff:[a-f0-9-]{36}/.exec(takeover.prompt)![0], agent: `paseo:${agents[2]}`, hostId: first.hostId });
+  const replacement = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[0], agentId: `paseo:${agents[0]}` });
   let replacementReady = false;
   for (let attempt = 0; attempt < 50; attempt++) {
     if ((await controlRequest<any>(tetherConfig, "/control/turn/status", { path: paths[0] })).agents[0]?.state === "ready") { replacementReady = true; break; }
@@ -143,7 +144,7 @@ async function checkRuntime(): Promise<string> {
   assert.ok(replacementInputs[0].text.includes(replacement.signalId));
   assert.equal(JSON.parse(await inspect(1, "timeline", agents[0])).length, 1, "Retired session must receive no new invitation");
   await host("plugin", "disable", "tether", "--json");
-  const held = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[1], agentId: `paseo:${agents[1]}`, operationId: "runtime-held" });
+  const held = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[1], agentId: `paseo:${agents[1]}` });
   await run(resolve("tether"), ["daemon", "stop"]);
   // Explicitly start the isolated authority, then let the host restore its saved invitation.
   await Bun.sleep(200);
@@ -189,12 +190,8 @@ async function checkRuntime(): Promise<string> {
     const metadata = JSON.parse(await inspect(1, "metadata", recipient));
     assert.equal(metadata.agent.status, "closed", "Restart must leave the provider closed until Go");
     assert.ok(!metadata.agent.archivedAt);
-    if (index === 1) await controlRequest(tetherConfig, "/control/turn/register", {
-      path: paths[index], actor: "Transport fixture 1", agentId: `paseo:${agents[1]}`, hostId: first.hostId,
-    });
-    const resumed = await controlRequest<any>(tetherConfig, "/control/turn/send", {
-      path: paths[index], agentId: `paseo:${agents[index]}`, operationId: `runtime-resume-${index}`,
-    });
+    if (index === 1) await controlRequest(tetherConfig, "/control/add", { doc: paths[index], agent: `paseo:${agents[1]}`, hostId: first.hostId });
+    const resumed = await controlRequest<any>(tetherConfig, "/control/turn/send", { path: paths[index], agentId: `paseo:${agents[index]}` });
     let completed = false;
     for (let attempt = 0; attempt < 80; attempt++) {
       const state = await controlRequest<any>(tetherConfig, "/control/turn/status", { path: paths[index] });
@@ -209,7 +206,7 @@ async function checkRuntime(): Promise<string> {
   const before = JSON.parse(await inspect(1, "list")) as { id: string; workspaceId?: string; provider: string; model: string }[];
   const workspaceId = before.find(agent => agent.id === agents[3])?.workspaceId;
   assert.ok(workspaceId, "The fixture agent belongs to a workspace");
-  const document = await controlRequest<any>(tetherConfig, "/control/document/read", { path: creatorPath });
+  const document = { documentId: (await controlRequest<any>(tetherConfig, "/control/folio/list", {})).files.find((file: { path: string }) => file.path.endsWith("/created.md")).id };
   const menu = (input: object) => controlRequest<any>(tetherConfig, "/control/turn/adapter", { action: "agent-menu", hostId: first.hostId, input: { documentId: document.documentId, workspaceId, ...input } });
   let choices;
   for (let attempt = 0; attempt < 100; attempt++) {

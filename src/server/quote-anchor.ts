@@ -6,7 +6,6 @@ import { prepareMarkdown } from "../core/markdown-codec";
 import { remarkEmptyParagraphs } from "../core/markdown-empty-paragraphs";
 import { createAnchor, type AnnotationAnchor } from "../core/annotation-ledger";
 import { bodyRevision } from "../core/index";
-import { createHash } from "node:crypto";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkEmptyParagraphs);
 type Node = { type: string; value?: string; url?: string; identifier?: string; lang?: string; children?: Node[] };
@@ -36,10 +35,6 @@ export function markdownProjectionDetails(body: string): { projection: string; b
 }
 export function markdownProjection(body: string): string { return markdownProjectionDetails(body).projection; }
 
-function candidateId(revision: string, quote: string, start: number): string {
-  return `q-${createHash("sha256").update(JSON.stringify([revision, quote, start])).digest("hex")}`;
-}
-
 type QuoteContext = { prefix?: string; suffix?: string };
 
 function matchesContext(projection: string, quote: string, start: number, options: QuoteContext): boolean {
@@ -47,44 +42,32 @@ function matchesContext(projection: string, quote: string, start: number, option
     && (options.suffix === undefined || projection.startsWith(options.suffix, start + quote.length));
 }
 
-export function quoteCandidates(body: string, quote: string, options: QuoteContext & { maxBytes?: unknown; limit?: unknown } = {}) {
-  if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request", status: 400 });
-  const revision = bodyRevision(body);
-  const projection = markdownProjection(body);
-  const maxBytes = Math.max(2048, Math.min(typeof options.maxBytes === "number" ? options.maxBytes : 8192, 65536));
-  const limit = Math.max(1, Math.min(typeof options.limit === "number" ? options.limit : 10, 100));
-  const candidates: Array<{ candidateId: string; before: string; after: string; prefix: string; suffix: string }> = [];
+/** The places a quote occurs that its context allows, each with the text around it, which an agent passes back as `prefix` or `suffix`. */
+export function quoteCandidates(body: string, quote: string, options: QuoteContext = {}) {
+  const projection = markdownProjection(body), limit = 10;
+  const candidates: Array<{ prefix: string; suffix: string }> = [];
   let omitted = false;
-  let start = projection.indexOf(quote);
-  const result = { bodyRevision: revision, candidates, omitted, maxBytes };
-  while (start >= 0) {
-    if (matchesContext(projection, quote, start, options)) {
-      const candidate = { candidateId: candidateId(revision, quote, start), before: projection.slice(Math.max(0, start - 120), start), after: projection.slice(start + quote.length, start + quote.length + 120) };
-      candidates.push({ ...candidate, prefix: candidate.before, suffix: candidate.after });
-      if (candidates.length > limit || Buffer.byteLength(JSON.stringify(result)) > maxBytes - 100) { candidates.pop(); omitted = true; break; }
-    }
-    start = projection.indexOf(quote, start + 1);
+  for (let start = projection.indexOf(quote); start >= 0; start = projection.indexOf(quote, start + 1)) {
+    if (!matchesContext(projection, quote, start, options)) continue;
+    if (candidates.length === limit) { omitted = true; break; }
+    candidates.push({ prefix: projection.slice(Math.max(0, start - 120), start), suffix: projection.slice(start + quote.length, start + quote.length + 120) });
   }
-  return { ...result, omitted };
+  return { candidates, omitted };
 }
 
-export function anchorForQuote(body: string, quote: string, revision: string, options: QuoteContext & { candidateId?: string } = {}): AnnotationAnchor {
-  if (!quote.trim()) throw Object.assign(new Error("A nonempty quote is required."), { code: "invalid_request" });
+export function anchorForQuote(body: string, quote: string, revision: string, options: QuoteContext = {}): AnnotationAnchor {
+  if (!quote.trim()) throw Object.assign(new Error("quote needs the passage's text."), { code: "invalid_request", status: 400 });
   const projection = markdownProjection(body);
   let start = projection.indexOf(quote);
-  if (start < 0) throw Object.assign(new Error("The quote is not in the current document."), { code: "quote_not_found", status: 409 });
+  if (start < 0) throw Object.assign(new Error("That quote isn't in the document as it reads rendered. Quote rendered text, without Markdown syntax."), { code: "quote_not_found", status: 409 });
   let selected = -1;
   while (start >= 0) {
-    if ((!options.candidateId || candidateId(revision, quote, start) === options.candidateId)
-      && matchesContext(projection, quote, start, options)) {
-      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Supply prefix or suffix, or read quote-candidates."), { code: "quote_ambiguous", status: 409, details: quoteCandidates(body, quote, options) });
+    if (matchesContext(projection, quote, start, options)) {
+      if (selected >= 0) throw Object.assign(new Error("The quote occurs more than once. Pass the prefix or suffix of one of the candidates."), { code: "quote_ambiguous", status: 409, details: quoteCandidates(body, quote, options) });
       selected = start;
     }
     start = projection.indexOf(quote, start + 1);
   }
-  if (selected < 0) {
-    if (options.candidateId) throw Object.assign(new Error("The quote candidate is unavailable. Read candidates again."), { code: "quote_candidate_stale", status: 409 });
-    throw Object.assign(new Error("The quote with its context is not in the current document."), { code: "quote_not_found", status: 409, details: quoteCandidates(body, quote) });
-  }
+  if (selected < 0) throw Object.assign(new Error("The quote is in the document, but not with that prefix or suffix. Use one of the candidates."), { code: "quote_not_found", status: 409, details: quoteCandidates(body, quote) });
   return createAnchor(projection, selected, selected + quote.length, revision as `sha256:${string}`);
 }

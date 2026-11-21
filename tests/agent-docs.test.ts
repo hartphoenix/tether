@@ -8,7 +8,7 @@ import { commandPrefix, commandSpecs } from "../src/cli/commands";
 import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { mcpInstructions, mcpTools } from "../src/server/mcp";
-import { operations } from "../src/shared/operations";
+import { verbNamed } from "../src/shared/operations";
 
 // Removed by the rebuild; add a term when a build removes a feature from public text.
 const removedTerms = [
@@ -21,6 +21,17 @@ const removedTerms = [
   /path-scoped/i,
   /Phosphor/i,
   /skills merge/i,
+  /document save/i,
+  /document create/i,
+  /recents add/i,
+  /review_start/,
+  /set_status/,
+  /operation_id/,
+  /expected_sequence/,
+  /\bactor\b/,
+  /agent_id/,
+  /\bpresence\b/i,
+  /\blease\b/i,
 ];
 
 const roots: string[] = [], daemons: TetherDaemon[] = [];
@@ -33,11 +44,9 @@ test("the HTTP API's tool table matches the operation table", async () => {
   const rows = toolRows(await httpApi());
   expect(rows).toHaveLength(8);
   expect(rows.map(([name]) => name!.slice(1, -1))).toEqual(mcpTools.map(tool => tool.name));
-  for (const [name, readOnly, , routes] of rows) {
-    const operation = operations.find(item => item.name === name!.slice(1, -1))!;
-    expect(readOnly).toBe(operation.readOnly ? "yes" : "no");
-    const documented = routes!.match(/`[^`]+`/g)!.map(route => route.slice(1, -1));
-    for (const command of operation.commands.filter(command => command.mcp !== false)) expect(documented).toContain(command.httpRoute);
+  for (const [name, readOnly] of rows) {
+    const verb = verbNamed(name!.slice(1, -1))!;
+    expect(readOnly).toBe(verb.readOnly ? "yes" : "no");
   }
 });
 

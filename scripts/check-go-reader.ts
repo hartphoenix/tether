@@ -4,6 +4,9 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { startDaemon } from "../src/server/server";
+
+/** An agent verb, as the agent's session calls it over HTTP. */
+const control = (daemon: { origin: string }, verb: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(JSON.stringify(value)); return value; });
 import { resolveConfig } from "../src/server/config";
 
 const directory = await mkdtemp("/tmp/tether-go-reader-");
@@ -24,18 +27,19 @@ try {
   await empty.waitFor({ state: "attached" });
   if (!await empty.isVisible()) await page.locator("#comment").click();
   await empty.click();
-  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("turn assign"));
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes(" join "));
   const assignment = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(assignment.split("\n\n").length, 2);
   daemon.hostTurns.lease("local", "fixture-host", "reader-check");
-  await daemon.turnOperation("assign", { handoff: /handoff:[a-f0-9-]{36}/.exec(assignment)![0], name: "Reader fixture", agentId: "paseo:fixture", hostId: "fixture-host" });
+  await control(daemon, "join", { handoff: /handoff:[a-f0-9-]{36}/.exec(assignment)![0], agent: "paseo:fixture", hostId: "fixture-host" });
+  await control(daemon, "review", { doc: `id:${documentId}`, agent: "paseo:fixture", name: "Reader fixture" });
   const button = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await button.waitFor({ state: "attached" });
   // The comments drawer contains Go on small screens.
   if (!await button.isVisible()) await page.locator("#comment").click();
   await button.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy role takeover prompt" }).click();
-  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("turn takeover"));
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("Take over this agent"));
   assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, 0);
   await page.locator(".wm-turn-caption").filter({ hasText: "Reader fixture" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rename agent…" }).click();
@@ -44,7 +48,7 @@ try {
   await page.getByRole("button", { name: "Take the next turn: Renamed role", exact: true }).waitFor();
   const takeover = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(takeover.split("\n\n").length, 2);
-  await daemon.turnOperation("takeover", { handoff: /handoff:[a-f0-9-]{36}/.exec(takeover)![0], agentId: "paseo:replacement", hostId: "fixture-host" });
+  await control(daemon, "join", { handoff: /handoff:[a-f0-9-]{36}/.exec(takeover)![0], agent: "paseo:replacement", hostId: "fixture-host" });
   await button.click();
   await page.locator('.wm-turn-agent[data-state="underway"]').waitFor();
   const signal = daemon.hostTurns.snapshot("local", "fixture-host").signals[0]!;
@@ -81,9 +85,9 @@ try {
   await page.getByRole("menuitem", { name: "Copy prompt", exact: true }).click();
   await page.getByText("New agent assignment prompt copied.", { exact: true }).waitFor();
   const additional = await page.evaluate(() => navigator.clipboard.readText());
-  assert(additional.includes("turn assign"));
+  assert(additional.includes(" join "));
   assert(additional.includes("another agent"));
-  await daemon.turnOperation("assign", { handoff: /handoff:[a-f0-9-]{36}/.exec(additional)![0], agentId: "paseo:additional", hostId: "fixture-host" });
+  await control(daemon, "join", { handoff: /handoff:[a-f0-9-]{36}/.exec(additional)![0], agent: "paseo:additional", hostId: "fixture-host" });
   await page.waitForFunction(() => document.querySelectorAll('.wm-turn-agent[data-state="ready"]').length === 2);
   assert.equal(daemon.hostTurns.subscriptions().length, 2);
   assert.equal(daemon.hostTurns.snapshot("local", "fixture-host").signals.length, signalCount);

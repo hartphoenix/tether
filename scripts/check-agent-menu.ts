@@ -32,7 +32,8 @@ try {
         const result = await runCli(args, { config, env: { PASEO_AGENT_ID: engineName, TETHER_PASEO_HOST_ID: 'host' } });
         assert.equal(result.exitCode, 0, JSON.stringify(result.response));
       };
-      await cli(['turn', 'register', path, '--label', 'Legacy document label', '--actor', `Builder ${engineName}`]);
+      daemon.hostTurns.lease('local', 'host', 'fixture');
+      await cli(['add', path, '--name', `Builder ${engineName}`]);
       const grant = await daemon.service.open(path);
       const body = await daemon.service.read(grant.documentId);
       await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
@@ -157,7 +158,7 @@ try {
       const snapshot = await daemon.service.read(grant.documentId);
       const visual = (snapshot.annotations.threads as import('../src/core/index').DerivedThread[]).find(t => t.anchor.visual)!;
       const replyPath = join(directory, 'reply.txt'); await writeFile(replyPath, 'An agent reply in the image drawer.');
-      await cli(['reply', path, visual.id, '--actor', 'Builder', '--body-file', replyPath, '--operation-id', `visual-reply-${engineName}`]);
+      await cli(['reply', path, visual.id, '--body-file', replyPath]);
       await page.evaluate(() => dispatchEvent(new Event('online')));
       const badge = page.locator('.milkdown-image-block .wm-visual-badge');
       await badge.filter({ hasText: '2' }).waitFor(); await badge.click();

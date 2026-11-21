@@ -10,7 +10,6 @@ export abstract class PushRoute implements TurnRoute {
   abstract readonly id: string;
   abstract readonly prefix: string;
   abstract readonly abilities: RouteAbilities;
-  abstract instruction(): string;
   abstract attempt(context: PushContext): PushAttempt;
   protected bridge(context: PushContext, agent: "claude" | "codex", via: "message" | "type", description: string): PushAttempt {
     const { session, signal, options } = context;

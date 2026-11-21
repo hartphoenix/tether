@@ -84,7 +84,7 @@ The plugin carries two skills. The [review skill](integrations/agents/tether-rev
 
 For an agent without a plugin, copy or link the skills from Tether's installation into its skills directory; see [other agents](docs/guide/agent-setup.md#other-agents).
 
-Agents can also use the [CLI reference](docs/reference/cli.md) directly. It covers reading only the relevant comments and context, replying in threads, making safe edits, and registering finished documents in Folio.
+Agents can also use the [CLI reference](docs/reference/cli.md) directly. It covers reading what's new, replying in threads, and adding documents to the Folio; an agent edits files with its own tools.
 
 ## Help and development
 

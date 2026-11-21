@@ -14,7 +14,9 @@ test('Folio prompts target either listed document without granting reader access
   const cli = async (args: string[], agent = 'builder') => (await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: 'host' } })).response as any;
   try {
     const paths = [join(directory, 'one.md'), join(directory, 'two.md')];
-    for (const path of paths) { await writeFile(path, `# ${basename(path)}\n`); expect((await cli(['turn', 'register', path, '--actor', 'Builder'])).ok).toBe(true); }
+    // The adding agent gets its Go button only while its host is connected.
+    daemon.hostTurns.lease('local', 'host', 'test');
+    for (const path of paths) { await writeFile(path, `# ${basename(path)}\n`); expect((await cli(['add', path, '--name', 'Builder'])).data.go[0].registered).toBe(true); }
     const ids = (await cli(['folio', 'list'])).data.files.map((file: any) => file.id) as string[];
     expect(ids).toHaveLength(2);
     const launch = await fetch((await controlRecentsLaunch(config)).url, { redirect: 'manual' });
@@ -27,22 +29,21 @@ test('Folio prompts target either listed document without granting reader access
     expect((await prompt(`path=${encodeURIComponent(paths[0]!)}&add=1`)).status).toBe(400);
     expect((await prompt(`documentId=${ids[0]}&agentId=missing`)).status).toBe(400);
     expect((await prompt(`documentId=${ids[0]}&agentId=paseo:builder&add=1`)).status).toBe(400);
-    daemon.hostTurns.lease('local', 'host', 'test');
     for (const [index, id] of ids.entries()) {
       const take = await prompt(`documentId=${id}&agentId=paseo:builder`);
       expect(take.ok).toBe(true);
       expect(take.headers.get('cache-control')).toBe('no-store');
       const takeoverText = (await take.json() as any).prompt;
-      expect(takeoverText).toContain('turn takeover');
+      expect(takeoverText).toContain(' join ');
       const add = await prompt(`documentId=${id}&add=1`);
       expect(add.ok).toBe(true);
       const text = (await add.json() as any).prompt;
       const handoff = /handoff:[a-f0-9-]{36}/.exec(text)![0];
-      expect((await cli(['turn', 'assign', handoff], `new-${index}`)).ok).toBe(true);
+      expect((await cli(['join', handoff], `new-${index}`)).ok).toBe(true);
       expect(daemon.hostTurns.subscriptions().find(s => s.agentId === `paseo:new-${index}`)?.documentId).toBe(id);
-      const takeover = await cli(['turn', 'takeover', /handoff:[a-f0-9-]{36}/.exec(takeoverText)![0]], `replacement-${index}`);
+      const takeover = await cli(['join', /handoff:[a-f0-9-]{36}/.exec(takeoverText)![0]], `replacement-${index}`);
       expect(takeover.ok).toBe(true);
-      expect(takeover.data.context.document.body).toBe(`# ${basename(daemon.service.store.documentById(id)!.path)}\n`);
+      expect(takeover.data.news).toContain(daemon.service.store.documentById(id)!.path);
     }
     const grant = await daemon.service.open(paths[0]!);
     const reader = await fetch((await daemon.launchView(grant.documentId)).url, { redirect: 'manual' });

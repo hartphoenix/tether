@@ -48,18 +48,6 @@ test("relink refuses a save aimed at the old file and preserves central reviews 
   service.store.close();
 });
 
-test("registered remote history remains readable without current file bytes", async () => {
-  const {path} = await fixture(), store = new PrivateStore(), remote = store.ensureLocation("offline",path);
-  store.appendEvent({path:{documentId:remote.id},event:{type:"comment",id:"comment",seq:1,actor:"human",createdAt:new Date().toISOString(),body:"History",anchor:anchor()},operationId:"op",payloadHash:"hash"});
-  const service = new DocumentService({store}), session = await service.openById(remote.id);
-  await expect(service.read(session.documentId)).rejects.toMatchObject({code:"connector_disconnected"});
-  const history = service.history(remote.id);
-  expect(history).toMatchObject({documentId:remote.id,bodyRevision:null,anchorContext:"unavailable"});
-  expect("threads" in history && history.threads[0]!.excerpt).toBe("History");
-  expect("body" in history).toBe(false);
-  store.close();
-});
-
 test("service relocation registers local files under the selected machine rather than old schema defaults", async () => {
   const {root,path} = await fixture(), database = join(root,"private.sqlite");
   let store = new PrivateStore(database);
@@ -72,22 +60,6 @@ test("service relocation registers local files under the selected machine rather
   expect(store.documentById(original.id)?.machine_id).toBe(original.machine_id);
   expect(store.listDocuments()).toHaveLength(2);
   store.close();
-});
-
-test("body-free history retains bounded pagination for large review messages", async () => {
-  const {path} = await fixture(), service = new DocumentService(), session = await service.open(path);
-  const snapshot = await service.appendEvent({ type: "comment", documentId: session.documentId,actor:"human",body:"Review ".repeat(1200),anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
-  const threadId = (snapshot.annotations.events[0] as {id:string}).id;
-  await service.appendEvent({documentId:session.documentId,event:{type:"reply",actor:"human",threadId,body:"Second"},expectedBodyRevision:bodyRevision("Body\n")});
-  await unlink(path);
-  // Pages hold whole messages: the long first message is cut, and the reply waits for the next page.
-  const first = service.history(session.documentId,{threadId,maxBytes:2048,limit:1});
-  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(2048);
-  expect("messages" in first && first.messages).toEqual([expect.objectContaining({truncated:true})]);
-  expect(first.continuation).toBeString();
-  const second = service.history(session.documentId,{threadId,maxBytes:2048,limit:1,continuation:first.continuation!});
-  expect("messages" in second && second.messages).not.toEqual("messages" in first && first.messages);
-  service.store.close();
 });
 
 test("failed remote registration does not leave an unverified catalog record", async () => {

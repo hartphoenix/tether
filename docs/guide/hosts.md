@@ -52,9 +52,9 @@ Each agent working on a document gets a **Go** button. How a press reaches the a
 | --- | --- |
 | Paseo | The Tether Paseo plugin sends the press into the agent's session. The plugin must be connected. |
 | cmux 0.65.2 or later | cmux delivers the press to Claude Code or Codex without typing into the terminal. |
-| Other terminals and older cmux | The agent receives presses by keeping `tether turn wait` running. |
+| Other terminals and older cmux | The agent receives presses by keeping `tether wait` running. |
 
-Any press cmux can't deliver waits for `tether turn wait`. The [CLI reference](../reference/cli.md#handoffs-and-delivery) gives the exact conditions.
+Any press cmux can't deliver waits for `tether wait`. The [CLI reference](../reference/cli.md#delivery) gives the exact conditions.
 
 A press is always accepted. If the agent is in the middle of a turn, Paseo steers the turn. For an agent in cmux, Tether holds the press until cmux reports the agent idle; a later press replaces one still held. A Go carries every comment the agent hasn't handled, with its passage, so the agent can answer without reading the document first; a press typed into a cmux terminal carries only the document's ID.
 

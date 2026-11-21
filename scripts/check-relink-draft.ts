@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
@@ -76,7 +76,9 @@ try {
 
   const moved = await reopenAfter("move", "recorded", async path => {
     const target = join(directory, "move", "moved.md");
-    await controlRequest(config, "/control/document/move", { path, target });
+    // The file moves outside Tether; Tether records the move and follows it.
+    await rename(path, target);
+    await controlRequest(config, "/control/moved", { doc: path, to: target });
     return target;
   });
   assert(!(await moved.page.locator("body").innerText()).includes(RECOVERED_DRAFT_CONFLICT_MESSAGE), "A draft from before a move was held");

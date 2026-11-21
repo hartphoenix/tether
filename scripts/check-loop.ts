@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser } from "playwright";
@@ -31,15 +31,11 @@ let browser: Browser | undefined;
 
 type ReviewThread = {
   id: string;
-  selection?: { text: string };
-  messages?: { body: string }[];
+  quote?: string;
+  status?: string;
+  messages?: { author: string; body: string }[];
 };
-
-type ToolResults = {
-  review_start: { threads: ReviewThread[]; changes?: string };
-  reply: { mutation: unknown };
-  thread: { thread: { status: string } };
-};
+type Review = { threads: ReviewThread[]; changes?: string };
 
 try {
   await mkdir(home);
@@ -55,8 +51,9 @@ try {
   daemon = runningDaemon;
   const controlToken = await readControlToken(config);
 
-  async function tool<Name extends keyof ToolResults>(name: Name, args: Record<string, unknown>): Promise<ToolResults[Name]> {
-    const response = await fetch(`${runningDaemon.origin}/mcp`, {
+  /** An agent tool call, as the Paseo agent `session` (Paseo's plugin names it in the URL), or an unknown caller. Returns its text. */
+  async function tool(name: string, args: Record<string, unknown>, session?: string): Promise<string> {
+    const response = await fetch(`${runningDaemon.origin}/mcp${session ? `?callerAgentId=${session}` : ""}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -70,19 +67,21 @@ try {
     };
     const content = result?.content[0]?.text;
     assert(response.ok && !result?.isError && typeof content === "string", `${name} failed: ${content ?? JSON.stringify(error)}`);
-    return JSON.parse(content) as ToolResults[Name];
+    return content;
   }
+  const data = <T>(text: string) => JSON.parse(text) as T;
 
-  /** The public CLI against this service, as an agent or the human runs it; returns its `data`. */
-  async function cli(...args: string[]): Promise<any> {
+  /** The public CLI against this service, as the agent session `session` or the human, when none; returns what it printed. */
+  async function cli(args: string[], session?: string): Promise<string> {
     const child = Bun.spawn([process.execPath, "src/cli/public.ts", ...args], {
       cwd: resolve(import.meta.dir, ".."),
-      env: { PATH: process.env.PATH, HOME: home, TETHER_PROFILE: profile, TETHER_CONFIG_DIR: configDir, TETHER_RUNTIME_DIR: runtimeDir },
+      env: { PATH: process.env.PATH, HOME: home, TETHER_PROFILE: profile, TETHER_CONFIG_DIR: configDir, TETHER_RUNTIME_DIR: runtimeDir,
+        ...(session ? { PASEO_AGENT_ID: session, TETHER_PASEO_HOST_ID: hostId } : {}) },
       stdout: "pipe", stderr: "pipe",
     });
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     assert.equal(exitCode, 0, `tether ${args[0]}: ${stderr || stdout}`);
-    return JSON.parse(stdout).data;
+    return stdout.trim();
   }
 
   // Step 1. Open the document in Chromium.
@@ -101,7 +100,7 @@ try {
   await passage.waitFor();
   await page.waitForFunction(() => !document.querySelector<HTMLElement>("#editor")!.inert);
 
-  // Step 2. Comment on a selection and verify the anchor through review_start.
+  // Step 2. Comment on a selection and verify the anchor through review.
   await editor.focus();
   await passage.evaluate(paragraph => {
     const text = paragraph.firstChild;
@@ -122,10 +121,9 @@ try {
   await composer.locator("textarea").fill("Loop comment");
   await composer.getByRole("button", { name: "Comment", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
-  const review = await tool("review_start", { doc: path, actor: "Loop observer" });
-  const anchored = review.threads.find(({ selection, messages }) =>
-    selection?.text.includes("first passage") && messages?.[0]?.body === "Loop comment");
-  assert(anchored, "review_start did not return the comment on the selected passage");
+  const review = data<Review>(await tool("review", { doc: path, name: "Loop observer" }));
+  const anchored = review.threads.find(({ quote, messages }) => quote === "first passage" && messages?.[0]?.body === "Loop comment");
+  assert(anchored, "review did not return the comment on the selected passage");
   const threadId = anchored.id;
 
   // Step 3. Assign Go from the clipboard and accept its signal as the test host.
@@ -134,16 +132,15 @@ try {
   await empty.waitFor({ state: "attached" });
   if (!await empty.isVisible()) await railToggle.click();
   await empty.click();
-  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("turn assign"));
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes(" join "));
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   const handoff = /handoff:[a-f0-9-]{36}/.exec(prompt)?.[0];
-  assert(handoff, "The clipboard assignment prompt did not contain a handoff");
+  assert(handoff, "The clipboard prompt did not contain a handoff");
   const lease = runningDaemon.hostTurns.lease("local", hostId, profile);
-  const assignment = await runningDaemon.turnOperation("assign", {
-    handoff, name: actor, agentId: "paseo:loop", hostId,
-  }) as { recipientId?: unknown } | undefined;
-  const agentId = assignment?.recipientId;
-  assert(typeof agentId === "string", "Go assignment did not return a recipient ID");
+  const joined = data<{ review?: Review }>(await cli(["join", handoff], "loop"));
+  assert(joined.review?.threads.some(({ id }) => id === threadId), "join did not carry the agent's review");
+  const agentId = "paseo:loop";
+  assert(runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "join did not give the session its Go button");
 
   const ready = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await ready.waitFor({ state: "attached" });
@@ -162,15 +159,13 @@ try {
   // Step 4. The Go carries the review: the agent replies from it, through MCP and the public CLI, with no call first.
   const carried = /<tether-review>([\s\S]*)<\/tether-review>/.exec(signal.text)?.[1];
   assert(carried, "The Go did not carry the review");
-  const turnReview = JSON.parse(carried) as ToolResults["review_start"];
+  const turnReview = JSON.parse(carried) as Review;
   assert(turnReview.threads.some(({ id, messages }) =>
     id === threadId && messages?.[0]?.body === "Loop comment"), "The Go did not carry the comment");
-  await tool("reply", {
-    doc: path, actor, agent_id: agentId, id: threadId, text: "Reply through the tools", operation_id: crypto.randomUUID(),
-  });
+  assert.equal(await tool("reply", { doc: path, thread: threadId, body: "Reply through the tools", name: actor }, "loop"), "ok");
   const replyFile = join(directory, "reply.md");
   await writeFile(replyFile, "Reply through the CLI");
-  await cli("reply", path, threadId, "--actor", actor, "--agent-id", agentId, "--body-file", replyFile, "--operation-id", crypto.randomUUID());
+  assert.equal(await cli(["reply", path, threadId, "--body-file", replyFile], "loop"), "", "A CLI reply with no news printed something");
 
   // Step 5. See both replies in the same page.
   const card = page.locator(`.wm-thread-card[data-thread-id="${threadId}"]`);
@@ -187,12 +182,12 @@ try {
   await cliReply.waitFor({ timeout: 10_000 });
   assert.equal(navigations, 0, "The reader navigated after opening the document");
 
-  // Step 6. Resolve in the reader and verify the thread through MCP.
+  // Step 6. Resolve in the reader and verify the thread through the tools and the CLI.
   const resolveThread = card.getByRole("button", { name: "Resolve", exact: true });
   await resolveThread.click();
   await resolveThread.waitFor({ state: "hidden" });
-  const resolved = await tool("thread", { doc: path, id: threadId });
-  assert.equal(resolved.thread.status, "resolved");
+  assert.equal(data<ReviewThread>(await tool("thread", { doc: path, thread: threadId }, "loop")).status, "resolved");
+  assert.equal(data<ReviewThread>(await cli(["thread", path, threadId], "loop")).status, "resolved");
 
   // Step 7. Save an edit during the agent's turn; its next review carries the edited line in `changes`.
   const line = editor.getByText("A second line to edit.", { exact: true });
@@ -216,9 +211,14 @@ try {
   assert.equal(runningDaemon.hostTurns.signal(signal.signalId)?.state, "completed");
   await ready.waitFor({ state: "attached" });
   // The turn's end acknowledged what the Go carried, so the next review holds only the user's edit.
-  const next = await tool("review_start", { doc: path, actor, agent_id: agentId });
-  const addedLines = (next.changes ?? "").split("\n").filter(line => line.startsWith("+"));
-  assert.deepEqual(addedLines, [`+${editedLine}`], "The agent's next review did not show the single edited line in changes");
+  for (const next of [data<Review>(await tool("review", { doc: path }, "loop")), data<Review>(await cli(["review", path], "loop"))]) {
+    const addedLines = (next.changes ?? "").split("\n").filter(line => line.startsWith("+"));
+    assert.deepEqual(addedLines, [`+${editedLine}`], "The agent's next review did not show the single edited line in changes");
+  }
+  // Acknowledged, through the tools; the CLI's acknowledge after it has nothing to say.
+  assert.equal(await tool("acknowledge", { doc: path }, "loop"), "ok");
+  assert.equal(await cli(["acknowledge", path], "loop"), "");
+  assert.equal(data<Review>(await cli(["review", path], "loop")).changes, undefined, "Acknowledged changes came back");
 
   /** Wait until a file holds a line, as a save reaches disk. */
   async function onDisk(file: string, text: string): Promise<string> {
@@ -229,42 +229,54 @@ try {
     return body;
   }
 
-  // Step 8. Save once from the CLI, naming the body revision and the location it read; the reader shows it.
-  const read = await cli("document", "read", path);
-  const cliBody = join(directory, "cli-body.md");
-  await writeFile(cliBody, `${read.body.trimEnd()}\n\nA line saved from the CLI.\n`);
-  await cli("document", "save", path, "--expected-body-revision", read.bodyRevision, "--expected-location-version", String(read.locationVersion), "--body-file", cliBody);
-  await editor.getByText("A line saved from the CLI.", { exact: true }).waitFor({ timeout: 10_000 });
+  // Step 8. The agent edits the file with its own tools; the reader shows the edit.
+  await writeFile(path, `${(await readFile(path, "utf8")).trimEnd()}\n\nA line the agent wrote.\n`);
+  await editor.getByText("A line the agent wrote.", { exact: true }).waitFor({ timeout: 10_000 });
   // The reader holds edits until its user has seen an incoming change.
   await page.getByRole("button", { name: "Mark all as seen", exact: true }).click();
 
-  // Step 9. Move the file with the CLI. The open view, its Go button and the conversation follow the
-  // document's ID; the reader's next save lands at the new path with no repair step.
-  const moved = join(directory, "moved", "document.md");
+  // Step 9. The agent moves the file itself and records the move, once through the CLI and once
+  // through the tools. The open view, its Go button and the conversation follow the document's ID;
+  // the reader's next save lands at the new path with no repair step.
   await mkdir(join(directory, "moved"));
-  assert.equal((await cli("document", "move", path, moved)).documentId, grant.documentId);
+  let current = path;
+  for (const [index, via] of (["cli", "tools"] as const).entries()) {
+    const to = join(directory, "moved", `document-${index}.md`);
+    await rename(current, to);
+    if (via === "cli") assert.equal(await cli(["moved", current, to], "loop"), "");
+    else assert.equal(await tool("moved", { doc: current, to }, "loop"), "ok");
+    current = to;
+  }
+  const moved = current;
   await page.locator('.wm-turn-agent[data-state="ready"]').waitFor({ state: "attached" });
   assert(runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "The Go registration did not survive the move");
-  const afterMove = editor.getByText("A line saved from the CLI.", { exact: true });
+  const afterMove = editor.getByText("A line the agent wrote.", { exact: true });
   await afterMove.click();
   await page.keyboard.press(mac ? "Meta+ArrowRight" : "End");
   await page.keyboard.type(" Saved after the move.");
   await page.keyboard.press(mac ? "Meta+s" : "Control+s");
-  await onDisk(moved, "A line saved from the CLI. Saved after the move.");
-  assert.equal((await tool("thread", { doc: moved, id: threadId })).thread.status, "resolved", "The conversation did not follow the move");
+  await onDisk(moved, "A line the agent wrote. Saved after the move.");
+  assert.equal(data<ReviewThread>(await tool("thread", { doc: moved, thread: threadId }, "loop")).status, "resolved", "The conversation did not follow the move");
   assert.equal(navigations, 0, "The reader navigated after the move");
 
-  // Step 10. Archive once from the reader's Folio and once from the CLI.
-  const archived = async () => (await cli("folio", "list", "--view", "archive")).files.some((file: { id: string }) => file.id === grant.documentId);
+  // Step 10. Archive once from the reader's Folio and once from the CLI; adding the document again,
+  // through the tools and through the CLI, restores it.
+  const archived = async () => data<{ data: { files: { id: string }[] } }>(await cli(["folio", "list", "--view", "archive"])).data.files.some(file => file.id === grant.documentId);
   const fromReader = await page.evaluate(async documentId => (await fetch("folio/api/action", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archive", documentId }),
   })).status, grant.documentId);
   assert.equal(fromReader, 200, "The reader could not archive the document");
   assert(await archived(), "The reader's archive did not reach Folio");
-  await cli("folio", "restore", moved);
-  assert(!await archived(), "The restore did not reach Folio");
-  await cli("folio", "archive", moved);
+  await tool("add", { doc: moved }, "loop");
+  assert(!await archived(), "Adding through the tools did not restore the document");
+  await cli(["folio", "archive", moved]);
   assert(await archived(), "The CLI's archive did not reach Folio");
+  await cli(["add", moved], "loop");
+  assert(!await archived(), "Adding through the CLI did not restore the document");
+
+  // The agent leaves; its Go button goes.
+  assert.equal(await tool("leave", { doc: moved }, "loop"), "ok");
+  assert(!runningDaemon.hostTurns.agents(grant.documentId).some(agent => agent.agentId === agentId), "leave did not remove the Go button");
 
   // Chromium reported no page errors throughout.
   assert.deepEqual(errors, []);
@@ -280,4 +292,4 @@ try {
   }
 }
 
-console.log("Loop check passed: open, comment, Go carrying the comment, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, a reader edit in the agent's next changes, a CLI save, a move the view follows, and archives from the reader and the CLI.");
+console.log("Loop check passed: open, comment, join from the copied prompt, Go carrying the comment, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, a reader edit in the agent's next changes, acknowledge, the agent's own edit in the reader, recorded moves the view follows, archives restored by add, and leave.");

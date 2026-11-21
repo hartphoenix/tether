@@ -21,7 +21,7 @@ test('source launchers and a cold daemon ignore caller env files but keep explic
     await chmod(dotenv, 0o000);
     expect((await run('mdreview', 'daemon', 'status')).data.running).toBe(false);
     const path = join(directory, 'document.md'); await writeFile(path, '# Test\n');
-    expect((await run('mdreview', 'recents', 'add', path)).ok).toBe(true);
+    expect((await run('mdreview', 'add', path, '--json')).ok).toBe(true);
     // Only a service without the account check (Linux) has a control token.
     if (process.platform === 'darwin') expect(await Bun.file(join(env.TETHER_RUNTIME_DIR, 'control.token')).exists()).toBe(false);
     else await unlink(join(env.TETHER_RUNTIME_DIR, 'control.token'));

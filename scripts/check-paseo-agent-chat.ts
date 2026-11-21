@@ -45,7 +45,9 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const path = join(directory, `${name}.md`), roleId = `paseo:${name}`;
       await writeFile(path, '# Agent chat\n\nA passage for review.\n');
-      await cli(['turn', 'register', path, '--actor', `Builder ${name}`], name, host);
+      /** Registration and handover need the host connected; the check runs with it disconnected. */
+      const connected = async (step: () => Promise<unknown>) => { const { token } = daemon.hostTurns.lease('local', host, 'chat-fixture'); try { await step(); } finally { daemon.hostTurns.release('local', host, token); } };
+      await connected(() => cli(['add', path, '--name', `Builder ${name}`], name, host));
       const grant = await daemon.service.open(path), body = await daemon.service.read(grant.documentId);
       await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
       let page = await context.newPage();
@@ -128,7 +130,9 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       await chat.waitFor();
       const queued = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/api/agent-chat'));
       await chat.click(); assert.equal((await queued).status(), 200);
-      await cli(['turn', 'takeover', path, '--role-id', roleId, '--expected-recipient', roleId], `${name}-replacement`, host);
+      // The role is handed over the way the reader does it: a copied takeover prompt that the new session joins.
+      const { prompt } = await daemon.turnOperation('adapter', { action: 'agent-menu', hostId: host, input: { action: 'prompt', documentId: grant.documentId, agentId: roleId, workspaceId: 'workspace' } }) as { prompt: string };
+      await connected(() => cli(['join', /handoff:[a-f0-9-]{36}/.exec(prompt)![0]], `${name}-replacement`, host));
       await hub.pullOnce();
       const batch = await hub.pump(-1, true, true);
       assert.equal(batch.intents.length, 1);
@@ -147,7 +151,7 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
         await hub.ack([intent.id]);
       } finally { release(); releaseBrowser(); }
       // A role without a current Go session remains renameable, with chat hidden.
-      await cli(['turn', 'unregister', path], `${name}-replacement`, host);
+      await cli(['leave', path], `${name}-replacement`, host);
       await page.locator(`.wm-message-author[data-author-id="${roleId}"]`).first().press('ContextMenu');
       await page.waitForTimeout(100);
       assert.equal(await chat.count(), 0);

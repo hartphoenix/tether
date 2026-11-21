@@ -101,11 +101,11 @@ export type LocalTurnOptions = {
 const TICKET_MS = 15_000, RETRY_MS = 10_000;
 type Wait = { turn: { signalId: string; cursor: string; sequence: number; requestedAt: string; path: string; agentId: string }; review?: unknown } | { turn: null; cursor: string };
 
-const PULL_REASON = "Waiting for the agent's turn wait";
+const PULL_REASON = "Waiting for the agent's tether wait";
 const SESSION_ENDED = "The agent's cmux session ended.";
 const cursorOf = (signal: HostSignal) => `pull:${signal.signalId}`;
 const recipient = (s: { agentId: string; recipientId?: string }) => s.recipientId ?? s.agentId;
-/** A press sent to a cmux surface records it; a press claimed by turn wait does not. */
+/** A press sent to a cmux surface records it; a press claimed by tether wait does not. */
 const pushed = (signal: HostSignal) => typeof (signal.position as { surfaceId?: unknown } | undefined)?.surfaceId === "string";
 
 /**
@@ -113,7 +113,7 @@ const pushed = (signal: HostSignal) => typeof (signal.position as { surfaceId?: 
  * held. Claude Code in cmux: a cmux agent message, which wakes it through its hooks. Codex in cmux:
  * `codex queue` when it is a client of Codex's shared daemon; otherwise the line is typed, only at
  * an empty idle prompt as cmux reads it. Everything else, and any cmux press that can't be pushed,
- * waits for the agent's `turn wait`. Never falls back to Paseo.
+ * waits for the agent's `tether wait`. Never falls back to Paseo.
  */
 export class LocalTurnDelivery {
   private readonly instance = `local:${crypto.randomUUID()}`;
@@ -184,7 +184,7 @@ export class LocalTurnDelivery {
   constructor(private readonly turns: HostTurns, private readonly options: LocalTurnOptions) {
     this.routes = [new CmuxClaudeRoute(this), new CodexQueueRoute(this), new CmuxTypeRoute(this), new PullRoute(this)];
   }
-  /** The agent's own turn wait claims a pulled Go; until then the registration says nobody is listening. */
+  /** The agent's own tether wait claims a pulled Go; until then the registration says nobody is listening. */
   async deliverPull(signal: HostSignal): Promise<Receipt> {
     return receiptOf(this.turns.signal(signal.signalId) ?? signal);
   }
@@ -262,17 +262,17 @@ export class LocalTurnDelivery {
   /** A connected local host alone does not mean a recipient can hear Go. */
   private async unavailable(hostId: LocalHostId, recipientId: string, documentId: string): Promise<string | undefined> {
     if (this.waiting.has(JSON.stringify([documentId, recipientId]))) return undefined;
-    if (hostId !== LOCAL_HOSTS.cmux) return "The agent is not listening; run turn wait";
+    if (hostId !== LOCAL_HOSTS.cmux) return "The agent is not listening; run tether wait";
     const observed = await this.observation(recipientId);
     const session = observed.session;
-    if (!session) return "No cmux surface runs this agent; run cmux hooks setup or turn wait";
+    if (!session) return "No cmux surface runs this agent; run cmux hooks setup or tether wait";
     const probe = this.options.probe ?? (this.options.alive ? (pid: number) => this.options.alive!(pid, session.startedAt!) : (pid: number) => { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code === "EPERM"; } });
     if (!observed.valid || session.pid === undefined || !await probe(session.pid)) {
       observed.valid = false; observed.queue = false;
-      return "The agent's cmux process is not running; run turn wait";
+      return "The agent's cmux process is not running; run tether wait";
     }
     if (observed.queue) return undefined;
-    if (!await this.options.sendReady()) return "The cmux bridge is unavailable; run turn wait";
+    if (!await this.options.sendReady()) return "The cmux bridge is unavailable; run tether wait";
     return undefined;
   }
 
@@ -383,7 +383,7 @@ export class LocalTurnDelivery {
   }
 
   /**
-   * `turn wait` for a role this daemon delivers. Rearming with the returned cursor completes that
+   * `tether wait` for a role this daemon delivers. Rearming with the returned cursor completes that
    * turn; any other wait returns an accepted, unconfirmed turn again to the same recipient only.
    */
   async pull(input: { documentId: string; roleId: string; recipientId: string; after?: string; timeoutMs: number; abort?: AbortSignal }): Promise<Wait> {

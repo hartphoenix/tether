@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
+
+/** An agent verb, as the agent's session calls it over HTTP. */
+const control = (daemon: { origin: string }, verb: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(JSON.stringify(value)); return value; });
 import { CONNECTION_MESSAGE, UNEXPECTED_MESSAGE } from "../src/shared/errors";
 
 const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
@@ -110,9 +113,11 @@ try {
   if (!await empty.isVisible()) await page.locator("#comment").click();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await empty.click();
-  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("turn assign"));
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes(" join "));
   const assignment = await page.evaluate(() => navigator.clipboard.readText());
-  await daemon.turnOperation("assign", { handoff: /handoff:[a-f0-9-]{36}/.exec(assignment)![0], name: "Sol", agentId: "paseo:sol", hostId: "fixture-host" });
+  const handoff = /handoff:[a-f0-9-]{36}/.exec(assignment)![0];
+  await control(daemon, "join", { handoff, agent: "paseo:sol", hostId: "fixture-host" });
+  await control(daemon, "review", { doc: path, agent: "paseo:sol", name: "Sol" });
   const go = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await go.waitFor();
   // The press itself can fail before any host sees it; the host's own failures arrive on the socket.

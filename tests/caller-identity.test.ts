@@ -25,17 +25,17 @@ async function fixture() {
     const response = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", ...options.headers },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc, ...args }, ...(options.meta ? { _meta: options.meta } : {}) } }) });
     const { result } = await response.json() as any;
-    return { isError: result.isError as boolean | undefined, data: JSON.parse(result.content[0].text) };
+    return { isError: result.isError as boolean | undefined, data: JSON.parse(result.content[0].text) as Record<string, any> };
   };
   const cli = async (args: string[], env: Record<string, string>) => (await runCli(args, { config, env, readBody: async () => "A note." })).response as any;
   return { daemon, doc, sessions, call, cli, session, identities: daemon.service.store.identities };
 }
 
-test("a Claude caller is known from the process behind its connection, on every call, without agent_id", async () => {
+test("a Claude caller is known from the process behind its connection, on every call, without agent", async () => {
   const f = await fixture();
   await f.session("conversation-1");
-  const first = await f.call("review_start", { actor: "Claude reviewer" });
-  const second = await f.call("review_start", { actor: "Claude reviewer" });
+  const first = await f.call("review", { name: "Claude reviewer" });
+  const second = await f.call("review", { name: "Claude reviewer" });
   expect(first.isError).toBeUndefined(); expect(second.isError).toBeUndefined();
   // Identified: no ID to carry, and the second call is the same agent, not a clash.
   expect(first.data.agent).toBeUndefined(); expect(second.data.agent).toBeUndefined();
@@ -45,10 +45,10 @@ test("a Claude caller is known from the process behind its connection, on every 
 test("/clear starts a new identity even on a kept-alive connection", async () => {
   const f = await fixture();
   await f.session("before-clear");
-  expect((await f.call("review_start", { actor: "Before clear" })).data.agent).toBeUndefined();
+  expect((await f.call("review", { name: "Before clear" })).data.agent).toBeUndefined();
   // Claude Code rewrites its record when /clear starts a new conversation; the connection may stay open.
   await f.session("after-clear");
-  expect((await f.call("review_start", { actor: "After clear" })).data.agent).toBeUndefined();
+  expect((await f.call("review", { name: "After clear" })).data.agent).toBeUndefined();
   expect(f.identities.find("claude:before-clear")?.name).toBe("Before clear");
   expect(f.identities.find("claude:after-clear")?.name).toBe("After clear");
 });
@@ -56,19 +56,20 @@ test("/clear starts a new identity even on a kept-alive connection", async () =>
 test("a failed Claude lookup issues an ID, and the ID the agent passes wins over the lookup", async () => {
   const f = await fixture();
   // No record for the owning process: Tether can't tell, so it issues an ID.
-  const issued = await f.call("review_start", { actor: "Unknown host" });
-  expect(issued.data.agent).toMatchObject({ issued: true, name: "Unknown host", next: expect.stringContaining(`agent_id ${issued.data.agent.id}`) });
+  const issued = await f.call("review", { name: "Unknown host" });
+  expect(issued.data.agent).toStartWith("tether:");
+  expect(issued.data.news).toContain("issued you the ID in `agent`");
   // A record for another process, or a malformed one, is no identification either.
   await f.session("someone-else", 9999);
-  expect((await f.call("review_start", { actor: "Still unknown" })).data.agent.issued).toBe(true);
+  expect((await f.call("review", { name: "Still unknown" })).data.agent).toStartWith("tether:");
   await writeFile(join(f.sessions, "4242.json"), "{");
-  expect((await f.call("review_start", { actor: "Malformed" })).data.agent.issued).toBe(true);
+  expect((await f.call("review", { name: "Malformed" })).data.agent).toStartWith("tether:");
   // A subagent sharing its parent's connection keeps its own issued identity.
   await f.session("parent");
-  await f.call("review_start", { actor: "Parent" });
-  const sub = await f.call("review_start", { actor: "Subagent", agent_id: issued.data.agent.id });
+  await f.call("review", { name: "Parent" });
+  const sub = await f.call("review", { name: "Subagent", agent: issued.data.agent });
   expect(sub.isError).toBeUndefined(); expect(sub.data.agent).toBeUndefined();
-  expect(f.identities.find(issued.data.agent.id)?.name).toBe("Unknown host");
+  expect(f.identities.find(issued.data.agent)?.name).toBe("Unknown host");
   expect(f.identities.find("claude:parent")?.name).toBe("Parent");
 });
 
@@ -76,14 +77,14 @@ test("the CLI and the agent tools resolve one conversation to one identity", asy
   const f = await fixture();
   // Claude Code: the CLI's session variable and the connection's session record.
   await f.session("shared-claude");
-  expect((await f.cli(["pending", f.doc, "--actor", "Claude pair"], { CLAUDE_CODE_SESSION_ID: "shared-claude" })).ok).toBe(true);
-  expect((await f.call("review_start", { actor: "ignored" })).data.agent).toBeUndefined();
+  expect((await f.cli(["review", f.doc, "--name", "Claude pair"], { CLAUDE_CODE_SESSION_ID: "shared-claude" })).ok).toBe(true);
+  expect((await f.call("review", { name: "ignored" })).data.agent).toBeUndefined();
   // Codex: the CLI's thread variable and the call's metadata.
-  expect((await f.cli(["pending", f.doc, "--actor", "Codex pair"], { CODEX_THREAD_ID: "shared-thread" })).ok).toBe(true);
-  expect((await f.call("review_start", { actor: "ignored" }, { meta: { threadId: "shared-thread" } })).data.agent).toBeUndefined();
+  expect((await f.cli(["review", f.doc, "--name", "Codex pair"], { CODEX_THREAD_ID: "shared-thread" })).ok).toBe(true);
+  expect((await f.call("review", { name: "ignored" }, { meta: { threadId: "shared-thread" } })).data.agent).toBeUndefined();
   // Codex in Paseo: Paseo's agent ID, from the environment and from the plugin's header, wins over the thread.
-  expect((await f.cli(["pending", f.doc, "--actor", "Paseo pair"], { PASEO_AGENT_ID: "paseo-agent", CODEX_THREAD_ID: "inner-thread" })).ok).toBe(true);
-  expect((await f.call("review_start", { actor: "ignored" }, { meta: { threadId: "inner-thread" }, headers: { "tether-paseo-agent-id": "paseo-agent" } })).data.agent).toBeUndefined();
+  expect((await f.cli(["review", f.doc, "--name", "Paseo pair"], { PASEO_AGENT_ID: "paseo-agent", CODEX_THREAD_ID: "inner-thread" })).ok).toBe(true);
+  expect((await f.call("review", { name: "ignored" }, { meta: { threadId: "inner-thread" }, headers: { "tether-paseo-agent-id": "paseo-agent" } })).data.agent).toBeUndefined();
   expect(["claude:shared-claude", "codex:shared-thread", "paseo:paseo-agent"].map(id => f.identities.find(id)?.name)).toEqual(["Claude pair", "Codex pair", "Paseo pair"]);
   expect(f.identities.find("codex:inner-thread")).toBeUndefined();
 });

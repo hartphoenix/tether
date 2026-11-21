@@ -197,5 +197,14 @@ export function addFormatThree(db: Database): void {
       seq INTEGER PRIMARY KEY REFERENCES body_revisions(seq) ON DELETE CASCADE,
       baseline TEXT NOT NULL
     );
+    -- How far each agent was shown a thread by reading it whole, and how far it acknowledged that.
+    CREATE TABLE thread_views (
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      consumer TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      shown_seq INTEGER NOT NULL,
+      acknowledged_seq INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (document_id, consumer, thread_id)
+    );
   `);
 }

@@ -154,7 +154,7 @@ test("a Folio click becomes one reader tab for an executor", async () => {
   await hub.ack(linked.intents.map(intent => intent.id));
 }, 60_000);
 
-test("an agent's open and an agent's recents add each light only its own workspace's button", async () => {
+test("an agent's open and an agent's add each light only its own workspace's button", async () => {
   process.env.TETHER_PASEO_WORKSPACE_ID = "ws-agent";
   try {
     const opened = await fixtureCli(["open", join(project, "agent.md")]);
@@ -166,8 +166,8 @@ test("an agent's open and an agent's recents add each light only its own workspa
     expect(noticed.intents).toEqual([]);
 
     process.env.TETHER_PASEO_WORKSPACE_ID = "ws-other";
-    const added = await fixtureCli(["recents", "add", join(project, "research.md")]);
-    expect(added.response).toMatchObject({ ok: true, data: { announced: true } });
+    const added = await fixtureCli(["add", join(project, "research.md")]);
+    expect(added.response).toMatchObject({ ok: true });
     const both = await until(false, batch => batch.notices["ws-other"]?.name === "Research");
     expect(both.notices["ws-other"]).toEqual({ path: join(project, "research.md"), name: "Research" });
   } finally { delete process.env.TETHER_PASEO_WORKSPACE_ID; }
@@ -184,11 +184,11 @@ test("pinning round-trips through Folio", async () => {
 
 test("embedded Folios mint directly and route row opens to their own workspace", async () => {
   // Folio only opens registered paths; it does not grant arbitrary filesystem access.
-  await fixtureCli(["folio", "add", join(project, "plan.md"), join(project, "notes.md")]);
+  await fixtureCli(["add", join(project, "plan.md"), join(project, "notes.md")]);
   for (const workspaceId of ["ws-embed-a", "ws-embed-b"]) {
     process.env.TETHER_PASEO_WORKSPACE_ID = workspaceId;
     try {
-      await fixtureCli(["recents", "add", join(project, "notes.md")]);
+      await fixtureCli(["add", join(project, "notes.md")]);
       await until(false, batch => batch.notices[workspaceId]?.path === join(project, "notes.md"));
     } finally { delete process.env.TETHER_PASEO_WORKSPACE_ID; }
     const launch = await hub.folioView(workspaceId);

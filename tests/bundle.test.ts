@@ -219,7 +219,7 @@ test("the service records when each agent host reaches it, and doctor reports it
   const f = await fakeHome();
   let clock = new Date("2026-11-18T12:00:00Z");
   const record = hostContactRecorder(f.config, () => clock);
-  const initialize = (query: string) => handleMcp(new Request(`http://127.0.0.1/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) }), async () => ({}), "test", record);
+  const initialize = (query: string) => handleMcp(new Request(`http://127.0.0.1/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) }), async () => ({}), "test", () => ({ error: { code: "x", message: "x" } }), record);
   expect((await f.doctor()).hosts.map(item => item.message)).toEqual(["Claude Code hasn't reached Tether yet.", "Codex hasn't reached Tether yet."]);
   await initialize("?host=claude&callerAgentId=");
   await initialize("?host=elsewhere");

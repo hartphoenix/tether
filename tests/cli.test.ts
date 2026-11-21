@@ -63,9 +63,9 @@ test.each([
 test.each([
   [["setup", "--agent-directory", "x"], "Unknown flag for setup."],
   [["setup", "--skills", "tetherball"], "Unknown flag for setup."],
-  [["skills", "list"], "Unknown command."],
-  [["skills", "read", "id"], "Unknown command."],
-  [["skills", "merge", "id"], "Unknown command."],
+  [["skills", "list"], "Tether has no such command. Run tether --help for its commands."],
+  [["skills", "read", "id"], "Tether has no such command."],
+  [["skills", "merge", "id"], "Tether has no such command."],
 ] as const)("the CLI refuses removed skill options or commands %j", async (args, message) => {
   const result = await runCli([...args]);
   expect(result).toMatchObject({ exitCode: 2, response: { ok: false, error: { code: "usage" } } });
@@ -84,9 +84,9 @@ test("opens the indexed recent file through the normal path-scoped launch", asyn
   const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
-  await runCli(["folio", "add", first], { config });
+  await runCli(["add", first], { config, env: {} });
   await Bun.sleep(2);
-  await runCli(["folio", "add", second], { config });
+  await runCli(["add", second], { config, env: {} });
   const opened: string[] = [];
   const result = await runCli(["recent", "2"], { config, open: async (url) => { opened.push(url); } });
   expect(result.response).toMatchObject({ ok: true, command: "recent", data: { path: await realpath(first), opened: true } });
@@ -285,11 +285,8 @@ test("adds a recent file quietly while still synchronizing the host", async () =
   daemons.push(daemon);
   await daemon.ready;
 
-  const result = await runCli(["recents", "add", path], { config, host });
-  expect(result).toMatchObject({
-    exitCode: 0,
-    response: { ok: true, command: "recents.add", data: { added: [{ path: await realpath(path) }] } },
-  });
+  const result = await runCli(["add", path], { config, host, env: {} });
+  expect(result).toMatchObject({ exitCode: 0, output: "Edit the file with your own tools; nothing in it needs preserving.", response: { ok: true, command: "add", data: { added: [await realpath(path)] } } });
   expect(synchronized.at(-1)).toEqual([await realpath(path)]);
 });
 
@@ -311,18 +308,9 @@ test("returns registration success with an actionable warning when host synchron
   daemons.push(daemon);
   await daemon.ready;
 
-  const result = await runCli(["recents", "add", path], { config, host });
-  expect(result).toMatchObject({
-    exitCode: 0,
-    response: {
-      ok: true,
-      command: "recents.add",
-      data: {
-        added: [{ path: await realpath(path) }],
-        warnings: [{ code: "host_sync_failed", details: { code: "host_sync_failed", message: "Host update failed" } }],
-      },
-    },
-  });
+  const result = await runCli(["add", path], { config, host, env: {} });
+  expect(result).toMatchObject({ exitCode: 0, response: { ok: true, command: "add", data: { added: [await realpath(path)] } } });
+  expect(result.output).toEndWith("The Folio has it, but Tether couldn't update the host's recent-document shortcuts.");
 });
 
 test("uses a documented structured usage failure", async () => {
@@ -335,14 +323,14 @@ test("rejects malformed review input before reading a body or discovering a daem
   let reads = 0;
   const path = "/tmp/--literal.md";
   for (const argv of [
-    ["pending", path, "--actor", "assistant", "--unknown"],
-    ["pending", path, "--actor", "assistant", "--actor", "other"],
-    ["reply", path, "thread-1", "--actor", "assistant", "--body-file", "-"],
-    ["acknowledge", path, "--actor", "assistant", "--through", "3"],
-    ["threads", path, "--status", "stale"],
-    ["resolve", path, "thread-1", "--actor", "assistant", "--operation-id", "op", "--expected-thread-sequence", "0"],
-    ["reply", path, "thread-1", "--actor", "assistant", "--body-file", "-", "--operation-id", "op", "--expected-thread-sequence", "1"],
-    ["acknowledge", path, "--actor", "assistant", "--operation-id", "op", "--cursor", "r-old"],
+    ["review", path, "--unknown"],
+    ["review", path, "--name", "a", "--name", "b"],
+    ["reply", path, "thread-1"],
+    ["reply", path, "thread-1", "--body", "x", "--body-file", "-"],
+    ["reply", path, "thread-1", "--resolve", "--reopen"],
+    ["acknowledge", path, "--through", "3"],
+    ["reply", path, "thread-1", "--body-file", "-", "--expected-thread-sequence", "1"],
+    ["acknowledge", path, "--cursor", "r-old"],
   ]) {
     const result = await runCli(argv, { readBody: async () => { reads += 1; return "must not be read"; } });
     expect(result).toMatchObject({ exitCode: 2, response: { error: { code: "usage" } } });
@@ -362,7 +350,8 @@ test("provides command-specific help without daemon work", async () => {
       command: "help",
       data: {
         command: "acknowledge",
-        usage: "tether acknowledge <file> [--actor <name>] [--agent-id <id>] --operation-id <id> [--consumer <consumer>]",
+        usage: "tether acknowledge <doc>",
+        description: "After a review you started yourself, record that you handled it: its changes, and the threads you didn't reply to. A Go's turn acknowledges itself.",
       },
     },
   });
@@ -392,13 +381,10 @@ test("creates a private comment from a server-resolved quote", async () => {
   daemons.push(daemon);
   await daemon.ready;
 
-  const created = await runCli([
-    "comment", path, "--actor", "assistant", "--agent-id", "assistant", "--quote", "quoted passage",
-    "--body-file", "-", "--operation-id", "comment-1",
-  ], { config, readBody: async () => "Please review this passage." });
-  expect(created.response).toMatchObject({ ok: true, command: "comment", data: { mutation: { operationId: "comment-1", appliedSequence: 1 } } });
+  const created = await runCli(["comment", path, "--quote", "quoted passage", "--body-file", "-"], { config, env: { CODEX_THREAD_ID: "assistant" }, readBody: async () => "Please review this passage." });
+  expect(created.response).toMatchObject({ ok: true, command: "comment", data: { thread: expect.stringMatching(/^a-/) } });
   expect(await readFile(path, "utf8")).toBe("A quoted passage.\n");
-  expect((await runCli(["threads", path, "--status", "open"], { config })).response).toMatchObject({ ok: true, command: "threads", data: { threads: [{ status: "open" }] } });
+  expect(JSON.parse((await runCli(["review", path, "--all"], { config, env: {} })).output!)).toMatchObject({ threads: [{ quote: "quoted passage", messages: [{ body: "Please review this passage." }] }] });
 });
 
 test("accepts tokenless control and closes each command's temporary grant", async () => {
@@ -411,15 +397,15 @@ test("accepts tokenless control and closes each command's temporary grant", asyn
   daemons.push(daemon);
   await daemon.ready;
 
-  const tokenless = await fetch(`${daemon.origin}/control/document/read`, {
+  const tokenless = await fetch(`${daemon.origin}/control/review`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path }),
+    body: JSON.stringify({ doc: path }),
   });
   expect(tokenless.status).toBe(200);
-  expect(await tokenless.json()).toMatchObject({ body: "Private document\n" });
+  expect(await tokenless.json()).toMatchObject({ threads: [] });
 
-  expect((await runCli(["document", "read", path], { config })).exitCode).toBe(0);
+  expect((await runCli(["review", path], { config, env: {} })).exitCode).toBe(0);
 });
 
 test("runs the private review workflow with retry-safe mutations", async () => {
@@ -444,47 +430,29 @@ test("runs the private review workflow with retry-safe mutations", async () => {
   });
   const threadId = (seeded.annotations.events[0] as { id: string }).id;
 
-  const read = await runCli(["document", "read", path], { config });
-  expect(read.exitCode).toBe(0);
-  expect(read.response).toMatchObject({ protocol: 1, ok: true, command: "document.read", data: { body: "Review target\n", bodyRevision: initial.bodyRevision } });
-
-  const selection = { text: "Review", truncated: false, status: "located", projectionStart: 0, projectionEnd: 6 };
-  expect(read.response).toMatchObject({data:{review:{threads:[{id:threadId,selection}],continuation:null}}});
-  expect((await runCli(["threads",path],{config})).response).toMatchObject({data:{threads:[{selection}]}});
-  expect((await runCli(["thread",path,threadId],{config})).response).toMatchObject({data:{thread:{selection},messages:[{body:"Please revise and explain."}]}});
-  const pending = await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config });
-  expect(pending.response).toMatchObject({ ok: true, command: "pending", data: { threads: [{ id: threadId, status: "open", selection }] } });
-  expect(JSON.stringify(pending.response)).not.toContain('"thread"');
-  expect(JSON.stringify(pending.response)).not.toContain("Review target");
-  expect(pending.response).not.toHaveProperty("data.cursor");
-
-  expect((await runCli(["thread", path, threadId], { config })).response).toMatchObject({ ok: true, command: "thread", data: { thread: { id: threadId, status: "open" } } });
-  const replyArgs = ["reply", path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--body-file", "-", "--operation-id", "reply-1"];
-  const reply = await runCli(replyArgs, { config, readBody: async () => "Applied the requested revision.\nSecond line." });
-  expect(reply.response).toMatchObject({ ok: true, command: "reply", data: { mutation: { operationId: "reply-1", appliedSequence: 2, replayed: false } } });
-  const replay = await runCli(replyArgs, { config, readBody: async () => "Applied the requested revision.\nSecond line." });
-  expect(replay.response).toMatchObject({ ok: true, command: "reply", data: { mutation: { operationId: "reply-1", appliedSequence: 2, replayed: true } } });
-  expect((await runCli(["resolve", path, threadId, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "resolve-1"], { config })).response).toMatchObject({ ok: true, command: "resolve", data: { mutation: { operationId: "resolve-1", appliedSequence: 3 } } });
-
+  const env = { CODEX_THREAD_ID: "assistant" };
+  const review = await runCli(["review", path, "--name", "Assistant"], { config, env });
+  expect(JSON.parse(review.output!)).toEqual({ threads: [{ id: threadId, quote: "Review", messages: [{ author: "hart", body: "Please revise and explain." }] }] });
+  expect(review.output).not.toContain("Review target");
+  expect(JSON.parse((await runCli(["thread", path, threadId], { config, env })).output!)).toMatchObject({ id: threadId, quote: "Review", messages: [{ body: "Please revise and explain." }] });
+  const reply = await runCli(["reply", path, threadId, "--body-file", "-", "--resolve"], { config, env, readBody: async () => "Applied the requested revision.\nSecond line." });
+  expect(reply).toMatchObject({ exitCode: 0, output: "", response: { ok: true, command: "reply", data: { thread: threadId } } });
+  const replay = await runCli(["reply", path, threadId, "--body-file", "-"], { config, env, readBody: async () => "Applied the requested revision.\nSecond line." });
+  expect(replay.output).toBe("Your earlier identical reply landed; this one wasn't applied.");
+  expect(JSON.parse((await runCli(["thread", path, threadId], { config, env })).output!)).toMatchObject({ status: "resolved" });
   expect(await readFile(path, "utf8")).toBe("Review target\n");
-  const saved = await runCli(["document", "save", path, "--expected-body-revision", initial.bodyRevision, "--body-file", "-"], {
-    config,
-    readBody: async () => "Revised by agent.\n\nMultiline body.\n",
-  });
-  expect(saved.response).toMatchObject({ ok: true, command: "document.save", data: { bodyRevision: bodyRevision("Revised by agent.\n\nMultiline body.\n") } });
-  expect(await readFile(path, "utf8")).toBe("Revised by agent.\n\nMultiline body.\n");
-  expect((await runCli(["document","read",path],{config})).response).toMatchObject({data:{review:{threads:[{selection:{text:"Review",status:"orphaned",projectionStart:null,lastKnown:{projectionStart:0,projectionEnd:6}}}]}}});
 
-  expect((await runCli(["acknowledge", path, "--actor", "assistant", "--agent-id", "assistant", "--operation-id", "ack-1"], { config })).response).toMatchObject({ ok: true, command: "acknowledge", data: { mutation: { operationId: "ack-1", appliedSequence: 1, replayed: false } } });
-  expect((await runCli(["pending", path, "--actor", "assistant", "--agent-id", "assistant"], { config })).response).toMatchObject({ ok: true, data: { threads: [] } });
+  // The agent edits the file itself; the passage it quoted is gone.
+  await writeFile(path, "Revised by agent.\n\nMultiline body.\n");
+  expect(JSON.parse((await runCli(["review", path, "--all"], { config, env })).output!).threads[0]).toEqual({ id: threadId, status: "resolved" });
+  expect(JSON.parse((await runCli(["thread", path, threadId], { config, env })).output!)).toMatchObject({ quote: "Review", orphaned: true });
+  expect((await runCli(["acknowledge", path], { config, env })).output).toBe("");
+  expect(JSON.parse((await runCli(["review", path], { config, env })).output!)).toEqual({ threads: [] });
 
-  const conflict = await runCli(["document", "save", path, "--expected-body-revision", initial.bodyRevision, "--body-file", "-"], { config, readBody: async () => "Stale overwrite\n" });
-  expect(conflict).toMatchObject({ exitCode: 1, response: { ok: false, command: "document.save", error: { code: "conflict", details: { outcome: "not_applied" } } } });
-  expect(JSON.stringify(conflict.response)).not.toContain("Inspect current state before retrying");
-  const missing = await runCli(["document", "read", join(directory, "missing.md")], { config });
-  expect(missing).toMatchObject({ exitCode: 1, response: { error: { code: "document_not_found" } } });
-  const invalidThread = await runCli(["thread", path, "missing-thread"], { config });
-  expect(invalidThread).toMatchObject({ exitCode: 1, response: { error: { code: "thread_not_found" } } });
+  const missing = await runCli(["review", join(directory, "missing.md")], { config, env });
+  expect(missing.exitCode).toBe(1);
+  const invalidThread = await runCli(["thread", path, "missing-thread"], { config, env });
+  expect(invalidThread).toMatchObject({ exitCode: 1, response: { error: { code: "thread_not_found", message: "This document has no such thread. `review` with `all` lists its threads." } } });
 });
 
 test("literal help is a pathname and unsupported mutation consumers fail before input reads", async () => {
@@ -493,7 +461,7 @@ test("literal help is a pathname and unsupported mutation consumers fail before 
   expect(literal.response.command).toBe("open");
   expect(literal.response.ok).toBe(false);
   for (const action of ["reply", "resolve", "reopen", "edit", "delete"]) {
-    const result = await runCli([action, "/tmp/doc.md", "thread", ...(["edit", "delete"].includes(action) ? ["target"] : []), "--actor", "assistant", "--operation-id", "op", "--consumer", "ignored", ...(["edit", "reply"].includes(action) ? ["--body-file", "-"] : [])], { readBody: async () => { reads++; return "body"; } });
+    const result = await runCli([action, "/tmp/doc.md", "thread", "--body-file", "-", "--consumer", "ignored"], { readBody: async () => { reads++; return "body"; } });
     expect(result.exitCode).toBe(2);
   }
   expect(reads).toBe(0);
@@ -522,27 +490,21 @@ test("exports publish complete private files and require explicit overwrite", as
 
 test("validates daemon success shapes instead of trusting JSON casts", async () => {
   const { validateControlResponse } = await import("../src/server/lifecycle");
-  expect(validateControlResponse("/control/document/read", { body: "incomplete" })).toBe(false);
-  const pending = { threads: [] };
-  expect(validateControlResponse("/control/review/pending", pending)).toBe(true);
-  expect(validateControlResponse("/control/review/pending", { ...pending, changes: "@@ -1 +1 @@\n-a\n+b\n" })).toBe(true);
-  expect(validateControlResponse("/control/review/pending", { ...pending, changes: 3 })).toBe(false);
-  const mutation = { operationId: "ack", appliedEventId: null, appliedSequence: 0, replayed: false };
-  expect(validateControlResponse("/control/review/acknowledge", { mutation })).toBe(true);
-  expect(validateControlResponse("/control/review/acknowledge", { mutation: { ...mutation, appliedSequence: undefined, sequence: 0 } })).toBe(false);
+  // A verb's change may return nothing to say.
+  expect(validateControlResponse("/control/acknowledge", {})).toBe(true);
+  expect(validateControlResponse("/control/review", { threads: [] })).toBe(true);
   expect(validateControlResponse("/control/launch", { url: "x", expiresAt: "tomorrow", path: "x" })).toBe(false);
   expect(validateControlResponse("/control/folio/export", { format: "tether-review", version: 1, documents: [] })).toBe(true);
-  expect(validateControlResponse("/control/document/read", { path: "x", body: "", bodyRevision: "revision" })).toBe(true);
+  expect(validateControlResponse("/control/folio/list", { files: "none" })).toBe(false);
 });
 
-test("bounded reads and authoring commands expose only effective options", async () => {
-  const { parseCommand, readOptions } = await import("../src/cli/commands");
-  const page = parseCommand(["thread", "doc.md", "thread-1", "--limit", "3", "--max-bytes", "4096", "--continuation", "page"]);
-  expect(readOptions(page)).toEqual({ limit: 3, maxBytes: 4096, continuation: "page" });
-  expect(parseCommand(["document", "move", "old.md", "new.md"]).positionals).toEqual(["old.md", "new.md"]);
-  expect(parseCommand(["edit", "doc.md", "thread", "reply", "--actor", "assistant", "--body-file", "-", "--operation-id", "edit-1"]).positionals).toEqual(["doc.md", "thread", "reply"]);
-  expect(() => parseCommand(["document", "outline", "doc.md", "--max-bytes", "2"])).toThrow("between 2048 and 65536");
-  expect(() => parseCommand(["comment", "doc.md", "--actor", "assistant", "--quote", "quote", "--body-file", "-", "--operation-id", "op", "--candidate-id", "candidate"])).toThrow("requires --expected-body-revision");
+test("a verb's words are its flags, and a document is one or several positionals", async () => {
+  const { parseCommand } = await import("../src/cli/commands");
+  expect(parseCommand(["thread", "doc.md", "thread-1", "--continuation", "page"]).flags.get("--continuation")).toBe("page");
+  expect(parseCommand(["moved", "old.md", "new.md"]).positionals).toEqual(["old.md", "new.md"]);
+  expect(parseCommand(["add", "one.md", "two.md", "--name", "Planner"]).positionals).toEqual(["one.md", "two.md"]);
+  expect(() => parseCommand(["thread", "doc.md", "thread-1", "--limit", "3"])).toThrow("thread takes only doc, thread, continuation, agent.");
+  expect(() => parseCommand(["review", "doc.md", "extra"])).toThrow("tether review <doc>");
 });
 
 test("folio and recents --url return reusable views without placing a view", async () => {

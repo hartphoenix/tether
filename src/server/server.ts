@@ -12,7 +12,6 @@ import { validTableLayouts } from '../shared/table-layout';
 import { agentChoices } from "./agent-reach";
 import type { ReachInventory } from "../../integrations/paseo/shared/turns";
 import { interfaceScale } from '../shared/interface-scale';
-import { creationPath, createMarkdown } from "../documents/create-markdown";
 import { isApplicationAsset, isFolioAsset, type WebResponder } from "../web/bundle";
 import { readImageUpload } from "../documents/image-upload";
 import { imageResponse, ImageAssets } from "../documents/image-assets";
@@ -23,11 +22,11 @@ import { setDeliberateStop } from "./start-policy";
 import { linkFragment } from '../shared/link-fragment';
 import { version as sourceVersion } from "../../package.json";
 import { diagnosticText, diagnosticValue, errorDetails } from "../shared/diagnostics";
-import { withErrorFacts } from "../shared/errors";
+import { agentError, withErrorFacts, type AgentError } from "../shared/errors";
 import { isPaseoThemeMode, preferencesFrom, storedPreferencesFrom, updatePreferences, type PaseoThemeMode } from "../shared/themes";
 import { runtimeRoot } from "../runtime-paths";
 import { releaseNotesDocument, seedReleaseNotes, seedWelcome } from "../onboarding";
-import { HostTurns, MAX_LABEL_LENGTH, turnEventStream, type HostSignal } from "./host-turns";
+import { HostTurns, turnEventStream, type HostSignal } from "./host-turns";
 import { BodyAttribution } from "./body-attribution";
 import { ReaderEvents, type ReaderSocket } from "./reader-events";
 import { DocumentObserver, type ObserverOptions } from "../documents/observation";
@@ -38,15 +37,16 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { PrivateStore, type MutationReceipt, type DocumentReference, type PrivateDocumentRow } from "../storage/private-store";
 import { validAgentId } from "../storage/identities";
 import { TurnHandoffs, handoffFailure } from "./turn-handoffs";
-import { turnAssignmentPrompt, takeoverInstructions } from "./turn-prompt";
+import { turnAssignmentPrompt } from "./turn-prompt";
 import { profileCommandPrefix } from "./config";
 import { MAX_AGENT_ID_LENGTH, isHumanId, HUMAN_ID, nameYourself } from "../shared/agent-identity";
 import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote, quoteCandidates } from "./quote-anchor";
-import { AgentReads, selection } from "../documents/agent-reads";
+import { AgentReads, REPEAT_WINDOW_MS } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
-import { checkOperationInput, commandReadsOnly, commandSigned, operationRoute } from "../shared/operations";
+import { checkArguments, verbRoute, type Verb } from "../shared/operations";
+import { EDIT_DIRECTLY, ISSUED_AGENT, REPEATED, SHORTCUTS_NOT_UPDATED, UNSEEN, joinNews, renamedByHuman } from "./agent-news";
 import { AnnotationLedgerError, bodyRevision, type CommentEvent } from "../core/index";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
@@ -95,7 +95,8 @@ export type Clock = () => number;
 export type ViewLaunch = { url: string; viewId?: string; ticket?: string; expiresAt?: number };
 type ReaderView = StoredView & { documentId: string };
 /** Outcome of giving an adding agent its Go button on a document. */
-export type AgentGo = { registered: boolean; recipientId?: string; instructions?: string[]; changed?: boolean; identity?: unknown; reason?: string; message?: string; delivery?: { mode: string; wait?: string[]; reason?: string; message: string } };
+/** Outcome of giving an adding agent its Go button on a document: `wait` tells a session that pulls its Go how; `message` says why there is no button. */
+export type AgentGo = { path: string; registered: boolean; changed?: boolean; name?: string; unnamed?: boolean; delivery?: string; wait?: string; message?: string };
 
 export type DaemonOptions = TurnRouteOptions & {
   config?: TetherConfig;
@@ -153,7 +154,6 @@ export type TetherDaemon = {
   service: DocumentService;
   hostTurns: HostTurns;
   turnOperation: (operation: string, body: Record<string, unknown>, canSend?: boolean) => Promise<unknown>;
-  agentGo: (reference: { path?: string; documentId?: string }, caller: Record<string, unknown>) => Promise<AgentGo | undefined>;
 };
 
 function randomToken(): string {
@@ -186,22 +186,39 @@ function error(code: string, message: string, status: number, details?: unknown,
   return json({ error: { code, message: diagnosticText(message), details: diagnosticValue(withErrorFacts(status, details, request)) } }, { status });
 }
 
-function controlError(cause: unknown, request?: ErrorRequest): Response {
-  const message = cause instanceof Error ? cause.message : String(cause);
+type ControlFailure = { code: string; message: string; status: number; details?: unknown };
+/** What a failed control request says: its code, message, status and details. */
+function controlFailure(cause: unknown): ControlFailure {
+  const stated = cause && typeof cause === "object" ? (cause as { message?: unknown }).message : undefined;
+  const message = cause instanceof Error ? cause.message : stated !== undefined ? String(stated) : String(cause);
   const evidence = errorDetails(cause);
-  if (cause instanceof PrivateStoreConflictError) return error("conflict", message, 409, { outcome: "not_applied" }, request);
-  if (cause instanceof PrivateStoreDocumentNotFoundError) return error("document_not_found", message, 404, undefined, request);
-  if (cause instanceof AnnotationLedgerError) return error(cause.code === "missing-thread" ? "thread_not_found" : "invalid_annotation", message, 400, { outcome: "not_applied" }, request);
+  if (cause instanceof PrivateStoreConflictError) return { code: "conflict", message, status: 409, details: { outcome: "not_applied" } };
+  if (cause instanceof PrivateStoreDocumentNotFoundError) return { code: "document_not_found", message, status: 404 };
+  if (cause instanceof AnnotationLedgerError) return { code: cause.code === "missing-thread" ? "thread_not_found" : "invalid_annotation", message, status: 400, details: { outcome: "not_applied" } };
   const systemCode = (cause as NodeJS.ErrnoException | null)?.code;
-  if (systemCode === "ENOENT") return error("path_not_found", "The requested file or directory does not exist.", 404, evidence, request);
-  if (systemCode === "EACCES" || systemCode === "EPERM") return error("file_access_denied", "The operating system denied file access.", 403, evidence, request);
-  if (systemCode === "EEXIST") return error("destination_exists", "The destination already exists.", 409, evidence, request);
-  if (systemCode?.startsWith("SQLITE_") || systemCode === "ENOSPC" || systemCode === "EIO") return error("storage_unavailable", "Storage is unavailable. Inspect current state before retrying.", 503, { outcome: "outcome_unknown", ...evidence }, request);
-  if (cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string") return codedError(cause, "invalid_request", 400, request);
-  if (cause instanceof DocumentConflictError) return error("conflict", message, 409, cause.details, request);
-  if (cause instanceof DocumentReadOnlyError) return error("ledger_invalid", message, 422, cause.ledgerError, request);
-  if (cause instanceof DocumentNotFoundError) return error("document_not_found", message, 404, undefined, request);
-  return error("internal_error", "The operation failed unexpectedly. Check storage availability before retrying.", 500, { outcome: "outcome_unknown", ...evidence }, request);
+  if (systemCode === "ENOENT") return { code: "path_not_found", message: "The requested file or directory does not exist.", status: 404, details: evidence };
+  if (systemCode === "EACCES" || systemCode === "EPERM") return { code: "file_access_denied", message: "The operating system denied file access.", status: 403, details: evidence };
+  if (systemCode === "EEXIST") return { code: "destination_exists", message: "The destination already exists.", status: 409, details: evidence };
+  if (systemCode?.startsWith("SQLITE_") || systemCode === "ENOSPC" || systemCode === "EIO") return { code: "storage_unavailable", message: "Storage is unavailable. Inspect current state before retrying.", status: 503, details: { outcome: "outcome_unknown", ...evidence } };
+  if (cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string") {
+    const value = cause as { code: string; status?: unknown };
+    return { code: value.code, message, status: typeof value.status === "number" ? value.status : 400, details: evidence };
+  }
+  if (cause instanceof DocumentConflictError) return { code: "conflict", message, status: 409, details: cause.details };
+  if (cause instanceof DocumentReadOnlyError) return { code: "ledger_invalid", message, status: 422, details: cause.ledgerError };
+  if (cause instanceof DocumentNotFoundError) return { code: "document_not_found", message, status: 404 };
+  return { code: "internal_error", message: "The operation failed unexpectedly. Check storage availability before retrying.", status: 500, details: { outcome: "outcome_unknown", ...evidence } };
+}
+
+function controlError(cause: unknown, request?: ErrorRequest): Response {
+  const failure = controlFailure(cause);
+  return error(failure.code, failure.message, failure.status, failure.details, request);
+}
+
+/** An agent verb's failure: a refusal that names its fix, with an outcome only when a change partly applied or may have. */
+export function agentFailure(cause: unknown): { status: number; error: AgentError } {
+  const failure = controlFailure(cause);
+  return { status: failure.status, error: agentError(failure.code, diagnosticText(failure.message), diagnosticValue(failure.details)) };
 }
 
 /** True when a present Origin names another site. Requests without Origin (CLI, agent harnesses) are not foreign. */
@@ -234,7 +251,7 @@ function viewCookie(name: string, value: string, root: string): string {
 
 async function requestJson(request: Request, validate = true): Promise<Record<string, unknown>> {
   const route = new URL(request.url).pathname;
-  const limit = route.includes("/import") ? INPUT_LIMITS.package : route.includes("/review/") ? 1024 * 1024 : INPUT_LIMITS.markdown + 1024 * 1024;
+  const limit = route.includes("/import") ? INPUT_LIMITS.package : verbRoute(route) ? 1024 * 1024 : INPUT_LIMITS.markdown + 1024 * 1024;
   if (Number(request.headers.get("content-length")) > limit) throw Object.assign(invalidRequest("Request exceeds its byte limit."), { status: 413 });
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
@@ -257,6 +274,9 @@ async function requestJson(request: Request, validate = true): Promise<Record<st
   if (validate) validateControlInput(body, route);
   return body;
 }
+
+/** A `doc` word as the record it names: `id:UUID`, or a path. */
+const docReference = (doc: string): { documentId: string } | { path: string } => doc.startsWith("id:") ? { documentId: doc.slice(3) } : { path: doc };
 
 function textBody(body: Record<string, unknown>): string | undefined {
   const value = body.body ?? body.text;
@@ -620,23 +640,16 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
 
   async function folioOperation(action: string, body: Record<string, unknown>, target?: HostTarget, browser = false): Promise<unknown> {
-    const paths = Array.isArray(body.paths) && body.paths.every(p => typeof p === "string") ? body.paths as string[] : typeof body.path === "string" ? [body.path] : [];
     const selected = folioReferences(body);
     if (action === "list") { await expireRecents(); return folioPayload(await recents.folioSnapshot(body as ListFolioOptions)); }
     if (action === "sync") return recents.retryHostSync(target);
-    if (action === "add") {
-      if (!paths.length) throw invalidRequest("At least one Markdown path is required.");
-      const result = await recents.recordMany(paths, target), go = await agentGoEach(paths, body);
-      return go ? { ...result, go } : result;
-    }
     if (browser) for (const reference of selected) await folioRecord(reference);
     if (action === "archive" || action === "clear-unpinned") {
       if ((await recents.getRetention()).mode === "immediate" && body.confirmed !== true) throw Object.assign(new Error("Confirm deleting the selected archived data."), { code: "confirmation_required" });
       return action === "archive" ? recents.archive(selected, target) : recents.clearUnpinned(target);
     }
     if (action === "restore") {
-      const result = await recents.restore(selected, target), go = await agentGoEach(selected, body);
-      return go ? { ...result, go } : result;
+      return recents.restore(selected, target);
     }
     if (action === "pin" || action === "unpin") { return { updated: true, ...await recents.setPinned(selected, action === "pin" && body.pinned !== false) }; }
     if (action === "settings") {
@@ -833,58 +846,36 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return operation(await controlDocument(body));
   }
 
-  function agentReceipt({ operationId, appliedEventId, appliedSequence, replayed }: MutationReceipt) {
-    return { operationId, appliedEventId, appliedSequence, replayed };
-  }
-
-  function mutationSummary(document: MutationDocumentSnapshot) {
-    return { mutation: agentReceipt(document.mutation) };
-  }
-
-
-  type AgentSignature = { id: string; created: boolean; note?: Record<string, unknown> };
+  type AgentSignature = { id: string; created: boolean; note?: { agent?: string; news: string } };
 
   /**
-   * Resolve the signing agent for a review, turn or save command, and replace
-   * `body.actor` with its ID. `actor` is the name the agent gives, which counts
-   * on its first call. With `agentId` the agent signs with that ID; with
-   * `issueAgentId` the daemon issues one; with neither, a legacy actor string is
-   * both ID and name. An agent without a name signs under a placeholder and is
-   * asked for one.
+   * Resolve the signing agent for an agent verb into `body.actor`: the role its session (`agent`)
+   * holds, or an ID Tether issues when it can't tell. `name` counts on the agent's first call; an
+   * agent without one signs under a placeholder and is asked for one.
    */
-  function signAgent(body: Record<string, unknown>): AgentSignature | undefined {
-    const requested = typeof body.actor === "string" ? body.actor.trim() : "";
-    const hostId = body.agentId === undefined ? undefined : validAgentId(body.agentId);
-    delete body.agentId;
-    const issue = body.issueAgentId === true;
-    delete body.issueAgentId;
+  function signAgent(body: Record<string, unknown>): AgentSignature {
+    const requested = typeof body.name === "string" ? body.name.trim() : "";
     if (isHumanId(requested)) { body.actor = HUMAN_ID; return { id: HUMAN_ID, created: false }; }
-    if (!hostId && !issue) {
-      if (!requested) return undefined;
-      // Legacy clients: the actor string is the ID. Strings the registry can't hold stay unregistered.
-      const legacy = body.actor as string;
-      if (legacy !== legacy.trim() || legacy.length > MAX_AGENT_ID_LENGTH || /\p{Cc}/u.test(legacy)) return undefined;
-      try { return { id: legacy, created: privateStore.identities.claim(legacy, legacy, now()).created }; }
-      catch (cause) { if ((cause as { code?: string }).code === "agent_name_taken") throw cause; return undefined; }
-    }
-    const id = hostId ? privateStore.identities.signingId(hostId) : privateStore.identities.issue();
-    if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("An icon name must be a string.");
-    const claim = privateStore.identities.claim(id, requested || undefined, now(), body.icon as string | undefined);
+    const session = body.agent === undefined ? undefined : validAgentId(body.agent);
+    const id = session ? privateStore.identities.signingId(session) : privateStore.identities.issue();
+    const claim = privateStore.identities.claim(id, requested || undefined, now());
     body.actor = id;
-    const next = [
-      ...hostId ? [] : [`Tether issued you this agent ID. Pass --agent-id ${id} on every later Tether command.`],
-      ...claim.identity.unnamed ? [nameYourself(claim.identity.name)] : claim.nameKept ? [`The human named you "${claim.identity.name}"; Tether shows that name instead of --actor.`] : [],
+    const news = [
+      ...session ? [] : [ISSUED_AGENT],
+      ...claim.identity.unnamed ? [nameYourself(claim.identity.name)] : claim.nameKept ? [renamedByHuman(claim.identity.name)] : [],
     ];
-    return { id, created: claim.created, ...next.length ? { note: { id, name: claim.identity.name, ...hostId ? {} : { issued: true }, next: next.join(" ") } } : {} };
+    return { id, created: claim.created, ...news.length ? { note: { ...session ? {} : { agent: id }, news: news.join(" ") } } : {} };
   }
 
-  /** Run an agent command signed by its identity; an identity created for a failed command is discarded. */
+  /** Run an agent verb signed by its identity; an identity created for a failed call is discarded. Its news joins the result's. */
   async function signed<T>(body: Record<string, unknown>, operation: () => Promise<T>): Promise<T> {
     const signature = signAgent(body);
     let result: T;
     try { result = await operation(); }
-    catch (cause) { if (signature?.created) privateStore.identities.discard(signature.id); throw cause; }
-    return signature?.note && result && typeof result === "object" && !Array.isArray(result) ? { ...result, agent: signature.note } : result;
+    catch (cause) { if (signature.created) privateStore.identities.discard(signature.id); throw cause; }
+    if (!signature.note || !result || typeof result !== "object" || Array.isArray(result)) return result;
+    const value = result as Record<string, unknown>;
+    return { ...value, ...signature.note, news: [value.news, signature.note.news].filter(Boolean).join(" ") } as T;
   }
 
   const turnIdentifier = (value: unknown, name: string) => {
@@ -899,14 +890,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return { agentId: receiver.slice(6), hostId: subscription.hostId };
   };
   /**
-   * A press, carrying the agent's review: every new comment with its passage, as review_start
+   * A press, carrying the agent's review: every new comment with its passage, as `review`
    * returns it, with no size limit. A document that can't be read is no reason to refuse the press;
    * the Go then carries no review and the agent reads it itself. The review counts as shown once
    * the Go arrives (`goProgress`), in the order it was taken.
    */
   const hostPress = async (documentId: string, agentId: string, operationId: string) => {
     const carried = await readSource({ documentId }, (document, source) => {
-      const { result, through, revision } = agentReads.review(document, source, { actor: agentId, consumer: agentId, whole: true });
+      const { result, through, revision } = agentReads.review(document, source, { actor: agentId, whole: true });
       return { review: JSON.stringify(result), seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
     }).catch(() => undefined);
     return turnRoutes.request(documentId, agentId, operationId, carried?.review, carried?.seen, privateStore.identities.find(agentId)?.name);
@@ -927,26 +918,27 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }
   }
   /**
-   * Give an agent session that adds a document to Folio its Go button there. The session's
-   * existing role (name, icon, color) is kept; a new role is unnamed until the agent names itself.
-   * Other agents' buttons stay as they are; this one is added alongside. Roles persist while
-   * their receiver is unavailable; current reachability controls readiness. Human callers get no result.
+   * Give an agent session that adds a document its Go button there. The session's existing role
+   * (name, icon, color) is kept; a new role takes `name`, or is unnamed until the agent names itself.
+   * Other agents' buttons stay as they are. The host is the caller's when it says (the CLI), else
+   * the Paseo host that lists the session, or the session's cmux surface or terminal.
    */
-  async function agentGo(reference: { path?: string; documentId?: string }, caller: Record<string, unknown>): Promise<AgentGo | undefined> {
-    if (caller.agentId === undefined) return undefined;
-    const refuse = (reason: string, message: string): AgentGo => ({ registered: false, reason, message });
+  async function agentGo(path: string, caller: Record<string, unknown>): Promise<AgentGo> {
+    const refuse = (message: string): AgentGo => ({ path, registered: false, message });
     try {
-      const recipientId = validAgentId(caller.agentId);
-      if (!isSessionIdentity(recipientId)) return refuse("agent_session_required", sessionRequirements.registration);
+      const recipientId = validAgentId(caller.agent);
+      if (!isSessionIdentity(recipientId)) return refuse(sessionRequirements.registration);
       const paseo = recipientId.startsWith("paseo:");
-      if (paseo ? typeof caller.hostId !== "string" || isLocalHost(caller.hostId) : !isLocalHost(caller.hostId)) return refuse("turn_host_unknown", paseo ? "The agent's Paseo host could not be identified." : "The agent session's host could not be identified.");
-      const hostId = paseo ? turnIdentifier(caller.hostId, "Paseo daemon ID") : caller.hostId as string;
-      if (!hostTurns.connected("local", hostId)) return refuse("turn_host_unavailable", paseo ? "The Paseo turn adapter is not connected; add the document again after restoring the Tether plugin connection." : "Tether's local turn delivery is not running; add the document again.");
-      return await withControlDocument(reference, async grant => {
+      const hostId = typeof caller.hostId === "string" ? caller.hostId : paseo ? hostTurns.hostOf("local", recipientId) : await turnRoutes.sessionHost(recipientId);
+      if (!hostId || (paseo ? isLocalHost(hostId) : !isLocalHost(hostId))) return refuse(paseo ? "Tether couldn't find your Paseo host. Reload Paseo's Tether plugin, then add the document again." : "Tether couldn't tell where your session runs.");
+      if (paseo) turnIdentifier(hostId, "Paseo daemon ID");
+      if (!hostTurns.connected("local", hostId)) return refuse(paseo ? "Paseo's Tether plugin isn't connected. Reload it, then add the document again." : "Tether's local Go delivery isn't running. Add the document again.");
+      return await withControlDocument({ path }, async grant => {
         const roleId = privateStore.identities.signingId(recipientId);
+        const name = typeof caller.name === "string" && caller.name.trim() ? caller.name : undefined;
         const changed = privateStore.db.transaction((): boolean => {
-          if (allTurnAgents(grant.documentId).some(agent => agent.agentId === roleId)) { privateStore.identities.touch(roleId, now()); return false; }
-          privateStore.identities.claim(roleId, undefined, now());
+          privateStore.identities.claim(roleId, name, now());
+          if (allTurnAgents(grant.documentId).some(agent => agent.agentId === roleId)) return false;
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner: "local" });
           return true;
         }).immediate();
@@ -954,11 +946,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         await reviewedAsAdded(grant.documentId, roleId);
         await localTurns.drive();
         const identity = privateStore.identities.resolve([roleId], now())[0]!;
-        const { instruction, ...delivery } = await deliveryReport(hostId, recipientId, grant.path, identity.name);
-        return { registered: true, changed, identity, recipientId, ...(identity.unnamed ? { instructions: [nameYourself(identity.name)] } : {}), delivery: { ...delivery, message: instruction } };
+        const { mode, instruction } = await deliveryReport(hostId, recipientId, grant.path);
+        return { path: grant.path, registered: true, changed, name: identity.name, delivery: mode, ...(identity.unnamed ? { unnamed: true } : {}), ...(changed && instruction ? { wait: instruction } : {}) };
       });
     } catch (cause) {
-      return refuse((cause as { code?: string }).code ?? "go_registration_failed", diagnosticText(cause instanceof Error ? cause.message : String(cause)));
+      return refuse(diagnosticText(cause instanceof Error ? cause.message : String(cause)));
     }
   }
   /** A document counts as reviewed by the agent that adds it, as of the add: its body, not its threads. */
@@ -967,14 +959,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     privateStore.bodyRevisions.publish(documentId, revision);
     privateStore.reviewedBody({ documentId }, agentId, revision, now());
   }
-  /** Go results for each added document, in selection order. */
-  async function agentGoEach(references: Array<string | { documentId: string }>, caller: Record<string, unknown>) {
-    if (caller.agentId === undefined) return undefined;
-    const results = [];
-    for (const reference of references) results.push({ ...(typeof reference === "string" ? { path: reference } : reference), ...await agentGo(typeof reference === "string" ? { path: reference } : reference, caller) });
-    return results;
-  }
-
   /**
    * The host that delivers to a signed agent session: its Paseo daemon, or one Tether drives
    * itself (local push or terminal pull). Never inferred as Paseo for another runtime.
@@ -990,38 +974,39 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   }
   const deliveryReport = turnRoutes.report;
 
-  async function handoffOperation(operation: string, body: Record<string, unknown>) {
+  /**
+   * `join`: the calling session takes the Go button a copied handoff offers, on an empty slot
+   * (assign) or another session's role (takeover). Running it again returns the same.
+   */
+  async function joinRole(body: Record<string, unknown>) {
     const handoff = turnHandoffs.read(body.handoff);
-    if (operation !== "resume" && operation !== handoff.kind) throw handoffFailure("handoff_kind", `Use turn ${handoff.kind} for this handoff.`);
-    const recipientId = validAgentId(body.agentId), hostId = recipientHost(recipientId, body.hostId);
+    if (typeof body.agent !== "string") throw invalidRequest(sessionRequirements.assignment);
+    const recipientId = validAgentId(body.agent), hostId = recipientHost(recipientId, body.hostId);
     return withControlDocument({ documentId: handoff.documentId }, async grant => {
       const receipt = privateStore.db.transaction(() => {
         // Re-read after awaits: concurrent invocations may have completed this handoff.
         const current = turnHandoffs.read(handoff.id);
         if (current.receipt) {
           const r = current.receipt;
-          if (r.recipientId !== recipientId || r.hostId !== hostId || r.owner !== "local") throw handoffFailure("handoff_used", "Another session used this handoff. Copy a fresh prompt.");
+          if (r.recipientId !== recipientId || r.hostId !== hostId || r.owner !== "local") throw handoffFailure("handoff_used", "Another session used this handoff. Copy a fresh prompt from the document's Go menu.");
           const subscription = hostTurns.subscriptions().find(s => s.documentId === handoff.documentId && s.agentId === r.roleId);
           if (!subscription || (subscription.recipientId ?? subscription.agentId) !== recipientId || subscription.owner !== "local" || subscription.hostId !== hostId)
-            throw handoffFailure("agent_role_changed", "This assignment has since changed. Copy a fresh prompt.");
+            throw handoffFailure("agent_role_changed", "This Go button has changed hands since. Copy a fresh prompt from the document's Go menu.");
           return r;
         }
-        if (operation === "resume") throw handoffFailure("handoff_not_applied", `This handoff has not been applied. Run turn ${handoff.kind} with the same reference.`);
-        if (!hostTurns.connected("local", hostId)) throw handoffFailure("turn_host_unavailable", isLocalHost(hostId) ? "Tether's local turn delivery is not running. Retry this command." : "The Paseo turn adapter is not connected. Restore the Tether plugin connection and retry this command.");
+        if (!hostTurns.connected("local", hostId)) throw handoffFailure("turn_host_unavailable", isLocalHost(hostId) ? "Tether's local Go delivery isn't running. Run join again." : "Paseo's Tether plugin isn't connected. Reload the plugin, then run join again.");
         let roleId: string;
         if (handoff.kind === "takeover") {
           roleId = validAgentId(handoff.roleId);
-          if (!hostTurns.subscriptions().some(s => s.documentId === grant.documentId && s.agentId === roleId)) throw handoffFailure("agent_role_changed", "This role is no longer registered here. Copy a fresh prompt.");
-          if (hostTurns.subscriptions().some(s => s.agentId !== roleId && (s.recipientId ?? s.agentId) === recipientId)) throw handoffFailure("turn_conflict", "This session already receives another role. Use a separate session for takeover.");
+          if (!hostTurns.subscriptions().some(s => s.documentId === grant.documentId && s.agentId === roleId)) throw handoffFailure("agent_role_changed", "This role is no longer on the document. Copy a fresh prompt from the document's Go menu.");
+          if (hostTurns.subscriptions().some(s => s.agentId !== roleId && (s.recipientId ?? s.agentId) === recipientId)) throw handoffFailure("turn_conflict", "This session already has another role. Run join from a separate session.");
           privateStore.identities.takeOver(roleId, recipientId, validAgentId(handoff.expectedRecipient), now());
           hostTurns.takeOver(roleId, recipientId, hostId, "local", handoff.expectedRecipient!);
         } else {
-          if (!handoff.additional && allTurnAgents(grant.documentId).length) throw handoffFailure("turn_slot_filled", "This document already has an agent. Copy a role takeover prompt or use the add-agent flow.");
+          if (!handoff.additional && allTurnAgents(grant.documentId).length) throw handoffFailure("turn_slot_filled", "This document already has an agent. Copy a takeover or add-agent prompt from its Go menu.");
           roleId = privateStore.identities.signingId(recipientId);
-          if (handoff.additional && allTurnAgents(grant.documentId).some(s => s.agentId === roleId)) throw handoffFailure("agent_already_registered", "This session already has a Go button here. Paste the add-agent prompt into a different agent session.");
-          if (body.name !== undefined && typeof body.name !== "string") throw invalidRequest("The role name must be text.");
-          if (body.icon !== undefined && typeof body.icon !== "string") throw invalidRequest("The icon must be a name.");
-          privateStore.identities.claim(roleId, body.name as string | undefined, now(), privateStore.identities.find(roleId) ? undefined : body.icon as string | undefined);
+          if (handoff.additional && allTurnAgents(grant.documentId).some(s => s.agentId === roleId)) throw handoffFailure("agent_already_registered", "This session already has a Go button here. Paste the prompt into a different agent session.");
+          privateStore.identities.claim(roleId, undefined, now());
           hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId: roleId, recipientId, hostId, owner: "local" });
         }
         const applied = { roleId, recipientId, hostId, owner: "local" };
@@ -1029,31 +1014,15 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         return applied;
       }).immediate();
       const identity = privateStore.identities.resolve([receipt.roleId], now())[0]!;
-      const reference = grant.path;
-      const delivery = await deliveryReport(receipt.hostId, recipientId, reference, identity.name);
-      const result = { identity, recipientId, handoff: handoff.id, outcome: "applied", document: reference, delivery,
-        registrations: hostTurns.subscriptions().filter(s => s.agentId === receipt.roleId).map(({ documentId, path, label }) => ({ documentId, path, label })),
-        instructions: [
-          ...identity.unnamed ? [nameYourself(identity.name)] : [],
-          "Read `context`: the document and its review. Handle each thread, then acknowledge; a `continuation` gives the rest with `pending --continuation`, and a cut body is whole in `document read`. Use the same CLI and profile. Acknowledgement records review, not registration.",
-          `Adopt the document’s work. ${delivery.instruction} Do not send a turn yourself. Private session memory was not transferred; takeover does not stop work already running in the previous session.`,
-        ] };
-      try {
-        await bodyAttribution.sync();
-        const context = {
-          document: await unsignedOperation("/control/document/read", { documentId: grant.documentId, pageMode: "whole" }),
-          review: await unsignedOperation("/control/review/pending", { documentId: grant.documentId, actor: receipt.roleId }),
-        };
-        return { ...result, context };
-      } catch (cause) {
-        return { ...result, warnings: [{ code: "onboarding_incomplete", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) }],
-          resume: ["turn", "resume", handoff.id], instructions: [...result.instructions, "Assignment succeeded; use the resume arguments with the same CLI/profile to retrieve context without repeating assignment."] };
-      }
+      const delivery = await deliveryReport(receipt.hostId, recipientId, grant.path);
+      await bodyAttribution.sync();
+      // The role is applied; a review that can't be read now is the agent's to fetch.
+      const review = await service.source(grant.documentId).then(source => agentReads.shownReview({ documentId: grant.documentId }, source, { actor: receipt.roleId, whole: true }), () => undefined);
+      return { news: joinNews(handoff.kind, identity, grant.path, delivery.instruction, review !== undefined), ...(review ? { review } : {}), role: identity.id, hostId: receipt.hostId, delivery: delivery.mode };
     });
   }
 
   async function turnOperation(operation: string, body: Record<string, unknown>, canSend = false): Promise<unknown> {
-    if (body.handoff !== undefined || operation === "assign" || operation === "resume") return handoffOperation(operation, body);
     if (operation === "adapter") {
       const hostId = turnIdentifier(body.hostId, "host ID");
       if (isLocalHost(hostId)) throw invalidRequest("Tether delivers to this host itself.");
@@ -1138,48 +1107,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       return signal;
     }
-    if (operation === "takeover") return withControlDocument(body, async grant => {
-      const roleId = validAgentId(body.roleId), recipientId = validAgentId(body.agentId);
-      const expectedRecipient = validAgentId(body.expectedRecipient);
-      const hostId = turnIdentifier(body.hostId, "Paseo daemon ID");
-      if (!recipientId.startsWith("paseo:")) throw invalidRequest("Role takeover currently requires a Paseo receiving session.");
-      if (!hostTurns.subscriptions().some(s => s.documentId === grant.documentId && s.agentId === roleId)) throw invalidRequest("This role is not registered on the document.");
-      if (hostTurns.subscriptions().some(s => s.agentId !== roleId && (s.recipientId ?? s.agentId) === recipientId)) throw invalidRequest("This session already receives another role. Use a separate session for takeover.");
-      const identity = privateStore.db.transaction(() => {
-        const result = privateStore.identities.takeOver(roleId, recipientId, expectedRecipient, now());
-        hostTurns.takeOver(roleId, recipientId, hostId, "local", expectedRecipient);
-        return result;
-      }).immediate();
-      await bodyAttribution.sync();
-      return { identity, recipientId, instructions: takeoverInstructions(identity, grant.path),
-        registrations: hostTurns.subscriptions().filter(s => s.agentId === roleId).map(({ documentId, path, label }) => ({ documentId, path, label })) };
-    });
-    if (operation === "register") {
-      const recipientId = validAgentId(body.agentId);
-      return withControlDocument(body, async grant => {
-        if (body.ifEmpty === true && allTurnAgents(grant.documentId).length) throw Object.assign(new Error("This document already has an agent. Copy its role takeover prompt or use the separate add-agent flow."), { code: "turn_slot_filled", status: 409 });
-        return signed(body, async () => {
-          const agentId = validAgentId(body.actor);
-          if (!recipientId.startsWith("paseo:")) throw invalidRequest("This host needs turn wait.");
-          const hostId = turnIdentifier(body.hostId, "Paseo daemon ID");
-          if (body.label !== undefined && (typeof body.label !== "string" || body.label.length > MAX_LABEL_LENGTH)) throw invalidRequest("Invalid turn label.");
-          hostTurns.register({ documentId: grant.documentId!, machineId: grant.machineId!, path: grant.path, agentId, recipientId, hostId, owner: "local",
-            label: body.label as string | undefined });
-          await bodyAttribution.sync();
-          await reviewedAsAdded(grant.documentId!, agentId);
-          return { registration: hostTurns.agents(grant.documentId!).find(s => s.agentId === agentId), identity: privateStore.identities.resolve([agentId], now())[0] };
-        });
-      });
-    }
     return withControlDocument(body, async grant => {
       if (operation === "status") return { agents: allTurnAgents(grant.documentId), availableIcons: privateStore.identities.availableIcons(now()), identityRevision: privateStore.identities.revision() };
-      const agentId = operation === "unregister" ? privateStore.identities.signingId(validAgentId(body.agentId)) : validAgentId(body.agentId);
-      if (operation === "unregister") {
-        return unregisterAgent(grant.documentId, agentId);
-      }
+      const agentId = validAgentId(body.agentId);
       if (operation === "send") {
         if (!canSend) throw Object.assign(new Error("Only a human reader or explicitly authorized CLI may start a turn."), { status: 403, code: "human_action_required" });
-        return pressGo(grant.documentId, agentId, turnIdentifier(body.operationId, "operation ID"));
+        return pressGo(grant.documentId, agentId, crypto.randomUUID());
       }
       if (operation === "cancel") {
         if (!canSend) throw Object.assign(new Error("Cancelling a queued turn requires the reader or an authorized CLI."), { status: 403, code: "human_action_required" });
@@ -1189,43 +1122,42 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     });
   }
 
-  /** The one path for the CLI and the agent tools; a failure leaves with its outcome and retry safety. */
-  async function operationDispatch(pathname: string, body: Record<string, unknown>): Promise<unknown> {
+  /**
+   * The agent verbs: `POST /control/<verb>`, whose body is the tool's arguments; the CLI and the
+   * agent tools both come here. Folio routes serve the human's CLI commands.
+   */
+  async function operationDispatch(pathname: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const item = verbRoute(pathname);
+    if (item) return verbOperation(item, body, signal);
     try {
-      if (pathname.startsWith("/control/folio/")) {
-        validateControlInput(body, pathname);
-        return await folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target));
-      }
-      return await documentOperation(pathname, body);
+      validateControlInput(body, pathname);
+      if (!pathname.startsWith("/control/folio/")) throw invalidRequest("Control endpoint not found.");
+      return await folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target));
     } catch (cause) {
       if (!cause || typeof cause !== "object") throw cause;
       const failure = cause as { status?: unknown; details?: unknown };
-      const command = operationRoute(pathname)?.command;
-      const status = typeof failure.status === "number" ? failure.status : 500;
-      failure.details = withErrorFacts(status, failure.details, { read: command ? commandReadsOnly(command) : false, replayable: typeof body.operationId === "string" });
+      failure.details = withErrorFacts(typeof failure.status === "number" ? failure.status : 500, failure.details);
       throw cause;
     }
   }
 
-  async function documentOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
-    validateControlInput(body, pathname);
-    const table = operationRoute(pathname)?.command;
-    if (table ? commandSigned(table) : /^\/control\/(?:review\/(?:edit|delete|reanchor)|document\/save)$/.test(pathname)) {
-      try { return await signed(body, () => unsignedOperation(pathname, body)); }
-      finally { agentCalled(body); }
-    }
-    return unsignedOperation(pathname, body);
+  /** Route-only fields: paging for tests, and the host the CLI found for its session. */
+  const routeFields: Record<string, readonly string[]> = { review: ["limit", "maxBytes"], thread: ["limit", "maxBytes", "beforeSequence"], add: ["hostId"], join: ["hostId"] };
+  /** Verbs signed by the caller's identity; the others read `agent` themselves, or need none. */
+  const signedVerbs = new Set(["review", "thread", "reply", "comment", "acknowledge", "wait"]);
+  async function verbOperation(item: Verb, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    checkArguments(item, body, routeFields[item.name]);
+    validateControlInput(body, `/control/${item.name}`);
+    if (typeof body.doc === "string") Object.assign(body, docReference(body.doc));
+    const handler = verbHandlers[item.name]!;
+    if (!signedVerbs.has(item.name)) return handler(body, signal);
+    try { return await signed(body, () => handler(body, signal)); }
+    finally { agentCalled(body); }
   }
   /** A signed agent's call on a document proves any Go it was sent there has arrived. */
   function agentCalled(body: Record<string, unknown>): void {
     const documentId = openedFor.get(body);
     if (documentId && typeof body.actor === "string" && !isHumanId(body.actor)) hostTurns.arrived(documentId, body.actor);
-  }
-
-  async function controlRecord(body: Record<string, unknown>): Promise<{ documentId: string }> {
-    const reference = typeof body.documentId === "string" ? {documentId:body.documentId} : typeof body.path === "string" ? body.path : undefined;
-    if (!reference) throw invalidRequest("A registered document ID or local path is required.");
-    return { documentId: (await folioRecord(reference)).id };
   }
 
   function readSource<T>(body: Record<string, unknown>, read: (document: { documentId: string }, source: string) => T): Promise<T> {
@@ -1241,15 +1173,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * A review event: comment, reply, resolve, reopen, edit, delete, reanchor or acknowledge.
    * `acknowledgesThrough`, for an agent's reply, is how far it acknowledges its thread.
    */
-  async function appendReview(documentId: string, body: Record<string, unknown>, action: string, requestFingerprint?: unknown, acknowledgesThrough?: number): Promise<MutationDocumentSnapshot> {
+  async function appendReview(documentId: string, body: Record<string, unknown>, action: string, acknowledgesThrough?: number): Promise<MutationDocumentSnapshot> {
     const type = action === "acknowledge" ? "ack" : action;
     const result = await service.appendEvent({
-      documentId, requestFingerprint,
+      documentId,
       expectedBodyRevision: expectedBodyRevision(body), evidenceData: body.evidenceData, currentVisualRevision: body.currentVisualRevision,
       event: selectEvent({ ...body, type, ...(type === "edit" || type === "reply" ? { body: textBody(body) } : {}) }, type),
       acknowledgesThrough,
       cursor: typeof body.cursor === "string" ? body.cursor : undefined,
-      consumer: typeof body.consumer === "string" ? body.consumer : undefined,
       operationId: typeof body.operationId === "string" ? body.operationId : undefined,
       expectedThreadSequence: typeof body.expectedThreadSequence === "number" ? body.expectedThreadSequence : undefined,
       expectedLedgerRevision: typeof body.expectedLedgerRevision === "string" ? body.expectedLedgerRevision : undefined,
@@ -1273,7 +1204,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return result;
   }
 
-  /** A Go press from the reader or an authorized CLI. */
+  /** A Go press from the reader or the human's CLI. A press is never refused. */
   async function pressGo(documentId: string, agentId: string, operationId: string): Promise<{ signalId: string; agentId: string; [key: string]: unknown }> {
     const signal = await hostPress(documentId, agentId, operationId);
     return { signalId: signal.signalId, agentId, ...hostTurns.agents(documentId).find(s => s.agentId === agentId) };
@@ -1284,127 +1215,116 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return { cancelled: true, signalId: signal.signalId };
   }
 
-  // Operation-table HTTP routes. checkOperationInput has verified the fields each one requires.
-  type OperationBody = Record<string, any>;
-  const review = (action: string) => async (body: OperationBody) => mutationSummary(await appendReview((await controlDocument(body)).documentId, body, action));
-  const operationHandlers: Record<string, (body: OperationBody) => Promise<unknown>> = {
-    "/control/review/pending": body => readSource(body, (document, source) => agentReads.pending(document, source, { ...body, consumer: body.consumer ?? body.actor })),
-    "/control/review/thread": body => readSource(body, (document, source) => agentReads.thread(document, source, body.threadId, body)),
-    "/control/review/event": async body => agentReads.event(await controlRecord(body), body.eventId, body),
-    "/control/review/quote-candidates": body => readSource(body, (_, source) => quoteCandidates(source, body.quote, body)),
-    "/control/document/outline": body => readSource(body, (document, source) => agentReads.outline(document, source, body)),
-    "/control/document/context": body => readSource(body, (document, source) => agentReads.context(document, source, body.threadId, body)),
-    "/control/document/diff": body => readSource(body, (document, source) => agentReads.diff(document, source, body.fromRevision, body)),
-    "/control/document/read": body => withControlDocument(body, async grant => {
-      const doc = await service.read(grant.documentId);
-      const document = { documentId:grant.documentId,machineId:grant.machineId,locationVersion:grant.locationVersion,path: doc.path, title: privateStore.documentById(grant.documentId)?.title ?? basename(doc.path), body: doc.body, bodyRevision: doc.bodyRevision, conversationRevision: doc.ledgerRevision };
-      return body.pageMode === "whole" ? agentReads.body(document, body) : { ...document, review: agentReads.threads({ documentId: grant.documentId }, doc.body) };
+  type VerbBody = Record<string, any>;
+  /** Each verb, after its arguments were checked and its caller signed into `actor`. A change returns its news (`news`, `messages`, `review`) and its details. */
+  const verbHandlers: Record<string, (body: VerbBody, signal?: AbortSignal) => Promise<unknown>> = {
+    review: body => readSource(body, (document, source) => agentReads.shownReview(document, source, { actor: body.actor, all: body.all, continuation: body.continuation, limit: body.limit, maxBytes: body.maxBytes })),
+    thread: body => withControlDocument(body, async ({ documentId }) => {
+      const thread = agentReads.thread({ documentId }, await service.source(documentId), body.thread, { actor: body.actor, continuation: body.continuation, limit: body.limit, maxBytes: body.maxBytes, beforeSequence: body.beforeSequence });
+      if (!thread.visual) return thread;
+      // A comment on an image or diagram: the picture with its region marked, a PNG in the private store.
+      const image = await service.visual(documentId, body.thread).then(result => result.artifact, () => undefined);
+      return image ? { ...thread, image } : thread;
     }),
-    "/control/review/comment": body => withControlDocument(body, async grant => {
-      const requestFingerprint = { type: "comment", actor: body.actor, body: body.body, quote: body.quote, ...(body.prefix !== undefined ? { prefix: body.prefix } : {}), ...(body.suffix !== undefined ? { suffix: body.suffix } : {}), ...(body.candidateId ? { candidateId: body.candidateId } : {}), ...(body.expectedBodyRevision ? { expectedBodyRevision: body.expectedBodyRevision } : {}) };
-      if (typeof body.operationId === "string") {
-        const replay = await service.mutationReceipt(grant.documentId, body.operationId, requestFingerprint);
-        if (replay) {
-          const comment = replay.annotations.events.find(event => (event as CommentEvent).id === replay.mutation.appliedEventId) as CommentEvent;
-          return { ...mutationSummary(replay), selection: selection(comment.anchor, replay.body) };
-        }
-      }
-      const doc = await service.read(grant.documentId);
-      if ((body.candidateId || body.expectedBodyRevision) && body.expectedBodyRevision !== doc.bodyRevision) throw new DocumentConflictError("The quote candidate requires the current body revision.", { currentBodyRevision: doc.bodyRevision });
-      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix, candidateId: body.candidateId });
-      const saved = await appendReview(grant.documentId, { actor: body.actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision, operationId: body.operationId }, "comment", requestFingerprint);
-      return { ...mutationSummary(saved), selection: selection(anchor, saved.body) };
-    }),
-    "/control/review/reply": body => withControlDocument(body, async ({ documentId }) => {
-      const document = { documentId }, actor = body.actor as string;
+    reply: body => withControlDocument(body, async ({ documentId }) => {
+      const document = { documentId }, actor = body.actor as string, threadId = body.thread as string;
       // The call itself proves any Go sent here arrived, so its review counts as shown.
       hostTurns.arrived(documentId, actor);
-      const shown = privateStore.shownThrough(document, actor, body.threadId);
-      const saved = await appendReview(documentId, body, "reply", undefined, shown);
-      const unseen = agentReads.unseen(document, saved.mutation.appliedEventId!);
-      return { ...mutationSummary(saved), ...(unseen.length ? { messages: unseen } : {}) };
+      if (body.body !== undefined && !isHumanId(actor) && agentReads.repeatedReply(document, actor, threadId, body.body, now() - REPEAT_WINDOW_MS)) return { news: REPEATED.reply, thread: threadId };
+      if (body.reopen) await appendReview(documentId, { actor, threadId }, "reopen");
+      let messages: unknown[] = [];
+      if (body.body !== undefined) {
+        const saved = await appendReview(documentId, { actor, threadId, body: body.body }, "reply", privateStore.shownThrough(document, actor, threadId));
+        messages = agentReads.unseen(document, saved.mutation.appliedEventId!);
+      }
+      if (body.resolve) await appendReview(documentId, { actor, threadId }, "resolve");
+      return { thread: threadId, ...(messages.length ? { news: UNSEEN, messages } : {}) };
     }),
-    "/control/review/resolve": review("resolve"),
-    "/control/review/reopen": review("reopen"),
-    "/control/review/acknowledge": async body => {
+    comment: body => withControlDocument(body, async ({ documentId }) => {
+      const doc = await service.read(documentId), actor = body.actor as string;
+      const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix });
+      const repeat = !isHumanId(actor) && agentReads.repeatedComment({ documentId }, actor, anchor, body.body, doc.body, now() - REPEAT_WINDOW_MS);
+      if (repeat) return { news: REPEATED.comment, thread: repeat };
+      const saved = await appendReview(documentId, { actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision }, "comment");
+      return { thread: saved.mutation.appliedEventId };
+    }),
+    acknowledge: async body => {
       const { documentId } = await controlDocument(body);
       // A Go that arrived counts as the last review shown.
       hostTurns.arrived(documentId, body.actor);
-      return mutationSummary(await appendReview(documentId, body, "acknowledge"));
+      await appendReview(documentId, { actor: body.actor }, "acknowledge");
+      return {};
     },
+    add: body => addDocuments(Array.isArray(body.doc) ? body.doc : [body.doc], body),
+    moved: async body => {
+      const record = await folioRecord(typeof body.documentId === "string" ? { documentId: body.documentId } : body.path);
+      requireLocalMachine(record.machine_id);
+      if (!isAbsolute(body.to)) throw invalidRequest("to must be an absolute path.");
+      await service.follow(record.id, body.to);
+      await recents.refresh();
+      return {};
+    },
+    leave: body => withControlDocument(body, async ({ documentId }) => {
+      if (typeof body.agent !== "string") throw invalidRequest("Tether can't tell which agent you are. Pass the agent ID it issued you as agent.");
+      const { removed } = await unregisterAgent(documentId, privateStore.identities.signingId(validAgentId(body.agent)));
+      return removed ? {} : { news: "You had no Go button on this document." };
+    }),
+    join: body => joinRole(body),
+    wait: (body, signal) => waitForGo(body, signal),
   };
 
-  async function unsignedOperation(pathname: string, body: Record<string, unknown>): Promise<unknown> {
-    if (pathname === "/control/document/create") {
-      if (body.machineId !== undefined || body.documentId !== undefined) throw invalidRequest("Creation requires a new local path.");
-      if (typeof body.body !== "string") throw invalidRequest("Creation requires Markdown body text.");
-      const path = await creationPath(body.path);
-      if (privateStore.documentForPath(path)) throw handoffFailure("document_exists", "This path already has a Tether record. Restore or relocate that document instead of claiming it as new.");
-      const recipientId = typeof body.agentId === "string" ? validAgentId(body.agentId) : undefined;
-      const hosted = isSessionIdentity(recipientId) && (recipientId.startsWith("paseo:") ? !isLocalHost(body.hostId) : isLocalHost(body.hostId));
-      if (hosted) {
-        const hostId = recipientHost(recipientId, body.hostId);
-        if (!hostTurns.connected("local", hostId)) throw handoffFailure("turn_host_unavailable", isLocalHost(hostId) ? "Tether's local turn delivery is not running. No file was created." : "Restore the Tether plugin connection and retry creation. No file was created.");
-      }
-      await createMarkdown(path, body.body);
-      // Once published, preserve the file and report partial setup explicitly.
-      let handoff: string | undefined;
-      try {
-        const document = await withControlDocument({ path }, async grant => {
-          if (hosted) handoff = turnHandoffs.create({ kind: "assign", documentId: grant.documentId! }).id;
-          const doc = await service.read(grant.documentId);
-          return { documentId: grant.documentId, path, bodyRevision: doc.bodyRevision };
-        });
-        const registration = await recents.record(path);
-        if (!hosted) return { ...document, created: true, outcome: "applied", go: { registered: false, reason: "agent_session_required", message: sessionRequirements.creation }, hostSynchronized: registration.hostSynchronized };
-        const assigned = await handoffOperation("assign", { ...body, handoff });
-        await reviewedAsAdded(document.documentId, (assigned as { identity: { id: string } }).identity.id);
-        return { ...document, ...assigned, created: true, go: { registered: true }, hostSynchronized: registration.hostSynchronized };
-      } catch (cause) {
-        return { path, created: true, outcome: "partially_applied", go: { registered: false },
-          warnings: [{ code: "creator_setup_incomplete", message: diagnosticText(cause instanceof Error ? cause.message : String(cause)) }],
-          ...(handoff ? { handoff, resume: ["turn", "assign", handoff, ...(typeof body.name === "string" ? ["--name", body.name] : []), ...(typeof body.icon === "string" ? ["--icon", body.icon] : [])] } : {}),
-          instructions: ["The file was created. Do not recreate or overwrite it. Resume assignment with the returned command arguments, using the same CLI and profile; use recents add if Folio registration failed."] };
-      }
+  /**
+   * `add`: each document joins the Folio, an archived one restored, and an agent session that adds
+   * it gets its Go button there. A document counts as reviewed by that agent as of the add.
+   */
+  async function addDocuments(docs: string[], body: VerbBody) {
+    const paths: string[] = [], archived: Array<{ documentId: string }> = [];
+    let fresh = false;
+    for (const doc of docs) {
+      const reference = docReference(doc);
+      const record = await folioRecord("documentId" in reference ? reference : reference.path).catch(cause => {
+        if ("documentId" in reference) throw cause;
+        return undefined;
+      });
+      if (record) requireLocalMachine(record.machine_id);
+      if (record && !record.active) archived.push({ documentId: record.id });
+      if (!record) fresh = true;
+      paths.push(record?.path ?? resolve((reference as { path: string }).path));
     }
-    if (pathname === "/control/document/move") {
-      if (typeof body.path !== "string" || typeof body.target !== "string") throw invalidRequest("Move requires source and destination paths.");
-      const source = await realpath(resolve(body.path)).catch(() => resolve(body.path as string));
-      const record = privateStore.documentForPath(source);
-      if (!record) throw new DocumentNotFoundError("The document record no longer exists.");
-      return moveDocument(record.id, body.target);
+    if (archived.length) await recents.restore(archived);
+    const recorded = await recents.recordMany(paths), added = recorded.added.map(entry => entry.path);
+    const goes: AgentGo[] = [];
+    if (typeof body.agent === "string") for (const path of added) goes.push(await agentGo(path, body));
+    const failed = goes.filter(go => !go.registered), registered = goes.filter(go => go.registered);
+    const news = [
+      ...(goes.some(go => go.changed) || !goes.length && fresh ? [EDIT_DIRECTLY] : []),
+      ...failed.map(go => `No Go button on ${go.path}: ${go.message}`),
+      ...registered.flatMap(go => go.wait ? [go.wait] : []),
+      ...registered.some(go => go.unnamed) ? [nameYourself(registered.find(go => go.unnamed)!.name!)] : [],
+      ...recorded.hostSyncStatus === "failed" ? [SHORTCUTS_NOT_UPDATED] : [],
+    ];
+    return { ...(news.length ? { news: news.join(" ") } : {}), added, ...(goes.length ? { go: goes } : {}) };
+  }
+
+  /** `wait`: hold until the human presses this agent's Go on the document, or `timeout` seconds pass (at most 25). */
+  async function waitForGo(body: VerbBody, signal?: AbortSignal) {
+    const timeoutMs = Math.min(Math.max(Number(body.timeout ?? 0), 0), 25) * 1000;
+    const agentId = body.actor as string, recipientId = typeof body.agent === "string" ? validAgentId(body.agent) : agentId;
+    if (isHumanId(agentId)) throw invalidRequest("The human reader doesn't wait for Go.");
+    const { documentId } = await controlDocument(body);
+    // Every wait pulls a durable registration. A session waits as its role's receiver; a process
+    // with no agent session waits as itself, registered on its first wait.
+    const registered = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
+    if (!registered) {
+      const record = documentRecord(documentId);
+      hostTurns.register({ documentId, machineId: record.machine_id, path: record.path, agentId, recipientId, hostId: LOCAL_HOSTS.terminal, owner: "local" });
+      await bodyAttribution.sync();
+    } else if ((registered.recipientId ?? registered.agentId) !== recipientId || !isLocalHost(registered.hostId)) {
+      throw Object.assign(new Error("Go reaches you through your host, not tether wait. Stop waiting."), { code: "agent_role_changed", status: 409 });
     }
-    if (pathname === "/control/review/operation") {
-      if (typeof body.operationId !== "string") throw invalidRequest("An operation ID is required.");
-      const result = privateStore.lookupMutation(await controlRecord(body), body.operationId);
-      return { ...result, receipt: result.receipt ? agentReceipt(result.receipt) : null };
-    }
-    const table = operationRoute(pathname)?.command;
-    if (table) checkOperationInput(table, body);
-    const handler = operationHandlers[pathname];
-    const result = handler ? await handler(body) : await withControlDocument(body, async (grant) => {
-      if (pathname === "/control/review/visual") {
-        if (typeof body.threadId !== "string") throw invalidRequest("Visual retrieval requires threadId.");
-        return service.visual(grant.documentId, body.threadId, (body.mode ?? "overview") as "overview", Number(body.offset ?? 0), body.history === undefined ? undefined : Number(body.history));
-      }
-      if (pathname === "/control/review/threads") return agentReads.threads({ documentId: grant.documentId }, await service.source(grant.documentId), body);
-      if (pathname === "/control/document/save") {
-        if (typeof body.body !== "string" || typeof body.expectedBodyRevision !== "string") throw invalidRequest("Document save requires body and expectedBodyRevision.");
-        // A path names the file aimed at; a document ID must name the locator generation the caller read.
-        if (body.expectedLocationVersion === undefined && typeof body.documentId === "string") throw invalidRequest("Saving by document ID needs the location version that document read returned (--expected-location-version).");
-        if (body.expectedLocationVersion !== undefined && !Number.isSafeInteger(body.expectedLocationVersion)) throw invalidRequest("The location version must be an integer.");
-        const saved = await saveDocument(grant.documentId, { body: body.body, expectedBodyRevision: body.expectedBodyRevision, expectedLocationVersion: (body.expectedLocationVersion as number | undefined) ?? grant.locationVersion,
-          authorId: typeof body.actor === "string" ? body.actor : null, baseline: null });
-        return { documentId: saved.documentId, machineId: saved.machineId, locationVersion: saved.locationVersion, path: saved.path, bodyRevision: saved.bodyRevision };
-      }
-      const action = /^\/control\/review\/(edit|delete|reanchor)$/.exec(pathname)?.[1];
-      if (!action) throw invalidRequest("Control endpoint not found.");
-      if (typeof body.actor !== "string" || !body.actor.trim()) throw invalidRequest(`Review ${action} requires actor.`);
-      if (action !== "reanchor" && (typeof body.threadId !== "string" || typeof body.targetId !== "string" || (action === "edit" && !textBody(body)))) throw invalidRequest("Edit/delete requires threadId, targetId, and edit text.");
-      if (action === "reanchor" && (typeof body.threadId !== "string" || !body.threadId)) throw invalidRequest("A reanchor event needs threadId.");
-      return mutationSummary(await appendReview(grant.documentId, body, action));
-    });
-    return result;
+    const waited = await localTurns.pull({ documentId, roleId: agentId, recipientId, after: body.after, timeoutMs, abort: AbortSignal.any([signal ?? new AbortController().signal, turnLifetime.signal]) });
+    await bodyAttribution.sync();
+    return deliberateStop && !waited.turn ? { turn: null, stopped: true } : waited;
   }
 
   const imageAssets = new ImageAssets();
@@ -1727,7 +1647,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const token = await readControlToken(config);
       if (!token || request.headers.get("authorization") !== `Bearer ${token}`) return error("forbidden", "Control authorization is required.", 403);
     }
-    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion, recordHostContact, async () => {
+    if (pathname === "/mcp") return handleMcp(request, operationDispatch, releaseVersion, cause => ({ error: agentFailure(cause).error }), recordHostContact, async () => {
       const owner = connectionOwners.get(request);
       return owner ? claudeSession(owner.pid, options.claudeSessions) : undefined;
     });
@@ -1963,7 +1883,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const target = hostTarget(body.target);
           expiryAllowed = true;
           const launch = await launchView(opened.documentId, target, body.resumeId as string | undefined);
-          const go = await agentGo({ documentId: opened.documentId }, body);
+          const go = typeof body.agent === "string" ? await agentGo(opened.path, body) : undefined;
           return json({ ...launch, path: opened.path, documentId: opened.documentId, ...(go ? { go } : {}) });
         }
         if (pathname.startsWith("/control/folio/") && request.method === "POST") {
@@ -1979,8 +1899,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           try {
             const body = await requestJson(request);
             if (typeof body.path !== "string" || !body.path.trim()) throw invalidRequest("A recent Markdown path is required.");
-            const result = await recents.record(body.path, hostTarget(body.target)), go = await agentGo({ path: result.entry.path }, body);
-            return json({ path: result.entry.path, recentCount: result.entries.length, hostSynchronized: result.hostSynchronized, ...(go ? { go } : {}) });
+            const result = await recents.record(body.path, hostTarget(body.target));
+            return json({ path: result.entry.path, recentCount: result.entries.length, hostSynchronized: result.hostSynchronized });
           } catch (cause) {
             return error("command_failed", cause instanceof Error ? cause.message : String(cause), 500);
           }
@@ -2043,59 +1963,20 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
           return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => hostTurns.subscribe(fn), () => hostTurns.snapshot("local", hostId));
         }
-        if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel", "/control/turn/takeover", "/control/turn/assign", "/control/turn/resume"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), true));
-        if (["/control/turn/wait", "/control/turn/register", "/control/turn/unregister", "/control/turn/received"].includes(pathname) && request.method === "POST") {
+        if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), true));
+        if (pathname === "/control/turn/received" && request.method === "POST") {
           const body = await requestJson(request);
-          if (pathname === "/control/turn/register" && body.hostId) return json(await turnOperation("register", body));
-          if (pathname === "/control/turn/unregister") return json(await turnOperation("unregister", body));
-          if (pathname === "/control/turn/received") {
-            const agentId = validAgentId(body.agentId);
-            if (typeof body.signalId !== "string" || body.signalId.length > 200) throw invalidRequest("A signal ID is required.");
-            // Turns Tether delivers itself are accepted when turn wait returns them.
-            const pulled = hostTurns.signal(body.signalId);
-            const { documentId } = await controlDocument(body);
-            return json({ received: !!pulled && isLocalHost(pulled.hostId) && pulled.agentId === agentId && pulled.documentId === documentId && ["accepted", "completed"].includes(pulled.state) });
-          }
-          if (pathname === "/control/turn/register") throw invalidRequest("This host cannot deliver turns. Use turn wait instead.");
-          const timeoutMs = Math.min(Math.max(Number(body.timeoutMs ?? 0), 0), 25_000);
-          if (!Number.isFinite(timeoutMs) || (body.after !== undefined && typeof body.after !== "string")) throw invalidRequest("Invalid turn wait.");
-          if (typeof body.actor !== "string" || !body.actor.trim() || body.actor.length > 200) throw invalidRequest("A turn wait needs --actor.");
-          if (isHumanId(body.actor)) throw invalidRequest(`"${HUMAN_ID}" is the human reader, not an agent.`);
-          if (body.label !== undefined && (typeof body.label !== "string" || body.label.length > MAX_LABEL_LENGTH)) throw invalidRequest(`A label must be ${MAX_LABEL_LENGTH} characters or fewer.`);
-          // A pull session may sign as itself only for a role Tether already delivers to it.
-          if (body.agentId === undefined && turnRoutes.signedPullSession(body.session) &&
-            hostTurns.subscriptions().some(s => s.recipientId === body.session && isLocalHost(s.hostId))) { body.agentId = body.session; delete body.issueAgentId; }
-          delete body.session;
-          // Find the document and sign the agent; the wait is keyed by the document's ID.
-          let agentId = "";
-          const session = typeof body.agentId === "string" ? body.agentId : undefined;
-          const signedPath = await signed(body, async () => {
-            const { documentId } = await controlDocument(body);
-            agentId = body.actor as string;
-            return { documentId };
-          }) as { documentId: string; agent?: unknown };
-          const documentId = signedPath.documentId;
-          if (isHumanId(agentId)) throw invalidRequest("The human reader cannot register an agent turn.");
-          // Every wait pulls a durable registration. A session waits as its role's receiver; a process
-          // with no agent session (another runtime) waits as itself, registered on first wait.
-          const recipientId = session ?? agentId;
-          const registered = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === agentId);
-          if (!registered) {
-            const record = documentRecord(documentId), label = (body.label as string | undefined)?.trim() || undefined;
-            hostTurns.register({ documentId, machineId: record.machine_id, path: record.path, agentId, recipientId, hostId: LOCAL_HOSTS.terminal, owner: "local", ...(label ? { label } : {}) });
-            await bodyAttribution.sync();
-          } else if ((registered.recipientId ?? registered.agentId) !== recipientId || !isLocalHost(registered.hostId)) {
-            throw Object.assign(new Error("This agent receives Go through its host, not turn wait."), { code: "agent_role_changed", status: 409 });
-          }
-          const waited = await localTurns.pull({ documentId, roleId: agentId, recipientId, after: body.after as string | undefined, timeoutMs, abort: AbortSignal.any([request.signal, turnLifetime.signal]) });
-          await bodyAttribution.sync();
-          const result = deliberateStop && !waited.turn ? { turn: null, stopped: true } : waited;
-          return json(signedPath.agent ? { ...result, agent: signedPath.agent } : result);
+          const agentId = validAgentId(body.agentId);
+          if (typeof body.signalId !== "string" || body.signalId.length > 200) throw invalidRequest("A signal ID is required.");
+          // Turns Tether delivers itself are accepted when tether wait returns them.
+          const pulled = hostTurns.signal(body.signalId);
+          const { documentId } = await controlDocument(body);
+          return json({ received: !!pulled && isLocalHost(pulled.hostId) && pulled.agentId === agentId && pulled.documentId === documentId && ["accepted", "completed"].includes(pulled.state) });
         }
-        if (request.method === "POST" && (pathname.startsWith("/control/document/") || pathname.startsWith("/control/review/"))) {
-          const body = await requestJson(request, false);
-          return json(await operationDispatch(pathname, body));
-          }
+        if (request.method === "POST" && verbRoute(pathname)) {
+          try { return json(await operationDispatch(pathname, await requestJson(request, false), request.signal)); }
+          catch (cause) { const failure = agentFailure(cause); return json({ error: failure.error }, { status: failure.status }); }
+        }
         if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
           // A deliberate stop tells waiting agents to exit; a takeover restart lets them reconnect.
@@ -2174,7 +2055,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     instanceId,
     config,
     service,
-    hostTurns, turnOperation, agentGo,
+    hostTurns, turnOperation,
     ready,
     closed,
     stop: () => {

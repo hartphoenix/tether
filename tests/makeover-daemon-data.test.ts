@@ -81,7 +81,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
   const cli = async (args: string[], agent = "old") => (await runCli(args, { config, env: { PASEO_AGENT_ID: agent, TETHER_PASEO_HOST_ID: "host" } })).response as any;
   try {
     daemon.hostTurns.lease("local", "host", "fixture-adapter");
-    for (const doc of [path, other]) expect((await cli(["turn", "register", doc, "--actor", "Builder"])).ok).toBe(true);
+    for (const doc of [path, other]) expect((await cli(["add", doc, "--name", "Builder"])).ok).toBe(true);
     const folio = (await cli(["folio", "list", "--agent-id", "paseo:old"])).data;
     expect(folio.files).toHaveLength(2);
     const agent = folio.files[0].agents[0];
@@ -128,7 +128,8 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     const intent = (await control("hosts/paseo/wait", { timeoutMs: 0, agentChatHost: "host" })).data.intents[0];
     expect(intent).toMatchObject({ kind: "agent-chat", roleId: "paseo:old", documentId: grant.documentId });
     expect(intent.url).toBeUndefined();
-    expect((await cli(["turn", "takeover", path, "--role-id", "paseo:old", "--expected-recipient", "paseo:old"], "new")).ok).toBe(true);
+    const { prompt } = (await api("turn-prompt?agentId=paseo%3Aold")).data;
+    expect((await cli(["join", /handoff:[a-f0-9-]{36}/.exec(prompt)![0]], "new")).ok).toBe(true);
     expect((await control("hosts/paseo/agent-chat", { documentId: grant.documentId, roleId: intent.roleId, hostId: "host" })).data.agentId).toBe("new");
     expect((await control("hosts/paseo/agent-chat", { documentId: grant.documentId, roleId: intent.roleId, hostId: "different" })).status).toBe(409);
     expect((await cli(["folio", "list", "--agent-id", "paseo:old"])).data.files).toEqual([]);
@@ -137,7 +138,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     expect(new Set(membership.flatMap((file: any) => file.agents.map((agent: any) => agent.agentId)))).toEqual(new Set(["paseo:old"]));
     expect(membership.every((file: any) => file.agents.every((agent: any) => agent.receiverId === "paseo:new"))).toBe(true);
     expect((await cli(["folio", "list", "--role-id", "paseo:old"])).data.files).toHaveLength(2);
-    expect((await cli(["turn", "unregister", other], "new")).ok).toBe(true);
+    expect((await cli(["leave", other], "new")).ok).toBe(true);
     expect((await cli(["folio", "list", "--role-id", "paseo:old"])).data.files).toHaveLength(1);
     expect((await cli(["folio", "list", "--agent-id", "paseo:new"])).data.files).toHaveLength(1);
   } finally { await daemon.stop(); await rm(root, { recursive: true, force: true }); }

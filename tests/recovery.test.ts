@@ -87,13 +87,12 @@ test('start fresh clears conversation while retaining file, Folio entry, and act
  const response=await fetch(new URL('api/bootstrap',daemon.origin+s.location),{headers:{cookie:s.cookie}});expect(response.status).toBe(200);const recovered=await response.json() as any;expect(recovered.document.annotations.threads).toHaveLength(0);expect(recovered.draft.body).toBe('Unsaved document work');
 });
 
-test('comment retry returns its receipt after the quoted text changes',async()=>{
+test('a comment sent again after its answer was lost is recognized, not applied twice',async()=>{
  const f=await fixture();const daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);
- const request={path:f.path,actor:'assistant',body:'A note',quote:'Target',operationId:'stable-comment'};
- const first=await controlRequest<any>(f.config,'/control/review/comment',request);
- await writeFile(f.path,'Completely different document\n');
- const replay=await controlRequest<any>(f.config,'/control/review/comment',request);
- expect(replay.mutation.appliedEventId).toBe(first.mutation.appliedEventId);expect(replay.mutation.replayed).toBe(true);
+ const request={doc:f.path,agent:'codex:retrier',name:'Retrier',body:'A note',quote:'Target'};
+ const first=await controlRequest<any>(f.config,'/control/comment',request);
+ const again=await controlRequest<any>(f.config,'/control/comment',request);
+ expect(again).toEqual({news:"Your earlier identical comment landed; this one wasn't applied.",thread:first.thread});
 });
 
 test('quote anchoring ignores Markdown decorations and rejects ambiguous quotations',()=>{

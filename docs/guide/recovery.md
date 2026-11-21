@@ -51,7 +51,7 @@ If `startup status` reports `login_job_not_loaded`, the user must allow "tether"
 
 ## Saved views
 
-Saved views do not expire. A view holds its document's ID, so it keeps working after a restart or after `tether document move`; Tether keeps no per-tab record in memory. Drafts, conflict bases, positions, zoom and table layouts survive service restarts. A draft that may predate its document being pointed at a different file (Folio's Locate), including one saved by a release before this one, reopens held for review rather than saving into that file; a draft made before a move recovers as usual. Reloading a destroyed renderer restores persisted state; it cannot preserve an editor object or edits that were never saved as a draft.
+Saved views do not expire. A view holds its document's ID, so it keeps working after a restart or after a move recorded with `tether moved`; Tether keeps no per-tab record in memory. Drafts, conflict bases, positions, zoom and table layouts survive service restarts. A draft that may predate its document being pointed at a different file (Folio's Locate), including one saved by a release before this one, reopens held for review rather than saving into that file; a draft made before a move recovers as usual. Reloading a destroyed renderer restores persisted state; it cannot preserve an editor object or edits that were never saved as a draft.
 
 Readers and Folio show “Reconnecting to Tether” only when Tether can't be reached, and retry that automatically while visible. Returning to a pane or restoring the network retries immediately; a visible pane already backing off may take up to 30 seconds. Use **Retry** to try immediately. A lost-access message requires reopening through an authorized Folio or CLI operation.
 

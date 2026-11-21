@@ -3,7 +3,6 @@ import { LOCAL_HOSTS, deliveryOf, isLocalHost } from "../hosts/routes/local";
 import { settled, type HostSubscription, type HostSignal, type ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
 
-export const MAX_LABEL_LENGTH = 60;
 /**
  * How long a Go a host took but cannot look up waits for the agent's first call on the document,
  * when the host never reports the agent idle. Proposed in evidence/F1.md; the value is Hart's.
@@ -71,7 +70,7 @@ export class HostTurns {
   close(): void { clearTimeout(this.limitTimer); }
   /**
    * Every registration, with the host that delivers to its participant. The endpoint and the path each
-   * have one home. A participant with no host endpoint (a converted `turn wait` watcher) is pulled.
+   * have one home. A participant with no host endpoint (a session that pulls its Go with `tether wait`) is pulled.
    */
   subscriptions(): HostSubscription[] {
     return (this.db.query(`SELECT r.document_id, r.participant_id, r.label, r.invitation_id, r.availability,
@@ -116,6 +115,14 @@ export class HostTurns {
     signal.reason = reason;
     delete signal.wait;
     this.saveSignal(signal);
+  }
+  /** The connected Paseo host whose inventory lists this agent session, for a caller that didn't say. */
+  hostOf(owner: string, recipientId: string): string | undefined {
+    for (const [id, inventory] of this.inventories) {
+      const [holder, hostId] = JSON.parse(id) as [string, string];
+      if (holder === owner && this.connected(owner, hostId) && inventory.agents.some(agent => agent.id === recipientId)) return hostId;
+    }
+    return undefined;
   }
   inventory(owner: string, hostId: string): ReachInventory | undefined {
     return this.connected(owner, hostId) ? this.inventories.get(key(owner, hostId)) : undefined;
@@ -192,7 +199,7 @@ export class HostTurns {
   }
   /**
    * Build an invitation for a press; publishing it is a separate durable step. `review` is what the
-   * Go carries: the agent's review as review_start returns it; `seen`, what that review showed. `name` is the agent's.
+   * Go carries: the agent's review as `review` returns it; `seen`, what that review showed. `name` is the agent's.
    */
   prepare(documentId: string, agentId: string, operationId: string, review?: string, seen?: HostSignal["seen"], name?: string): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;

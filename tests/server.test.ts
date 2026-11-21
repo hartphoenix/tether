@@ -114,7 +114,7 @@ test("non-macOS local control surfaces require the token", async () => {
   const token = await ensureControlToken(file.config);
   for (const [route, body] of [
     ["/control/status", undefined],
-    ["/control/document/read", { path: file.path }],
+    ["/control/review", { doc: file.path }],
     ["/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }],
   ] as const) {
     for (const authorization of [undefined, "Bearer obsolete", `Bearer ${token}`]) {
@@ -139,7 +139,7 @@ test("local control and MCP ignore Authorization and do not need the token file"
     const status = await fetch(`${daemon.origin}/control/status`, { headers });
     expect(status.status).toBe(200);
     expect(await status.json()).toMatchObject({ instanceId: daemon.instanceId });
-    const read = await fetch(`${daemon.origin}/control/document/read`, { method: "POST", headers, body: JSON.stringify({ path: file.path }) });
+    const read = await fetch(`${daemon.origin}/control/review`, { method: "POST", headers, body: JSON.stringify({ doc: file.path }) });
     expect(read.status).toBe(200);
     const mcp = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(mcp.status).toBe(200);
@@ -156,14 +156,14 @@ test("control requests refuse a foreign Origin and accept none", async () => {
   const control = (pathname: string, body: Record<string, unknown>, headers: Record<string, string> = {}) => fetch(`${daemon.origin}${pathname}`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
   });
-  const comment = await (await control("/control/review/comment", { path: file.path, actor: "assistant", body: "A note", quote: "Target", operationId: "origin-comment" })).json() as { mutation: { appliedEventId: string } };
+  const comment = await (await control("/control/comment", { doc: file.path, name: "human", body: "A note", quote: "Target" })).json() as { thread: string };
   const ledger = async () => JSON.stringify((await daemon.service.read((await daemon.service.open(file.path)).documentId)).annotations);
-  const reply = { path: file.path, actor: "assistant", threadId: comment.mutation.appliedEventId, body: "An answer", operationId: "origin-reply" };
-  const refused = await control("/control/review/reply", reply, { origin: "http://unrelated.invalid" });
+  const reply = { doc: file.path, thread: comment.thread, body: "An answer" };
+  const refused = await control("/control/reply", reply, { origin: "http://unrelated.invalid" });
   expect(refused.status).toBe(403);
   expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("origin_mismatch");
   expect(await ledger()).not.toContain("An answer");
-  expect((await control("/control/review/reply", reply)).status).toBe(200);
+  expect((await control("/control/reply", reply)).status).toBe(200);
   expect(await ledger()).toContain("An answer");
   expect((await fetch(`${daemon.origin}/health`, { headers: { origin: "http://unrelated.invalid" } })).status).toBe(200);
 });
@@ -179,9 +179,9 @@ test("no response grants a foreign origin cross-origin access", async () => {
   const responses = [
     session.response,
     await fetch(`${daemon.origin}/health`, { headers: { origin } }),
-    await fetch(`${daemon.origin}/control/review/reply`, preflight),
+    await fetch(`${daemon.origin}/control/reply`, preflight),
     await fetch(`${daemon.origin}/mcp`, preflight),
-    await fetch(`${daemon.origin}/control/review/reply`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" }),
+    await fetch(`${daemon.origin}/control/reply`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" }),
     await sessionFetch(daemon, session.location, session.cookie, "", { headers: { origin } }),
     await sessionFetch(daemon, session.location, session.cookie, "api/bootstrap", { headers: { origin } }),
     await sessionFetch(daemon, session.location, session.cookie, "api/draft", { method: "POST", headers: { origin }, body: "{}" }),
@@ -580,14 +580,16 @@ describe("browser launch authorization", () => {
     expect(await readFile(file.other, "utf8")).toBe("Other body\n");
   });
 
-  test("an agent's diff leaves out what a reader save only respelled", async () => {
+  test("an agent's changes leave out what a reader save only respelled", async () => {
     const source = "* one\n* two\n\nKeep this.\n", file = await fixture(source);
     const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000, web: () => new Response("web") });
     daemons.push(daemon);
     await daemon.ready;
     const token = await ensureControlToken(file.config);
-    const control = (route: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path: file.path, ...body }) }).then(response => response.json() as Promise<any>);
+    const control = (route: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ doc: file.path, agent: "codex:reader", ...body }) }).then(response => response.json() as Promise<any>);
     const seen = { bodyRevision: bodyRevision(source) };
+    await control("review", {});
+    await control("acknowledge", {});
     const session = await exchange(daemon, file.path);
     const baseline = "- one\n- two\n\nKeep this.\n";
     const saved = await sessionFetch(daemon, session.location, session.cookie, "api/file", {
@@ -595,8 +597,8 @@ describe("browser launch authorization", () => {
       body: JSON.stringify({ content: baseline.replace("Keep this.", "Keep that."), baseline, expectedBodyRevision: seen.bodyRevision, expectedLocationVersion: 1 }),
     });
     expect(saved.status).toBe(200);
-    const diff = await control("document/diff", { fromRevision: seen.bodyRevision });
-    expect(diff.diff).toBe("@@ -2,4 +2,4 @@\n - two\n \n-Keep this.\n+Keep that.\n \n");
+    const review = await control("review", {});
+    expect(review.changes).toBe("@@ -2,4 +2,4 @@\n - two\n \n-Keep this.\n+Keep that.\n \n");
   });
 });
 

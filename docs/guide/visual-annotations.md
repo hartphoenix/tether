@@ -18,22 +18,8 @@ Capture is limited to 4096 pixels on either side, 8 million pixels in total and 
 
 ## Agent inspection
 
-Start with `pending` and `thread`, then request a visual overview:
+An agent's `review` marks a comment on an image or diagram with `visual`. Its `thread` returns `image`, the absolute path of a PNG with the comment's region numbered on it, alongside the other comments on the same picture. **Load that path with the agent's image tool**: JSON containing a filename does not itself show the image to the agent. A comment whose saved picture is missing reads without `image`.
 
-```sh
-tether visual /absolute/path/document.md THREAD_ID
-```
-
-The response includes an absolute PNG `artifact` path and a numbered manifest. **Load that path with the agent's image/vision tool**: JSON containing a filename does not itself show the image to the agent. Numbers identify stable thread IDs and normalized rectangles. The overview contains at most twelve regions from the same block occurrence and saved visual revision; use `--offset` with `nextOffset` for additional groups.
-
-For more detail, request only what is needed:
-
-```sh
-tether visual /absolute/path/document.md THREAD_ID --mode crop
-tether visual /absolute/path/document.md THREAD_ID --mode clean
-tether visual /absolute/path/document.md THREAD_ID --history 0
-```
-
-History indexes start at zero, with the oldest retained anchor. Evidence remains available after the viewer closes or the daemon restarts. `verification: unverified` means the daemon cannot establish that the current rendered visual matches the saved capture; it does not mean that the saved evidence is missing. A known source change is reported as stale, separately from a missing block.
+Evidence remains available after the viewer closes or the service restarts. A known source change is reported as stale, separately from a missing block.
 
 Review packages containing visual comments or reattachment history use version 2. They retain referenced evidence and the history of exported open threads. Older readers reject version 2 packages; existing text-only version 1 packages remain accepted.
