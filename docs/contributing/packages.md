@@ -42,6 +42,8 @@ See Apple's [helper migration requirements](https://developer.apple.com/document
 
 ## Automated checks
 
+Run `bun run check:package-install` to check fresh setup, repair and partial uninstall, the installed reader review loop, a verified update and store conversion from v0.1.5, and the packaged Paseo plugin.
+
 `check-release.ts` uses isolated home, configuration and runtime directories with a minimal PATH. It checks the bundled documentation, skills and Paseo plugin, then exercises setup, Folio, reader assets, private review, backup and restore. It also rejects personal workspace-migration code in the plugin. The script stops its test daemon and retains its evidence directory.
 
 `check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly (status 1, discovery record removed) and a later start recovers from a crash. Its disable check verifies removal of the service bundle and embedded plist. It does not switch release versions or remove a real launchd job.
