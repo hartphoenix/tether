@@ -6,6 +6,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { resolveConfig } from "../src/server/config";
 import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { controlRequest } from "../src/server/lifecycle";
+import { macAccountCheck } from "../tests/mac-account";
 import { FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE } from "../src/web/reader-notices";
 
 // Edits name the locator generation their text came from. After a relink to a file with identical bytes,
@@ -21,7 +22,7 @@ const saveKey = process.platform === "darwin" ? "Meta+s" : "Control+s";
 let daemon: TetherDaemon | undefined, browser: Browser | undefined;
 try {
   const config = resolveConfig({ profile: "relink-draft", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  daemon = await startDaemon({ config, keepAlive: true });
+  daemon = await startDaemon({ ...macAccountCheck, config, keepAlive: true });
   browser = await chromium.launch();
   const running = daemon;
   const relink = (documentId: string, target: string) => controlRequest(config, "/control/folio/locate", { documentId, target });

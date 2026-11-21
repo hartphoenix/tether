@@ -11,6 +11,7 @@ import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { bundleDoctor, type BundleOptions } from "../src/cli/bundle";
 import { writeGuide } from "../src/onboarding";
 import { fakeAgentHosts } from "../tests/fake-agent-hosts";
+import { macAccountCheck } from "../tests/mac-account";
 
 for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_|CLAUDE_|CODEX_)/.test(key)) delete process.env[key];
 const real = process.argv.includes("--real");
@@ -28,7 +29,7 @@ const errors: string[] = [];
 try {
   await mkdir(home);
   process.env.HOME = home;
-  daemon = await startDaemon({ config, keepAlive: true, agentHosts: options });
+  daemon = await startDaemon({ ...macAccountCheck, config, keepAlive: true, agentHosts: options });
   const running = daemon;
   // An install from before the bundle: the guide is there, no agent host was connected.
   await writeGuide(config, join(import.meta.dir, ".."));

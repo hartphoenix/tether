@@ -10,6 +10,7 @@ import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { createWebBundleResponder } from "../src/web/bundle";
 import { LOST_FILE_LABEL } from "../src/web/folio-row";
 import { openReader } from "../tests/reader-launch";
+import { macAccountCheck } from "../tests/mac-account";
 
 // A file renamed outside Tether shows the lost-file mark in the Folio as soon as the Folio is opened or
 // reloaded. One click on the row lists
@@ -25,7 +26,7 @@ const body = "# Launch plan\n\nShip the reader first.\nThen the Folio.\nKeep the
 let daemon: TetherDaemon | undefined, browser: Browser | undefined;
 try {
   const config = resolveConfig({ profile: "folio-relink", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  daemon = createDaemon({ config, web: await createWebBundleResponder(), startupGraceMs: 600_000, opener: async () => {} });
+  daemon = createDaemon({ ...macAccountCheck, config, web: await createWebBundleResponder(), startupGraceMs: 600_000, opener: async () => {} });
   await daemon.ready;
   const notes = join(directory, "notes"), original = join(notes, "plan.md"), renamed = join(notes, "launch-plan.md");
   await mkdir(join(notes, "old"), { recursive: true });
