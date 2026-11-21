@@ -22,6 +22,7 @@ async function run(exe: string, args: string[]) {
 const daemon = (...args: string[]) => run(executable, ["daemon", ...args, "--home", home]);
 const host = { id: "paseo" as const, installed: true, cli: executable, version: "0.11.2", active: false, connected: false };
 let started = false;
+let checkFailed = false;
 try {
   await mkdir(home, { recursive: true });
   await mkdir(join(base, "user"));
@@ -54,15 +55,22 @@ try {
   assert.equal((await setupPaseo(host, { root: next, home, run })).enabled, false);
   assert.equal(await removeManagedPaseo(host, { root: next, home, run }), true);
   console.log(`Paseo 0.11.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
+} catch (error) {
+  checkFailed = true;
+  throw error;
 } finally {
-  try {
-    if (started) {
-      const tether = join(root, "tether");
-      try { await daemon("stop"); }
-      finally {
-        await run(tether, ["daemon", "stop"]);
-        await waitForDaemonStop([tether], { env });
-      }
-    }
-  } finally { await rm(base, { recursive: true, force: true }); }
+  const failures: unknown[] = [];
+  const recordFailure = (error: unknown) => { failures.push(error); };
+  if (started) {
+    const tether = join(root, "tether");
+    await daemon("stop").catch(recordFailure);
+    await run(tether, ["daemon", "stop"]).catch(recordFailure);
+    await waitForDaemonStop([tether], { env }).catch(recordFailure);
+  }
+  await rm(base, { recursive: true, force: true }).catch(recordFailure);
+  if (failures.length) {
+    const cleanupError = new AggregateError(failures, "Could not clean up the isolated Paseo package check");
+    if (!checkFailed) throw cleanupError;
+    console.error(cleanupError);
+  }
 }
