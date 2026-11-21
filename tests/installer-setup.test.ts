@@ -66,8 +66,8 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   // The daemon resolves its profile the same way, so the CLI must find it without any profile or directory override.
   const script = `import { chmod, writeFile } from 'node:fs/promises'; import { join } from 'node:path';
     import { resolveConfig, profileCommandPrefix, defaultProfilePath } from './src/server/config'; import { createDaemon } from './src/server/server'; import { runCli } from './src/cli/main';
-    import { controlRecentsLaunch } from './src/server/lifecycle';
-    const home = process.env.HOME, config = resolveConfig(), daemon = createDaemon({ config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
+    import { controlRecentsLaunch } from './src/server/lifecycle'; import { macAccountCheck } from './tests/mac-account';
+    const home = process.env.HOME, config = resolveConfig(), daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600000, web: () => new Response('web') }); await daemon.ready;
     try {
       await runCli(['add', ${JSON.stringify(file)}], { env: {} });
       const pending = await runCli(['review', ${JSON.stringify(file)}, '--name', 'assistant'], { env: {} }), status = await runCli(['daemon', 'status']);
@@ -96,7 +96,8 @@ test("a fresh agent reaches the saved default profile with bare tether pending, 
   const [configElsewhere, runtimeElsewhere] = result.otherDirectories as string[];
   expect(configElsewhere).toStartWith(`env TETHER_PROFILE='saved' TETHER_CONFIG_DIR='${join(result.home, "elsewhere")}' TETHER_RUNTIME_DIR='`);
   expect(runtimeElsewhere).toContain(` TETHER_RUNTIME_DIR='${join(result.home, "elsewhere")}' `);
-  expect(result.unreadable).toBe(result.malformed.prefix);
+  // Root reads the file whatever its permissions, as when the suite runs in a container.
+  if (process.getuid!() !== 0) expect(result.unreadable).toBe(result.malformed.prefix);
   expect(result.malformed.prefix).toMatch(/^env TETHER_PROFILE='saved' TETHER_CONFIG_DIR='[^']+' TETHER_RUNTIME_DIR='[^']+' $/);
   expect(result.malformed.prompt).toContain(`\n\n${result.malformed.prefix}'`);
 });

@@ -6,6 +6,7 @@ import { resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { mcpTools } from "../src/server/mcp";
 import { verbs } from "../src/shared/operations";
+import { macAccountCheck } from "./mac-account";
 
 /**
  * The agent surface: ten verbs, one vocabulary, results that carry only news, refusals that name
@@ -19,7 +20,7 @@ async function fixture(text = "# Plan\n\nA unique passage. Repeat here. Repeat t
   const path = join(root, "plan.md");
   await writeFile(path, text);
   const config = resolveConfig({ profile: "surface-test", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config, startupGraceMs: 600_000 });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000 });
   daemons.push(daemon); await daemon.ready;
   /** The CLI as a Codex session outside Paseo, or a human's terminal when `session` is null. */
   const run = (args: string[], session: string | null = "codex-1", body?: string) =>

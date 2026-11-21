@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { compareCounts, formatTwoSchema } from "../scripts/convert-store";
 import { acquireStartupLock, resolveConfig } from "../src/server/config";
 import { startDaemon } from "../src/server/server";
+import { macAccountCheck } from "./mac-account";
 import { StoreNeedsConversionError } from "../src/storage/conversion";
 import { STORE_FORMAT } from "../src/storage/schema";
 import { PrivateStore } from "../src/storage/private-store";
@@ -608,7 +609,7 @@ test("the rebuilt CLI restores the conversion and the daemon serves the old Foli
   const restore = run(root, configDir, "src/cli/public.ts", "restore", "--source", output, "--directory", configDir);
   expect(restore.exit).toBe(0);
   const config = resolveConfig({ profile: "convert-test", configDir, runtimeDir: join(root, "runtime") });
-  const daemon = await startDaemon({ config, keepAlive: true, web: () => new Response("reader") });
+  const daemon = await startDaemon({ ...macAccountCheck, config, keepAlive: true, web: () => new Response("reader") });
   const post = (endpoint: string, body: unknown) => fetch(daemon.origin + endpoint, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });

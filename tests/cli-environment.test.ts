@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { chmod, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 const repository = resolve(import.meta.dir, '..');
@@ -23,8 +23,7 @@ test('source launchers and a cold daemon ignore caller env files but keep explic
     const path = join(directory, 'document.md'); await writeFile(path, '# Test\n');
     expect((await run('mdreview', 'add', path, '--json')).ok).toBe(true);
     // Only a service without the account check (Linux) has a control token.
-    if (process.platform === 'darwin') expect(await Bun.file(join(env.TETHER_RUNTIME_DIR, 'control.token')).exists()).toBe(false);
-    else await unlink(join(env.TETHER_RUNTIME_DIR, 'control.token'));
+    expect(await Bun.file(join(env.TETHER_RUNTIME_DIR, 'control.token')).exists()).toBe(process.platform !== 'darwin');
     expect((await run('tether', 'daemon', 'status')).data.running).toBe(true);
     expect((await run('mdreview', 'folio', 'list')).data.files.some((file: any) => file.path.endsWith('/document.md'))).toBe(true);
     expect(await readFile(path, 'utf8')).toBe('# Test\n');

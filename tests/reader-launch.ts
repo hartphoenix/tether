@@ -6,14 +6,16 @@ import type { TetherDaemon } from "../src/server/server";
  * account check (Linux) it is a ticket whose redirect sets the view's cookie.
  */
 export async function openReader(daemon: TetherDaemon, documentId: string, target?: HostTarget) {
-  const launch = await daemon.launchView(documentId, target);
-  if (!launch.ticket) {
-    const location = new URL(launch.url).pathname;
-    return { location, base: `${daemon.origin}${location}`, cookie: "", id: location.split("/")[2]! };
-  }
-  const response = await fetch(launch.url, { redirect: "manual" });
+  return enterView((await daemon.launchView(documentId, target)).url);
+}
+
+/** The view a launch URL leads to, as a browser reaches it: directly on macOS, through the ticket's redirect without the account check. */
+export async function enterView(url: string) {
+  const launch = new URL(url);
+  if (!launch.searchParams.has("ticket")) return { location: launch.pathname, base: `${launch.origin}${launch.pathname}`, cookie: "", id: launch.pathname.split("/")[2]! };
+  const response = await fetch(url, { redirect: "manual" });
   const location = response.headers.get("location")!;
-  return { location, base: `${daemon.origin}${location}`, cookie: response.headers.get("set-cookie")!.split(";", 1)[0]!, id: location.split("/")[2]! };
+  return { location, base: `${launch.origin}${location}`, cookie: response.headers.get("set-cookie")!.split(";", 1)[0]!, id: location.split("/")[2]! };
 }
 
 /** A reader view's event socket, as the reader opens it. `next` waits for the next event matching `match`. */

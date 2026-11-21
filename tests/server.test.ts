@@ -17,6 +17,7 @@ import { version as packageVersion } from "../package.json";
 import { controlRecentsAdd, controlRecentsLaunch } from "../src/server/lifecycle";
 import type { RecentsSnapshot } from "../src/recents/service";
 import type { HostAdapter, OpenLocalFileRequest, OpenViewRequest } from "../src/hosts/host-adapter";
+import { macAccountCheck } from "./mac-account";
 
 // Legacy ticket/cookie coverage exercises the unchecked listener on every platform.
 const createDaemon = (options: Parameters<typeof createDaemonWithAccountCheck>[0]) => createDaemonWithAccountCheck({ accountCheck: { status: "not_applicable" }, ...options });
@@ -130,7 +131,7 @@ test("non-macOS local control surfaces require the token", async () => {
 
 test("local control and MCP ignore Authorization and do not need the token file", async () => {
   const file = await fixture();
-  const daemon = createDaemon({ accountCheck: { status: "checked" }, config: file.config });
+  const daemon = createDaemon({ ...macAccountCheck, config: file.config });
   daemons.push(daemon);
   await daemon.ready;
   expect(await Bun.file(file.config.controlPath).exists()).toBe(false);
