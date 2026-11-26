@@ -15,7 +15,7 @@ After substantive revisions to a private working document, replace the short "Cu
 
 To make a document, write the file with your own tools, then `add` it: that puts it in the human's Folio and gives you its Go button. Never steal focus. In chat, give the document link and where to look; don't restate the document.
 
-Edit a document with your own file tools; nothing in it needs preserving. Review data is private: never edit it or add annotation footers. If you move an active document's file, record it with `moved` so its conversation follows.
+Tether keeps nothing inside a document's file; edit it with your own file tools. Review data is private: never edit it or add annotation footers. If you move an active document's file, record it with `moved` so its conversation follows.
 
 ## Review comments
 

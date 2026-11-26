@@ -37,7 +37,7 @@ test("an agent's add registers its Go button once, unnamed, and asks the agent t
     expect(added.data.go).toMatchObject([{ registered: true, changed: true, unnamed: true }]);
     const name = added.data.go[0].name;
     expect(name).toMatch(/^agent-[a-z0-9]{4}$/);
-    expect(added.data.news).toBe(`Edit the file with your own tools; nothing in it needs preserving. ${nameYourself(name)}`);
+    expect(added.data.news).toBe(`Tether keeps nothing inside the file; edit it with your own tools. ${nameYourself(name)}`);
     expect(f.subscriptions()).toMatchObject([{ agentId: "paseo:writer", recipientId: "paseo:writer", hostId: "host" }]);
     const again = await f.cli(["add", path]);
     expect(again.data.go).toMatchObject([{ registered: true, changed: false, name }]);

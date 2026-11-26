@@ -287,7 +287,7 @@ test("adds a recent file quietly while still synchronizing the host", async () =
   await daemon.ready;
 
   const result = await runCli(["add", path], { config, host, env: {} });
-  expect(result).toMatchObject({ exitCode: 0, output: "Edit the file with your own tools; nothing in it needs preserving.", response: { ok: true, command: "add", data: { added: [await realpath(path)] } } });
+  expect(result).toMatchObject({ exitCode: 0, output: "Tether keeps nothing inside the file; edit it with your own tools.", response: { ok: true, command: "add", data: { added: [await realpath(path)] } } });
   expect(synchronized.at(-1)).toEqual([await realpath(path)]);
 });
 

@@ -241,7 +241,7 @@ test("add through the agent tools registers the caller's Go, says once to edit t
   const f = await fixture();
   const added = await f.tool("add", { doc: [f.path], name: "Planner" });
   expect(added.isError).toBe(false);
-  expect(added.text).toContain("Edit the file with your own tools; nothing in it needs preserving.");
+  expect(added.text).toContain("Tether keeps nothing inside the file; edit it with your own tools.");
   expect(added.text).toContain(`tether wait ${f.path}`);
   const document = f.store().documentForPath(f.path)!;
   const agents = f.daemon.hostTurns.agents(document.id);

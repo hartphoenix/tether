@@ -15,7 +15,7 @@ export const REPEATED = {
 export const UNSEEN = "The thread had messages you hadn't seen; they're in `messages`.";
 
 /** Said once, when an agent first adds a document. */
-export const EDIT_DIRECTLY = "Edit the file with your own tools; nothing in it needs preserving.";
+export const EDIT_DIRECTLY = "Tether keeps nothing inside the file; edit it with your own tools.";
 
 /** An add whose documents are in the Folio, but whose host's recent-document shortcuts weren't updated. */
 export const SHORTCUTS_NOT_UPDATED = "The Folio has it, but Tether couldn't update the host's recent-document shortcuts.";
