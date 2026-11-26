@@ -19,6 +19,7 @@ import { ChatStateError } from "../../integrations/paseo/chat/model";
 import { ChatStore } from "../chat/store";
 import { HostThemes, isThemeClient } from "./host-themes";
 import { setDeliberateStop } from "./start-policy";
+import { themedReaderHtml } from "./reader-theme";
 import { linkFragment } from '../shared/link-fragment';
 import { version as sourceVersion } from "../../package.json";
 import { diagnosticText, diagnosticValue, errorDetails } from "../shared/diagnostics";
@@ -1711,7 +1712,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     }
     if (request.method === "GET" && isViewPath(pathname, "document")) {
       const assets = options.webAssets ?? options.web?.assets;
-      return assets ? assets(request) : new Response(fallbackHtml, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      if (!assets) return new Response(fallbackHtml, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      const response = await assets(request);
+      // The view's own reader gets its theme on the first frame; any other request gets the plain shell.
+      const view = documentView(request, pathname);
+      if (view instanceof Response || !response.headers.get("content-type")?.includes("text/html")) return response;
+      return themedReaderHtml(response, await hostThemes.preferences(themeClient(request, view.target), await preferences()));
     }
     const readerFolio = /^\/s\/([^/]+)\/folio\/(.*)$/.exec(pathname);
     if (pathname.startsWith("/r/") || readerFolio) {
