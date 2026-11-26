@@ -27,7 +27,7 @@ test("ordinary registration is compact and explicit sync remains diagnostic", as
   const { root, config } = await fixture();
   const path = join(root, "one.md"); await writeFile(path, "One");
   const result = await runCli(["add", path, "--json"], { config, env: {} });
-  expect(result).toEqual({ exitCode: 0, response: { protocol: 1, ok: true, command: "add", data: { news: "Edit the file with your own tools; nothing in it needs preserving.", added: [await import("node:fs/promises").then(fs => fs.realpath(path))] } } });
+  expect(result).toEqual({ exitCode: 0, response: { protocol: 1, ok: true, command: "add", data: { news: "Tether keeps nothing inside the file; edit it with your own tools.", added: [await import("node:fs/promises").then(fs => fs.realpath(path))] } } });
   expect((await runCli(["folio", "sync"], { config })).response).toMatchObject({ data: { hostSyncStatus: "unsupported" } });
 });
 

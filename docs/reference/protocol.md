@@ -11,7 +11,7 @@ Use this reference to read agent results, work out what succeeded after an error
 An agent command (`review`, `thread`, `reply`, `comment`, `acknowledge`, `add`, `moved`, `leave`, `join`, `wait`) prints only what the agent needs: a read's data as JSON; a change's news as one sentence, or as JSON when it carries data; nothing for a change with no news; and `{"error": {"code", "message"}}` for a refusal. Every other command, and an agent command with `--json`, prints one protocol-v1 JSON object:
 
 ```json
-{"protocol":1,"ok":true,"command":"add","data":{"news":"Edit the file with your own tools; nothing in it needs preserving.","added":["/absolute/path/to/document.md"]}}
+{"protocol":1,"ok":true,"command":"add","data":{"news":"Tether keeps nothing inside the file; edit it with your own tools.","added":["/absolute/path/to/document.md"]}}
 ```
 
 `add`'s result leaves out the rest of the registry and routine terminal-integration details. If a terminal shortcut update fails, its news says so. Use `folio list` to inspect the registry and `folio sync` for synchronization diagnostics.

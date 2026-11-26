@@ -63,6 +63,20 @@ try {
         assert(await card('thread-1').getByRole('button', { name: 'Resolve', exact: true }).isVisible(), 'Resolve requires focusing Reply');
         assert.equal(await card('thread-1').locator('.tether-reply.is-active').count(), 0);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-grouped.png`) });
+        if (out && engineName === 'chromium') await card('thread-2').screenshot({ path: join(out, `${theme}-collapsed-dot.png`), scale: 'device' });
+        // Every author dot, ring included, paints inside each box that clips it.
+        const clippedDots = await rail.evaluate(node => [...node.querySelectorAll<HTMLElement>('.tether-author-dot')].filter(dot => dot.checkVisibility({ visibilityProperty: true })).flatMap(dot => {
+          const spread = Math.max(0, ...[...getComputedStyle(dot).boxShadow.matchAll(/(-?[\d.]+)px(?![^,]*inset)(?=\s*(?:,|$))/g)].map(match => Number(match[1])));
+          const r = dot.getBoundingClientRect();
+          const clipped = [];
+          for (let parent = dot.parentElement; parent && parent !== node; parent = parent.parentElement) {
+            if (getComputedStyle(parent).overflowX === 'visible') continue;
+            const box = parent.getBoundingClientRect();
+            if (r.left - spread < box.left + parent.clientLeft - 0.01 || r.right + spread > box.left + parent.clientLeft + parent.clientWidth + 0.01) clipped.push(`${dot.closest('[data-thread-id]')?.getAttribute('data-thread-id')} by ${parent.className}`);
+          }
+          return clipped;
+        }));
+        assert.deepEqual(clippedDots, [], 'Author dots must not be clipped');
         await settled(page);
         // Body clicks preserve expansion; only the top and bottom controls collapse.
         await card('thread-1').locator('.wm-thread-body').first().click();
