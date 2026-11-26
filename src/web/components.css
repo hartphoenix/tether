@@ -340,8 +340,9 @@ button.tether-badge { cursor: pointer; }
 .wm-thread-details > .tether-message { margin-top: 0; }
 .wm-thread-reply .tether-message.is-agent { margin-left: 16px; }
 .wm-message-header { display: flex; align-items: baseline; gap: 8px; padding-right: 22px; }
-.tether-message-author { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font: 600 calc(12.5px * var(--wm-thread-ui-scale, 1))/1.5 var(--tether-ui-font); }
-.tether-author-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--wm-agent-color, var(--tether-selected)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wm-agent-color, var(--tether-primary)) 50%, transparent); }
+.tether-message-author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font: 600 calc(12.5px * var(--wm-thread-ui-scale, 1))/1.5 var(--tether-ui-font); }
+/* The ring is a border, not a shadow, so an ellipsis-clipped author line never cuts it off. */
+.tether-author-dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; border: 1px solid color-mix(in srgb, var(--wm-agent-color, var(--tether-primary)) 50%, transparent); border-radius: 50%; background: var(--wm-agent-color, var(--tether-selected)) padding-box; }
 .tether-message.is-agent .tether-message-author, .wm-thread-actor.is-agent { color: color-mix(in oklab, var(--wm-agent-color) 75%, var(--tether-text)); }
 .wm-agent-icon { display: inline-flex; margin-right: .3em; vertical-align: -.18em; color: var(--wm-agent-color); }
 .wm-agent-icon .tether-icon { width: 1.2em; height: 1.2em; stroke-width: 2.25; }
