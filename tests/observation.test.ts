@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import type { FSWatcher } from "node:fs";
+import { watch as watchFolder, type FSWatcher } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DocumentService } from "../src/documents/document-service";
@@ -88,8 +88,11 @@ test("the observation service runs no timer while idle: a change no event report
     const { path, reads, observer, documentId, revision } = await fixture({ watch: silentWatch().watch });
     const reader = observer.observe(documentId);
     await reader.reconciled;
+    // Starting a watch looks once more after a burst's wait; then the reader is idle.
+    await Bun.sleep(100);
     const first = revision();
     reads.length = 0;
+    timers.length = 0;
     await writeFile(path, "Changed silently\n");
     await Bun.sleep(300);
     expect(reads).toHaveLength(0);
@@ -187,3 +190,72 @@ test("a burst of events in a folder is acted on once", async () => {
   await Promise.all(Array.from({ length: 5 }, () => watch.fire(folder)));
   expect({ arms, reconciles }).toEqual({ arms: 1, reconciles: 1 });
 });
+
+test("a watch starting or stopping makes every watched folder look again once a burst's wait ends", async () => {
+  const { directory, path, service, observer, documentId, changed, revision } = await fixture({ watch: silentWatch().watch });
+  await observer.observe(documentId).reconciled;
+  // A change no event reported, made as the watch started.
+  await writeFile(path, "Written as the watch started\n");
+  await changed(revision(), 500);
+  // Another document's folder: its watch stopping looks at this one too.
+  const other = join(directory, "other"), otherPath = join(other, "notes.md");
+  await mkdir(other);
+  await writeFile(otherPath, "Other\n");
+  const reader = observer.observe((await service.open(otherPath)).documentId);
+  await reader.reconciled;
+  await Bun.sleep(100);
+  await writeFile(path, "Written as the other watch stopped\n");
+  reader.release();
+  await changed(revision(), 500);
+});
+
+test("looking again after a watch starts doesn't start another look", async () => {
+  const { directory, service, observer, documentId } = await fixture({ watch: silentWatch().watch });
+  await observer.observe(documentId).reconciled;
+  // A document whose folder is missing is watched through its parent: two folders, each looked at once.
+  const gone = join(directory, "gone");
+  await mkdir(gone);
+  await writeFile(join(gone, "lost.md"), "Lost\n");
+  const lost = (await service.open(join(gone, "lost.md"))).documentId;
+  await rm(gone, { recursive: true });
+  let reconciles = 0;
+  const reconcile = service.reconcile.bind(service);
+  service.reconcile = (id: string) => { reconciles++; return reconcile(id); };
+  await observer.observe(lost).reconciled;
+  await Bun.sleep(200);
+  expect(reconciles).toBe(3);
+  await Bun.sleep(300);
+  expect(reconciles).toBe(3);
+});
+
+// On macOS, Bun's folder watches share one stream that restarts whenever a watch starts or stops in the process, and an
+// event during the restart is dropped. An outside write landing then, as a reader reloads, must still reach it.
+test.if(process.platform === "darwin")("a write landing just as a watch starts still reaches the reader", async () => {
+  let started: (() => void) | undefined;
+  const watch = (folder: string, listener: () => void) => {
+    const watcher = watchFolder(folder, { persistent: false }, listener);
+    started?.();
+    return watcher;
+  };
+  const { path, documentId, observer, revision } = await fixture({ watch, settleMs: 5 });
+  let reader = observer.observe(documentId);
+  await reader.reconciled;
+  let missed = 0;
+  const runs = Number(process.env.OBSRACE_RUNS ?? 300);
+  for (let i = 0; i < runs; i++) {
+    const before = revision();
+    let written: Promise<void> | undefined;
+    started = () => { started = undefined; written = writeFile(path, `Run ${i}\n`); };
+    // A reload: the last reader goes, and its page subscribes again.
+    reader.release();
+    await Bun.sleep(5);
+    reader = observer.observe(documentId);
+    await reader.reconciled;
+    await written;
+    const begun = Date.now();
+    while (revision() === before && Date.now() - begun < 500) await Bun.sleep(2);
+    if (revision() === before) missed++;
+  }
+  reader.release();
+  expect(`${missed} of ${runs} writes missed`).toBe(`0 of ${runs} writes missed`);
+}, 120_000);
