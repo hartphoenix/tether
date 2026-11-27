@@ -47,6 +47,7 @@ test("stored revision chains paint each agent's surviving text with its resolved
   const middle = "First Alice.\n\nDivider.\n\nLast old.\n";
   const final = "First Alice.\n\nDivider.\n\nLast Bob.\n";
   store.bodyRevisions.record(id, base, null, 1);
+  store.bodyRevisions.reviewed(id, bodyRevision(base));
   store.bodyRevisions.record(id, middle, "alice", 2);
   store.bodyRevisions.record(id, final, "bob", 3);
   const identities = store.identities.resolve(["alice", "bob"]);

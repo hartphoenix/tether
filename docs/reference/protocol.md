@@ -53,7 +53,7 @@ Tether records each version of the body it reads or saves, with who wrote it. A 
 
 `changes` leaves out lines a reader save only respelled. A save from the reader sends `baseline`, the text it would have saved with no edit; the lines that differ between the replaced body and that baseline are respellings, and the rest are the user's changes. Across several saves, a line shows unless every change to it came from a respelling. A change to the file outside the reader shows as it is.
 
-`changes` follows the body versions Tether stores, which survive a restart. Tether keeps the version a reader marked reviewed, the 50 before it, and every later one; deleting a conversation deletes its versions.
+`changes` follows the body versions Tether stores, which survive a restart. For each document, Tether keeps the versions from the oldest one something points at onward: the version the user last read in a reader, each agent's acknowledged version, and each review shown to an agent that it hasn't acknowledged yet. Among those it keeps only the versions whose next version has a different author, every pointed-at version and the latest; a run of one author's versions is kept as its last. A document nothing points at keeps only its latest version. Deleting a conversation deletes its versions.
 
 A document counts as reviewed by the agent that adds it, as of the add: its acknowledged body becomes the current one. Threads already on the document stay new.
 

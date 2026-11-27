@@ -24,6 +24,7 @@ test("a reader save's changes show the user's edit and none of the reader's resp
   const store = new PrivateStore(), id = store.ensureDocument(path).id;
   const reads = new AgentReads(store);
   store.bodyRevisions.record(id, written, null, Date.now());
+  store.reviewedBody(path, "assistant", bodyRevision(written));
   store.bodyRevisions.record(id, saved, "human", Date.now(), null, baseline);
   // The agent last acknowledged the written text; its next review carries what changed since.
   const changes = (doc: string, text: string) => { store.reviewedBody(doc, "assistant", bodyRevision(written)); return reads.review(doc, text, { actor: "assistant" }).result.changes; };
@@ -32,6 +33,7 @@ test("a reader save's changes show the user's edit and none of the reader's resp
   // With no edit, a save that only respelled shows nothing.
   const other = "/tmp/agent-read-respelling-2.md", otherId = store.ensureDocument(other).id;
   store.bodyRevisions.record(otherId, written, null, Date.now());
+  store.reviewedBody(other, "assistant", bodyRevision(written));
   store.bodyRevisions.record(otherId, baseline, "human", Date.now(), null, baseline);
   expect(changes(other, baseline)).toBeUndefined();
   store.close();

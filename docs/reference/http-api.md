@@ -135,9 +135,9 @@ A Folio's `api/events` (under `/r/VIEW_ID/` or a reader's `/s/VIEW_ID/folio/`) w
 
 The private database keeps body history across restarts and document moves. Reader saves record the human. A direct disk change is attributed to the only active Go turn on that document. This is an inference from turn activity, not proof of which process wrote the file. Overlapping turns, writes outside a turn and changes first seen after a restart get no author.
 
-Disk changes seen within one turn coalesce into one open revision, which turn completion closes with the final body. A body already returned to a reader stays available as a base, so a turn can hold more than one retained checkpoint. Reader saves are separate revisions. The daemon reads disk bodies on reads, on turn transitions and when it sees a change to a file an open reader shows; it doesn't keep every intermediate write.
+Disk changes seen within one turn coalesce into one open revision, which turn completion closes with the final body. A body already returned to a reader or an agent becomes its own version, so a turn can hold more than one checkpoint. Reader saves are separate revisions. The daemon reads disk bodies on reads, on turn transitions and when it sees a change to a file an open reader shows; it doesn't keep every intermediate write.
 
-`POST api/reviewed` with `{bodyRevision}` marks a completed reader review. The daemon then keeps that version, its 50 predecessors and every later revision. `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in the reader's events tells it to refresh cached identities after a rename.
+`POST api/reviewed` with `{bodyRevision}` marks a completed reader review. Which versions the daemon keeps follows the retention rule in [the protocol reference](protocol.md#changes). `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in the reader's events tells it to refresh cached identities after a rename.
 
 ### Attention
 

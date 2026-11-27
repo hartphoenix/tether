@@ -2,7 +2,7 @@ import { hostname, tmpdir } from "node:os";
 import { Machines } from "./machines";
 import { Identities } from "./identities";
 import { DocumentSeen } from "./document-seen";
-import { BodyRevisions } from "./body-revisions";
+import { BodyRevisions, REVIEW_CURSOR_LIFETIME_MS } from "./body-revisions";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { STORE_FORMAT, createSchema } from "./schema";
@@ -57,7 +57,7 @@ export type ReviewObservation = {
   observationOrder: number;
 };
 
-export const REVIEW_CURSOR_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+export { REVIEW_CURSOR_LIFETIME_MS };
 
 export class PrivateStoreConflictError extends Error {
   constructor(message: string) {
@@ -325,6 +325,7 @@ export class PrivateStore {
     this.db.query(`INSERT INTO acknowledgements(document_id,consumer,actor,cursor,through_seq,body_revision,updated_at,observation_order)
       VALUES (?,?,?,'added',0,?,?,0) ON CONFLICT(document_id,consumer) DO UPDATE SET body_revision=excluded.body_revision,updated_at=excluded.updated_at`)
       .run(document.id, consumer, consumer, bodyRevision, now);
+    this.bodyRevisions.prune(document.id, now);
   }
 
   observation(path: DocumentReference, consumer: string, cursor: string, now = Date.now()): ReviewObservation {
@@ -364,6 +365,7 @@ export class PrivateStore {
       VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(document_id,consumer) DO UPDATE SET actor=excluded.actor,cursor=excluded.cursor,
       through_seq=excluded.through_seq,body_revision=excluded.body_revision,updated_at=excluded.updated_at,observation_order=excluded.observation_order`)
       .run(document.id, consumer, actor, cursor, observation.throughSequence, observation.bodyRevision, now, observation.observationOrder);
+    this.bodyRevisions.prune(document.id, now);
     return observation;
   }
 

@@ -6,6 +6,9 @@ export type BodyRevision = {
   bodyRevision: string; parentRevision: string | null; authorId: string | null;
   savedAt: number; body: string; open: boolean;
 };
+/** How long a review shown to an agent stays acknowledgeable. */
+export const REVIEW_CURSOR_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+
 type Row = {
   seq: number; revision: string; parent: string | null; author: string | null;
   saved_at: number; body: string; turn: string | null; published: number;
@@ -15,7 +18,13 @@ const present = (row: Row): BodyRevision => ({
   savedAt: row.saved_at, body: row.body, open: row.turn !== null,
 });
 
-/** Full bodies stay private. Content hashes identify versions, sequence numbers order repeated bodies. */
+/**
+ * Full bodies stay private. Content hashes identify versions, sequence numbers order repeated bodies.
+ *
+ * Retention: a document keeps its versions from the oldest one something points at onward, and
+ * among those only the ones whose next version has a different author, every pointed-at version
+ * and the latest. A document nothing points at keeps only its latest version.
+ */
 export class BodyRevisions {
   constructor(private db: Database) {}
   latest(documentId: string): Row | null {
@@ -42,6 +51,7 @@ export class BodyRevisions {
         this.db.query(`INSERT INTO document_body_activity VALUES(?,?) ON CONFLICT(document_id)
           DO UPDATE SET other_seq=MAX(other_seq,excluded.other_seq)`).run(documentId, this.latest(documentId)!.seq);
       }
+      this.prune(documentId);
     })();
   }
   finish(documentId: string): void {
@@ -68,6 +78,12 @@ export class BodyRevisions {
     return this.db.query(`SELECT r.body, r.author, b.baseline FROM body_revisions r LEFT JOIN body_baselines b ON b.seq=r.seq
       WHERE r.document_id=? AND r.seq>=? ORDER BY r.seq`).all(documentId, base.seq) as Array<{ body: string; author: string | null; baseline: string | null }>;
   }
+  /** The version the human last read, or null when no reader recorded one. */
+  lastRead(documentId: string): { seq: number; revision: string; body: string } | null {
+    return this.db.query(`SELECT r.seq, r.revision, r.body FROM body_reviews b JOIN body_revisions r ON r.seq=b.reviewed_seq
+      WHERE b.document_id=?`).get(documentId) as { seq: number; revision: string; body: string } | null;
+  }
+  /** Record `revision` as the human's last read. False when that version isn't stored. */
   reviewed(documentId: string, revision: string): boolean {
     const row = this.db.query("SELECT seq FROM body_revisions WHERE document_id=? AND revision=? ORDER BY seq DESC LIMIT 1").get(documentId, revision) as { seq: number } | null;
     if (!row) return false;
@@ -75,11 +91,57 @@ export class BodyRevisions {
       this.publish(documentId, revision);
       this.db.query(`INSERT INTO body_reviews VALUES(?,?) ON CONFLICT(document_id)
         DO UPDATE SET reviewed_seq=MAX(reviewed_seq,excluded.reviewed_seq)`).run(documentId, row.seq);
-      // Keep the reviewed version, its 50 predecessors, and every later revision.
-      const cutoff = this.db.query(`SELECT seq FROM body_revisions WHERE document_id=? AND
-        seq<=(SELECT reviewed_seq FROM body_reviews WHERE document_id=?) ORDER BY seq DESC LIMIT 1 OFFSET 50`).get(documentId, documentId) as { seq: number } | null;
-      if (cutoff) this.db.query("DELETE FROM body_revisions WHERE document_id=? AND seq<?").run(documentId, cutoff.seq);
+      this.prune(documentId);
     })();
     return true;
+  }
+  /**
+   * The versions something points at: the human's last read, each agent's acknowledged version,
+   * and each review shown to an agent that is newer than its acknowledgement, since that
+   * acknowledgement will name the version the review showed. An acknowledgement or a review names
+   * a version by its hash, which means its latest stored copy, as `since` reads it.
+   */
+  private pointed(documentId: string, now: number): Set<number> {
+    const rows = this.db.query(`
+      SELECT reviewed_seq AS seq FROM body_reviews WHERE document_id=?1
+      UNION SELECT (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=?1 AND r.revision=a.body_revision)
+        FROM acknowledgements a WHERE a.document_id=?1
+      UNION SELECT (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=?1 AND r.revision=o.body_revision)
+        FROM review_observations o WHERE o.document_id=?1 AND o.created_at>=?2
+        AND o.observation_order>COALESCE((SELECT a.observation_order FROM acknowledgements a WHERE a.document_id=?1 AND a.consumer=o.consumer),-1)`)
+      .all(documentId, now - REVIEW_CURSOR_LIFETIME_MS) as Array<{ seq: number | null }>;
+    return new Set(rows.flatMap(row => row.seq === null ? [] : [row.seq]));
+  }
+  /**
+   * Apply retention to one document. A version that survives a removed run of its own author's
+   * versions takes the run's first parent and baseline, so it reads as the one save that replaced
+   * the version before the run: its author's changes stay attributed, and a respelling made by the
+   * run's first reader save stays out of `changes`.
+   */
+  prune(documentId: string, now = Date.now()): void {
+    const rows = this.db.query("SELECT seq, author, parent FROM body_revisions WHERE document_id=? ORDER BY seq")
+      .all(documentId) as Array<{ seq: number; author: string | null; parent: string | null }>;
+    if (rows.length < 2) return;
+    const pointed = this.pointed(documentId, now);
+    const floor = Math.min(rows.at(-1)!.seq, ...rows.filter(row => pointed.has(row.seq)).map(row => row.seq));
+    const removed: number[] = [];
+    let previousKept: number | null = null, runStart: number | null = null;
+    rows.forEach((row, index) => {
+      const next = rows[index + 1];
+      if (row.seq >= floor && (!next || pointed.has(row.seq) || next.author !== row.author)) {
+        if (previousKept !== null && runStart !== null) {
+          const first = rows[runStart]!;
+          this.db.query("UPDATE body_revisions SET parent=? WHERE seq=?").run(first.parent, row.seq);
+          this.db.query("DELETE FROM body_baselines WHERE seq=?").run(row.seq);
+          this.db.query("INSERT INTO body_baselines SELECT ?, baseline FROM body_baselines WHERE seq=?").run(row.seq, first.seq);
+        }
+        previousKept = row.seq;
+        runStart = null;
+      } else {
+        removed.push(row.seq);
+        runStart ??= index;
+      }
+    });
+    if (removed.length) this.db.query("DELETE FROM body_revisions WHERE seq IN (SELECT value FROM json_each(?))").run(JSON.stringify(removed));
   }
 }
