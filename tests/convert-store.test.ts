@@ -909,11 +909,11 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
  * After a refusal for a log written during promotion: the store at its path is the old one with its
  * own WAL, whole, with the row that lived only in that WAL; what the writer wrote is kept beside it.
  */
-async function restoredAsBefore(source: string, database: Uint8Array, report: { ok: boolean; error: string; message: string }) {
+async function restoredAsBefore(source: string, database: Uint8Array, report: { ok: boolean; error: string; message: string }, kept = "tether.sqlite-wal") {
   expect(report).toMatchObject({ ok: false, error: "leftover_conversion" });
-  expect(report.message).toContain("tether.sqlite-wal.written-during-conversion");
+  expect(report.message).toContain(`${kept}.written-during-conversion`);
   expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(hash(Buffer.from(database)));
-  expect(await Bun.file(join(source, "tether.sqlite-wal.written-during-conversion")).exists()).toBe(true);
+  expect(await Bun.file(join(source, `${kept}.written-during-conversion`)).exists()).toBe(true);
   expect((await readdir(source)).some(name => name.startsWith("convert-") || name.includes(".before-conversion"))).toBe(false);
   const db = new Database(join(source, "tether.sqlite"), { readonly: true });
   try {
@@ -980,4 +980,31 @@ mock.module("node:fs", () => ({ ...fs, readFileSync(path, ...rest) {
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.exitCode).toBe(1);
   await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()));
+});
+
+test("a writer that leaves a hot journal on the replacement refuses the conversion, keeping the old store whole and the journal apart", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  // The replacement is in rollback mode: a writer killed inside its transaction leaves a hot journal.
+  const writer = join(root, "journal-writer.ts");
+  await writeFile(writer, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA cache_size=1; BEGIN IMMEDIATE; INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)");
+db.exec("INSERT INTO settings VALUES ('late', '" + "x".repeat(100000) + "')");
+process.kill(process.pid, "SIGKILL");`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(from).includes("/convert-") && to === ${JSON.stringify(join(source, "tether.sqlite"))}) {
+    Bun.spawnSync([process.execPath, ${JSON.stringify(writer)}, to]);
+    if (!fs.existsSync(to + "-journal")) throw new Error("The writer left no journal.");
+  }
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()), "tether.sqlite-journal");
 });
