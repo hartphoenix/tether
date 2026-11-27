@@ -610,34 +610,83 @@ function addTables(source: Database, target: Database, format: 2 | 3, progress: 
 
 /**
  * The versions the retention rule keeps, computed in SQL apart from the pruning code, so the
- * conversion checks one against the other. Pointers: each document's last read, each agent's
- * acknowledged version, and each unexpired review shown to an agent after its acknowledgement;
- * a hash names its latest stored copy, and a pointer to no stored version points at nothing. Kept:
- * from a document's oldest pointer (else its latest version) onward, each version whose next has
- * another author, each pointed-at version and the latest.
+ * conversion checks one against the other. Pointers: each document's last read; each agent's
+ * acknowledged version; each unexpired review shown to an agent after its acknowledgement, and each
+ * unsettled Go; each version a reader view was served. A hash names its latest stored copy, and a
+ * pointer to no stored version points at nothing. Kept: from a document's oldest pointer (else its
+ * latest version) onward, each version whose next has another author, each pointed-at version,
+ * each reader save that respelled the version it replaced (its baseline differs from that body)
+ * and the version it replaced, and the latest. A table the store lacks holds no pointers.
  */
 function selectVersions(db: Database, now: number): { kept: number[]; pointed: number[]; latest: number[] } {
+  const has = (table: string) => !!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
   const seqs = (sql: string) => db.query<{ seq: number | bigint }, [number]>(sql).all(now - REVIEW_CURSOR_LIFETIME_MS).map(row => Number(row.seq));
-  const pointers = `pointers AS (
-      SELECT p.document_id, p.seq FROM (
-        SELECT document_id, reviewed_seq AS seq FROM body_reviews
-        UNION SELECT a.document_id, (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=a.document_id AND r.revision=a.body_revision) FROM acknowledgements a
-        UNION SELECT o.document_id, (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=o.document_id AND r.revision=o.body_revision)
-          FROM review_observations o LEFT JOIN acknowledgements a ON a.document_id=o.document_id AND a.consumer=o.consumer
-          WHERE o.created_at>=?1 AND (a.consumer IS NULL OR o.observation_order>a.observation_order)
-      ) p JOIN body_revisions v ON v.seq=p.seq AND v.document_id=p.document_id)`;
+  const latestOf = (document: string, revision: string) => `(SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=${document} AND r.revision=${revision})`;
+  const sources = [
+    ...has("body_reviews") ? ["SELECT document_id, reviewed_seq AS seq FROM body_reviews"] : [],
+    ...has("acknowledgements") ? [`SELECT a.document_id, ${latestOf("a.document_id", "a.body_revision")} FROM acknowledgements a`] : [],
+    ...has("review_observations") ? [`SELECT o.document_id, ${latestOf("o.document_id", "o.body_revision")}
+      FROM review_observations o LEFT JOIN acknowledgements a ON a.document_id=o.document_id AND a.consumer=o.consumer
+      WHERE o.created_at>=?1 AND (a.consumer IS NULL OR o.observation_order>a.observation_order)`] : [],
+    ...has("host_turn_signals") ? [`SELECT json_extract(g.payload,'$.documentId'), ${latestOf("json_extract(g.payload,'$.documentId')", "json_extract(g.payload,'$.seen.bodyRevision')")}
+      FROM host_turn_signals g WHERE json_extract(g.payload,'$.state') IN ('pending','claimed','sent','accepted')`] : [],
+    ...has("reader_served") ? ["SELECT v.document_id, s.seq FROM reader_served s JOIN reader_views v ON v.id=s.view_id"] : [],
+  ];
+  const pointers = `pointers AS (SELECT p.document_id, p.seq FROM (${sources.length ? sources.join(" UNION ") : "SELECT NULL AS document_id, NULL AS seq WHERE 0"}) p
+      JOIN body_revisions v ON v.seq=p.seq AND v.document_id=p.document_id)`;
+  const baseline = has("body_baselines") ? "(SELECT b.baseline FROM body_baselines b WHERE b.seq=r.seq)" : "NULL";
   return {
     kept: seqs(`WITH ${pointers},
       floors AS (SELECT document_id, MIN(seq) AS floor FROM pointers GROUP BY document_id),
-      ordered AS (SELECT seq, document_id, author, LEAD(seq) OVER w AS next_seq, LEAD(author) OVER w AS next_author,
-        MAX(seq) OVER (PARTITION BY document_id) AS latest FROM body_revisions WINDOW w AS (PARTITION BY document_id ORDER BY seq))
-      SELECT o.seq FROM ordered o LEFT JOIN floors f ON f.document_id=o.document_id
+      ordered AS (SELECT r.seq, r.document_id, r.author, LEAD(r.seq) OVER w AS next_seq, LEAD(r.author) OVER w AS next_author,
+        MAX(r.seq) OVER (PARTITION BY r.document_id) AS latest,
+        (${baseline} IS NOT NULL AND ${baseline} IS NOT LAG(r.body) OVER w) AS respelled
+        FROM body_revisions r WINDOW w AS (PARTITION BY r.document_id ORDER BY r.seq)),
+      flagged AS (SELECT *, LEAD(respelled) OVER (PARTITION BY document_id ORDER BY seq) AS next_respelled FROM ordered)
+      SELECT o.seq FROM flagged o LEFT JOIN floors f ON f.document_id=o.document_id
       WHERE o.seq>=COALESCE(f.floor, o.latest)
-        AND (o.next_seq IS NULL OR o.next_author IS NOT o.author OR o.seq IN (SELECT seq FROM pointers))
+        AND (o.next_seq IS NULL OR o.next_author IS NOT o.author OR o.respelled OR o.next_respelled OR o.seq IN (SELECT seq FROM pointers))
       ORDER BY o.seq`),
     pointed: seqs(`WITH ${pointers} SELECT DISTINCT seq FROM pointers ORDER BY seq`),
     latest: seqs("SELECT MAX(seq) AS seq FROM body_revisions WHERE ?1=?1 GROUP BY document_id ORDER BY seq"),
   };
+}
+
+/**
+ * A store from before the rebuild, as the selection reads it: its versions and pointers taken from
+ * the backup's own tables, with review order as the conversion maps it (an observation's order, or
+ * its row number; an acknowledgement's order, or its observation's). The converted copy isn't read.
+ */
+function legacySelection(source: Database, schema: Schema): Database {
+  const db = new Database(":memory:");
+  db.exec(`CREATE TABLE body_revisions (seq INTEGER PRIMARY KEY, document_id TEXT, revision TEXT, author TEXT, body TEXT);
+    CREATE TABLE body_reviews (document_id TEXT, reviewed_seq INTEGER);
+    CREATE TABLE acknowledgements (document_id TEXT, consumer TEXT, body_revision TEXT, observation_order INTEGER);
+    CREATE TABLE review_observations (document_id TEXT, consumer TEXT, body_revision TEXT, created_at INTEGER, observation_order INTEGER);`);
+  const column = (table: string, name: string) => schema.get(table)?.has(name) ? name : `NULL AS ${name}`;
+  const copy = (table: string, columns: string[]) => {
+    if (!schema.has(table)) return;
+    const insert = db.query(`INSERT INTO ${table} VALUES (${columns.map(() => "?").join(",")})`);
+    for (const row of source.query<Row, []>(`SELECT ${columns.map(name => column(table, name)).join(",")} FROM ${table}`).iterate()) insert.run(...columns.map(name => row[name] ?? null));
+  };
+  copy("body_revisions", ["seq", "document_id", "revision", "author", "body"]);
+  copy("body_reviews", ["document_id", "reviewed_seq"]);
+  const orders = new Map<string, SQLQueryBindings>();
+  if (schema.has("review_observations")) {
+    const insert = db.query("INSERT INTO review_observations VALUES (?,?,?,?,?)");
+    for (const row of source.query<Row, []>(`SELECT rowid AS legacy_rowid, cursor, document_id, consumer, body_revision, created_at, ${column("review_observations", "observation_order")} FROM review_observations`).iterate()) {
+      const order = row.observation_order || row.legacy_rowid;
+      orders.set(String(row.cursor), order);
+      insert.run(row.document_id, row.consumer, row.body_revision, row.created_at, order);
+    }
+  }
+  if (schema.has("acknowledgements")) {
+    const insert = db.query("INSERT INTO acknowledgements VALUES (?,?,?,?)");
+    for (const row of source.query<Row, []>(`SELECT document_id, consumer, body_revision, cursor, ${column("acknowledgements", "observation_order")} FROM acknowledgements`).iterate()) {
+      insert.run(row.document_id, row.consumer, row.body_revision, row.observation_order || orders.get(String(row.cursor)) || 0);
+    }
+  }
+  return db;
 }
 
 /** Each listed version's body hash. */
@@ -838,12 +887,11 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       progress.step = "retention";
       const versions = withDatabase(new Database(work), target => {
         target.exec("PRAGMA foreign_keys = ON");
-        // The selection comes from the backup itself. A store from before the rebuild names its
-        // review order differently, so its selection comes from the converted copy, whose rows
-        // the counts above showed equal to the backup's.
-        const from = format === 0 ? target : source;
+        // The selection and the bodies it checks come from the backup, never the converted copy.
+        const from = format === 0 ? legacySelection(source, schema) : source;
         const selection = selectVersions(from, now);
         const hashes = bodyHashes(from, [...new Set([...selection.pointed, ...selection.latest])]);
+        if (from !== source) from.close();
         const versions = applyRetention(target, selection, hashes, now);
         // Written once, compactly: the space the pruned versions held isn't carried.
         target.query("VACUUM INTO ?").run(output);

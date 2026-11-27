@@ -53,3 +53,25 @@ test("the review record: the last read, seen marks over it, the human's saves, a
     expect((await second("api/bootstrap")).body.drawer).toBeNull();
   } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("the version a reader was served is kept until it is recorded as read, even when a change lands first", async () => {
+  const directory = await mkdtemp("/tmp/tether-review-served-"), path = join(directory, "doc.md");
+  await writeFile(path, "First.\n");
+  const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  await daemon.ready;
+  try {
+    const { documentId } = await daemon.service.open(path);
+    const { cookie, base } = await openReader(daemon, documentId);
+    const api = async (route: string, body?: unknown) => (await fetch(new URL(route, base), { method: body ? "POST" : "GET", headers: { cookie, origin: daemon.origin, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).json() as Promise<any>;
+    const served = (await api("api/bootstrap")).document.bodyRevision;
+    expect((await api("api/review")).lastRead).toBeNull();
+    // A change is recorded before the reader says it read what it was served.
+    await writeFile(path, "First.\n\nSecond.\n");
+    await daemon.service.read(documentId);
+    expect(await api("api/reviewed", { bodyRevision: served })).toEqual({ saved: true });
+    expect((await api("api/review")).lastRead.bodyRevision).toBe(served);
+    // Once read, the pin is gone: nothing else holds the served version.
+    expect(daemon.service.store.db.query("SELECT COUNT(*) AS n FROM reader_served").get()).toEqual({ n: 0 });
+  } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
+});

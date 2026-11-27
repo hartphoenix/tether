@@ -247,14 +247,23 @@ describe("changes",()=>{
     expect(JSON.stringify(review)).not.toContain("Kept heading");
     store.close();
   });
-  test("a respelling inside a pruned run of reader saves stays out",()=>{
-    const {store,reads}=fixture(),from="* one\n* two\n";
-    reviewed(store,reads,from);
-    const first="- one\n- two\n- three\n",second="- one\n- two\n- three\n- four\n";
-    version(store,first,"human","- one\n- two\n");version(store,second,"human",first);
-    expect((store.db.query("SELECT body FROM body_revisions ORDER BY seq").all() as {body:string}[]).map(row=>row.body)).toEqual([from,second]);
-    expect(changed(reviewOf(reads,second))).toEqual(["+- three","+- four"]);
-    store.close();
+  // Each run of reader saves, with the respelling in a different save, against the same saves with every version kept.
+  const respelledRuns:Array<[string,Array<[string,string]>]>=[
+    ["the first save",[["- one\n- two\n- three\n","- one\n- two\n"],["- one\n- two\n- three\n- four\n","- one\n- two\n- three\n"],["- one\n- two\n- three\n- four\n- five\n","- one\n- two\n- three\n- four\n"]]],
+    ["a later save",[["* one\n* two\n\nzero\n","* one\n* two\n"],["* one\n* two\n\nzero\n\nhalf\n","* one\n* two\n\nzero\n"],["- one\n- two\n\nzero\n\nhalf\n\nthree\n","- one\n- two\n\nzero\n\nhalf\n"],["- one\n- two\n\nzero\n\nhalf\n\nthree\n\nfour\n","- one\n- two\n\nzero\n\nhalf\n\nthree\n"]]],
+  ];
+  for(const [where,saves] of respelledRuns) test(`a respelling in ${where} of a pruned run of reader saves stays out`,()=>{
+    const from="* one\n* two\n",last=saves.at(-1)![0];
+    const run=(keepAll:boolean)=>{
+      const {store,reads}=fixture();reviewed(store,reads,from);
+      saves.forEach(([body,baseline],i)=>{version(store,body,"human",baseline);if(keepAll)store.reviewedBody(path,`keeper-${i}`,bodyRevision(body));});
+      const result={changes:changed(reviewOf(reads,last)),kept:(store.db.query("SELECT COUNT(*) AS n FROM body_revisions").get() as {n:number}).n};
+      store.close();return result;
+    };
+    const pruned=run(false),whole=run(true);
+    expect(pruned.kept).toBeLessThan(whole.kept);
+    expect(pruned.changes).toEqual(whole.changes);
+    expect(pruned.changes.some(line=>line.includes(" one"))).toBe(false);
   });
   test("a review shown to an agent keeps its version until acknowledged, through the human's saves meanwhile",()=>{
     const {store,reads}=fixture(),id=store.document(path)!.id,lines=(n:number)=>Array.from({length:n},(_,i)=>`Line ${i}.`).join("\n")+"\n";

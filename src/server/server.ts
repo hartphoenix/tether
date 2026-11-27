@@ -1420,6 +1420,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(view.target), embedded: view.target?.host === PASEO_HOST && view.target.surface === "panel", apiBase: "folio/api", settingsUrl: "folio/settings" });
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(documentId);
+        privateStore.bodyRevisions.served(view.id, documentId, document.bodyRevision);
         const basePreferences = await preferences();
         return json({ protocol: PROTOCOL_VERSION, sessionId: view.id, draft: views.draft(view.id), tableLayouts: views.tableLayouts(view.id), scroll: views.position(view.id), zoom: views.zoom(view.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(document.machineId!) }, review: reviewRecord(documentId), drawer: views.drawer(view.id), directoryPicker: Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(view.target),...(document.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, view.target), basePreferences)), actor: options.actor ?? "assistant" });
       }
@@ -1474,6 +1475,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/export" && request.method === "POST") return json(await service.exportReviews([documentId]));
       if (apiPath === "/file" && request.method === "GET") {
         const value = await service.read(documentId);
+        privateStore.bodyRevisions.served(view.id, documentId, value.bodyRevision);
         const etag = `"${value.bodyRevision}:${value.ledgerRevision}:${privateStore.acknowledgementRevision({ documentId })}"`;
         const headers = { etag, "cache-control": "no-store" };
         return request.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers }) : json(value, { headers });

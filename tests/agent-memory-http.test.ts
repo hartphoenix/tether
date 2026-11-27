@@ -167,3 +167,24 @@ test("stored versions survive a restart: the next review still has its base", as
     expect(changed((await f.pending("alice", "Alice")).changes)).toEqual(["-A line.", "+A line, changed while Tether was down."]);
   } finally { await f.close(); }
 });
+
+test("a Go pressed before the human's next saves keeps its version until it arrives and its turn ends", async () => {
+  const f = await fixture("# Plan\n\nOne.\n");
+  try {
+    const agent = await f.register("alice", "Alice");
+    let revision = (await f.api("api/bootstrap")).document.bodyRevision as string;
+    const save = async (body: string, baseline: string) => {
+      revision = (await f.api("api/file", { content: body, baseline, expectedBodyRevision: revision, expectedLocationVersion: 1 }, "PUT")).bodyRevision;
+    };
+    await save("# Plan\n\nOne.\n\nH1.\n", "# Plan\n\nOne.\n");
+    const press = await f.go(agent);
+    // He keeps typing before the Go reaches the agent; each save is his last read.
+    await save("# Plan\n\nOne.\n\nH1.\n\nH2.\n", "# Plan\n\nOne.\n\nH1.\n");
+    await save("# Plan\n\nOne.\n\nH1.\n\nH2.\n\nH3.\n", "# Plan\n\nOne.\n\nH1.\n\nH2.\n");
+    await press.receipt("claim");
+    await press.receipt("accepted");
+    await press.receipt("completed");
+    const next = await f.go(agent);
+    expect(changed(next.review.changes)).toEqual(["+H2.", "+", "+H3.", "+"]);
+  } finally { await f.close(); }
+});

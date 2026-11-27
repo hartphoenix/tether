@@ -98,7 +98,7 @@ export class ViewStore {
   }
   forget(id: string): void {
     this.db.transaction(() => {
-      for (const table of ["reader_drafts", "reader_positions", "reader_zoom", "reader_table_layouts", "reader_drawers"]) this.db.query(`DELETE FROM ${table} WHERE view_id=?`).run(id);
+      for (const table of ["reader_drafts", "reader_positions", "reader_zoom", "reader_table_layouts", "reader_drawers", "reader_served"]) this.db.query(`DELETE FROM ${table} WHERE view_id=?`).run(id);
       this.db.query("DELETE FROM reader_views WHERE id=?").run(id);
     })();
   }

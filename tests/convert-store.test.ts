@@ -680,7 +680,7 @@ test("converts a first-rebuild store (format 2) in place: a backup first, then f
   // A first-rebuild backup is the backup that release's `tether backup` writes.
   expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
   for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
-  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0, thread_views: 0, review_marks: 0, reader_drawers: 0 });
+  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0, thread_views: 0, review_marks: 0, reader_drawers: 0, reader_served: 0 });
   const store = new PrivateStore(join(source, "tether.sqlite"));
   try {
     expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
@@ -702,7 +702,7 @@ test("converts a first-rebuild backup to a format-3 backup that restores", async
   const report = convert(root, "--backup", backup, "--output", output);
   expect(report).toMatchObject({ exit: 0, ok: true, backup: null });
   expect(await verifyManifest(output, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
-  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0, thread_views: 0, review_marks: 0, reader_drawers: 0 });
+  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0, thread_views: 0, review_marks: 0, reader_drawers: 0, reader_served: 0 });
   const restored = await restoreState(output, join(root, "restored"));
   expect(restored.files).toBe(2);
   new PrivateStore(join(restored.directory, "tether.sqlite")).close();
@@ -726,7 +726,7 @@ test("refuses a format-2 store whose schema differs from the first rebuild's, be
  * A store as the second rebuild left it, format 3, in WAL mode, with versions the retention rule
  * prunes: document A, acknowledged at its first version, then 60 large reader saves; B, which
  * nothing points at; and C, with a last read, a pending review shown to an agent, an expired one,
- * and same-author runs.
+ * a Go on its way and a settled one, and same-author runs.
  */
 async function formatThree() {
   const root = await realpath(await mkdtemp("/tmp/tether-convert-test-"));
@@ -763,6 +763,8 @@ db.exec(\`INSERT INTO acknowledgements VALUES ('A','agent','agent','r-a',0,'sha2
   INSERT INTO review_observations VALUES ('r-a-old','A','agent',0,'sha256:a2',\${now},4);
   INSERT INTO body_reviews VALUES ('C',65);
   INSERT INTO review_observations VALUES ('r-c','C','reviewer',0,'sha256:c5',\${now},6),('r-c-expired','C','stale',0,'sha256:c2',1,7);
+  INSERT INTO host_turn_signals VALUES ('g-1','op-1','{"documentId":"C","state":"sent","seen":{"bodyRevision":"sha256:c4"}}'),
+    ('g-2','op-2','{"documentId":"C","state":"completed","seen":{"bodyRevision":"sha256:c2"}}');
   PRAGMA user_version = 3;\`);
 db.close();`);
   const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite"), ddl]);
@@ -775,11 +777,11 @@ const storeBytes = async (source: string) => Promise.all(["tether.sqlite", "teth
 test("converts a second-rebuild store (format 3): a backup first, the retention rule applied and checked, written compactly", async () => {
   const { root, source } = await formatThree();
   const report = convert(root, "--config", source);
-  expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [], versions: { before: 70, after: 7 } });
+  expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [], versions: { before: 70, after: 9 } });
   expect(report.size.after).toBeLessThan(report.size.before / 5);
   // Every table keeps its rows but the versions and their baselines.
   const { "rows.body_revisions": revisions, "rows.body_baselines": baselines, ...others } = report.counts as Record<string, { before: number; after: number }>;
-  expect(revisions).toEqual({ before: 70, after: 7 });
+  expect(revisions).toEqual({ before: 70, after: 9 });
   expect(baselines).toEqual({ before: 60, after: 1 });
   for (const [key, pair] of Object.entries(others)) expect(pair.after, key).toBe(pair.before);
   expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
@@ -788,14 +790,16 @@ test("converts a second-rebuild store (format 3): a backup first, the retention 
   try {
     expect(backup.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
     expect(backup.query("SELECT COUNT(*) AS n FROM body_revisions").get()).toEqual({ n: 70 });
-    // A: the acknowledged version and the run's last; B: its latest; C: its last read, each run's last, the pending review's version, the latest.
-    expect(converted.query("SELECT seq FROM body_revisions ORDER BY seq").values().flat()).toEqual([1, 61, 64, 65, 67, 69, 70]);
-    // The survivor of A's run reads as the save that replaced the acknowledged version.
-    expect(converted.query("SELECT r.parent, b.baseline FROM body_revisions r JOIN body_baselines b ON b.seq=r.seq WHERE r.seq=61").get()).toEqual({ parent: "sha256:a0", baseline: "a0 respelled" });
+    // A: the acknowledged version, the save that respelled it, and the run's last; B: its latest;
+    // C: its last read, each run's last, the Go on its way, the pending review's version, the latest.
+    expect(converted.query("SELECT seq FROM body_revisions ORDER BY seq").values().flat()).toEqual([1, 2, 61, 64, 65, 67, 68, 69, 70]);
+    // The respelling keeps its baseline; the survivor of A's run reads as the save that replaced it, with nothing respelled.
+    expect(converted.query("SELECT r.seq, r.parent, b.baseline FROM body_revisions r LEFT JOIN body_baselines b ON b.seq=r.seq WHERE r.seq IN (2, 61) ORDER BY r.seq").all())
+      .toEqual([{ seq: 2, parent: "sha256:a0", baseline: "a0 respelled" }, { seq: 61, parent: "sha256:a1", baseline: null }]);
     expect(converted.query("PRAGMA freelist_count").get()).toEqual({ freelist_count: 0 });
   } finally { backup.close(); converted.close(); }
   const store = new PrivateStore(join(source, "tether.sqlite"));
-  try { expect(store.bodyRevisions.since("A", "sha256:a0")?.map(version => version.baseline)).toEqual([null, "a0 respelled"]); }
+  try { expect(store.bodyRevisions.since("A", "sha256:a0")?.map(version => version.baseline)).toEqual([null, "a0 respelled", null]); }
   finally { store.close(); }
 });
 
@@ -826,9 +830,25 @@ test("converts a second-rebuild backup to a current backup that restores", async
   await writeManifest(backup, "tether-backup-v2");
   const sourceHash = hash(await readFile(join(backup, "tether.sqlite")));
   const report = convert(root, "--backup", backup, "--output", output);
-  expect(report).toMatchObject({ exit: 0, ok: true, backup: null, versions: { before: 70, after: 7 } });
+  expect(report).toMatchObject({ exit: 0, ok: true, backup: null, versions: { before: 70, after: 9 } });
   expect(hash(await readFile(join(backup, "tether.sqlite")))).toBe(sourceHash);
   const restored = await restoreState(output, join(root, "restored"));
   expect(restored.files).toBe(2);
   new PrivateStore(join(restored.directory, "tether.sqlite")).close();
+});
+
+test("checks a store from before the rebuild against the backup's own versions: a body altered in the carry is refused", async () => {
+  const { root, source } = await fixture();
+  const before = await storeBytes(source);
+  const preload = await inject(root, `import { Database } from "bun:sqlite";
+const query = Database.prototype.query;
+Database.prototype.query = function (sql, ...rest) {
+  const statement = query.call(this, sql, ...rest);
+  if (typeof sql !== "string" || !sql.startsWith("INSERT INTO body_revisions (")) return statement;
+  return { run: (...values) => statement.run(...values.map(value => value === "Body" ? "Altered" : value)) };
+};`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "versions_differ", missing: [], unexpected: [], changed: [1] });
+  expect(await storeBytes(source)).toEqual(before);
 });
