@@ -30,6 +30,12 @@ export const carriedReview = (text: string): unknown => {
   const block = /<tether-review>([^]*)<\/tether-review>/.exec(text)?.[1];
   return block === undefined ? undefined : JSON.parse(block);
 };
+/** The human's request a Go carries: one note, or several in the order written, the earliest first. */
+export type GoRequest = string | string[];
+const requestOf = (signal: HostSignal): GoRequest | undefined => {
+  const request = (carriedReview(signal.text) as { request?: unknown } | undefined)?.request;
+  return typeof request === "string" || Array.isArray(request) && request.every(item => typeof item === "string") ? request as GoRequest : undefined;
+};
 /** Rows of unsettled invitations; settled ones stay for receipts and are never read in bulk. */
 const UNSETTLED = `json_extract(payload, '$.state') IN ('pending', 'dispatching', 'sent', 'accepted')`;
 
@@ -235,10 +241,20 @@ export class HostTurns {
    * The human's request in an unsettled Go of this registration whose route carried no review, for `review`
    * to return; a route that carried the review delivered it already.
    */
-  request(documentId: string, agentId: string): string | undefined {
+  request(documentId: string, agentId: string): GoRequest | undefined {
     const signal = this.invitationsOf(documentId, agentId).filter(s => s.uncarried).at(-1);
-    const review = signal && carriedReview(signal.text) as { request?: unknown } | undefined;
-    return typeof review?.request === "string" ? review.request : undefined;
+    return signal ? requestOf(signal) : undefined;
+  }
+  /**
+   * The requests the agent hasn't received, which the next press carries first: those of the registration's
+   * latest Go when it failed before arriving, or when it is still unclaimed and so the press replaces it.
+   * That Go already carried any earlier ones.
+   */
+  undelivered(documentId: string, agentId: string): string[] {
+    const latest = this.registration(documentId, agentId)?.signalId, signal = latest ? this.signal(latest) : undefined;
+    if (!signal || !(signal.state === "pending" || signal.state === "failed" && !signal.acceptedAt)) return [];
+    const request = requestOf(signal);
+    return request === undefined ? [] : typeof request === "string" ? [request] : request;
   }
   /** A reader may withdraw a press no adapter has claimed. */
   cancel(documentId: string, agentId: string, signalId: string): HostSignal {

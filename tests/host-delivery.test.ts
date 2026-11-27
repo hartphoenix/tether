@@ -375,6 +375,42 @@ test("a Go's request leads the review on each route that carries it; the typed r
   } finally { await f.close(); }
 });
 
+test("a request the agent didn't receive rides with the next press, the earlier first, and only until one arrives", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("alpha", "running");
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
+    await until(async () => (await r.turns())[0]?.state === "busy");
+    // Held while the agent works: a later press replaces it and carries its request first.
+    const replaced = await r.press("claude:alpha", "first note");
+    await r.press("claude:alpha", "second note");
+    expect(f.daemon.hostTurns.signal(replaced.signalId)).toMatchObject({ state: "cancelled", reason: "Replaced by a later Go." });
+    await f.hook("alpha", "idle", Date.now() / 1000 - 5);
+    await until(() => f.sent.length === 1);
+    expect(carriedReview(f.sent[0]!.text)).toEqual({ request: ["first note", "second note"] });
+    // The agent never opens the document: the Go fails, and a plain press carries both again.
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "failed");
+    await r.press("claude:alpha");
+    await until(() => f.sent.length === 2);
+    expect(carriedReview(f.sent[1]!.text)).toEqual({ request: ["first note", "second note"] });
+    // This one arrives; what it carried isn't carried again.
+    await f.agents.cmux("alpha")(["review", f.path]);
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    await r.press("claude:alpha", "third note");
+    await until(() => f.sent.length === 3);
+    expect(carriedReview(f.sent[2]!.text)).toEqual({ request: "third note" });
+    await f.agents.cmux("alpha")(["review", f.path]);
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    await r.press("claude:alpha");
+    await until(() => f.sent.length === 4);
+    expect(carriedReview(f.sent[3]!.text)).toEqual({ threads: [] });
+  } finally { await f.close(); }
+});
+
 test("a Go's request is held to a comment's limit", async () => {
   const f = await fixture();
   try {

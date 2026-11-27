@@ -896,6 +896,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * the Go then carries no review and the agent reads it itself. The review counts as shown once
    * the Go arrives (`goProgress`), in the order it was taken. The human's `request`, a note on the
    * whole document for this turn, is the review's first field; with nothing new, the review is the request alone.
+   * A request the agent hasn't received, from a Go that failed or that this press replaces, comes too, first:
+   * `request` is then the list of notes in the order written.
    */
   const hostPress = async (documentId: string, agentId: string, operationId: string, request?: string) => {
     const carried = await readSource({ documentId }, (document, source) => {
@@ -903,9 +905,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return { result: result as Record<string, unknown>, seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
     }).catch(() => undefined);
     let review: Record<string, unknown> | undefined = carried?.result;
-    if (request) {
+    const requests = [...hostTurns.undelivered(documentId, agentId), ...(request ? [request] : [])];
+    if (requests.length) {
       const { threads, ...rest } = review ?? {};
-      review = { request, ...rest, ...(Array.isArray(threads) && threads.length ? { threads } : {}) };
+      review = { request: requests.length === 1 ? requests[0] : requests, ...rest, ...(Array.isArray(threads) && threads.length ? { threads } : {}) };
     }
     return turnRoutes.request(documentId, agentId, operationId, review && JSON.stringify(review), carried?.seen, privateStore.identities.find(agentId)?.name);
   };

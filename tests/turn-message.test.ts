@@ -20,7 +20,9 @@ test("the chip reads a Go that names its agent", () => {
 test("the chip reads the human's request from the review the Go carries", () => {
   const review = '<tether-review>{"request":"Tighten \\u003cb> section 2\\nplease","threads":[]}</tether-review>';
   expect(parseTurnMessage(`${review}\n\n<tether-turn path="/a.md" document-id="doc" signal-id="signal" />`))
-    .toEqual({ annotations: "", path: "/a.md", documentId: "doc", signalId: "signal", request: "Tighten <b> section 2\nplease" });
+    .toEqual({ annotations: "", path: "/a.md", documentId: "doc", signalId: "signal", requests: ["Tighten <b> section 2\nplease"] });
+  // Requests carried from Gos the agent didn't receive come first.
+  expect(parseTurnMessage('<tether-review>{"request":["earlier","later"]}</tether-review>\n\n<tether-turn path="/a.md" />')).toEqual({ annotations: "", path: "/a.md", requests: ["earlier", "later"] });
   expect(parseTurnMessage('<tether-review>{"threads":[]}</tether-review>\n\n<tether-turn path="/a.md" />')).toEqual({ annotations: "", path: "/a.md" });
   expect(parseTurnMessage('<tether-review>not json</tether-review>\n\n<tether-turn path="/a.md" />')).toEqual({ annotations: "", path: "/a.md" });
 });

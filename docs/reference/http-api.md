@@ -147,7 +147,7 @@ A thread is `unreceived` when the human wrote its root comment, nobody has repli
 
 ### Go
 
-- `POST api/turn` with `{agentId, operationId, request?}` presses an agent's Go button, in any state. `request` is the human's note on the whole document for this turn, up to a comment's 256 KB; blank text counts as none. It returns `{signalId, agentId, state, reason?}`. The reader names each press with its own operation ID; repeating one returns the original signal, and using it for a different agent is refused.
+- `POST api/turn` with `{agentId, operationId, request?}` presses an agent's Go button, in any state. `request` is the human's note on the whole document for this turn, up to a comment's 256 KB; blank text counts as none. The press also carries any note from the agent's previous Go if that Go failed before arriving or this press replaces it. It returns `{signalId, agentId, state, reason?}`. The reader names each press with its own operation ID; repeating one returns the original signal, and using it for a different agent is refused.
 - `POST api/turn-cancel` cancels a press before a host takes it.
 - `GET api/turns` returns each agent's `state` (`ready`, `busy`, `underway`, `failed` or `unavailable`, as in the [CLI reference](cli.md#turn-signals)), `reason`, `wait`, `cancellable` and the latest signal ID. The reader's events carry the same snapshots.
 - `GET api/turn-prompt` returns `{prompt, host}`: an assignment prompt for an empty Go slot, or with `?agentId=ROLE_ID` a takeover prompt for that role. `?add=1` returns a prompt that adds another agent. `host` is `paseo`, `cmux`, `browser` or `unknown`. Each prompt is one sentence and a command with a handoff reference that expires after seven days.
