@@ -438,6 +438,38 @@ test("a note on a Go still in flight isn't carried, but is owed once that Go fai
   } finally { await f.close(); }
 });
 
+test("a Go retired by takeover or removal carries its note to the next press, pending or in flight; a cancelled one doesn't", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("alpha", "running");
+    const r = await f.reader(CMUX);
+    const joined = await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
+    const role = joined.data.role as string;
+    await until(async () => (await r.turns())[0]?.state === "busy");
+    // Withdrawn by the human: not carried.
+    const withdrawn = await r.press(role, "withdrawn note");
+    await until(async () => (await r.turns())[0]?.cancellable === true);
+    f.daemon.hostTurns.cancel(f.grant.documentId, role, withdrawn.signalId);
+    // Pending, held while the agent works, then retired by a takeover: not replayed, but its note is owed.
+    const pending = await r.press(role, "pending note");
+    await f.agents.terminal("beta")(["join", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role)}`)).prompt)]);
+    expect(f.daemon.hostTurns.signal(pending.signalId)?.state).toBe("cancelled");
+    // In flight (sent, never opened), then retired by removing the agent.
+    await f.hook("alpha", "idle", Date.now() / 1000 - 5);
+    const back = await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt(`?agentId=${encodeURIComponent(role)}`)).prompt)]);
+    expect(back.data.delivery).toBe("cmux");
+    const flying = await r.press(role, "in-flight note");
+    await until(async () => f.daemon.hostTurns.signal(flying.signalId)?.state === "sent");
+    expect(carriedReview(f.daemon.hostTurns.signal(flying.signalId)!.text)).toEqual({ request: ["pending note", "in-flight note"] });
+    await f.agents.cmux("alpha")(["leave", f.path]);
+    expect(f.daemon.hostTurns.signal(flying.signalId)?.state).toBe("failed");
+    await f.agents.cmux("alpha")(["add", f.path]);
+    const next = await r.press(role, "new note");
+    await until(async () => f.daemon.hostTurns.signal(next.signalId)?.state === "sent");
+    expect(carriedReview(f.daemon.hostTurns.signal(next.signalId)!.text)).toEqual({ request: ["pending note", "in-flight note", "new note"] });
+  } finally { await f.close(); }
+});
+
 test("a Go's request is held to a comment's limit", async () => {
   const f = await fixture();
   try {

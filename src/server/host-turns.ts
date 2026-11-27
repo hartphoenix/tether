@@ -249,12 +249,14 @@ export class HostTurns {
   }
   /**
    * The requests the agent hasn't received, which the next press carries first, oldest first: those of each Go
-   * of the registration that failed before arriving, or is still unclaimed and so is replaced by the press,
+   * of the registration that failed before arriving, is still unclaimed and so is replaced by the press, or was
+   * retired unsent by a takeover or unregistering (cancelled with a reason; the human's own cancel gives none),
    * unless a later press already carried them (`forwarded`). A Go still in flight isn't counted: it may arrive.
    */
   undelivered(documentId: string, agentId: string): { signalIds: string[]; notes: string[] } {
     const rows = this.db.query(`SELECT payload FROM host_turn_signals WHERE json_extract(payload, '$.documentId')=? AND json_extract(payload, '$.agentId')=?
-      AND (json_extract(payload, '$.state')='pending' OR json_extract(payload, '$.state')='failed' AND json_extract(payload, '$.acceptedAt') IS NULL)
+      AND (json_extract(payload, '$.state')='pending' OR json_extract(payload, '$.state')='failed' AND json_extract(payload, '$.acceptedAt') IS NULL
+        OR json_extract(payload, '$.state')='cancelled' AND json_extract(payload, '$.reason') IS NOT NULL)
       AND json_extract(payload, '$.forwarded') IS NULL AND json_extract(payload, '$.handoff') IS NULL
       AND instr(json_extract(payload, '$.text'), '<tether-review>{"request"') = 1`).all(documentId, agentId) as { payload: string }[];
     const owed = rows.map(row => JSON.parse(row.payload) as HostSignal).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
@@ -266,8 +268,9 @@ export class HostTurns {
     if (!signal || signal.handoff || signal.documentId !== documentId || signal.agentId !== agentId) throw fail("This queued turn is no longer current.");
     if (signal.state === "cancelled") return signal;
     if (signal.state !== "pending") throw fail("This turn has already started delivery and cannot be cancelled.");
+    // No reason: the human withdrew it, so its request isn't owed (`undelivered`).
     signal.state = "cancelled";
-    delete signal.wait;
+    delete signal.wait; delete signal.reason;
     this.saveSignal(signal);
     this.changed();
     return signal;
