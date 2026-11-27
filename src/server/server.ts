@@ -894,14 +894,20 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * A press, carrying the agent's review: every new comment with its passage, as `review`
    * returns it, with no size limit. A document that can't be read is no reason to refuse the press;
    * the Go then carries no review and the agent reads it itself. The review counts as shown once
-   * the Go arrives (`goProgress`), in the order it was taken.
+   * the Go arrives (`goProgress`), in the order it was taken. The human's `request`, a note on the
+   * whole document for this turn, is the review's first field; with nothing new, the review is the request alone.
    */
-  const hostPress = async (documentId: string, agentId: string, operationId: string) => {
+  const hostPress = async (documentId: string, agentId: string, operationId: string, request?: string) => {
     const carried = await readSource({ documentId }, (document, source) => {
       const { result, through, revision } = agentReads.review(document, source, { actor: agentId, whole: true });
-      return { review: JSON.stringify(result), seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
+      return { result: result as Record<string, unknown>, seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
     }).catch(() => undefined);
-    return turnRoutes.request(documentId, agentId, operationId, carried?.review, carried?.seen, privateStore.identities.find(agentId)?.name);
+    let review: Record<string, unknown> | undefined = carried?.result;
+    if (request) {
+      const { threads, ...rest } = review ?? {};
+      review = { request, ...rest, ...(Array.isArray(threads) && threads.length ? { threads } : {}) };
+    }
+    return turnRoutes.request(documentId, agentId, operationId, review && JSON.stringify(review), carried?.seen, privateStore.identities.find(agentId)?.name);
   };
   /**
    * A Go that arrived shows its agent the review it carried; when its turn finishes, Tether
@@ -1205,10 +1211,17 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return result;
   }
 
-  /** A Go press from the reader or the human's CLI. A press is never refused. */
-  async function pressGo(documentId: string, agentId: string, operationId: string): Promise<{ signalId: string; agentId: string; [key: string]: unknown }> {
-    const signal = await hostPress(documentId, agentId, operationId);
+  /** A Go press from the reader or the human's CLI, with the human's request if they wrote one. A press is never refused. */
+  async function pressGo(documentId: string, agentId: string, operationId: string, request?: string): Promise<{ signalId: string; agentId: string; [key: string]: unknown }> {
+    const signal = await hostPress(documentId, agentId, operationId, request);
     return { signalId: signal.signalId, agentId, ...hostTurns.agents(documentId).find(s => s.agentId === agentId) };
+  }
+
+  /** A Go's request is held to a comment's limit; a blank one is none. */
+  function turnRequest(value: unknown): string | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "string" || Buffer.byteLength(value) > INPUT_LIMITS.review) throw invalidRequest("A Go's request must be text within a comment's byte limit.");
+    return value.trim() ? value : undefined;
   }
 
   function cancelGo(documentId: string, agentId: string, signalId: string) {
@@ -1219,7 +1232,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   type VerbBody = Record<string, any>;
   /** Each verb, after its arguments were checked and its caller signed into `actor`. A change returns its news (`news`, `messages`, `review`) and its details. */
   const verbHandlers: Record<string, (body: VerbBody, signal?: AbortSignal) => Promise<unknown>> = {
-    review: body => readSource(body, (document, source) => agentReads.shownReview(document, source, { actor: body.actor, all: body.all, continuation: body.continuation, limit: body.limit, maxBytes: body.maxBytes })),
+    review: body => readSource(body, (document, source) => {
+      const review = agentReads.shownReview(document, source, { actor: body.actor, all: body.all, continuation: body.continuation, limit: body.limit, maxBytes: body.maxBytes });
+      // A Go whose route carried no review leaves its request for the review's first page.
+      const request = body.continuation ? undefined : hostTurns.request(document.documentId, body.actor);
+      return request ? { request, ...review } : review;
+    }),
     thread: body => withControlDocument(body, async ({ documentId }) => {
       const thread = agentReads.thread({ documentId }, await service.source(documentId), body.thread, { actor: body.actor, continuation: body.continuation, limit: body.limit, maxBytes: body.maxBytes, beforeSequence: body.beforeSequence });
       if (!thread.visual) return thread;
@@ -1376,7 +1394,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const body = await requestJson(request);
       const agentId = typeof body.agentId === "string" ? body.agentId : body.actor;
       if (typeof agentId !== "string" || !agentId.trim()) throw invalidRequest("A turn needs the agent's ID.");
-      return json(await pressGo(document.id, agentId, body.operationId === undefined ? crypto.randomUUID() : turnIdentifier(body.operationId, "operation ID")));
+      return json(await pressGo(document.id, agentId, body.operationId === undefined ? crypto.randomUUID() : turnIdentifier(body.operationId, "operation ID"), turnRequest(body.request)));
     }
     if (apiPath === "/turn-cancel" && request.method === "POST") {
       const body = await requestJson(request);

@@ -6,6 +6,10 @@ export function createCommentWindow(options: {
   body?: string;
   editing?: boolean;
   allowEmpty?: boolean;
+  /** The submit button's label, when it does more than save a comment. */
+  submitLabel?: string;
+  /** Keep the submit button disabled while the text is blank. */
+  requireText?: boolean;
   /** Save edits typed during an in-flight save before considering it complete. */
   drainChanges?: boolean;
   onSave(body: string): void | Promise<void>;
@@ -30,7 +34,7 @@ export function createCommentWindow(options: {
     value.className = `tether-button ${classes}`.trim(); value.textContent = label;
     return value;
   };
-  const cancel = button('Cancel'), submit = button(options.editing ? 'Save' : 'Comment', 'primary');
+  const cancel = button('Cancel'), submit = button(options.submitLabel ?? (options.editing ? 'Save' : 'Comment'), 'primary');
   submit.type = 'submit'; actions.append(cancel, submit);
   const remove = options.editing && options.onDelete ? button('Delete', 'danger') : undefined;
   if (remove) actions.prepend(remove);
@@ -38,7 +42,7 @@ export function createCommentWindow(options: {
   let pending: Promise<void> | undefined, locked = false;
   const controls = () => {
     field.readOnly = locked;
-    submit.disabled = !!pending || locked;
+    submit.disabled = !!pending || locked || !!options.requireText && !field.value.trim();
     if (remove) { remove.hidden = locked; remove.disabled = !!pending || locked; }
     cancel.disabled = !!pending;
     for (const value of actions.querySelectorAll('button')) value.setAttribute('aria-busy', String(!!pending));
@@ -69,6 +73,7 @@ export function createCommentWindow(options: {
   if (remove) remove.onclick = () => { void run(options.onDelete!, options.onClose).catch(() => {}); };
   form.onsubmit = event => { event.preventDefault(); void save().catch(() => {}); };
   bindSubmitShortcut(field, submit, !options.editing);
+  if (options.requireText) { field.addEventListener('input', controls); controls(); }
   return { node, form, field, error, save, setReadOnly(value: boolean, message = '') {
     if (locked === value) return;
     locked = value; controls();

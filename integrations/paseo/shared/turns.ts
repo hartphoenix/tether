@@ -24,6 +24,8 @@ export type HostSignal = HostSubscription & {
   create?: { workspaceId: string; templateId?: string };
   /** What the Go's review showed the agent, recorded as shown once the Go arrives. Absent when the Go carries no review. */
   seen?: { through: number; bodyRevision: string; order: number };
+  /** Its route sent the agent no review, only the line naming the Go; `review` then returns the Go's request while it is unsettled. */
+  uncarried?: true;
 };
 export const settled = (state: InvitationState) => state === "completed" || state === "failed" || state === "cancelled";
 

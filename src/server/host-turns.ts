@@ -231,6 +231,15 @@ export class HostTurns {
     this.changed();
     return signal;
   }
+  /**
+   * The human's request in an unsettled Go of this registration whose route carried no review, for `review`
+   * to return; a route that carried the review delivered it already.
+   */
+  request(documentId: string, agentId: string): string | undefined {
+    const signal = this.invitationsOf(documentId, agentId).filter(s => s.uncarried).at(-1);
+    const review = signal && carriedReview(signal.text) as { request?: unknown } | undefined;
+    return typeof review?.request === "string" ? review.request : undefined;
+  }
   /** A reader may withdraw a press no adapter has claimed. */
   cancel(documentId: string, agentId: string, signalId: string): HostSignal {
     const signal = this.signal(signalId);
@@ -307,7 +316,7 @@ export class HostTurns {
     if (action === "claim") {
       if (signal.state !== "pending") throw fail("Signal was already claimed; inspect acceptance instead of sending again.");
       signal.state = "dispatching"; signal.position = input.position; delete signal.wait;
-      if (input.carries === false) delete signal.seen;
+      if (input.carries === false) { delete signal.seen; signal.uncarried = true; } else delete signal.uncarried;
     } else if (action === "requeue") {
       // Only for a send proven not to have reached the agent: it may be sent again.
       if (signal.state !== "dispatching") throw fail("Only an unsent claim can be requeued.");

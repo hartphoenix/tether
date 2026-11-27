@@ -2,6 +2,8 @@ import { bindCursorPill } from "./cursor-pill";
 import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
+import { createCommentWindow } from './comment-window';
+import { placeOverlay } from './overlay';
 
 /**
  * One agent on a document. `busy`: its host reports it running a turn, and no Go of this
@@ -30,7 +32,7 @@ export function turnStatus(agent: TurnAgent): string {
 }
 
 /** `failure` holds why the last press's request itself failed, until the next press or the next status. */
-type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; icon?: string; agent?: TurnAgent; pending: boolean; failure?: string };
+type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; comment?: HTMLButtonElement; icon?: string; agent?: TurnAgent; pending: boolean; failure?: string };
 
 /**
  * One Go button per agent on this document, stacked from the drawer's bottom-right corner. Each
@@ -39,7 +41,10 @@ type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement
  */
 export function createTurnControls(options: {
   compact?: boolean;
-  request: (agentId: string) => Promise<TurnPress>;
+  /** A press; `request` is the human's note on the whole document for this turn. */
+  request: (agentId: string, request?: string) => Promise<TurnPress>;
+  /** Give each agent's button a «+» that opens the comment window, whose «Comment + Go» presses with the text as the request. */
+  requests?: boolean;
   notice: (message: string) => void;
   identity?: IdentityLookup;
   /** The document's title, shown in an agent's slot until the agent names itself. */
@@ -51,6 +56,40 @@ export function createTurnControls(options: {
   root.className = 'wm-turn-stack';
   const slots = new Map<string, Slot>();
   let agents: readonly TurnAgent[] = [];
+  let composer: { node: HTMLElement; agentId: string; close(): void } | undefined;
+
+  /** The comment window for a Go with a request, above the Go button whose «+» opened it. A failed press keeps the window and its text. */
+  const compose = (entry: Slot, trigger: HTMLElement) => {
+    const agentId = entry.agent?.agentId;
+    if (!agentId) return;
+    if (composer?.agentId === agentId) { composer.node.querySelector('textarea')?.focus({ preventScroll: true }); return; }
+    composer?.close();
+    const close = () => { if (composer?.node === node) composer = undefined; node.remove(); trigger.focus({ preventScroll: true }); };
+    const dialog = createCommentWindow({
+      submitLabel: 'Comment + Go', requireText: true, onClose: close,
+      onSave: async text => {
+        if (!entry.agent || entry.agent.agentId !== agentId) throw new Error('This agent is no longer on the document.');
+        if (entry.pending) throw new Error('A Go to this agent is still being sent. Try again in a moment.');
+        if (!await press(entry, text)) throw new Error(`Go failed: ${entry.failure}`);
+      },
+    });
+    const node = dialog.node;
+    node.classList.add('wm-comment-popover', 'wm-turn-request');
+    node.setAttribute('aria-label', `Comment + Go: ${spokenName(entry.agent!)}`);
+    node.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
+    trigger.ownerDocument.body.append(node);
+    // Placed once above the Go button, then it floats in place.
+    placeOverlay(node, { reference: () => entry.button.getBoundingClientRect(), above: true })();
+    composer = { node, agentId, close };
+    dialog.field.focus({ preventScroll: true });
+  };
+
+  /** How a screen reader names an agent: until it names itself, by the document it's on. */
+  const spokenName = (agent: TurnAgent) => {
+    const identity = options.identity?.(agent.agentId);
+    const label = identity?.unnamed ? options.documentLabel?.() : undefined;
+    return label ? `Unnamed agent on ${label}` : identityName(options.identity, agent.agentId);
+  };
 
   const slot = (key: string): Slot => {
     let existing = slots.get(key);
@@ -72,6 +111,19 @@ export function createTurnControls(options: {
     item.append(caption, button);
     existing = { item, button, caption, hint, pending: false };
     const current = existing;
+    if (key && options.requests) {
+      const comment = document.createElement('button');
+      comment.type = 'button';
+      comment.className = 'wm-turn-comment';
+      comment.textContent = '+';
+      const tip = document.createElement('span');
+      tip.className = 'tether-pill--agent wm-turn-hint';
+      tip.textContent = 'Comment + Go';
+      bindCursorPill(comment, tip, { focus: true });
+      comment.addEventListener('click', event => { event.stopPropagation(); compose(current, comment); });
+      item.append(comment);
+      current.comment = comment;
+    }
     button.addEventListener('click', event => {
       if (options.compact && key && options.agentMenu) {
         event.stopPropagation();
@@ -119,12 +171,14 @@ export function createTurnControls(options: {
     button.disabled = false;
     button.setAttribute('aria-disabled', String(!(options.compact && options.agentMenu) && entry.pending));
     hint.textContent = `${name}${status ? ` · ${status}` : ''}`;
-    const spoken = label ? `Unnamed agent on ${label}` : name;
+    const spoken = spokenName(agent);
     button.setAttribute('aria-label', status ? `${spoken}: ${status}` : `Take the next turn: ${spoken}`);
+    entry.comment?.setAttribute('aria-label', `Comment + Go: ${spoken}`);
     caption.textContent = hint.textContent;
   };
 
-  const press = async (entry: Slot) => {
+  /** Whether the press was taken; a failed one leaves its reason in `entry.failure`. */
+  const press = async (entry: Slot, request?: string): Promise<boolean> => {
     const agent = entry.agent;
     if (!agent && options.copyAssignment && !entry.pending) {
       entry.pending = true;
@@ -132,21 +186,23 @@ export function createTurnControls(options: {
       try { await options.copyAssignment(); }
       catch (error) { options.notice(`Could not copy assignment prompt: ${(error as Error).message}`); }
       finally { entry.pending = false; render(entry); }
-      return;
+      return false;
     }
-    if (!agent || entry.pending) return;
+    if (!agent || entry.pending) return false;
     entry.pending = true;
     entry.failure = undefined;
     render(entry);
     try {
-      const result = await options.request(agent.agentId);
+      const result = await options.request(agent.agentId, request);
       entry.agent = { ...agent, state: result.state ?? 'underway', reason: result.reason, signalId: result.signalId };
       entry.item.classList.remove('is-sent');
       void entry.item.offsetWidth; // Restart the pulse.
       entry.item.classList.add('is-sent');
       setTimeout(() => entry.item.classList.remove('is-sent'), 700);
+      return true;
     } catch (error) {
       entry.failure = (error as Error).message;
+      return false;
     } finally {
       entry.pending = false;
       render(entry);
@@ -165,7 +221,7 @@ export function createTurnControls(options: {
     update(next: readonly TurnAgent[]) {
       agents = next;
       const keys = new Set(next.map(agent => agent.agentId));
-      for (const [key, entry] of slots) if (key && !keys.has(key)) { entry.item.remove(); slots.delete(key); }
+      for (const [key, entry] of slots) if (key && !keys.has(key)) { entry.item.remove(); slots.delete(key); if (composer?.agentId === key) composer.close(); }
       placeholder.item.hidden = next.length > 0;
       const order = [placeholder.item];
       for (const agent of next) {

@@ -16,7 +16,7 @@
     "check:topbar": "bun scripts/check-top-bar.ts",
     "check:icons": "bun scripts/check-icon-assignments.ts",
     "check:reader-views": "bun scripts/check-reader-views.ts",
-    "check:go": "bun scripts/check-go-reader.ts && bun scripts/check-paseo-agent-chat.ts && bun scripts/check-go-documents.ts && bun scripts/check-paseo-turn-chip.ts",
+    "check:go": "bun scripts/check-go-reader.ts && bun scripts/check-go-request.ts && bun scripts/check-paseo-agent-chat.ts && bun scripts/check-go-documents.ts && bun scripts/check-paseo-turn-chip.ts",
     "check:paseo-runtime": "bun scripts/check-paseo-turn-runtime.ts",
     "check:loop": "bun scripts/check-loop.ts",
     "check:package-install": "bun --no-env-file scripts/check-package-install.ts",
