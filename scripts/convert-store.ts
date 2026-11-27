@@ -777,7 +777,8 @@ const observedFiles = [...discardedFiles, ...sqliteParts];
 const beforeConversion = databaseName + ".before-conversion";
 const walBeforeConversion = databaseName + "-wal.before-conversion";
 const liveSidecars = ["-wal", "-journal"];
-const writtenDuringPromotion = `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced. Both write-ahead logs are kept in the data folder, ${databaseName}-wal and ${walBeforeConversion}; quit every program that uses Tether's data before converting again.`;
+const writtenSuffix = ".written-during-conversion";
+const writtenDuringPromotion = (kept: string[]) => `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced, and the data is as it was before. What that program wrote is kept in the data folder as ${kept.join(" and ")}. Quit every program that uses Tether's data before converting again.`;
 const quit = "Quit Tether before converting: tether daemon stop";
 const originalCommand = "Run the command exactly as Tether printed it.";
 
@@ -941,7 +942,7 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
   if (fileInfo(walAside)) refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
   linkSync(database, before);
-  let walMoved = false;
+  let walMoved = false, renamed = false;
   try {
     if (fileInfo(wal)) { renameSync(wal, walAside); walMoved = true; }
     const now = (name: string) => readStorePart(directory, name === databaseName + "-wal" && walMoved ? walBeforeConversion : name, true)?.fingerprint ?? null;
@@ -950,7 +951,8 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
     const written = () => liveSidecars.some(suffix => fileInfo(database + suffix));
     if (written()) sourceChanged();
     renameSync(converted, database);
-    // One that opened it in the last instant: put the old store back where its log is.
+    renamed = true;
+    // One that opened it in the last instant: put the old store back.
     if (written()) {
       renameSync(database, converted);
       renameSync(before, database);
@@ -958,11 +960,21 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
     }
   } catch (error) {
     rmSync(before, { force: true });
-    if (walMoved) {
-      // Never over a WAL a writer made meanwhile: keep both, and leave them to the person.
-      if (fileInfo(wal)) refuse("leftover_conversion", writtenDuringPromotion);
-      renameSync(walAside, wal);
+    // A log written meanwhile belongs to neither the old store as it was nor the new one, once the
+    // WAL moved or the rename ran: keep it under its own name, and put the old store's own WAL back.
+    const kept: string[] = [];
+    if (walMoved || renamed) {
+      for (const suffix of liveSidecars) {
+        const name = databaseName + suffix, keptName = name + writtenSuffix;
+        if (!fileInfo(join(directory, name))) continue;
+        if (fileInfo(join(directory, keptName))) refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
+        renameSync(join(directory, name), join(directory, keptName));
+        kept.push(keptName);
+      }
+      if (kept.length) rmSync(database + "-shm", { force: true });
     }
+    if (walMoved) renameSync(walAside, wal);
+    if (kept.length) refuse("leftover_conversion", writtenDuringPromotion(kept));
     throw error;
   }
 

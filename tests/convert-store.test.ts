@@ -904,7 +904,26 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   expect((await readdir(source)).some(name => name.includes("before-conversion"))).toBe(false);
 });
 
-test("a writer that opens the store after its WAL moves aside refuses the conversion, keeping both logs", async () => {
+
+/**
+ * After a refusal for a log written during promotion: the store at its path is the old one with its
+ * own WAL, whole, with the row that lived only in that WAL; what the writer wrote is kept beside it.
+ */
+async function restoredAsBefore(source: string, database: Uint8Array, report: { ok: boolean; error: string; message: string }) {
+  expect(report).toMatchObject({ ok: false, error: "leftover_conversion" });
+  expect(report.message).toContain("tether.sqlite-wal.written-during-conversion");
+  expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(hash(Buffer.from(database)));
+  expect(await Bun.file(join(source, "tether.sqlite-wal.written-during-conversion")).exists()).toBe(true);
+  expect((await readdir(source)).some(name => name.startsWith("convert-") || name.includes(".before-conversion"))).toBe(false);
+  const db = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(db.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+    expect(db.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "wal"]);
+  } finally { db.close(); }
+}
+
+test("a writer that opens the store after its WAL moves aside refuses the conversion, keeping what it wrote apart", async () => {
   const { root, source } = await fixture();
   await uncheckpointedWrite(root, source,
     `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
@@ -924,10 +943,7 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
 }}));`);
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "leftover_conversion" });
-  expect(await readFile(join(source, "tether.sqlite"))).toEqual(database);
-  for (const name of ["tether.sqlite-wal", "tether.sqlite-wal.before-conversion"]) expect(await Bun.file(join(source, name)).exists(), name).toBe(true);
-  expect((await readdir(source)).some(name => name.startsWith("convert-") || name === "tether.sqlite.before-conversion")).toBe(false);
+  await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()));
 });
 
 /** A program outside Tether that opens the store, commits into a fresh WAL and keeps it, as one that never closes does. */
@@ -940,7 +956,7 @@ process.kill(process.pid, "SIGKILL");`);
   return path;
 }
 
-for (const moment of ["after the last fingerprint", "after the rename"] as const) test(`a writer that opens the store ${moment} refuses the conversion, keeping the old store and both logs`, async () => {
+for (const moment of ["after the last fingerprint", "after the rename"] as const) test(`a writer that opens the store ${moment} refuses the conversion, keeping the old store whole and what it wrote apart`, async () => {
   const { root, source } = await fixture();
   await uncheckpointedWrite(root, source,
     `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
@@ -963,8 +979,5 @@ mock.module("node:fs", () => ({ ...fs, readFileSync(path, ...rest) {
 }}));`);
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "leftover_conversion" });
-  expect(await readFile(join(source, "tether.sqlite"))).toEqual(database);
-  for (const name of ["tether.sqlite-wal", "tether.sqlite-wal.before-conversion"]) expect(await Bun.file(join(source, name)).exists(), name).toBe(true);
-  expect((await readdir(source)).some(name => name.startsWith("convert-") || name === "tether.sqlite.before-conversion")).toBe(false);
+  await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()));
 });
