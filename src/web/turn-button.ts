@@ -66,7 +66,7 @@ export function createTurnControls(options: {
     composer?.close();
     const close = () => { if (composer?.node === node) composer = undefined; node.remove(); trigger.focus({ preventScroll: true }); };
     const dialog = createCommentWindow({
-      submitLabel: 'Comment + Go', requireText: true, onClose: close,
+      submitLabel: 'Comment + Go', onClose: close,
       onSave: async text => {
         if (!entry.agent || entry.agent.agentId !== agentId) throw new Error('This agent is no longer on the document.');
         if (entry.pending) throw new Error('A Go to this agent is still being sent. Try again in a moment.');

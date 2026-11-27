@@ -8,8 +8,6 @@ export function createCommentWindow(options: {
   allowEmpty?: boolean;
   /** The submit button's label, when it does more than save a comment. */
   submitLabel?: string;
-  /** Keep the submit button disabled while the text is blank. */
-  requireText?: boolean;
   /** Save edits typed during an in-flight save before considering it complete. */
   drainChanges?: boolean;
   onSave(body: string): void | Promise<void>;
@@ -42,7 +40,7 @@ export function createCommentWindow(options: {
   let pending: Promise<void> | undefined, locked = false;
   const controls = () => {
     field.readOnly = locked;
-    submit.disabled = !!pending || locked || !!options.requireText && !field.value.trim();
+    submit.disabled = !!pending || locked;
     if (remove) { remove.hidden = locked; remove.disabled = !!pending || locked; }
     cancel.disabled = !!pending;
     for (const value of actions.querySelectorAll('button')) value.setAttribute('aria-busy', String(!!pending));
@@ -73,7 +71,6 @@ export function createCommentWindow(options: {
   if (remove) remove.onclick = () => { void run(options.onDelete!, options.onClose).catch(() => {}); };
   form.onsubmit = event => { event.preventDefault(); void save().catch(() => {}); };
   bindSubmitShortcut(field, submit, !options.editing);
-  if (options.requireText) { field.addEventListener('input', controls); controls(); }
   return { node, form, field, error, save, setReadOnly(value: boolean, message = '') {
     if (locked === value) return;
     locked = value; controls();

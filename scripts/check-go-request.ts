@@ -62,11 +62,11 @@ try {
         await plus.click();
         const dialog = page.getByRole("dialog", { name: "Comment + Go: Builder" });
         const submit = dialog.getByRole("button", { name: "Comment + Go", exact: true });
-        assert(await submit.isDisabled(), "with no text, «Comment + Go» is disabled");
         await dialog.getByRole("textbox", { name: "Comment" }).press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+        // With no text, it says so, as every comment window does, and sends nothing.
+        await dialog.getByText("A comment cannot be empty.", { exact: true }).waitFor();
         assert.equal(signals().length, 0, "⌘↩ with no text sends nothing");
         await dialog.getByRole("textbox", { name: "Comment" }).fill(REQUEST);
-        assert(await submit.isEnabled());
         if (screenshots) await page.waitForTimeout(400);
         if (screenshots) await page.screenshot({ path: join(screenshots, name === "chromium" ? "window-light.png" : `window-light-${name}.png`) });
         // ⌘↩ sends the press with the text as its request.
@@ -105,5 +105,5 @@ try {
       }
     } finally { await browser.close(); }
   }
-  console.log("Go request passed in Chromium and WebKit: the «+» at the Go button's bottom right, «Comment + Go» disabled without text, ⌘↩ and the button send the same press with the request first, a plain press carries none, and Escape sends nothing.");
+  console.log("Go request passed in Chromium and WebKit: the «+» at the Go button's bottom right, «Comment + Go» refuses blank text as every comment window does, ⌘↩ and the button send the same press with the request first, a plain press carries none, and Escape sends nothing.");
 } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
