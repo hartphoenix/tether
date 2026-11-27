@@ -13,7 +13,7 @@ Use Tether for work the human may discuss, decide or track in separate parts; us
 
 After substantive revisions to a private working document, replace the short "Current review" section near the top: the changed sections, linked, and the decisions that remain. Never add review status to public or shipped documentation. Preserve unresolved content.
 
-To make a document, write the file with your own tools, then `add` it: that puts it in the human's Folio and gives you its Go button. Never steal focus. In chat, give the document link and where to look; don't restate the document.
+To make a document for the human, write the file with your own tools, then `add` it: that puts it in the human's Folio and gives you its Go button. Don't add files written for other agents; they read them directly. Never steal focus. In chat, give the document link and where to look; don't restate the document.
 
 Tether keeps nothing inside a document's file; edit it with your own file tools. Review data is private: never edit it or add annotation footers. If you move an active document's file, record it with `moved` so its conversation follows.
 
@@ -37,6 +37,8 @@ The human starts your next turn by pressing your Go button. You can't press it.
 
 - **Paseo, or a handed-off role:** Go arrives as a message ending in `<tether-turn path="..." />`, with your review before it, or in a cmux terminal as a `tether-turn:` line naming the document. Take your next turn on that document as the document and your instructions direct. Chat annotations staged with it are part of the request. Don't start a wait.
 - **Elsewhere:** when Tether says Go reaches you by waiting, keep that wait running in the background. When a turn ends, run it again with the returned cursor. After a timeout, run it again without messaging the human; after `stopped: true`, don't run it again until asked.
+
+A `request` in the review is the human's note on the whole document for this turn.
 
 Adding a document gives you its Go button there; a copied prompt from the human gives you one with `join`. Use `leave` when you're finished with the document.
 

@@ -68,7 +68,7 @@ export const verbs: readonly Verb[] = [
   verb("acknowledge", false, ["doc"], ["doc"], "tether acknowledge <doc>",
     "After a review you started yourself, record that you handled it: its changes, and the threads you didn't reply to. A Go's turn acknowledges itself."),
   verb("add", false, ["doc", "name"], ["doc"], "tether add <doc>... [--name <n>]",
-    "Add documents to the human's Folio, with your Go button on each. An archived document is restored. `doc` may be a list."),
+    "Add documents the human is meant to read to their Folio, with your Go button on each. An archived document is restored. `doc` may be a list."),
   verb("moved", false, ["doc", "to"], ["doc", "to"], "tether moved <doc> <to>",
     "Record that you moved a document's file, so its conversation follows. Move the file with your own tools first; Tether checks that `to` holds the same text."),
   verb("leave", false, ["doc"], ["doc"], "tether leave <doc>",

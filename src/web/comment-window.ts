@@ -6,6 +6,8 @@ export function createCommentWindow(options: {
   body?: string;
   editing?: boolean;
   allowEmpty?: boolean;
+  /** The submit button's label, when it does more than save a comment. */
+  submitLabel?: string;
   /** Save edits typed during an in-flight save before considering it complete. */
   drainChanges?: boolean;
   onSave(body: string): void | Promise<void>;
@@ -30,7 +32,7 @@ export function createCommentWindow(options: {
     value.className = `tether-button ${classes}`.trim(); value.textContent = label;
     return value;
   };
-  const cancel = button('Cancel'), submit = button(options.editing ? 'Save' : 'Comment', 'primary');
+  const cancel = button('Cancel'), submit = button(options.submitLabel ?? (options.editing ? 'Save' : 'Comment'), 'primary');
   submit.type = 'submit'; actions.append(cancel, submit);
   const remove = options.editing && options.onDelete ? button('Delete', 'danger') : undefined;
   if (remove) actions.prepend(remove);

@@ -595,9 +595,9 @@ button.tether-badge { cursor: pointer; }
 .wm-turn-agent[data-state="failed"] .wm-turn-button::before {
   content: "!";
   position: absolute;
-  /* Bottom right: the hover hint opens above the cursor. */
+  /* Bottom left, below the hover hint, which opens above the cursor; the «+» holds the bottom right. */
   bottom: calc(-4px * var(--wm-ui-scale, 1));
-  right: calc(-4px * var(--wm-ui-scale, 1));
+  left: calc(-4px * var(--wm-ui-scale, 1));
   width: calc(15px * var(--wm-ui-scale, 1));
   height: calc(15px * var(--wm-ui-scale, 1));
   border-radius: 50%;
@@ -606,6 +606,30 @@ button.tether-badge { cursor: pointer; }
   font: 700 calc(11px * var(--wm-ui-scale, 1)) / calc(15px * var(--wm-ui-scale, 1)) var(--tether-ui-font, system-ui);
   text-align: center;
 }
+/* The «+» at a Go button's bottom right opens the comment window for a Go with a request. */
+.wm-turn-agent:has(.wm-turn-comment) { position: relative; }
+.wm-turn-comment {
+  position: absolute;
+  z-index: 1;
+  right: calc(-5px * var(--wm-ui-scale, 1));
+  bottom: calc(-5px * var(--wm-ui-scale, 1));
+  display: grid;
+  place-items: center;
+  width: calc(17px * var(--wm-ui-scale, 1));
+  height: calc(17px * var(--wm-ui-scale, 1));
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--wm-agent-color) 60%, var(--tether-card-line));
+  border-radius: 50%;
+  background: var(--tether-surface);
+  color: var(--tether-text);
+  font: 600 calc(13px * var(--wm-ui-scale, 1)) / 1 var(--tether-ui-font, system-ui);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 120ms ease-out;
+}
+.wm-turn-comment:hover { transform: scale(1.12); background: var(--tether-hover, var(--tether-surface)); }
+.wm-turn-comment:focus-visible { outline: 2px solid var(--wm-agent-color); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .wm-turn-comment { transition: none; } .wm-turn-comment:hover { transform: none; } }
 @keyframes wm-turn-working { to { rotate: 1turn; } }
 .wm-turn-agent.is-sent .wm-turn-button { animation: wm-turn-sent 600ms ease-out; }
 @keyframes wm-turn-sent {
@@ -719,6 +743,10 @@ button.tether-badge { cursor: pointer; }
 .tether-pill--turn { --tether-turn-color: var(--tether-muted); box-sizing: border-box; display: inline-flex; align-items: center; width: fit-content; max-width: 100%; min-width: 0; overflow: hidden; gap: 6px; cursor: pointer; color: var(--tether-turn-color); border: 1px solid currentColor; background: color-mix(in srgb, var(--tether-turn-color) 10%, var(--tether-bg)); padding: 6px 10px; }
 
 .tether-turn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A Go with a request: the chip grows into a card, the request below the label and aligned with it. */
+.tether-pill--turn.tether-turn-card { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; row-gap: 4px; border-radius: 12px; padding: 8px 12px; text-align: left; }
+.tether-turn-card:not(:has(.tether-go-docs-badge)) { grid-template-columns: minmax(0, 1fr); }
+.tether-turn-request { grid-column: -2; color: var(--tether-text); font-weight: normal; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .tether-folio .folio-threads { flex-shrink: 0; align-self: center; margin-right: calc(8px * var(--wm-ui-scale)); cursor: pointer; }
 /* Match Paseo's user-message bubble, including Go items with no annotations. */

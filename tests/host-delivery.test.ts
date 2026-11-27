@@ -6,6 +6,7 @@ import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
 import { cmuxSession, DeliveryError, processAlive, SAFE_TYPED_LINE } from "../src/hosts/routes/local";
+import { carriedReview } from "../src/server/host-turns";
 
 const WORKSPACE = "11111111-1111-4111-8111-111111111111", SURFACE = "22222222-2222-4222-8222-222222222222";
 const CMUX = { host: "cmux", version: "0.64.22", workspace: "workspace:1", surface: "surface:2" };
@@ -71,7 +72,7 @@ async function fixture() {
     return {
       prompt: async (query = "") => { const response = await get(`api/turn-prompt${query}`); return { status: response.status, ...(await response.json() as any) }; },
       turns: async () => (await (await get("api/turns")).json() as any).agents as any[],
-      press: async (agentId: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID() }); expect(response.ok).toBe(true); return await response.json() as any; },
+      press: async (agentId: string, request?: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID(), ...(request === undefined ? {} : { request }) }); expect(response.ok).toBe(true); return await response.json() as any; },
       /** The reader subscribes, as it does when it opens or returns to view. */
       subscribe: async () => { const socket = await readerSocket(daemon, { base, cookie }); await socket.next(event => event.type === "turns"); socket.close(); },
     };
@@ -282,6 +283,107 @@ test("Codex in cmux: queued through codex queue on Codex's shared daemon, otherw
     await r.press("codex:thread");
     await until(async () => /Not sent through cmux typing/.test((await r.turns())[0]?.reason ?? ""));
     expect((await r.turns())[0]?.state).toBe("underway");
+  } finally { await f.close(); }
+});
+
+test("a Go's request leads the review on each route that carries it; the typed route's review returns it until the Go settles", async () => {
+  const f = await fixture();
+  const REQUEST = "Needs reorganizing; use your best judgment.";
+  const keys = (text: string) => Object.keys(carriedReview(text) as object);
+  const codexHook = (lifecycle: string, updatedAt = Date.now() / 1000) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
+    sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+  const comment = async (body: string) => {
+    const { bodyRevision } = await f.daemon.service.read(f.grant.documentId);
+    await f.daemon.service.appendEvent({ type: "comment", documentId: f.grant.documentId, actor: "hart", operationId: crypto.randomUUID(), expectedBodyRevision: bodyRevision, body,
+      anchor: { exact: "Review", prefix: "", suffix: " this.", projectionStart: 16, projectionEnd: 22, bodyRevision } });
+  };
+  try {
+    // A cmux agent message: a request with nothing new is the review alone; with a new comment it comes first.
+    await f.hook("alpha", "idle", Date.now() / 1000 - 5);
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
+    await r.press("claude:alpha", REQUEST);
+    await until(() => f.sent.length === 1);
+    expect(carriedReview(f.sent[0]!.text)).toEqual({ request: REQUEST });
+    // A route that carried the review doesn't repeat the request.
+    const carried = await f.agents.cmux("alpha")(["review", f.path]);
+    expect(carried.data.request).toBeUndefined();
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    await comment("Is this clear?");
+    await r.press("claude:alpha", REQUEST);
+    await until(() => f.sent.length === 2);
+    expect(keys(f.sent[1]!.text)).toEqual(["request", "threads"]);
+    expect((carriedReview(f.sent[1]!.text) as any).request).toBe(REQUEST);
+    await f.agents.cmux("alpha")(["review", f.path]);
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    // A plain press carries no request; a blank one is none.
+    await r.press("claude:alpha", "  \n");
+    await until(() => f.sent.length === 3);
+    expect(carriedReview(f.sent[2]!.text)).toEqual({ threads: [] });
+    await f.agents.cmux("alpha")(["review", f.path]);
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+
+    // codex queue carries it at the top; typed text carries only the ID-built line, and review returns the request first.
+    await codexHook("idle", Date.now() / 1000 - 5);
+    const codex = await f.agents.cmuxCodex("thread")(["join", handoffOf((await r.prompt("?add=1")).prompt)]);
+    expect(codex.data.delivery).toBe("cmux");
+    await comment("And this?");
+    await r.press("codex:thread", REQUEST);
+    await until(() => f.queued.length === 1);
+    expect(keys(f.queued[0]!.text)[0]).toBe("request");
+    expect((await f.agents.cmuxCodex("thread")(["review", f.path])).data.request).toBeUndefined();
+    await Bun.sleep(30); await codexHook("idle");
+    await until(async () => (await r.turns()).find(a => a.agentId === "codex:thread")?.state === "ready");
+    f.setCodexDaemon(false);
+    await codexHook("idle", Date.now() / 1000 - 5);
+    await r.press("codex:thread", REQUEST);
+    await until(() => f.sent.length === 4);
+    const typed = (await r.turns()).find(a => a.agentId === "codex:thread")!.signalId!;
+    expect(f.sent[3]).toMatchObject({ via: "type", text: `tether-turn: take your next turn on document id:${f.grant.documentId} signal ${typed}` });
+    await until(async () => f.daemon.hostTurns.signal(typed)?.state === "sent");
+    const first = await f.agents.cmuxCodex("thread")(["review", f.path]);
+    expect(Object.keys(first.data)[0]).toBe("request");
+    expect(first.data.request).toBe(REQUEST);
+    expect((await f.agents.cmuxCodex("thread")(["review", f.path])).data.request).toBe(REQUEST);
+    await Bun.sleep(30); await codexHook("idle");
+    await until(async () => f.daemon.hostTurns.signal(typed)?.state === "completed");
+    expect((await f.agents.cmuxCodex("thread")(["review", f.path])).data.request).toBeUndefined();
+
+    // tether wait carries it at the top of the review it returns.
+    const terminal = await f.agents.terminal("plain")(["join", handoffOf((await r.prompt("?add=1")).prompt)]);
+    expect(terminal.data.delivery).toBe("pull");
+    const waiting = f.agents.terminal("plain")(["wait", f.path, "--timeout", "3"]);
+    await Bun.sleep(50);
+    await r.press("claude:plain", REQUEST);
+    const waited = await waiting;
+    expect(Object.keys(waited.data.review)[0]).toBe("request");
+    expect(waited.data.review.request).toBe(REQUEST);
+
+    // Paseo's message carries it at the top.
+    f.lease();
+    const paseo = await f.agents.paseo("first")(["join", handoffOf((await r.prompt("?add=1")).prompt)]);
+    const pressed = await r.press(paseo.data.role, REQUEST);
+    expect(keys(f.daemon.hostTurns.signal(pressed.signalId)!.text)[0]).toBe("request");
+
+    // The request lives with the Go only: nothing in the conversation holds it.
+    const events = f.daemon.service.store.db.query("SELECT body FROM annotation_events WHERE document_id=?").all(f.grant.documentId) as { body: string | null }[];
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.some(event => event.body?.includes(REQUEST))).toBe(false);
+  } finally { await f.close(); }
+});
+
+test("a Go's request is held to a comment's limit", async () => {
+  const f = await fixture();
+  try {
+    const r = await f.reader();
+    await f.agents.terminal("plain")(["join", handoffOf((await r.prompt()).prompt)]);
+    const { cookie, base } = await openReader(f.daemon, f.grant.documentId);
+    const response = await fetch(new URL("api/turn", base), { method: "POST", headers: { cookie, origin: f.daemon.origin, "content-type": "application/json" },
+      body: JSON.stringify({ agentId: "claude:plain", request: "x".repeat(256 * 1024 + 1) }) });
+    expect(response.status).toBe(400);
   } finally { await f.close(); }
 });
 

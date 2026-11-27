@@ -293,9 +293,10 @@ const agentMenu = createAgentMenu({
 });
 const turnControls = createTurnControls({
   documentLabel: () => document.title,
-  request: async agentId => {
+  requests: true,
+  request: async (agentId, request) => {
     const sequence = annotationState.maxSequence ?? 0, generation = documentGeneration;
-    const result = await api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID() }) });
+    const result = await api<TurnPress>('api/turn', { method: 'POST', body: JSON.stringify({ agentId, operationId: crypto.randomUUID(), ...(request ? { request } : {}) }) });
     if (generation === documentGeneration) {
       attentionSequence = Math.max(attentionSequence, sequence);
       applyAnnotationState(annotationState);
