@@ -20,6 +20,8 @@ const filler = Array.from({ length: 60 }, (_, i) => `Filler paragraph ${i} keeps
 const original = `---\ntitle: a\n---\n\n# Review\n\nAlpha line.\n\nBeta line.\n\n${filler}\n\nOmega line.\n`;
 let daemon: TetherDaemon | undefined, browser: Browser | undefined;
 const errors: string[] = [];
+/** Each `api/reviewed` the reader sent and how it ended, so a missing last read names its cause. */
+const recorded: string[] = [];
 
 type Shown = { inserted: string[]; lines: number; scroll: number; drawer: { open: boolean; scroll: number; selected: string | null } };
 
@@ -39,6 +41,8 @@ try {
   const open = async (url: string) => {
     const page = await browser!.newPage({ viewport: { width: 1280, height: 800 } });
     page.on("pageerror", error => errors.push(error.message));
+    page.on("requestfinished", async request => { if (request.url().endsWith("api/reviewed")) recorded.push(`${(await request.response())?.status()} ${await (await request.response())?.text().catch(() => "")}`); });
+    page.on("requestfailed", request => { if (request.url().endsWith("api/reviewed")) recorded.push(`failed: ${request.failure()?.errorText}`); });
     await page.goto(url);
     await ready(page);
     return page;
@@ -66,7 +70,9 @@ try {
   // Opening a document with nothing pending records the version it shows as read.
   const first = await running.launchView(documentId);
   let page = await open(first.url);
-  await until(() => lastRead() === bodyRevision(original), "Opening with nothing pending did not record a last read");
+  await until(() => lastRead() === bodyRevision(original), "Opening with nothing pending did not record a last read").catch(error => {
+    throw new Error(`${error.message}. api/reviewed: ${JSON.stringify(recorded)}; errors: ${JSON.stringify(errors)}; stored: ${JSON.stringify(store.db.query("SELECT seq FROM body_revisions WHERE document_id=?").all(documentId))}`);
+  });
 
   // A comment, so the drawer has a thread to select.
   const passage = page.locator(".ProseMirror p").filter({ hasText: "Beta line." });
