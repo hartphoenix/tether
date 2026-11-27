@@ -15,6 +15,8 @@ export type StoredView = {
   target?: HostTarget;
 };
 /** `locationVersion` is the locator generation the draft's base came from; null for a draft from before the rebuild. */
+/** The thread drawer of a view: open or closed, its scroll and the selected thread. */
+export type ViewDrawer = { open: boolean; scroll: number; thread: string | null };
 export type ViewDraft = { body: string; baseRevision: string; locationVersion: number | null; scroll: number; updatedAt: number };
 
 export function cookieVerifier(cookie: string): string {
@@ -87,9 +89,16 @@ export class ViewStore {
       if (zoom !== undefined) this.db.query("INSERT OR REPLACE INTO reader_zoom VALUES (?,?)").run(id, zoom);
     })();
   }
+  drawer(id: string): ViewDrawer | null {
+    const row = this.db.query("SELECT open, scroll, thread FROM reader_drawers WHERE view_id=?").get(id) as { open: number; scroll: number; thread: string | null } | null;
+    return row ? { open: row.open === 1, scroll: row.scroll, thread: row.thread } : null;
+  }
+  saveDrawer(id: string, drawer: ViewDrawer): void {
+    this.db.query("INSERT OR REPLACE INTO reader_drawers VALUES (?,?,?,?)").run(id, drawer.open ? 1 : 0, drawer.scroll, drawer.thread);
+  }
   forget(id: string): void {
     this.db.transaction(() => {
-      for (const table of ["reader_drafts", "reader_positions", "reader_zoom", "reader_table_layouts"]) this.db.query(`DELETE FROM ${table} WHERE view_id=?`).run(id);
+      for (const table of ["reader_drafts", "reader_positions", "reader_zoom", "reader_table_layouts", "reader_drawers"]) this.db.query(`DELETE FROM ${table} WHERE view_id=?`).run(id);
       this.db.query("DELETE FROM reader_views WHERE id=?").run(id);
     })();
   }

@@ -137,7 +137,15 @@ The private database keeps body history across restarts and document moves. Read
 
 Disk changes seen within one turn coalesce into one open revision, which turn completion closes with the final body. A body already returned to a reader or an agent becomes its own version, so a turn can hold more than one checkpoint. Reader saves are separate revisions. The daemon reads disk bodies on reads, on turn transitions and when it sees a change to a file an open reader shows; it doesn't keep every intermediate write.
 
-`POST api/reviewed` with `{bodyRevision}` marks a completed reader review. Which versions the daemon keeps follows the retention rule in [the protocol reference](protocol.md#changes). `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in the reader's events tells it to refresh cached identities after a rename.
+Which body versions the daemon keeps follows the retention rule in [the protocol reference](protocol.md#changes). `GET api/identities?ids=…` resolves revision authors to current names, icons and colors. `identityRevision` in the reader's events tells it to refresh cached identities after a rename.
+
+### The reader's review
+
+The reader reviews what changed since the user last read the document, in any reader. `POST api/reviewed` with `{bodyRevision}` records that version as read: the reader sends it when a review finishes and when it opens a document with nothing to review. A save from the reader is read too: when the version it replaced was the last read, the saved version becomes the last read, so the user's own edits never show as changes. `GET api/review` returns `{lastRead, marks}`: `lastRead` is `{bodyRevision, body}` or null, and `marks` are the changes marked seen, as editor steps over `lastRead`, in order. `PUT api/review` with `{bodyRevision, marks}` stores them; when `bodyRevision` is no longer the last read it is refused with `409 review_moved`. Recording a new last read clears the marks. `GET api/bootstrap` includes the record as `review`. An open reader isn't told when another reader marks a change seen or finishes the review; it shows the stored state when it next loads.
+
+### View state
+
+`POST api/position` with `{scroll, zoom?, tableLayouts?, drawer?}` stores a view's presentation, and `GET api/bootstrap` returns it as `scroll`, `zoom`, `tableLayouts` and `drawer`. `drawer` is the thread drawer: `{open, scroll, thread}`, where `thread` is the selected thread's ID or null. A reader restores the drawer, then the scroll, after it has drawn its review.
 
 ### Attention
 

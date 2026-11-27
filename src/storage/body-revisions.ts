@@ -89,11 +89,26 @@ export class BodyRevisions {
     if (!row) return false;
     this.db.transaction(() => {
       this.publish(documentId, revision);
-      this.db.query(`INSERT INTO body_reviews VALUES(?,?) ON CONFLICT(document_id)
-        DO UPDATE SET reviewed_seq=MAX(reviewed_seq,excluded.reviewed_seq)`).run(documentId, row.seq);
+      const moved = this.db.query(`INSERT INTO body_reviews VALUES(?,?) ON CONFLICT(document_id)
+        DO UPDATE SET reviewed_seq=excluded.reviewed_seq WHERE excluded.reviewed_seq>reviewed_seq`).run(documentId, row.seq).changes > 0;
+      // Seen marks are steps over the last read; a new last read has none.
+      if (moved) this.db.query("DELETE FROM review_marks WHERE document_id=?").run(documentId);
       this.prune(documentId);
     })();
     return true;
+  }
+  /** The changes the human marked seen in his review of what changed since his last read, as the reader stored them. */
+  marks(documentId: string): unknown[] {
+    const row = this.db.query("SELECT marks FROM review_marks WHERE document_id=?").get(documentId) as { marks: string } | null;
+    return row ? JSON.parse(row.marks) as unknown[] : [];
+  }
+  /** Store the seen marks of a review over `revision`. False when that isn't the human's last read. */
+  saveMarks(documentId: string, revision: string, marks: unknown[]): boolean {
+    return this.db.transaction(() => {
+      if (this.lastRead(documentId)?.revision !== revision) return false;
+      this.db.query("INSERT OR REPLACE INTO review_marks VALUES(?,?)").run(documentId, JSON.stringify(marks));
+      return true;
+    })();
   }
   /**
    * The versions something points at: the human's last read, each agent's acknowledged version,

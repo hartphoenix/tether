@@ -1,3 +1,4 @@
+import { isHumanId } from "../shared/agent-identity";
 import { locateVisualBlock } from "../core/visual-anchor";
 import { saveEvidence, readEvidence, visualOverview } from "./visual-evidence";
 import { resolveAnchor } from "../core/annotation-ledger";
@@ -341,8 +342,11 @@ export class DocumentService {
         this.present(documentId);
         this.observeBody(documentId, before.source);
         const saved = await adapter.save(location, {body: input.body, expectedBodyRevision: input.expectedBodyRevision});
-        this.store.bodyRevisions.finish(documentId);
-        this.store.bodyRevisions.record(documentId, saved.source, input.authorId ?? null, this.now(), null, input.baseline ?? null);
+        const revisions = this.store.bodyRevisions, read = revisions.lastRead(documentId);
+        revisions.finish(documentId);
+        revisions.record(documentId, saved.source, input.authorId ?? null, this.now(), null, input.baseline ?? null);
+        // The human's own save never shows in his review: with none pending, it is what he last read.
+        if (input.authorId && isHumanId(input.authorId) && (!read || read.revision === input.expectedBodyRevision)) revisions.reviewed(documentId, saved.bodyRevision);
         this.observations.set(documentId, { bodyRevision: saved.bodyRevision });
         return this.snapshot({documentId}, saved.source);
       } catch (error) {

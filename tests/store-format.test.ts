@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PrivateStore } from "../src/storage/private-store";
-import { addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
 import { formatTwoSchema } from "../scripts/convert-store";
 import { backupState, restoreState } from "../src/cli/backup";
 import { profileCommandPrefix, resolveConfig } from "../src/server/config";
@@ -37,9 +37,9 @@ function definitions(db: Database): Record<string, string> {
     .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
 }
 
-test("format 3 is format 2 plus its addition: an edit to a format-2 table needs a new format", () => {
+test("format 4 is format 2 plus the additions of 3 and 4: an edit to an earlier table needs a new format", () => {
   const converted = new Database(":memory:"), created = new Database(":memory:");
-  converted.exec(formatTwoSchema); addFormatThree(converted); createSchema(created);
+  converted.exec(formatTwoSchema); addFormatThree(converted); addFormatFour(converted); createSchema(created);
   expect(definitions(converted)).toEqual(definitions(created));
   converted.close(); created.close();
 });

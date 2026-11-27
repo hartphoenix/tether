@@ -415,6 +415,7 @@ export class PrivateStore {
       this.db.query("DELETE FROM visual_evidence WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM body_revisions WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM body_reviews WHERE document_id = ?").run(document.id);
+      this.db.query("DELETE FROM review_marks WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM document_seen WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM document_body_activity WHERE document_id = ?").run(document.id);
       this.db.query("DELETE FROM mutations WHERE document_id = ?").run(document.id);

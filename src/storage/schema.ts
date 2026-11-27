@@ -2,10 +2,11 @@ import type { Database } from "bun:sqlite";
 
 /**
  * The private store's one schema. A store written by Tether 0.1.5 or earlier
- * has `user_version` 0, and one from the first rebuild has 2; each is converted
- * once by `scripts/convert-store.ts`, which builds its output with this file too.
+ * has `user_version` 0, one from the first rebuild has 2 and one from the second
+ * has 3; each is converted once by `scripts/convert-store.ts`, which builds its
+ * output with this file too.
  */
-export const STORE_FORMAT = 3;
+export const STORE_FORMAT = 4;
 
 export function createSchema(db: Database): void {
   db.exec(`
@@ -186,6 +187,7 @@ export function createSchema(db: Database): void {
     CREATE TABLE chat_accepted_drafts (scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(scope, id));
   `);
   addFormatThree(db);
+  addFormatFour(db);
   db.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
 }
 
@@ -205,6 +207,23 @@ export function addFormatThree(db: Database): void {
       shown_seq INTEGER NOT NULL,
       acknowledged_seq INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (document_id, consumer, thread_id)
+    );
+  `);
+}
+
+/** Format 4's addition to format 3. The conversion adds it to a format-3 store. */
+export function addFormatFour(db: Database): void {
+  db.exec(`
+    -- The changes the human marked seen in the review of what changed since his last read,
+    -- as editor steps over that version. They go when his last read moves.
+    CREATE TABLE review_marks (
+      document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+      marks TEXT NOT NULL
+    );
+    -- Each view's thread drawer: open or closed, its scroll and the selected thread.
+    CREATE TABLE reader_drawers (
+      view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE,
+      open INTEGER NOT NULL CHECK (open IN (0, 1)), scroll REAL NOT NULL, thread TEXT
     );
   `);
 }

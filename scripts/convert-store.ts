@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
-import { addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
 
 const databaseName = "tether.sqlite";
 const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
@@ -574,29 +574,31 @@ function definitions(db: Database): Map<string, string> {
     .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
 }
 
-/** The format of a store to convert: 0, from before the rebuild, or 2, from the first rebuild. */
-function sourceFormat(db: Database): 0 | 2 {
+/** The format of a store to convert: 0, from before the rebuild, 2, from the first rebuild, or 3, from the second. */
+function sourceFormat(db: Database): 0 | 2 | 3 {
   const format = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
   if (format === 0) return 0;
-  if (format !== 2) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
-  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); return definitions(fresh); });
+  if (format !== 2 && format !== 3) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
+  // Format 3 is format 2 plus its addition, which no later change edits.
+  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); if (format === 3) addFormatThree(fresh); return definitions(fresh); });
   const actual = definitions(db);
   const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort();
   if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown });
-  return 2;
+  return format;
 }
 
-/** Format 2 to 3: the copied store gains format 3's tables, and every row it held stays as it was. */
-function addTables(source: Database, target: Database, progress: Progress) {
+/** Format 2 or 3 to the current format: the copied store gains the later formats' tables, and every row it held stays as it was. */
+function addTables(source: Database, target: Database, format: 2 | 3, progress: Progress) {
   const tables = source.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(({ name }) => name);
   const count = (db: Database) => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(db, table)]));
   const before = count(source);
-  addFormatThree(target);
+  if (format === 2) addFormatThree(target);
+  addFormatFour(target);
   target.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
   progress.step = "counts";
   const after = Object.fromEntries(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
     .map(({ name }) => [`rows.${name}`, rowCount(target, name)]));
-  // Format 3's tables start empty.
+  // The later formats' tables start empty.
   for (const key of Object.keys(after)) before[key] ??= 0;
   const counts = Object.fromEntries(Object.keys(before).sort().map(key => [key, { before: before[key]!, after: after[key]! }]));
   const differences = compareCounts(before, after);
@@ -720,7 +722,7 @@ function liveBackup(configDir: string, backup: string, progress: Progress): Map<
       writeBackupFile(partial, name, part.bytes);
       files[name] = part.checksum;
     }
-    // A first-rebuild store's backup is the backup that release's `tether backup` writes.
+    // A rebuilt store's backup is the backup that release's `tether backup` writes.
     writeManifest(partial, format === 0 ? "tether-backup-v1" : "tether-backup-v2", files);
     renameSync(partial, backup);
     return fingerprints;
@@ -754,12 +756,12 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
     mkdirSync(partial, { mode: 0o700 });
     try {
       const output = join(partial, databaseName);
-      if (format === 2) writeFileSync(output, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
+      if (format !== 0) writeFileSync(output, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
       const result = withDatabase(new Database(output, { safeIntegers: true }), target => {
         target.exec("PRAGMA journal_mode = DELETE");
         target.exec("PRAGMA foreign_keys = ON");
         return target.transaction(() => {
-          const result = format === 2 ? addTables(source, target, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
+          const result = format !== 0 ? addTables(source, target, format, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
           return result;
         })();
