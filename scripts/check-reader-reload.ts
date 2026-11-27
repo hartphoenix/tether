@@ -17,7 +17,7 @@ process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(homedir(), process.platform === "d
 const directory = await mkdtemp("/tmp/tether-reader-reload-");
 const path = join(directory, "review.md");
 const filler = Array.from({ length: 60 }, (_, i) => `Filler paragraph ${i} keeps the page long enough to scroll.`).join("\n\n");
-const original = `# Review\n\nAlpha line.\n\nBeta line.\n\n${filler}\n\nOmega line.\n`;
+const original = `---\ntitle: a\n---\n\n# Review\n\nAlpha line.\n\nBeta line.\n\n${filler}\n\nOmega line.\n`;
 let daemon: TetherDaemon | undefined, browser: Browser | undefined;
 const errors: string[] = [];
 
@@ -82,6 +82,11 @@ try {
   await composer.getByRole("button", { name: "Comment", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
 
+  // An outside change the review draws nothing for is read where it's shown.
+  const retitled = original.replace("title: a", "title: b");
+  await writeFile(path, retitled);
+  await until(() => lastRead() === bodyRevision(retitled), "A change with nothing to review was not recorded as read");
+
   // His own save becomes his last read and shows no review.
   await page.locator(".ProseMirror p").filter({ hasText: "Alpha line." }).click();
   await page.keyboard.press("End");
@@ -144,10 +149,12 @@ try {
   await ready(page);
   assert.equal(await reviewing(page), false, "A document read in one reader showed a review in another");
   await other.close();
+  // Let opening settle, as check-reader-events does: subscribing reconciles once.
+  await Bun.sleep(1_000);
 
   // Reverting during a review writes the file back; his revert is never shown back to him.
   await writeFile(path, later.replace("Omega line, also revised.", "Omega line, changed again."));
-  await until(() => reviewing(page), "The open reader did not show the change");
+  await until(() => reviewing(page), "The open reader did not show a change after a review finished elsewhere");
   await page.locator("#revert-review").click();
   await until(async () => (await readFile(path, "utf8")) === later, "Revert did not restore the file");
   await page.reload();

@@ -1021,6 +1021,7 @@ async function beginIncomingReview(generation = documentGeneration, path = curre
   applyAnnotationState(disk.annotations);
   await draftPersistence.clear();
   syncReviewBar();
+  if (await recordReadIfNothingToReview()) return;
   void loadReviewAuthors(generation, path);
 }
 /**
@@ -1034,6 +1035,16 @@ function reviewFile(record: ReviewRecord | null, editorMarkdown: string): ProseM
   return startIncomingDiff(crepe.editor, editorMarkdown, stored ? read!.bodyRevision : currentBodyRevision, stored ?? undefined);
 }
 /**
+ * A reader that shows a version with no review drawn over it, including after a change the review
+ * doesn't draw, has read that version. True when it recorded so.
+ */
+async function recordReadIfNothingToReview(): Promise<boolean> {
+  const view = getEditorView();
+  if (view && reviewState(view)) return false;
+  await api('api/reviewed', { method: 'POST', body: JSON.stringify({ bodyRevision: currentBodyRevision }) }).catch(() => {});
+  return true;
+}
+/**
  * A reader that opens a document resumes the review of what changed since the human last read it.
  * With nothing pending, it records the version it shows as read.
  */
@@ -1042,12 +1053,7 @@ async function resumeReview(record: ReviewRecord, generation = documentGeneratio
   if (record.lastRead?.bodyRevision === currentBodyRevision) return;
   const adopted = record.lastRead ? reviewFile(record, prepareMarkdown(diskBody).editorMarkdown) : null;
   if (record.lastRead && !adopted) return;
-  // Nothing to review, including a change the review doesn't draw: what it shows is read.
-  const view = getEditorView();
-  if (!adopted || !view || !reviewState(view)) {
-    await api('api/reviewed', { method: 'POST', body: JSON.stringify({ bodyRevision: currentBodyRevision }) }).catch(() => {});
-    return;
-  }
+  if (await recordReadIfNothingToReview() || !adopted) return;
   savedEditorMarkdown = currentMarkdown();
   registerDocumentRevision(adopted, currentBodyRevision);
   syncReviewBar();
