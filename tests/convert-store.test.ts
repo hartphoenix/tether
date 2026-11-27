@@ -561,10 +561,11 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   }
 });
 
-test("failed replacement reports the step and code; cleanup failure reports committed conversion", async () => {
+test("failed replacement reports the step and code, leaving the source's bytes as they were; cleanup failure reports committed conversion", async () => {
   const { root, source } = await fixture();
   await uncheckpointedWrite(root, source,
     `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const original = await storeBytes(source);
   const preload = await inject(root, `import * as fs from "node:fs";
 import { mock } from "bun:test";
 const rename = fs.renameSync;
@@ -575,6 +576,7 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   const failed = conversionProcess(root, ["--config", source], { preload });
   expect(failed.exitCode).toBe(1);
   expect(JSON.parse(failed.stdout.toString())).toEqual({ ok: false, error: "unexpected", step: "replace", code: "EIO" });
+  expect(await storeBytes(source)).toEqual(original);
   const old = new Database(join(source, "tether.sqlite"), { readonly: true });
   try {
     expect(old.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
@@ -851,4 +853,53 @@ Database.prototype.query = function (sql, ...rest) {
   expect(result.exitCode).toBe(1);
   expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "versions_differ", missing: [], unexpected: [], changed: [1] });
   expect(await storeBytes(source)).toEqual(before);
+});
+
+test("a write by another connection just before the rename refuses the conversion and stays in the store", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+import { Database } from "bun:sqlite";
+const link = fs.linkSync;
+mock.module("node:fs", () => ({ ...fs, linkSync(from, to) {
+  if (String(to).endsWith(".before-conversion")) {
+    const db = new Database(${JSON.stringify(join(source, "tether.sqlite"))});
+    try { db.exec("INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)"); }
+    finally { db.close(); }
+  }
+  return link(from, to);
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "source_changed" });
+  const db = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+    expect(db.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "late", "wal"]);
+  } finally { db.close(); }
+  expect((await readdir(source)).some(name => name.includes("before-conversion") || name.startsWith("convert-"))).toBe(false);
+});
+
+test("an interruption after the live WAL moves aside puts it back, and the next run carries it", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(to).endsWith("-wal.before-conversion")) process.kill(process.pid, "SIGKILL");
+}}));`);
+  expect(conversionProcess(root, ["--config", source], { preload }).signalCode).toBe("SIGKILL");
+  expect(await Bun.file(join(source, "tether.sqlite-wal.before-conversion")).exists()).toBe(true);
+  expect(convert(root, "--config", source)).toMatchObject({ exit: 0, ok: true });
+  const db = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
+    expect(db.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "wal"]);
+  } finally { db.close(); }
+  expect((await readdir(source)).some(name => name.includes("before-conversion"))).toBe(false);
 });

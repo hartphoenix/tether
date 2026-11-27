@@ -774,6 +774,7 @@ const sqliteParts = [databaseName, databaseName + "-wal"];
 const sqliteSidecars = ["-wal", "-shm"];
 const observedFiles = [...discardedFiles, ...sqliteParts];
 const beforeConversion = databaseName + ".before-conversion";
+const walBeforeConversion = databaseName + "-wal.before-conversion";
 const quit = "Quit Tether before converting: tether daemon stop";
 const originalCommand = "Run the command exactly as Tether printed it.";
 
@@ -923,29 +924,28 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
   });
 }
 
+/**
+ * Put the converted database in place of the live one. Until the rename commits, the live files
+ * keep their bytes: nothing checkpoints them or changes their journal mode. The live WAL moves
+ * aside with the database's link, so it isn't applied to the new file, and moves back if the
+ * rename fails. The store is checked against the backup's fingerprints last, just before the rename.
+ */
 function replaceLiveDatabase(directory: string, partial: string, fingerprints: Map<string, string | null>, progress: Progress): string[] {
   const database = join(directory, databaseName);
   const before = join(directory, beforeConversion);
+  const wal = database + "-wal", walAside = join(directory, walBeforeConversion);
   const converted = join(partial, databaseName);
-  if (observedFiles.some(name => (readStorePart(directory, name, true)?.fingerprint ?? null) !== fingerprints.get(name))) {
-    sourceChanged();
-  }
-  const ready = withDatabase(new Database(database, { readwrite: true }), db => {
-    const checkpoint = db.query<{ busy: number }, []>("PRAGMA wal_checkpoint(TRUNCATE)").get();
-    if (checkpoint?.busy !== 0) return false;
-    return db.query<{ journal_mode: string }, []>("PRAGMA journal_mode=DELETE").get()?.journal_mode === "delete";
-  });
-  if (!ready || fileInfo(database + "-wal")) refuse("service_running", quit);
-  // SQLite can retain the old index after leaving WAL mode. Only remove it
-  // once the checkpoint and journal transition have succeeded and the WAL is gone.
-  rmSync(database + "-shm", { force: true });
-  if (sqliteSidecars.some(suffix => fileInfo(database + suffix))) refuse("service_running", quit);
-
+  if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
+  if (fileInfo(walAside)) refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
   linkSync(database, before);
+  let walMoved = false;
   try {
-    if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
+    if (fileInfo(wal)) { renameSync(wal, walAside); walMoved = true; }
+    const now = (name: string) => readStorePart(directory, name === databaseName + "-wal" && walMoved ? walBeforeConversion : name, true)?.fingerprint ?? null;
+    if (observedFiles.some(name => now(name) !== fingerprints.get(name))) sourceChanged();
     renameSync(converted, database);
   } catch (error) {
+    if (walMoved) renameSync(walAside, wal);
     rmSync(before);
     throw error;
   }
@@ -954,25 +954,31 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   // rollback backup and reports the surviving path with the successful result.
   progress.step = "cleanup";
   const leftovers: string[] = [];
-  for (const path of [before, ...discardedFiles.map(name => join(directory, name)), partial]) {
+  for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {
     try { rmSync(path, { recursive: path === partial, force: true }); }
     catch { leftovers.push(basename(path)); }
   }
   return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
 }
 
-/** A link to the still-live inode can only be from before the atomic rename. */
+/**
+ * A link to the still-live inode can only be from before the atomic rename; so can a WAL moved
+ * aside beside it, which goes back in place.
+ */
 function clearEarlierLink(directory: string): void {
   const names = readdirSync(directory).filter(name => name.startsWith(beforeConversion));
-  if (!names.length) return;
+  const walAside = join(directory, walBeforeConversion);
+  const movedWal = !!fileInfo(walAside);
+  if (!names.length && !movedWal) return;
   const flags = { bigint: true, throwIfNoEntry: false } as const;
   const before = join(directory, beforeConversion);
   const link = lstatSync(before, flags);
   const current = lstatSync(join(directory, databaseName), flags);
   if (names.length !== 1 || names[0] !== beforeConversion || !link?.isFile() || !current?.isFile() ||
-    link.dev !== current.dev || link.ino !== current.ino) {
+    link.dev !== current.dev || link.ino !== current.ino || movedWal && fileInfo(join(directory, databaseName + "-wal"))) {
     refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
   }
+  if (movedWal) renameSync(walAside, join(directory, databaseName + "-wal"));
   rmSync(before);
 }
 
