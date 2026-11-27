@@ -1,3 +1,4 @@
+import { unsettledSql } from "../../integrations/paseo/shared/turns";
 import { isHumanId } from "../shared/agent-identity";
 import type { Database } from "bun:sqlite";
 import { bodyRevision } from "../core/index";
@@ -140,7 +141,7 @@ export class BodyRevisions {
         FROM review_observations o WHERE o.document_id=?1 AND o.created_at>=?2
         AND o.observation_order>COALESCE((SELECT a.observation_order FROM acknowledgements a WHERE a.document_id=?1 AND a.consumer=o.consumer),-1)
       UNION SELECT (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=?1 AND r.revision=json_extract(g.payload,'$.seen.bodyRevision'))
-        FROM host_turn_signals g WHERE json_extract(g.payload,'$.state') IN ('pending','claimed','sent','accepted')
+        FROM host_turn_signals g WHERE ${unsettledSql("g.payload")}
         AND json_extract(g.payload,'$.documentId')=?1
       UNION SELECT s.seq FROM reader_served s JOIN reader_views v ON v.id=s.view_id WHERE v.document_id=?1`)
       .all(documentId, now - REVIEW_CURSOR_LIFETIME_MS) as Array<{ seq: number | null }>;

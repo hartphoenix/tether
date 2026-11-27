@@ -7,6 +7,7 @@ import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
 import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
 import { BodyRevisions, REVIEW_CURSOR_LIFETIME_MS } from "../src/storage/body-revisions";
+import { unsettledSql } from "../integrations/paseo/shared/turns";
 
 const databaseName = "tether.sqlite";
 const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
@@ -629,7 +630,7 @@ function selectVersions(db: Database, now: number): { kept: number[]; pointed: n
       FROM review_observations o LEFT JOIN acknowledgements a ON a.document_id=o.document_id AND a.consumer=o.consumer
       WHERE o.created_at>=?1 AND (a.consumer IS NULL OR o.observation_order>a.observation_order)`] : [],
     ...has("host_turn_signals") ? [`SELECT json_extract(g.payload,'$.documentId'), ${latestOf("json_extract(g.payload,'$.documentId')", "json_extract(g.payload,'$.seen.bodyRevision')")}
-      FROM host_turn_signals g WHERE json_extract(g.payload,'$.state') IN ('pending','claimed','sent','accepted')`] : [],
+      FROM host_turn_signals g WHERE ${unsettledSql("g.payload")}`] : [],
     ...has("reader_served") ? ["SELECT v.document_id, s.seq FROM reader_served s JOIN reader_views v ON v.id=s.view_id"] : [],
   ];
   const pointers = `pointers AS (SELECT p.document_id, p.seq FROM (${sources.length ? sources.join(" UNION ") : "SELECT NULL AS document_id, NULL AS seq WHERE 0"}) p

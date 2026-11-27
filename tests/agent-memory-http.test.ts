@@ -168,7 +168,7 @@ test("stored versions survive a restart: the next review still has its base", as
   } finally { await f.close(); }
 });
 
-test("a Go pressed before the human's next saves keeps its version until it arrives and its turn ends", async () => {
+test("a Go pressed before the human's next saves keeps its version while queued and while delivered, until its turn ends", async () => {
   const f = await fixture("# Plan\n\nOne.\n");
   try {
     const agent = await f.register("alice", "Alice");
@@ -182,9 +182,12 @@ test("a Go pressed before the human's next saves keeps its version until it arri
     await save("# Plan\n\nOne.\n\nH1.\n\nH2.\n", "# Plan\n\nOne.\n\nH1.\n");
     await save("# Plan\n\nOne.\n\nH1.\n\nH2.\n\nH3.\n", "# Plan\n\nOne.\n\nH1.\n\nH2.\n");
     await press.receipt("claim");
+    // And once more while it's being delivered.
+    expect(f.daemon.hostTurns.signal(press.signalId)!.state).toBe("dispatching");
+    await save("# Plan\n\nOne.\n\nH1.\n\nH2.\n\nH3.\n\nH4.\n", "# Plan\n\nOne.\n\nH1.\n\nH2.\n\nH3.\n");
     await press.receipt("accepted");
     await press.receipt("completed");
     const next = await f.go(agent);
-    expect(changed(next.review.changes)).toEqual(["+H2.", "+", "+H3.", "+"]);
+    expect(changed(next.review.changes)).toEqual(["+H2.", "+", "+H3.", "+", "+H4.", "+"]);
   } finally { await f.close(); }
 });

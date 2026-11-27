@@ -765,7 +765,7 @@ db.exec(\`INSERT INTO acknowledgements VALUES ('A','agent','agent','r-a',0,'sha2
   INSERT INTO review_observations VALUES ('r-a-old','A','agent',0,'sha256:a2',\${now},4);
   INSERT INTO body_reviews VALUES ('C',65);
   INSERT INTO review_observations VALUES ('r-c','C','reviewer',0,'sha256:c5',\${now},6),('r-c-expired','C','stale',0,'sha256:c2',1,7);
-  INSERT INTO host_turn_signals VALUES ('g-1','op-1','{"documentId":"C","state":"sent","seen":{"bodyRevision":"sha256:c4"}}'),
+  INSERT INTO host_turn_signals VALUES ('g-1','op-1','{"documentId":"C","state":"dispatching","seen":{"bodyRevision":"sha256:c4"}}'),
     ('g-2','op-2','{"documentId":"C","state":"completed","seen":{"bodyRevision":"sha256:c2"}}');
   PRAGMA user_version = 3;\`);
 db.close();`);

@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { LOCAL_HOSTS, deliveryOf, isLocalHost } from "../hosts/routes/local";
-import { settled, type HostSubscription, type HostSignal, type ReachInventory } from "../../integrations/paseo/shared/turns";
+import { settled, unsettledSql, type HostSubscription, type HostSignal, type ReachInventory } from "../../integrations/paseo/shared/turns";
 export type { HostSubscription, HostSignal } from "../../integrations/paseo/shared/turns";
 
 /**
@@ -31,7 +31,7 @@ export const carriedReview = (text: string): unknown => {
   return block === undefined ? undefined : JSON.parse(block);
 };
 /** Rows of unsettled invitations; settled ones stay for receipts and are never read in bulk. */
-const UNSETTLED = `json_extract(payload, '$.state') IN ('pending', 'dispatching', 'sent', 'accepted')`;
+const UNSETTLED = unsettledSql();
 
 /**
  * Durable Go invitations: one lifecycle for every host. A press is never refused. A send is
