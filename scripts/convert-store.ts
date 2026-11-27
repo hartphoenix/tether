@@ -944,13 +944,20 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   let walMoved = false;
   try {
     if (fileInfo(wal)) { renameSync(wal, walAside); walMoved = true; }
-    // A writer that opened the store since the move leaves its own WAL or journal at the original path.
-    if (liveSidecars.some(suffix => fileInfo(database + suffix))) sourceChanged();
     const now = (name: string) => readStorePart(directory, name === databaseName + "-wal" && walMoved ? walBeforeConversion : name, true)?.fingerprint ?? null;
     if (observedFiles.some(name => now(name) !== fingerprints.get(name))) sourceChanged();
+    // A writer that opened the store since the move leaves its own WAL or journal at the original path.
+    const written = () => liveSidecars.some(suffix => fileInfo(database + suffix));
+    if (written()) sourceChanged();
     renameSync(converted, database);
+    // One that opened it in the last instant: put the old store back where its log is.
+    if (written()) {
+      renameSync(database, converted);
+      renameSync(before, database);
+      sourceChanged();
+    }
   } catch (error) {
-    rmSync(before);
+    rmSync(before, { force: true });
     if (walMoved) {
       // Never over a WAL a writer made meanwhile: keep both, and leave them to the person.
       if (fileInfo(wal)) refuse("leftover_conversion", writtenDuringPromotion);

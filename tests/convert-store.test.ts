@@ -929,3 +929,42 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   for (const name of ["tether.sqlite-wal", "tether.sqlite-wal.before-conversion"]) expect(await Bun.file(join(source, name)).exists(), name).toBe(true);
   expect((await readdir(source)).some(name => name.startsWith("convert-") || name === "tether.sqlite.before-conversion")).toBe(false);
 });
+
+/** A program outside Tether that opens the store, commits into a fresh WAL and keeps it, as one that never closes does. */
+async function lateWriter(root: string) {
+  const path = join(root, "late-wal-writer.ts");
+  await writeFile(path, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)");
+process.kill(process.pid, "SIGKILL");`);
+  return path;
+}
+
+for (const moment of ["after the last fingerprint", "after the rename"] as const) test(`a writer that opens the store ${moment} refuses the conversion, keeping the old store and both logs`, async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  const write = `Bun.spawnSync([process.execPath, ${JSON.stringify(await lateWriter(root))}, ${JSON.stringify(join(source, "tether.sqlite"))}])`;
+  const preload = await inject(root, moment === "after the rename" ? `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(from).includes("/convert-") && to === ${JSON.stringify(join(source, "tether.sqlite"))}) ${write};
+}}));` : `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const read = fs.readFileSync;
+mock.module("node:fs", () => ({ ...fs, readFileSync(path, ...rest) {
+  const bytes = read(path, ...rest);
+  // The aside WAL is the last part the final fingerprint reads.
+  if (String(path).endsWith("-wal.before-conversion")) ${write};
+  return bytes;
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "leftover_conversion" });
+  expect(await readFile(join(source, "tether.sqlite"))).toEqual(database);
+  for (const name of ["tether.sqlite-wal", "tether.sqlite-wal.before-conversion"]) expect(await Bun.file(join(source, name)).exists(), name).toBe(true);
+  expect((await readdir(source)).some(name => name.startsWith("convert-") || name === "tether.sqlite.before-conversion")).toBe(false);
+});

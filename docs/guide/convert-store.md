@@ -12,4 +12,6 @@ The conversion also drops stored versions of documents that no one will compare 
    - `"ok": true`: the conversion is done. `versions` and `size` say how many stored versions and bytes it had before and after. Start Tether.
    - `"ok": false`: nothing was replaced. Tell the person the `error`, and the `unknown` list, the `counts` that differ, or the versions `missing`, `unexpected` or `changed`. Do not edit the database or retry with other options.
 
+The conversion expects Tether to be stopped and nothing else to have its data open. It refuses, and replaces nothing, when it sees Tether's data written while it works. A program outside Tether that keeps the data open and writes to it during the conversion is outside what it can detect.
+
 Before converting, the command saves a backup beside the data folder, in a folder whose name begins with `backup-before-conversion-`. To return to the earlier version of Tether, install that version and restore this backup with its `tether restore`.

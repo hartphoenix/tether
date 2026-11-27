@@ -80,9 +80,14 @@ test("the version a reader was served is kept until it is recorded as read, even
     const second = await daemon.service.open(other), view = await openReader(daemon, second.documentId);
     const call = async (route: string, body?: unknown) => (await fetch(new URL(route, view.base), { method: body ? "POST" : "GET", headers: { cookie: view.cookie, origin: daemon.origin, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).json() as Promise<any>;
     const v1 = (await call("api/bootstrap")).document.bodyRevision;
-    await writeFile(other, "One.\n\nTwo.\n");
-    expect((await call("api/file")).bodyRevision).not.toBe(v1);
-    await writeFile(other, "One.\n\nTwo.\n\nThree.\n");
+    // Eight later serves of the same view, V2 to V9, then a change recorded with no reader.
+    let body = "One.\n";
+    for (let n = 2; n <= 9; n++) {
+      body += `\nLine ${n}.\n`;
+      await writeFile(other, body);
+      expect((await call("api/file")).bodyRevision).not.toBe(v1);
+    }
+    await writeFile(other, body + "\nUnserved.\n");
     await daemon.service.read(second.documentId);
     expect(await call("api/reviewed", { bodyRevision: v1 })).toEqual({ saved: true });
     expect((await call("api/review")).lastRead.bodyRevision).toBe(v1);
