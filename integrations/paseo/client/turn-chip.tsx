@@ -79,7 +79,14 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
       button.style.setProperty('--tether-turn-color', role.colorSlot ? agentColor(role.colorSlot) : 'var(--tether-muted)');
       button.append(goBadge(role));
     }
-    button.append(label); button.onclick = () => { void reveal(); };
+    button.append(label);
+    // A Go with a request becomes a card: the request's full text below the label, unlabeled.
+    if (data.request) {
+      button.classList.add('tether-turn-card');
+      const request = document.createElement('span'); request.className = 'tether-turn-request'; request.textContent = data.request;
+      button.append(request);
+    }
+    button.onclick = () => { void reveal(); };
     const off = role && row ? bindAgentMenu(button, (x, y) => {
       const expectedGeneration = generation;
       void paseo.agents.ref(agentId).refresh().then(snapshot => {
@@ -97,19 +104,20 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     }) : () => {};
     root.replaceChildren(button);
     return () => { off(); root.replaceChildren(); release(); };
-  }, [desktop, row, data.path, data.documentId, agentId, generation]);
+  }, [desktop, row, data.path, data.documentId, data.request, agentId, generation]);
   return <View ref={turnRef} style={{ gap: 6 }}>
     {!!data.annotations && (desktop ? <SubmittedAnnotations text={data.annotations} /> : <Text selectable style={{ color: theme.colors.foreground }}>{data.annotations}</Text>)}
     {desktop ? <View ref={ref} /> : <Pressable accessibilityRole="button" accessibilityLabel={`Open Tether document: ${data.path}`} onPress={() => { void reveal(); }}
       style={{ alignSelf: "flex-start", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: theme.colors.border }}>
       <Text style={{ color: theme.colors.foreground }}>Tether · {data.path.split("/").pop()?.replace(/\.md$/i, "")}</Text>
+      {!!data.request && <Text style={{ color: theme.colors.foreground, marginTop: 4 }}>{data.request}</Text>}
     </Pressable>}
     {!!error && <Text style={{ color: theme.colors.foreground }}>{error}</Text>}
   </View>;
 }
 export function registerTurnChip(client: PluginClientContext): () => void {
   const renderer = client.addTimelineRenderer({ kind: "turn", version: 1,
-    schema: z.object({ path: z.string(), documentId: z.string().optional(), signalId: z.string().optional(), annotations: z.string() }), Component: TurnChip });
+    schema: z.object({ path: z.string(), documentId: z.string().optional(), signalId: z.string().optional(), request: z.string().optional(), annotations: z.string() }), Component: TurnChip });
   const transformer = client.addTimelineTransformer({ id: "turn", query: { itemType: "user_message" }, transform: ({ item }) => {
     const data = parseTurnMessage(item.text);
     return data ? { items: [{ type: "plugin", kind: "turn", version: 1, data }] } : undefined;

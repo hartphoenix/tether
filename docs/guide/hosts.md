@@ -58,7 +58,9 @@ Any press cmux can't deliver waits for `tether wait`. The [CLI reference](../ref
 
 A press is always accepted. If the agent is in the middle of a turn, Paseo steers the turn. For an agent in cmux, Tether holds the press until cmux reports the agent idle; a later press replaces one still held. A Go carries every comment the agent hasn't handled, with its passage, so the agent can answer without reading the document first; a press typed into a cmux terminal carries only the document's ID.
 
-The button shows the Go's progress by its shape. A turning ring means a Go is underway, from your press until the host reports the agent's turn finished; it doesn't mean the requested work is done. A still, dotted ring means the agent is busy with a turn of its own. A red ring with a mark means the last Go failed; hover over the button to read why, and press again to retry.
+To tell the agent something about the whole document for this turn, use the small «+» at the Go button's bottom right. It opens the comment window; **Comment + Go**, or ⌘↩, presses Go with your text, which reaches the agent at the top of the Go. Tether keeps the text with that Go only; it doesn't become a thread.
+
+The button shows the Go's progress by its shape. A turning ring means a Go is underway, from your press until the host reports the agent's turn finished; it doesn't mean the requested work is done. A still, dotted ring means the agent is busy with a turn of its own. A red ring with a mark at its bottom left means the last Go failed; hover over the button to read why, and press again to retry.
 
 ## Compatibility limits
 

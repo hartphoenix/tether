@@ -43,6 +43,8 @@ A field is sent only when it says something: `orphaned`, `truncated` and `edited
 
 `review` lists each thread with a message, other than the agent's own, that the agent has not handled, ordered by that thread's first such message; with `all`, every thread. A Go carries the same result, whole, on one page. An open thread is `{id, quote, earlier?, messages}`: `messages` starts at the message before the first new one, so a reply can be read in context, and `earlier` counts the messages before that. A resolved or deleted thread is `{id, status}`. A message is `{author, body}`, with `edited: true` when its text was edited. A passage is quoted up to 240 bytes, ending in `…` when cut.
 
+A Go can carry the human's `request`, a note on the whole document for this turn, as its review's first field. With nothing else new, that review is `{"request": …}` alone. On a route that can't carry the review (a line typed into a cmux terminal), `review` returns the request first until that Go's turn finishes; on the others, `review` doesn't repeat it. The request is kept with the Go only, not in the document's conversation.
+
 Continuations bind the agent and document state; restart the read if a continuation is rejected.
 
 ### Changes

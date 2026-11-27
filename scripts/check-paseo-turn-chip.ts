@@ -127,6 +127,31 @@ try {
     await chip.getByText('Builder',{exact:true}).waitFor();
 
    }
+   // A Go with a request: the chip becomes a card holding the request's full text, with no label.
+   const request = "this study is ready to become a build spec. let's clean up conversational residue, and make sure all decisions show their reasoning";
+   const requestWire = `<tether-review>${JSON.stringify({request,threads:[]}).replaceAll('<','\\u003c')}</tether-review>\n\n<tether-turn path="/docs/design.md" document-id="${doc}" signal-id="signal-request" />`;
+   for(const theme of ['tether','tether-dark']) {
+    const colors=builtInDesign(theme as any)!.colors;
+    await page.evaluate(({colors,dark})=>{for(const [key,value] of Object.entries({surface0:colors.background,surface1:colors.surface,surface2:colors['surface-low'],surface3:colors['inline-area'],foreground:colors['on-background'],'foreground-muted':colors['on-surface-variant'],accent:colors.primary,border:colors.outline}))document.documentElement.style.setProperty('--colors-'+key,value);document.documentElement.dataset.tetherChatScheme=dark?'dark':'light';},{colors,dark:theme==='tether-dark'});
+    for(const [label,text] of [['short','tighten section 2'],['long',request]] as const) {
+     await page.evaluate(wire=>(window as any).fixture.render(wire),requestWire.replace(JSON.stringify(request).slice(1,-1),text));
+     const card=page.locator('#chip button.tether-turn-card');
+     await card.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
+     assert.equal(await card.locator('.tether-turn-request').textContent(),text);
+     assert(!/request/i.test(await card.innerText().then(value=>value.replace(text,''))),'the card does not label the request');
+     const layout=await card.evaluate(button=>{
+      const label=button.querySelector('.tether-turn-label')!.getBoundingClientRect(),body=button.querySelector('.tether-turn-request')!.getBoundingClientRect(),badge=button.querySelector('.tether-go-docs-badge')!.getBoundingClientRect(),box=button.getBoundingClientRect(),frame=button.closest('.tether-chat-user-turn')!.getBoundingClientRect();
+      const css=getComputedStyle(button),probe=document.createElement('span');probe.style.color='var(--tether-agent-2)';document.body.append(probe);const agent=getComputedStyle(probe).color;probe.remove();
+      return {aligned:Math.abs(label.left-body.left)<.6,below:body.top>=label.bottom-.5,badgeFirst:badge.right<=label.left,inside:body.right<=box.right&&box.left>=frame.left&&box.right<=frame.right,border:css.borderTopColor===agent,lines:Math.round(body.height/parseFloat(getComputedStyle(button.querySelector('.tether-turn-request')!).lineHeight||'20'))};
+     });
+     assert(layout.aligned&&layout.below&&layout.badgeFirst&&layout.inside&&layout.border,`${theme} ${label}: the request sits below the label, aligned with it, inside the agent-colored card: ${JSON.stringify(layout)}`);
+     if(screenshots&&name==='chromium')await page.locator('#chip').screenshot({path:join(screenshots,`${theme}-go-request-${label}.png`)});
+    }
+   }
+   // A Go without a request keeps the pill.
+   await page.evaluate(wire=>(window as any).fixture.render(wire),captured.text);
+   await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
+   assert.equal(await page.locator('#chip .tether-turn-card, #chip .tether-turn-request').count(),0);
    await chip.click();
    assert(await page.evaluate(()=>(window as any).fixture.calls.some((call: {name:string;input:Record<string,unknown>})=>call.name==='tether.open'&&call.input.documentId==='00000000-0000-4000-8000-000000000001'&&call.input.workspaceId==='workspace')));
    await chip.click({button:'right'});
