@@ -31,6 +31,15 @@ function formatTwoStore(path: string): void {
   db.close();
 }
 
+/** A store as the second rebuild (format 3) left it. */
+function formatThreeStore(path: string): void {
+  const db = new Database(path, { create: true });
+  db.exec(formatTwoSchema);
+  addFormatThree(db);
+  db.exec("PRAGMA user_version = 3");
+  db.close();
+}
+
 /** Each table and index a store defines, as the conversion compares them. */
 function definitions(db: Database): Record<string, string> {
   return Object.fromEntries((db.query("SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").all() as Array<{ type: string; name: string; sql: string | null }>)
@@ -74,6 +83,23 @@ test("a store from the first rebuild is refused with the same command", async ()
   formatTwoStore(join(config.configDir, "tether.sqlite"));
   expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(
     `This Tether data comes from an earlier version and needs a one-time conversion. Run:\n${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
+});
+
+test("a store and a backup from the second rebuild are refused with the command that converts them", async () => {
+  const directory = await root();
+  const config = resolveConfig({ profile: "store-format", configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
+  await mkdir(config.configDir, { recursive: true });
+  formatThreeStore(join(config.configDir, "tether.sqlite"));
+  const command = `${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`;
+  expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(`needs a one-time conversion. Run:\n${command}`);
+  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Run:\n${command}`);
+  const backup = join(directory, "second-rebuild-backup");
+  await mkdir(backup);
+  const bytes = await Bun.file(join(config.configDir, "tether.sqlite")).bytes();
+  await writeFile(join(backup, "tether.sqlite"), bytes);
+  await writeFile(join(backup, "manifest.json"), JSON.stringify({ format: "tether-backup-v2", files: { "tether.sqlite": new Bun.CryptoHasher("sha256").update(bytes).digest("hex") } }));
+  await expect(restoreState(backup, join(directory, "restored"))).rejects.toThrow(
+    `This backup comes from an earlier version of Tether. Convert it, then restore the converted copy:\nbun '${checkout}/scripts/convert-store.ts' --backup '${backup}' --output '${backup}-converted'`);
 });
 
 test("a store in a later format is refused", async () => {

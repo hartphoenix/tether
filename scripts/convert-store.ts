@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
 import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { BodyRevisions, REVIEW_CURSOR_LIFETIME_MS } from "../src/storage/body-revisions";
 
 const databaseName = "tether.sqlite";
 const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
@@ -83,11 +84,12 @@ const knownSettings = ["local_machine_id", "library_id", "identity_revision", "a
 type Counts = Record<string, number | string>;
 type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
 type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed" | "leftover_conversion";
-type Step = "backup" | "check" | "convert" | "counts" | "copy" | "replace" | "cleanup";
+type Step = "backup" | "check" | "convert" | "counts" | "retention" | "copy" | "replace" | "cleanup";
 type Progress = { step: Step };
 type Failure =
   | { ok: false; error: "unknown_schema"; unknown: string[] }
   | { ok: false; error: "counts_differ"; message: string; counts: Pairs }
+  | { ok: false; error: "versions_differ"; message: string; missing: number[]; unexpected: number[]; changed: number[] }
   | { ok: false; error: RefusalCode; message: string };
 class Refusal extends Error {
   constructor(readonly report: Failure) { super(report.error); }
@@ -606,6 +608,71 @@ function addTables(source: Database, target: Database, format: 2 | 3, progress: 
   return { counts, notCarried: {}, notes: [] as string[] };
 }
 
+/**
+ * The versions the retention rule keeps, computed in SQL apart from the pruning code, so the
+ * conversion checks one against the other. Pointers: each document's last read, each agent's
+ * acknowledged version, and each unexpired review shown to an agent after its acknowledgement;
+ * a hash names its latest stored copy, and a pointer to no stored version points at nothing. Kept:
+ * from a document's oldest pointer (else its latest version) onward, each version whose next has
+ * another author, each pointed-at version and the latest.
+ */
+function selectVersions(db: Database, now: number): { kept: number[]; pointed: number[]; latest: number[] } {
+  const seqs = (sql: string) => db.query<{ seq: number | bigint }, [number]>(sql).all(now - REVIEW_CURSOR_LIFETIME_MS).map(row => Number(row.seq));
+  const pointers = `pointers AS (
+      SELECT p.document_id, p.seq FROM (
+        SELECT document_id, reviewed_seq AS seq FROM body_reviews
+        UNION SELECT a.document_id, (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=a.document_id AND r.revision=a.body_revision) FROM acknowledgements a
+        UNION SELECT o.document_id, (SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=o.document_id AND r.revision=o.body_revision)
+          FROM review_observations o LEFT JOIN acknowledgements a ON a.document_id=o.document_id AND a.consumer=o.consumer
+          WHERE o.created_at>=?1 AND (a.consumer IS NULL OR o.observation_order>a.observation_order)
+      ) p JOIN body_revisions v ON v.seq=p.seq AND v.document_id=p.document_id)`;
+  return {
+    kept: seqs(`WITH ${pointers},
+      floors AS (SELECT document_id, MIN(seq) AS floor FROM pointers GROUP BY document_id),
+      ordered AS (SELECT seq, document_id, author, LEAD(seq) OVER w AS next_seq, LEAD(author) OVER w AS next_author,
+        MAX(seq) OVER (PARTITION BY document_id) AS latest FROM body_revisions WINDOW w AS (PARTITION BY document_id ORDER BY seq))
+      SELECT o.seq FROM ordered o LEFT JOIN floors f ON f.document_id=o.document_id
+      WHERE o.seq>=COALESCE(f.floor, o.latest)
+        AND (o.next_seq IS NULL OR o.next_author IS NOT o.author OR o.seq IN (SELECT seq FROM pointers))
+      ORDER BY o.seq`),
+    pointed: seqs(`WITH ${pointers} SELECT DISTINCT seq FROM pointers ORDER BY seq`),
+    latest: seqs("SELECT MAX(seq) AS seq FROM body_revisions WHERE ?1=?1 GROUP BY document_id ORDER BY seq"),
+  };
+}
+
+/** Each listed version's body hash. */
+function bodyHashes(db: Database, seqs: number[]): Map<number, string> {
+  const body = db.query<{ body: string }, [number]>("SELECT body FROM body_revisions WHERE seq=?");
+  return new Map(seqs.flatMap(seq => { const row = body.get(seq); return row ? [[seq, digest(row.body)] as const] : []; }));
+}
+
+/**
+ * Apply the retention rule to the converted copy with the service's own pruning, then check it:
+ * every other table keeps its rows, the versions kept equal the independent selection, and every
+ * pointed-at and latest version is present with the same body.
+ */
+function applyRetention(target: Database, selection: { kept: number[]; pointed: number[]; latest: number[] }, hashes: Map<number, string>, now: number) {
+  const tables = target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT IN ('body_revisions','body_baselines') ORDER BY name").all().map(({ name }) => name);
+  const count = () => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(target, table)]));
+  const before = count(), versionsBefore = rowCount(target, "body_revisions");
+  target.transaction(() => {
+    const revisions = new BodyRevisions(target);
+    for (const { document_id } of target.query<{ document_id: string }, []>("SELECT DISTINCT document_id FROM body_revisions").all()) revisions.prune(document_id, now);
+  })();
+  const after = count();
+  const differences = compareCounts(before, after);
+  if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Retention changed other tables: ${differences.join(", ")}.`,
+    counts: Object.fromEntries(Object.keys(before).map(key => [key, { before: before[key]!, after: after[key]! }])) });
+  const kept = target.query<{ seq: number }, []>("SELECT seq FROM body_revisions ORDER BY seq").all().map(row => row.seq);
+  const keptSet = new Set(kept), expected = new Set(selection.kept);
+  const final = bodyHashes(target, [...hashes.keys()]);
+  const missing = selection.kept.filter(seq => !keptSet.has(seq)), unexpected = kept.filter(seq => !expected.has(seq));
+  const changed = [...hashes].filter(([seq, hash]) => final.get(seq) !== hash).map(([seq]) => seq);
+  if (missing.length || unexpected.length || changed.length) throw new Refusal({ ok: false, error: "versions_differ",
+    message: "The versions kept differ from the retention rule's selection.", missing, unexpected, changed });
+  return { before: versionsBefore, after: kept.length, pointed: selection.pointed.length, latest: selection.latest.length };
+}
+
 function fileInfo(path: string) {
   return lstatSync(path, { throwIfNoEntry: false });
 }
@@ -740,9 +807,10 @@ function removePartial(partial: string, progress: Progress) {
   }
 }
 
-function convertBackup(directory: string, partial: string, progress: Progress, publish: () => string[]) {
+function convertBackup(directory: string, partial: string, progress: Progress, publish: () => string[], sizeBefore?: number) {
   progress.step = "check";
   const files = readBackup(directory);
+  const now = Date.now();
   // Read the exact verified snapshot, isolated from SQLite sidecars beside it.
   const source = Database.deserialize(files.get(databaseName)!, { readonly: true, safeIntegers: true });
   return withDatabase(source, () => {
@@ -755,9 +823,9 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
     progress.step = "convert";
     mkdirSync(partial, { mode: 0o700 });
     try {
-      const output = join(partial, databaseName);
-      if (format !== 0) writeFileSync(output, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
-      const result = withDatabase(new Database(output, { safeIntegers: true }), target => {
+      const output = join(partial, databaseName), work = join(partial, "work.sqlite");
+      if (format !== 0) writeFileSync(work, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
+      const result = withDatabase(new Database(work, { safeIntegers: true }), target => {
         target.exec("PRAGMA journal_mode = DELETE");
         target.exec("PRAGMA foreign_keys = ON");
         return target.transaction(() => {
@@ -766,6 +834,21 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
           return result;
         })();
       });
+      progress.step = "retention";
+      const versions = withDatabase(new Database(work), target => {
+        target.exec("PRAGMA foreign_keys = ON");
+        // The selection comes from the backup itself. A store from before the rebuild names its
+        // review order differently, so its selection comes from the converted copy, whose rows
+        // the counts above showed equal to the backup's.
+        const from = format === 0 ? target : source;
+        const selection = selectVersions(from, now);
+        const hashes = bodyHashes(from, [...new Set([...selection.pointed, ...selection.latest])]);
+        const versions = applyRetention(target, selection, hashes, now);
+        // Written once, compactly: the space the pruned versions held isn't carried.
+        target.query("VACUUM INTO ?").run(output);
+        return versions;
+      });
+      rmSync(work);
       progress.step = "copy";
       chmodSync(output, 0o600);
       const manifest: Record<string, string> = { [databaseName]: digest(readFileSync(output)) };
@@ -776,8 +859,9 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       }
       writeManifest(partial, "tether-backup-v2", manifest);
       progress.step = "replace";
+      const size = { before: sizeBefore ?? files.get(databaseName)!.length, after: fileInfo(output)!.size };
       result.notes.push(...publish());
-      return result;
+      return { ...result, versions, size };
     } catch (error) {
       removePartial(partial, progress);
       throw error;
@@ -862,9 +946,10 @@ async function convertLive(directory: string, progress: Progress) {
     clearEarlierLink(config.configDir);
     if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
     const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
+    const sizeBefore = sqliteParts.reduce((total, name) => total + (fileInfo(join(config.configDir, name))?.size ?? 0), 0);
     const fingerprints = liveBackup(config.configDir, backup, progress);
     const partial = join(config.configDir, `convert-${process.pid}`);
-    const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress));
+    const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress), sizeBefore);
     return { ok: true, source: config.configDir, output: config.configDir, backup, ...result };
   } finally {
     await lock.release();
