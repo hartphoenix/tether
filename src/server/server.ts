@@ -905,12 +905,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       return { result: result as Record<string, unknown>, seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
     }).catch(() => undefined);
     let review: Record<string, unknown> | undefined = carried?.result;
-    const requests = [...hostTurns.undelivered(documentId, agentId), ...(request ? [request] : [])];
+    const owed = hostTurns.undelivered(documentId, agentId), requests = [...owed.notes, ...(request ? [request] : [])];
     if (requests.length) {
       const { threads, ...rest } = review ?? {};
       review = { request: requests.length === 1 ? requests[0] : requests, ...rest, ...(Array.isArray(threads) && threads.length ? { threads } : {}) };
     }
-    return turnRoutes.request(documentId, agentId, operationId, review && JSON.stringify(review), carried?.seen, privateStore.identities.find(agentId)?.name);
+    return turnRoutes.request(documentId, agentId, operationId, review && JSON.stringify(review), carried?.seen, privateStore.identities.find(agentId)?.name, owed.signalIds);
   };
   /**
    * A Go that arrived shows its agent the review it carried; when its turn finishes, Tether

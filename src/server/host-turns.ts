@@ -206,7 +206,7 @@ export class HostTurns {
    * Build an invitation for a press; publishing it is a separate durable step. `review` is what the
    * Go carries: the agent's review as `review` returns it; `seen`, what that review showed. `name` is the agent's.
    */
-  prepare(documentId: string, agentId: string, operationId: string, review?: string, seen?: HostSignal["seen"], name?: string): HostSignal {
+  prepare(documentId: string, agentId: string, operationId: string, review?: string, seen?: HostSignal["seen"], name?: string, forwards?: string[]): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
@@ -218,7 +218,7 @@ export class HostTurns {
     const signalId = crypto.randomUUID();
     const marker = goMarker(subscription.path, documentId, signalId, name);
     return { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
-      text: review === undefined ? marker : `${goReview(review)}\n\n${marker}`, ...(review !== undefined && seen ? { seen } : {}) };
+      text: review === undefined ? marker : `${goReview(review)}\n\n${marker}`, ...(review !== undefined && seen ? { seen } : {}), ...(forwards?.length ? { forwards } : {}) };
   }
   /**
    * Publish a prepared invitation once. A press is never refused: an earlier press of the same
@@ -229,6 +229,8 @@ export class HostTurns {
     if (existing) return typeof existing === "string" ? JSON.parse(existing) : existing;
     if (!this.registration(signal.documentId, signal.agentId)) throw fail("This agent is not registered on the document.");
     this.db.transaction(() => {
+      // The Gos whose undelivered requests this one carries aren't owed again.
+      for (const id of signal.forwards ?? []) { const earlier = this.signal(id); if (earlier) { earlier.forwarded = true; this.saveSignal(earlier); } }
       for (const earlier of this.invitationsOf(signal.documentId, signal.agentId)) if (earlier.state === "pending") this.retire(earlier, GO_REASONS.replaced);
       if (capture) signal.text = capture(signal);
       this.saveSignal(signal);
@@ -246,15 +248,17 @@ export class HostTurns {
     return signal ? requestOf(signal) : undefined;
   }
   /**
-   * The requests the agent hasn't received, which the next press carries first: those of the registration's
-   * latest Go when it failed before arriving, or when it is still unclaimed and so the press replaces it.
-   * That Go already carried any earlier ones.
+   * The requests the agent hasn't received, which the next press carries first, oldest first: those of each Go
+   * of the registration that failed before arriving, or is still unclaimed and so is replaced by the press,
+   * unless a later press already carried them (`forwarded`). A Go still in flight isn't counted: it may arrive.
    */
-  undelivered(documentId: string, agentId: string): string[] {
-    const latest = this.registration(documentId, agentId)?.signalId, signal = latest ? this.signal(latest) : undefined;
-    if (!signal || !(signal.state === "pending" || signal.state === "failed" && !signal.acceptedAt)) return [];
-    const request = requestOf(signal);
-    return request === undefined ? [] : typeof request === "string" ? [request] : request;
+  undelivered(documentId: string, agentId: string): { signalIds: string[]; notes: string[] } {
+    const rows = this.db.query(`SELECT payload FROM host_turn_signals WHERE json_extract(payload, '$.documentId')=? AND json_extract(payload, '$.agentId')=?
+      AND (json_extract(payload, '$.state')='pending' OR json_extract(payload, '$.state')='failed' AND json_extract(payload, '$.acceptedAt') IS NULL)
+      AND json_extract(payload, '$.forwarded') IS NULL AND json_extract(payload, '$.handoff') IS NULL
+      AND instr(json_extract(payload, '$.text'), '<tether-review>{"request"') = 1`).all(documentId, agentId) as { payload: string }[];
+    const owed = rows.map(row => JSON.parse(row.payload) as HostSignal).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+    return { signalIds: owed.map(s => s.signalId), notes: owed.flatMap(s => { const request = requestOf(s); return request === undefined ? [] : typeof request === "string" ? [request] : request; }) };
   }
   /** A reader may withdraw a press no adapter has claimed. */
   cancel(documentId: string, agentId: string, signalId: string): HostSignal {

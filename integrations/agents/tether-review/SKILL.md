@@ -38,7 +38,7 @@ The human starts your next turn by pressing your Go button. You can't press it.
 - **Paseo, or a handed-off role:** Go arrives as a message ending in `<tether-turn path="..." />`, with your review before it, or in a cmux terminal as a `tether-turn:` line naming the document. Take your next turn on that document as the document and your instructions direct. Chat annotations staged with it are part of the request. Don't start a wait.
 - **Elsewhere:** when Tether says Go reaches you by waiting, keep that wait running in the background. When a turn ends, run it again with the returned cursor. After a timeout, run it again without messaging the human; after `stopped: true`, don't run it again until asked.
 
-A `request` in the review is the human's note on the whole document for this turn.
+A `request` in the review is the human's note on the whole document for this turn; a list holds notes from Gos that didn't reach you, earliest first.
 
 Adding a document gives you its Go button there; a copied prompt from the human gives you one with `join`. Use `leave` when you're finished with the document.
 

@@ -411,6 +411,33 @@ test("a request the agent didn't receive rides with the next press, the earlier 
   } finally { await f.close(); }
 });
 
+test("a note on a Go still in flight isn't carried, but is owed once that Go fails without arriving", async () => {
+  const f = await fixture();
+  try {
+    await f.hook("alpha", "idle", Date.now() / 1000 - 5);
+    const r = await f.reader(CMUX);
+    await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
+    const first = await r.press("claude:alpha", "note A");
+    await until(async () => f.daemon.hostTurns.signal(first.signalId)?.state === "sent");
+    // Pressed again before the agent opens the document: the first Go may still arrive, so its note isn't repeated.
+    const second = await r.press("claude:alpha", "note B");
+    await until(async () => f.daemon.hostTurns.signal(second.signalId)?.state === "sent");
+    expect(carriedReview(f.daemon.hostTurns.signal(second.signalId)!.text)).toEqual({ request: "note B" });
+    // Idle without a call fails both; the next press carries both notes, oldest first, and then neither is owed.
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => f.daemon.hostTurns.signal(first.signalId)?.state === "failed" && f.daemon.hostTurns.signal(second.signalId)?.state === "failed");
+    const third = await r.press("claude:alpha", "note C");
+    await until(async () => f.daemon.hostTurns.signal(third.signalId)?.state === "sent");
+    expect(carriedReview(f.daemon.hostTurns.signal(third.signalId)!.text)).toEqual({ request: ["note A", "note B", "note C"] });
+    await f.agents.cmux("alpha")(["review", f.path]);
+    await Bun.sleep(30); await f.hook("alpha", "idle");
+    await until(async () => (await r.turns())[0]?.state === "ready");
+    const fourth = await r.press("claude:alpha");
+    await until(async () => f.daemon.hostTurns.signal(fourth.signalId)?.state === "sent");
+    expect(carriedReview(f.daemon.hostTurns.signal(fourth.signalId)!.text)).toEqual({ threads: [] });
+  } finally { await f.close(); }
+});
+
 test("a Go's request is held to a comment's limit", async () => {
   const f = await fixture();
   try {

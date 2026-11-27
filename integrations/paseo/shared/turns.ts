@@ -26,6 +26,10 @@ export type HostSignal = HostSubscription & {
   seen?: { through: number; bodyRevision: string; order: number };
   /** Its route sent the agent no review, only the line naming the Go; `review` then returns the Go's request while it is unsettled. */
   uncarried?: true;
+  /** Earlier Gos whose undelivered requests this one carries first. */
+  forwards?: string[];
+  /** A later press carried this Go's requests, so they aren't owed again. */
+  forwarded?: true;
 };
 export const settled = (state: InvitationState) => state === "completed" || state === "failed" || state === "cancelled";
 
