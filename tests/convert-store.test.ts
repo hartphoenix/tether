@@ -911,9 +911,10 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
  */
 async function restoredAsBefore(source: string, database: Uint8Array, report: { ok: boolean; error: string; message: string }, kept = "tether.sqlite-wal") {
   expect(report).toMatchObject({ ok: false, error: "leftover_conversion" });
-  expect(report.message).toContain(`${kept}.written-during-conversion`);
+  const keptName = new RegExp(`${kept.replaceAll(".", "\\.")}\\.written-during-conversion-\\d+-\\d+`).exec(report.message)?.[0];
+  expect(keptName).toBeDefined();
   expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(hash(Buffer.from(database)));
-  expect(await Bun.file(join(source, `${kept}.written-during-conversion`)).exists()).toBe(true);
+  expect(await Bun.file(join(source, keptName!)).exists()).toBe(true);
   expect((await readdir(source)).some(name => name.startsWith("convert-") || name.includes(".before-conversion"))).toBe(false);
   const db = new Database(join(source, "tether.sqlite"), { readonly: true });
   try {
@@ -956,13 +957,15 @@ process.kill(process.pid, "SIGKILL");`);
   return path;
 }
 
-for (const moment of ["after the last fingerprint", "after the rename"] as const) test(`a writer that opens the store ${moment} refuses the conversion, keeping the old store whole and what it wrote apart`, async () => {
+for (const moment of ["after the last fingerprint", "after the rename", "after the rename, again after an earlier refusal"] as const) test(`a writer that opens the store ${moment} refuses the conversion, keeping the old store whole and what it wrote apart`, async () => {
   const { root, source } = await fixture();
   await uncheckpointedWrite(root, source,
     `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
   const database = await readFile(join(source, "tether.sqlite"));
   const write = `Bun.spawnSync([process.execPath, ${JSON.stringify(await lateWriter(root))}, ${JSON.stringify(join(source, "tether.sqlite"))}])`;
-  const preload = await inject(root, moment === "after the rename" ? `import * as fs from "node:fs";
+  // What an earlier refusal kept, under the name one used to get.
+  if (moment.includes("earlier")) await writeFile(join(source, "tether.sqlite-wal.written-during-conversion"), "kept");
+  const preload = await inject(root, moment.startsWith("after the rename") ? `import * as fs from "node:fs";
 import { mock } from "bun:test";
 const rename = fs.renameSync;
 mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
@@ -1007,4 +1010,25 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.exitCode).toBe(1);
   await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()), "tether.sqlite-journal");
+});
+
+test("a rollback that can't put the old store back leaves its link and refuses", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  const writer = await lateWriter(root);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  if (String(from).endsWith(".before-conversion")) throw Object.assign(new Error("Injected"), { code: "EIO" });
+  rename(from, to);
+  if (String(from).includes("/convert-") && to === ${JSON.stringify(join(source, "tether.sqlite"))}) Bun.spawnSync([process.execPath, ${JSON.stringify(writer)}, to]);
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "leftover_conversion" });
+  expect(hash(await readFile(join(source, "tether.sqlite.before-conversion")))).toBe(hash(database));
+  expect(await Bun.file(join(source, "tether.sqlite-wal.before-conversion")).exists()).toBe(true);
 });

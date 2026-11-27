@@ -959,21 +959,22 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
       sourceChanged();
     }
   } catch (error) {
-    rmSync(before, { force: true });
+    // Unless the old store is back at its path, its link is the only name it has: leave everything.
+    if (!oldStoreInPlace(before, database)) refuse("leftover_conversion", "The conversion could not put the old store back, and its files are still in the data folder.");
     // A log written meanwhile belongs to neither the old store as it was nor the new one, once the
-    // WAL moved or the rename ran: keep it under its own name, and put the old store's own WAL back.
+    // WAL moved or the rename ran: keep it under a name of its own, and put the old store's own WAL back.
     const kept: string[] = [];
     if (walMoved || renamed) {
       for (const suffix of liveSidecars) {
-        const name = databaseName + suffix, keptName = name + writtenSuffix;
+        const name = databaseName + suffix, keptName = `${name}${writtenSuffix}-${Date.now()}-${process.pid}`;
         if (!fileInfo(join(directory, name))) continue;
-        if (fileInfo(join(directory, keptName))) refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
         renameSync(join(directory, name), join(directory, keptName));
         kept.push(keptName);
       }
       if (kept.length) rmSync(database + "-shm", { force: true });
     }
     if (walMoved) renameSync(walAside, wal);
+    rmSync(before, { force: true });
     if (kept.length) refuse("leftover_conversion", writtenDuringPromotion(kept));
     throw error;
   }
@@ -987,6 +988,13 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
     catch { leftovers.push(basename(path)); }
   }
   return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
+}
+
+/** Whether the old store is at its path: its link is gone (an undone rename moved it back) or names the same file. */
+function oldStoreInPlace(before: string, database: string): boolean {
+  const flags = { bigint: true, throwIfNoEntry: false } as const;
+  const link = lstatSync(before, flags), current = lstatSync(database, flags);
+  return !!current && (!link || link.dev === current.dev && link.ino === current.ino);
 }
 
 /**
