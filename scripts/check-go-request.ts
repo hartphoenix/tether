@@ -41,13 +41,21 @@ try {
         const go = page.locator('.wm-turn-button[aria-label="Take the next turn: Builder"]');
         await go.waitFor({ state: "attached" });
         if (!await go.isVisible()) await page.locator("#comment").click();
-        const plus = page.getByRole("button", { name: "Comment + Go: Builder", exact: true });
+        const plus = page.getByRole("button", { name: "Add note: Builder", exact: true });
         await plus.waitFor();
         await page.waitForTimeout(500); // The drawer's opening motion.
         // The «+» sits at the Go button's bottom right.
         const [g, p] = [await go.boundingBox(), await plus.boundingBox()];
         assert(g && p && p.x + p.width > g.x + g.width - 2 && p.y + p.height > g.y + g.height - 2 && p.x > g.x + g.width / 2 && p.y > g.y + g.height / 2, "the «+» is at the Go button's bottom right");
         if (screenshots && name === "chromium") await page.screenshot({ path: join(screenshots, `plus-${scheme}.png`), clip: { x: g!.x - 200, y: g!.y - 40, width: 260, height: g!.height + 70 } });
+        // On hover the «+» grows slightly, and its tooltip reads «Add note».
+        await plus.hover();
+        await page.locator(".wm-turn-hint:visible").filter({ hasText: /^Add note$/ }).waitFor();
+        await page.waitForTimeout(200);
+        const hovered = await plus.boundingBox();
+        assert(hovered!.width > p!.width * 1.05 && hovered!.width < p!.width * 1.25, "the «+» grows slightly on hover");
+        if (screenshots && name === "chromium") await page.screenshot({ path: join(screenshots, `plus-hover-${scheme}.png`), clip: { x: g!.x - 200, y: g!.y - 70, width: 260, height: g!.height + 100 } });
+        await page.mouse.move(10, 10);
         if (scheme === "dark") {
           if (screenshots && name === "chromium") {
             await plus.click();
@@ -105,5 +113,5 @@ try {
       }
     } finally { await browser.close(); }
   }
-  console.log("Go request passed in Chromium and WebKit: the «+» at the Go button's bottom right, «Comment + Go» refuses blank text as every comment window does, ⌘↩ and the button send the same press with the request first, a plain press carries none, and Escape sends nothing.");
+  console.log("Go request passed in Chromium and WebKit: the «+» at the Go button's bottom right, growing on hover with its «Add note» tooltip, «Comment + Go» refuses blank text as every comment window does, ⌘↩ and the button send the same press with the request first, a plain press carries none, and Escape sends nothing.");
 } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

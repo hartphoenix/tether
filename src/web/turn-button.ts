@@ -43,7 +43,7 @@ export function createTurnControls(options: {
   compact?: boolean;
   /** A press; `request` is the human's note on the whole document for this turn. */
   request: (agentId: string, request?: string) => Promise<TurnPress>;
-  /** Give each agent's button a «+» that opens the comment window, whose «Comment + Go» presses with the text as the request. */
+  /** Give each agent's button a «+» («Add note») that opens the comment window, whose «Comment + Go» presses with the text as the request. Only the reader's threads drawer sets it. */
   requests?: boolean;
   notice: (message: string) => void;
   identity?: IdentityLookup;
@@ -118,7 +118,7 @@ export function createTurnControls(options: {
       comment.textContent = '+';
       const tip = document.createElement('span');
       tip.className = 'tether-pill--agent wm-turn-hint';
-      tip.textContent = 'Comment + Go';
+      tip.textContent = 'Add note';
       bindCursorPill(comment, tip, { focus: true });
       comment.addEventListener('click', event => { event.stopPropagation(); compose(current, comment); });
       item.append(comment);
@@ -173,7 +173,7 @@ export function createTurnControls(options: {
     hint.textContent = `${name}${status ? ` · ${status}` : ''}`;
     const spoken = spokenName(agent);
     button.setAttribute('aria-label', status ? `${spoken}: ${status}` : `Take the next turn: ${spoken}`);
-    entry.comment?.setAttribute('aria-label', `Comment + Go: ${spoken}`);
+    entry.comment?.setAttribute('aria-label', `Add note: ${spoken}`);
     caption.textContent = hint.textContent;
   };
 

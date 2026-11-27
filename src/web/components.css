@@ -746,6 +746,7 @@ button.tether-badge { cursor: pointer; }
 /* A Go with a request: the chip grows into a card, the request below the label and aligned with it. */
 .tether-pill--turn.tether-turn-card { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; row-gap: 4px; border-radius: 12px; padding: 8px 12px; text-align: left; }
 .tether-turn-card:not(:has(.tether-go-docs-badge)) { grid-template-columns: minmax(0, 1fr); }
+.tether-turn-request + .tether-turn-request { margin-top: 4px; }
 .tether-turn-request { grid-column: -2; color: var(--tether-text); font-weight: normal; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .tether-folio .folio-threads { flex-shrink: 0; align-self: center; margin-right: calc(8px * var(--wm-ui-scale)); cursor: pointer; }

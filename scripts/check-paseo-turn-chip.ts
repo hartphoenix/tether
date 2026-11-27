@@ -129,16 +129,20 @@ try {
    }
    // A Go with a request: the chip becomes a card holding the request's full text, with no label.
    const request = "this study is ready to become a build spec. let's clean up conversational residue, and make sure all decisions show their reasoning";
-   const requestWire = `<tether-review>${JSON.stringify({request,threads:[]}).replaceAll('<','\\u003c')}</tether-review>\n\n<tether-turn path="/docs/design.md" document-id="${doc}" signal-id="signal-request" />`;
+   const requestWire = (value: string | string[]) => `<tether-review>${JSON.stringify({request:value}).replaceAll('<','\\u003c')}</tether-review>\n\n<tether-turn path="/docs/design.md" document-id="${doc}" signal-id="signal-request" />`;
    for(const theme of ['tether','tether-dark']) {
     const colors=builtInDesign(theme as any)!.colors;
     await page.evaluate(({colors,dark})=>{for(const [key,value] of Object.entries({surface0:colors.background,surface1:colors.surface,surface2:colors['surface-low'],surface3:colors['inline-area'],foreground:colors['on-background'],'foreground-muted':colors['on-surface-variant'],accent:colors.primary,border:colors.outline}))document.documentElement.style.setProperty('--colors-'+key,value);document.documentElement.dataset.tetherChatScheme=dark?'dark':'light';},{colors,dark:theme==='tether-dark'});
-    for(const [label,text] of [['short','tighten section 2'],['long',request]] as const) {
-     await page.evaluate(wire=>(window as any).fixture.render(wire),requestWire.replace(JSON.stringify(request).slice(1,-1),text));
+    // A press carrying a request the agent didn't receive shows both, the earlier first.
+    for(const [label,value] of [['short','tighten section 2'],['long',request],['carried',['the earlier note, from a Go that failed','tighten section 2']]] as const) {
+     const texts=typeof value==='string'?[value]:[...value];
+     await page.evaluate(wire=>(window as any).fixture.render(wire),requestWire(value as string | string[]));
      const card=page.locator('#chip button.tether-turn-card');
      await card.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
-     assert.equal(await card.locator('.tether-turn-request').textContent(),text);
-     assert(!/request/i.test(await card.innerText().then(value=>value.replace(text,''))),'the card does not label the request');
+     assert.deepEqual(await card.locator('.tether-turn-request').allTextContents(),texts);
+     assert(!/request/i.test(await card.innerText().then(value=>texts.reduce((rest,text)=>rest.replace(text,''),value))),'the card does not label the request');
+     const notes=await card.locator('.tether-turn-request').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect()).map(rect=>({left:rect.left,top:rect.top,bottom:rect.bottom})));
+     assert(notes.every((note,index)=>Math.abs(note.left-notes[0]!.left)<.6&&(index===0||note.top>=notes[index-1]!.bottom-.5)),`${theme} ${label}: notes stack in order, aligned`);
      const layout=await card.evaluate(button=>{
       const label=button.querySelector('.tether-turn-label')!.getBoundingClientRect(),body=button.querySelector('.tether-turn-request')!.getBoundingClientRect(),badge=button.querySelector('.tether-go-docs-badge')!.getBoundingClientRect(),box=button.getBoundingClientRect(),frame=button.closest('.tether-chat-user-turn')!.getBoundingClientRect();
       const css=getComputedStyle(button),probe=document.createElement('span');probe.style.color='var(--tether-agent-2)';document.body.append(probe);const agent=getComputedStyle(probe).color;probe.remove();
