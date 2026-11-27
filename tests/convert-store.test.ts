@@ -903,3 +903,29 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   } finally { db.close(); }
   expect((await readdir(source)).some(name => name.includes("before-conversion"))).toBe(false);
 });
+
+test("a writer that opens the store after its WAL moves aside refuses the conversion, keeping both logs", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  // The writer commits into a fresh WAL and leaves it there, as a process that never closes does.
+  const writer = join(root, "late-writer.ts");
+  await writeFile(writer, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA wal_autocheckpoint=0; INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)");
+process.kill(process.pid, "SIGKILL");`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(to).endsWith("-wal.before-conversion")) Bun.spawnSync([process.execPath, ${JSON.stringify(writer)}, ${JSON.stringify(join(source, "tether.sqlite"))}]);
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "leftover_conversion" });
+  expect(await readFile(join(source, "tether.sqlite"))).toEqual(database);
+  for (const name of ["tether.sqlite-wal", "tether.sqlite-wal.before-conversion"]) expect(await Bun.file(join(source, name)).exists(), name).toBe(true);
+  expect((await readdir(source)).some(name => name.startsWith("convert-") || name === "tether.sqlite.before-conversion")).toBe(false);
+});

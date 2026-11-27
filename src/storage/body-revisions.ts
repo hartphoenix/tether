@@ -7,6 +7,8 @@ export type BodyRevision = {
   bodyRevision: string; parentRevision: string | null; authorId: string | null;
   savedAt: number; body: string; open: boolean;
 };
+/** How many served versions each reader view keeps pinned until they are read. */
+const SERVED_PINS = 8;
 /** How long a review shown to an agent stays acknowledgeable. */
 export const REVIEW_CURSOR_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -115,14 +117,16 @@ export class BodyRevisions {
     })();
   }
   /**
-   * Pin the version a reader view was served: it stays until the human's last read reaches it,
-   * so a reader that records it as read finds it kept. It doesn't count as read.
+   * Pin a version a reader view was served: it stays until the human's last read reaches it, so a
+   * reader that records it as read finds it kept, even after a later serve. It doesn't count as
+   * read. A view keeps its latest few pins.
    */
   served(viewId: string, documentId: string, revision: string): void {
     this.db.transaction(() => {
-      this.db.query("DELETE FROM reader_served WHERE view_id=?").run(viewId);
-      this.db.query(`INSERT INTO reader_served SELECT ?, seq FROM body_revisions WHERE document_id=? AND revision=?
+      this.db.query(`INSERT OR IGNORE INTO reader_served SELECT ?, seq FROM body_revisions WHERE document_id=? AND revision=?
         AND seq>COALESCE((SELECT reviewed_seq FROM body_reviews WHERE document_id=?),0) ORDER BY seq DESC LIMIT 1`).run(viewId, documentId, revision, documentId);
+      this.db.query(`DELETE FROM reader_served WHERE view_id=?1 AND seq NOT IN
+        (SELECT seq FROM reader_served WHERE view_id=?1 ORDER BY seq DESC LIMIT ${SERVED_PINS})`).run(viewId);
     })();
   }
   /**

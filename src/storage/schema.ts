@@ -220,10 +220,11 @@ export function addFormatFour(db: Database): void {
       document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
       marks TEXT NOT NULL
     );
-    -- The version each reader view was last served, kept until the human's last read reaches it.
+    -- The versions each reader view was served, each kept until the human's last read reaches it.
     CREATE TABLE reader_served (
-      view_id TEXT PRIMARY KEY REFERENCES reader_views(id) ON DELETE CASCADE,
-      seq INTEGER NOT NULL
+      view_id TEXT NOT NULL REFERENCES reader_views(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      PRIMARY KEY (view_id, seq)
     );
     -- Each view's thread drawer: open or closed, its scroll and the selected thread.
     CREATE TABLE reader_drawers (

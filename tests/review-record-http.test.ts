@@ -73,5 +73,18 @@ test("the version a reader was served is kept until it is recorded as read, even
     expect((await api("api/review")).lastRead.bodyRevision).toBe(served);
     // Once read, the pin is gone: nothing else holds the served version.
     expect(daemon.service.store.db.query("SELECT COUNT(*) AS n FROM reader_served").get()).toEqual({ n: 0 });
+
+    // A later serve on the same view doesn't release an earlier pin.
+    const other = join(directory, "other.md");
+    await writeFile(other, "One.\n");
+    const second = await daemon.service.open(other), view = await openReader(daemon, second.documentId);
+    const call = async (route: string, body?: unknown) => (await fetch(new URL(route, view.base), { method: body ? "POST" : "GET", headers: { cookie: view.cookie, origin: daemon.origin, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).json() as Promise<any>;
+    const v1 = (await call("api/bootstrap")).document.bodyRevision;
+    await writeFile(other, "One.\n\nTwo.\n");
+    expect((await call("api/file")).bodyRevision).not.toBe(v1);
+    await writeFile(other, "One.\n\nTwo.\n\nThree.\n");
+    await daemon.service.read(second.documentId);
+    expect(await call("api/reviewed", { bodyRevision: v1 })).toEqual({ saved: true });
+    expect((await call("api/review")).lastRead.bodyRevision).toBe(v1);
   } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
 });

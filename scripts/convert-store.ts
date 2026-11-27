@@ -776,6 +776,8 @@ const sqliteSidecars = ["-wal", "-shm"];
 const observedFiles = [...discardedFiles, ...sqliteParts];
 const beforeConversion = databaseName + ".before-conversion";
 const walBeforeConversion = databaseName + "-wal.before-conversion";
+const liveSidecars = ["-wal", "-journal"];
+const writtenDuringPromotion = `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced. Both write-ahead logs are kept in the data folder, ${databaseName}-wal and ${walBeforeConversion}; quit every program that uses Tether's data before converting again.`;
 const quit = "Quit Tether before converting: tether daemon stop";
 const originalCommand = "Run the command exactly as Tether printed it.";
 
@@ -942,12 +944,18 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   let walMoved = false;
   try {
     if (fileInfo(wal)) { renameSync(wal, walAside); walMoved = true; }
+    // A writer that opened the store since the move leaves its own WAL or journal at the original path.
+    if (liveSidecars.some(suffix => fileInfo(database + suffix))) sourceChanged();
     const now = (name: string) => readStorePart(directory, name === databaseName + "-wal" && walMoved ? walBeforeConversion : name, true)?.fingerprint ?? null;
     if (observedFiles.some(name => now(name) !== fingerprints.get(name))) sourceChanged();
     renameSync(converted, database);
   } catch (error) {
-    if (walMoved) renameSync(walAside, wal);
     rmSync(before);
+    if (walMoved) {
+      // Never over a WAL a writer made meanwhile: keep both, and leave them to the person.
+      if (fileInfo(wal)) refuse("leftover_conversion", writtenDuringPromotion);
+      renameSync(walAside, wal);
+    }
     throw error;
   }
 
