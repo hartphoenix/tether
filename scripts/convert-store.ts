@@ -670,7 +670,8 @@ function applyRetention(target: Database, selection: { kept: number[]; pointed: 
   const changed = [...hashes].filter(([seq, hash]) => final.get(seq) !== hash).map(([seq]) => seq);
   if (missing.length || unexpected.length || changed.length) throw new Refusal({ ok: false, error: "versions_differ",
     message: "The versions kept differ from the retention rule's selection.", missing, unexpected, changed });
-  return { before: versionsBefore, after: kept.length, pointed: selection.pointed.length, latest: selection.latest.length };
+  return { before: versionsBefore, after: kept.length, pointed: selection.pointed.length, latest: selection.latest.length,
+    baselines: rowCount(target, "body_baselines") };
 }
 
 function fileInfo(path: string) {
@@ -860,8 +861,13 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       writeManifest(partial, "tether-backup-v2", manifest);
       progress.step = "replace";
       const size = { before: sizeBefore ?? files.get(databaseName)!.length, after: fileInfo(output)!.size };
+      // The only tables retention changes: their rows as the output holds them.
+      const { baselines, ...kept } = versions;
+      const counts: Pairs = result.counts;
+      if (counts["rows.body_revisions"]) counts["rows.body_revisions"].after = kept.after;
+      if (counts["rows.body_baselines"]) counts["rows.body_baselines"].after = baselines;
       result.notes.push(...publish());
-      return { ...result, versions, size };
+      return { ...result, versions: kept, size };
     } catch (error) {
       removePartial(partial, progress);
       throw error;

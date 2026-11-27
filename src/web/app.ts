@@ -1040,12 +1040,14 @@ function reviewFile(record: ReviewRecord | null, editorMarkdown: string): ProseM
 async function resumeReview(record: ReviewRecord, generation = documentGeneration, path = currentPath): Promise<void> {
   if (!crepe || readOnly || sourceEditor) return;
   if (record.lastRead?.bodyRevision === currentBodyRevision) return;
-  if (!record.lastRead) {
+  const adopted = record.lastRead ? reviewFile(record, prepareMarkdown(diskBody).editorMarkdown) : null;
+  if (record.lastRead && !adopted) return;
+  // Nothing to review, including a change the review doesn't draw: what it shows is read.
+  const view = getEditorView();
+  if (!adopted || !view || !reviewState(view)) {
     await api('api/reviewed', { method: 'POST', body: JSON.stringify({ bodyRevision: currentBodyRevision }) }).catch(() => {});
     return;
   }
-  const adopted = reviewFile(record, prepareMarkdown(diskBody).editorMarkdown);
-  if (!adopted) return;
   savedEditorMarkdown = currentMarkdown();
   registerDocumentRevision(adopted, currentBodyRevision);
   syncReviewBar();

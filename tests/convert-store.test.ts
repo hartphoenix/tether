@@ -777,7 +777,11 @@ test("converts a second-rebuild store (format 3): a backup first, the retention 
   const report = convert(root, "--config", source);
   expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [], versions: { before: 70, after: 7 } });
   expect(report.size.after).toBeLessThan(report.size.before / 5);
-  for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
+  // Every table keeps its rows but the versions and their baselines.
+  const { "rows.body_revisions": revisions, "rows.body_baselines": baselines, ...others } = report.counts as Record<string, { before: number; after: number }>;
+  expect(revisions).toEqual({ before: 70, after: 7 });
+  expect(baselines).toEqual({ before: 60, after: 1 });
+  for (const [key, pair] of Object.entries(others)) expect(pair.after, key).toBe(pair.before);
   expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
   const backup = new Database(join(report.backup, "tether.sqlite"), { readonly: true });
   const converted = new Database(join(source, "tether.sqlite"), { readonly: true });
