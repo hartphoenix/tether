@@ -24,8 +24,23 @@ export function pathChanged(): Error {
   return Object.assign(new Error("The document path changed. Reopen the intended file."), { code: "path_changed", status: 409 });
 }
 
-/** Pin the opened file, reject symlinks, and check that the folder did not change during this operation. `parent` is an identity observed earlier in the same operation, never kept between operations. */
+/** How many times a read starts over when a writer changed the file under it. */
+const READ_ATTEMPTS = 3;
+
+/**
+ * Pin the opened file, reject symlinks, and check that the folder did not change during this operation. `parent` is an identity observed earlier in the same operation, never kept between operations.
+ * A file written in place or replaced while it was read is read again at once, a few times; a changed path or folder fails at once.
+ */
 export async function readSafe(path: string, parent?: DirectoryIdentity): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    const value = await readPinned(path, parent);
+    if (value !== undefined) return value;
+    if (attempt === READ_ATTEMPTS) throw pathChanged();
+  }
+}
+
+/** The file's text, or undefined when a writer changed or replaced the file during the read. */
+async function readPinned(path: string, parent?: DirectoryIdentity): Promise<string | undefined> {
   if (await realpath(path) !== path) throw pathChanged();
   const directory = await directoryIdentity(path);
   if (parent && (parent.dev !== directory.dev || parent.ino !== directory.ino)) throw pathChanged();
@@ -38,7 +53,8 @@ export async function readSafe(path: string, parent?: DirectoryIdentity): Promis
     const after = await handle.stat();
     const current = await stat(path);
     const finalDirectory = await directoryIdentity(path);
-    if (await realpath(path) !== path || before.dev !== current.dev || before.ino !== current.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || directory.dev !== finalDirectory.dev || directory.ino !== finalDirectory.ino) throw pathChanged();
+    if (await realpath(path) !== path || directory.dev !== finalDirectory.dev || directory.ino !== finalDirectory.ino) throw pathChanged();
+    if (before.dev !== current.dev || before.ino !== current.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return undefined;
     return value;
   } finally { await handle.close(); }
 }

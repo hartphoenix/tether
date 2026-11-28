@@ -5,6 +5,7 @@
  *   2. An outside edit appears in the reader.
  *   3. While idle, the reader makes no request and opens no connection, other than its 60-second update check.
  *   4. An edit made while the reader's socket is down appears once it reconnects.
+ *   5. A fetch that meets the file mid-write leaves the reader listening: the next outside edit appears.
  */
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -85,6 +86,24 @@ try {
     await shows(page, "Written while the reader was disconnected.", 35_000);
     return `shown ${Math.round(performance.now() - started)} ms after the socket was allowed back`;
   });
+
+  await step("a fetch that meets the file mid-write leaves the reader listening", async () => {
+    // The service retries such a read; this is the reader's half, so the fetch is answered as if every retry met the writer.
+    let refused = 0;
+    await page.route("**/api/file", route => {
+      if (route.request().method() !== "GET" || refused) return route.fallback();
+      refused++;
+      return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "path_changed", message: "The document path changed. Reopen the intended file.", details: { outcome: "not_applied", retrySafe: true } } }) });
+    });
+    await writeFile(path, "# Plan\n\nRead while it was being written.\n");
+    await page.locator("#notice").filter({ hasText: "changed while Tether was reading it" }).waitFor({ timeout: 5_000 });
+    await page.unroute("**/api/file");
+    const started = performance.now();
+    await writeFile(path, "# Plan\n\nThe writer finished.\n");
+    await shows(page, "The writer finished.");
+    await page.waitForFunction(() => !document.querySelector("#notice")?.textContent, undefined, { timeout: 5_000 });
+    return `the next edit shown after ${Math.round(performance.now() - started)} ms, notice cleared`;
+  });
 } finally {
   await browser.close();
   await daemon.stop();
@@ -92,5 +111,5 @@ try {
   await rm(directory, { recursive: true, force: true });
 }
 for (const { name, passed, detail } of results) console.log(`${passed ? "pass" : "FAIL"}: ${name} (${detail})`);
-if (results.length !== 4 || results.some(result => !result.passed)) process.exit(1);
-console.log("Reader events: an idle document is not re-read, the idle reader makes no request, an outside edit appears, and an edit made while disconnected appears on reconnecting.");
+if (results.length !== 5 || results.some(result => !result.passed)) process.exit(1);
+console.log("Reader events: an idle document is not re-read, the idle reader makes no request, an outside edit appears, an edit made while disconnected appears on reconnecting, and a fetch that meets a write leaves the reader listening.");

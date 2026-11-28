@@ -1124,7 +1124,12 @@ async function applyDocumentState(state: DocumentState, generation = documentGen
     }
     if (state.bodyRevision !== currentBodyRevision) await beginIncomingReview(generation, path);
   } catch (error) {
-    if (!enterReadOnly(error as ApiFailure)) throw error;
+    const failure = error as ApiFailure;
+    if (enterReadOnly(failure)) return;
+    // The file couldn't be read, as when a writer was midway through it: the socket stays open, as for a failure the
+    // service sends, and the service says when it can read the file again.
+    if (errorCategory(failure) !== "file") throw error;
+    showFailure(failure);
   }
 }
 /** A document whose review data can't be read opens read-only. True when the failure was that. */
