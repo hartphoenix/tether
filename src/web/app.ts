@@ -58,7 +58,7 @@ import { createChromeControls } from "./chrome-controls";
 import { createCanvas } from './canvas';
 import { scrollSelectionIntoView } from './scroll-geometry';
 import './canvas.css';
-import { createIncomingNavigator, reviewCursors, endIncomingDiff, revertAllHunks, incomingDiffPlugins, reviewKey, reviewState, startIncomingDiff, setReviewColors, setReviewAuthors, authorsFromChain, hunkBeforeText, hunkCommentRange, selectRange, showsBefore, type RevisionChain } from "./incoming-diff";
+import { createIncomingNavigator, reviewCursors, endIncomingDiff, revertAllHunks, incomingDiffPlugins, reviewKey, reviewState, startIncomingDiff, storedBaseline, setReviewColors, setReviewAuthors, authorsFromChain, hunkBeforeText, hunkCommentRange, selectRange, showsBefore, type RevisionChain } from "./incoming-diff";
 import { createChangeReviewMenu } from "./change-review-menu";
 import { documentLinkPath, localDocumentLink, opensAsDocument } from "./local-document-link";
 import { prepareMarkdown, restoreMarkdown } from "../core/markdown-codec";
@@ -69,7 +69,7 @@ import { DraftPersistence, recoverDraft } from "./draft-recovery";
 import { createReconnectLoop } from "./reconnect";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
-import type { SessionBootstrap } from "../shared/contracts";
+import type { ReviewRecord, SessionBootstrap } from "../shared/contracts";
 import "./annotations-ui.css";
 import "./chrome.css";
 import "./selection-ui.css";
@@ -871,6 +871,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
         commentButton.classList.toggle("is-active", open);
         commentButton.setAttribute("aria-pressed", String(open));
       },
+      onDrawerChange: schedulePosition,
       onCreateComment: async ({ body, anchor }) => {
         const selectedDoc = getEditorView()?.state.doc;
         const annotationPath = currentPath;
@@ -916,8 +917,13 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     nextCrepe.editor.config(configureMarkdownSerialization);
     nextCrepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
     const reviewBarPlugin = $prose(() => new Plugin({ view: () => ({ update(view, previous) {
-      if (reviewKey.getState(view.state) === reviewKey.getState(previous) || crepe !== nextCrepe) return;
+      const review = reviewKey.getState(view.state), before = reviewKey.getState(previous);
+      if (review === before || crepe !== nextCrepe) return;
       queueMicrotask(syncReviewBar);
+      // A change marked seen is stored, so a reader that loads mid-review shows it as seen.
+      if (review && before && review.marks !== before.marks) {
+        void api('api/review', { method: 'PUT', body: JSON.stringify({ bodyRevision: review.baseRevision, marks: review.marks }) }).catch(() => {});
+      }
       // A revert can return the document to the version Milkdown's listener last saw, so save directly.
       if (view.state.doc !== previous.doc && reviewKey.getState(previous)) queueMicrotask(scheduleSave);
       if (reviewKey.getState(previous) && !reviewKey.getState(view.state)) {
@@ -999,10 +1005,12 @@ async function beginIncomingReview(generation = documentGeneration, path = curre
   }
   if (sourceEditor) { showConflict(); return; }
   if (saveInFlight || currentMarkdown() !== savedEditorMarkdown) { showConflict(); return; }
+  const record = await api<ReviewRecord>("api/review").catch(() => null);
+  if (generation !== documentGeneration || path !== currentPath || !crepe) return;
+  if (saveInFlight || currentMarkdown() !== savedEditorMarkdown) { showConflict(); return; }
   // The editor adopts the disk version; review draws what changed over it.
   const prepared = prepareMarkdown(disk.body);
-  const baseRevision = currentBodyRevision;
-  const adopted = startIncomingDiff(crepe.editor, prepared.editorMarkdown, baseRevision);
+  const adopted = reviewFile(record, prepared.editorMarkdown);
   if (!adopted) { showConflict(); return; }
   currentFrontmatter = prepared.frontmatter;
   currentBodyRevision = disk.bodyRevision;
@@ -1013,6 +1021,42 @@ async function beginIncomingReview(generation = documentGeneration, path = curre
   registerDocumentRevision(adopted, disk.bodyRevision);
   applyAnnotationState(disk.annotations);
   await draftPersistence.clear();
+  syncReviewBar();
+  if (await recordReadIfNothingToReview()) return;
+  void loadReviewAuthors(generation, path);
+}
+/**
+ * Adopt the file's text and review it against the version the human last read in any reader, with
+ * the changes he marked seen applied. With no last read on record, against what this reader shows.
+ */
+function reviewFile(record: ReviewRecord | null, editorMarkdown: string): ProseMirrorNode | null {
+  if (!crepe) return null;
+  const read = record?.lastRead;
+  const stored = read ? storedBaseline(crepe.editor, prepareMarkdown(read.body).editorMarkdown, record!.marks) : null;
+  return startIncomingDiff(crepe.editor, editorMarkdown, stored ? read!.bodyRevision : currentBodyRevision, stored ?? undefined);
+}
+/**
+ * A reader that shows a version with no review drawn over it, including after a change the review
+ * doesn't draw, has read that version. True when it recorded so.
+ */
+async function recordReadIfNothingToReview(): Promise<boolean> {
+  const view = getEditorView();
+  if (view && reviewState(view)) return false;
+  await api('api/reviewed', { method: 'POST', body: JSON.stringify({ bodyRevision: currentBodyRevision }) }).catch(() => {});
+  return true;
+}
+/**
+ * A reader that opens a document resumes the review of what changed since the human last read it.
+ * With nothing pending, it records the version it shows as read.
+ */
+async function resumeReview(record: ReviewRecord, generation = documentGeneration, path = currentPath): Promise<void> {
+  if (!crepe || readOnly || sourceEditor) return;
+  if (record.lastRead?.bodyRevision === currentBodyRevision) return;
+  const adopted = record.lastRead ? reviewFile(record, prepareMarkdown(diskBody).editorMarkdown) : null;
+  if (record.lastRead && !adopted) return;
+  if (await recordReadIfNothingToReview() || !adopted) return;
+  savedEditorMarkdown = currentMarkdown();
+  registerDocumentRevision(adopted, currentBodyRevision);
   syncReviewBar();
   void loadReviewAuthors(generation, path);
 }
@@ -1144,10 +1188,13 @@ async function start(signal: AbortSignal): Promise<void> {
       if (recovery.conflicted) showConflict(RECOVERED_DRAFT_CONFLICT_MESSAGE);
       crepe.editor.action(replaceAll(prepared.editorMarkdown));
       if (!recovery.conflicted) chrome.setNotice(RECOVERED_DRAFT_NOTICE);
-    }
+    } else if (bootstrap.review) await resumeReview(bootstrap.review);
+    signal.throwIfAborted();
     // Font and canvas layout can otherwise clamp a restored position to zero.
     await Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1000))]);
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    // The drawer can narrow the page, and the review's markings are drawn by now: the scroll comes last.
+    if (bootstrap.drawer && location.hash !== "#tether-threads") annotationUi?.restoreDrawer(bootstrap.drawer);
     if (canvas) canvas.scroller.scrollTop = bootstrap.scroll ?? draft?.scroll ?? 0;
     if (location.hash === "#tether-threads") annotationUi?.setRailOpen(true);
     else if (location.hash) scrollToDocumentAnchor(editorRoot, location.hash, false);
@@ -1165,13 +1212,15 @@ let positionTimer: number | undefined;
 function persistPosition(keepalive = false): void {
   clearTimeout(positionTimer);
   if (!initialized || initializing) return;
-  void api("api/position", { method: "POST", body: JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom(), tableLayouts }), keepalive }).catch(() => {});
+  void api("api/position", { method: "POST", body: JSON.stringify({ scroll: canvas?.scroller.scrollTop ?? 0, zoom: chrome.getZoom(), tableLayouts, drawer: annotationUi?.drawer() ?? undefined }), keepalive }).catch(() => {});
 }
-addEventListener("scroll", (event) => {
-  if (event.target !== canvas?.scroller) return;
+function schedulePosition(): void {
   if (!initialized || initializing) return;
   clearTimeout(positionTimer);
   positionTimer = window.setTimeout(() => persistPosition(), 150);
+}
+addEventListener("scroll", (event) => {
+  if (event.target === canvas?.scroller) schedulePosition();
 }, { passive: true, capture: true });
 
 commentButton.addEventListener("click", () => {
@@ -1210,6 +1259,8 @@ sourceButton.addEventListener('click', async () => {
 reloadButton.addEventListener("click", async () => {
   await draftPersistence.clear();
   await openDocument(true);
+  const record = await api<ReviewRecord>("api/review").catch(() => null);
+  if (record) await resumeReview(record);
 });
 async function exportReview(): Promise<void> {
   if (!(await save())) return;

@@ -32,6 +32,10 @@ export type HostSignal = HostSubscription & {
   forwarded?: true;
 };
 export const settled = (state: InvitationState) => state === "completed" || state === "failed" || state === "cancelled";
+/** The states a Go is in until it settles. */
+export const UNSETTLED_STATES = ["pending", "dispatching", "sent", "accepted"] as const satisfies readonly InvitationState[];
+/** SQL that holds for a `host_turn_signals` row whose Go hasn't settled. */
+export const unsettledSql = (payload = "payload") => `json_extract(${payload}, '$.state') IN (${UNSETTLED_STATES.map(state => `'${state}'`).join(", ")})`;
 
 export type ReachAgent = { id: string; name: string; workspaceId?: string; projectId?: string; canCreate?: boolean };
 export type ReachInventory = { agents: ReachAgent[]; workspaces: { id: string; projectId: string }[] };

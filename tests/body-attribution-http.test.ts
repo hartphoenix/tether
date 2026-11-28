@@ -37,6 +37,8 @@ test("reader revision API connects host turns, signed saves, role takeover and r
   try {
     let api = await reader();
     const initial = (await api("api/bootstrap")).document.bodyRevision;
+    // A reader that opens a document with nothing pending records it as read.
+    await api("api/reviewed", { bodyRevision: initial });
     const lease = await control({ action: "lease", hostId: "host", instance: "adapter" });
     await cli(["add", path, "--name", "Alice"]);
     const identity = daemon.service.store.identities.resolve(["paseo:alice"])[0]!;
@@ -82,6 +84,7 @@ test("reader revision API connects host turns, signed saves, role takeover and r
     api = await reader();
     chain = await api(`api/revisions?from=${initial}`);
     expect(chain.revisions.at(-1)).toMatchObject({ body: "# While offline\n", authorId: null, open: false });
+    // The second Go showed "Alice final", and nothing acknowledged that review, so it stays.
     expect(chain.revisions.map((r: any) => r.authorId)).toEqual([identity.id, identity.id, HUMAN_ID, null]);
     expect((await api(`api/revisions?from=${bodyRevision("pruned")}`)).base).toBeNull();
     expect((await api("api/reviewed", { bodyRevision: bodyRevision("# While offline\n") })).saved).toBe(true);

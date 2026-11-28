@@ -146,7 +146,7 @@ describe("changes across versions",()=>{
     store.close();
   });
   test("a reader save's respelling is left out; a respelled line the user also changed shows",()=>{
-    const {store,reads}=fixture(),from="* one\n* two\n\n***\n\nKeep this.\n\n* three\n";version(store,from);
+    const {store,reads}=fixture(),from="* one\n* two\n\n***\n\nKeep this.\n\n* three\n";version(store,from);store.reviewedBody(path,"assistant",bodyRevision(from));
     const baseline="- one\n- two\n\n---\n\nKeep this.\n\n- three\n";
     const saved=baseline.replace("Keep this.","Keep that.").replace("- two","- two, revised");
     version(store,saved,"human",baseline);
@@ -157,7 +157,7 @@ describe("changes across versions",()=>{
     store.close();
   });
   test("across several saves, only lines the user changed show; a write with no save shows as it is",()=>{
-    const {store,reads}=fixture(),from="* a\n\nb\n\n* c\n";version(store,from);
+    const {store,reads}=fixture(),from="* a\n\nb\n\n* c\n";version(store,from);store.reviewedBody(path,"assistant",bodyRevision(from));
     const v1="- a\n\nb\n\n- c\n";version(store,v1,"human",v1);
     expect(changesFrom(store,reads,from,v1)).toBeUndefined();
     const v2="- a\n\nB\n\n- c\n";version(store,v2,"human",v1);
@@ -245,6 +245,35 @@ describe("changes",()=>{
     const review=reviewOf(reads,"# Kept heading\n\nNew text.\n");
     expect(review.changes).toBe(CHANGES_MISSING);
     expect(JSON.stringify(review)).not.toContain("Kept heading");
+    store.close();
+  });
+  // Each run of reader saves, with the respelling in a different save, against the same saves with every version kept.
+  const respelledRuns:Array<[string,Array<[string,string]>]>=[
+    ["the first save",[["- one\n- two\n- three\n","- one\n- two\n"],["- one\n- two\n- three\n- four\n","- one\n- two\n- three\n"],["- one\n- two\n- three\n- four\n- five\n","- one\n- two\n- three\n- four\n"]]],
+    ["a later save",[["* one\n* two\n\nzero\n","* one\n* two\n"],["* one\n* two\n\nzero\n\nhalf\n","* one\n* two\n\nzero\n"],["- one\n- two\n\nzero\n\nhalf\n\nthree\n","- one\n- two\n\nzero\n\nhalf\n"],["- one\n- two\n\nzero\n\nhalf\n\nthree\n\nfour\n","- one\n- two\n\nzero\n\nhalf\n\nthree\n"]]],
+  ];
+  for(const [where,saves] of respelledRuns) test(`a respelling in ${where} of a pruned run of reader saves stays out`,()=>{
+    const from="* one\n* two\n",last=saves.at(-1)![0];
+    const run=(keepAll:boolean)=>{
+      const {store,reads}=fixture();reviewed(store,reads,from);
+      saves.forEach(([body,baseline],i)=>{version(store,body,"human",baseline);if(keepAll)store.reviewedBody(path,`keeper-${i}`,bodyRevision(body));});
+      const result={changes:changed(reviewOf(reads,last)),kept:(store.db.query("SELECT COUNT(*) AS n FROM body_revisions").get() as {n:number}).n};
+      store.close();return result;
+    };
+    const pruned=run(false),whole=run(true);
+    expect(pruned.kept).toBeLessThan(whole.kept);
+    expect(pruned.changes).toEqual(whole.changes);
+    expect(pruned.changes.some(line=>line.includes(" one"))).toBe(false);
+  });
+  test("a review shown to an agent keeps its version until acknowledged, through the human's saves meanwhile",()=>{
+    const {store,reads}=fixture(),id=store.document(path)!.id,lines=(n:number)=>Array.from({length:n},(_,i)=>`Line ${i}.`).join("\n")+"\n";
+    reviewed(store,reads,lines(1));
+    // A Go shows H1; the human saves 60 times in the reader during the turn, each his last read.
+    const h1=lines(2);version(store,h1,"human",lines(1));store.bodyRevisions.reviewed(id,bodyRevision(h1));
+    reviewOf(reads,h1);
+    for(let n=3;n<=62;n++){version(store,lines(n),"human",lines(n-1));store.bodyRevisions.reviewed(id,bodyRevision(lines(n)));}
+    ack(store);
+    expect(changed(reviewOf(reads,lines(62)))).toEqual(Array.from({length:60},(_,i)=>`+Line ${i+2}.`));
     store.close();
   });
   test("a reader save's baseline is stored, so a respelling stays out after a restart",()=>{

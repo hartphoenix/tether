@@ -91,6 +91,8 @@ export interface AnnotationUiOptions {
   onVisibleThreadsChange?: (threads: readonly AnnotationThread[], activeThreadId: string | null) => void;
   onPendingCountChange?: (count: number) => void;
   onRailOpenChange?: (open: boolean) => void;
+  /** The drawer opened or closed, scrolled, or selected another thread. */
+  onDrawerChange?: () => void;
   onReanchor?: (thread: AnnotationThread, anchor: AnnotationAnchor) => Promise<void>;
   onRedraw?: (thread: AnnotationThread) => void;
   onSelectThread?: (thread: AnnotationThread) => void;
@@ -118,11 +120,16 @@ export interface AnnotationUiController {
   createVisualDrawer(root: HTMLElement, onOpenChange: (open: boolean) => void, onVisibleThreadsChange?: AnnotationUiOptions["onVisibleThreadsChange"]): AnnotationUiController;
   setRailOpen(open: boolean, anchorPosition?: number): void;
   isRailOpen(): boolean;
+  /** The drawer's state, as a view stores it; null once the drawer is gone. */
+  drawer(): DrawerState | null;
+  /** Put the drawer back as a view stored it, without motion. */
+  restoreDrawer(state: DrawerState): void;
   closeFootnotePopover(): void;
   destroy(): void;
 }
 
 export type Projection = RenderedTextProjection;
+export type DrawerState = { open: boolean; scroll: number; thread: string | null };
 
 export interface ResolvedAnchor {
   start: number;
@@ -472,6 +479,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     onDelete = NOOP,
     onPendingCountChange = NOOP,
     onRailOpenChange = NOOP,
+    onDrawerChange = NOOP,
     onSelectThread = NOOP,
     onNotice = NOOP,
     getEditorView,
@@ -524,6 +532,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
   const scroller = createElement("div", "wm-annotation-rail-scroll");
   scroller.append(content);
   rail.append(scroller);
+  scroller.addEventListener("scroll", () => onDrawerChange(), { passive: true });
   if (options.turnControl) { rail.classList.add('has-turn-control'); rail.append(options.turnControl); }
   const stopEndRecovery = keepContentEndVisible(content, scroller);
   // Cards keep their parents across renders so CSS transitions can run.
@@ -623,7 +632,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       const drawer = createAnnotationUi({ ...options, root: drawerRoot, visualDrawer: true,
         editorRoot: undefined, getEditorView: undefined, hostControl: undefined, fileControl: undefined, turnControl: undefined,
         onVisibleThreadsChange, onPendingCountChange: undefined,
-        onSelectThread: undefined, onRailOpenChange: onOpenChange });
+        onSelectThread: undefined, onRailOpenChange: onOpenChange, onDrawerChange: undefined });
       visualDrawers.add(drawer);
       const destroy = drawer.destroy;
       drawer.destroy = () => { visualDrawers.delete(drawer); destroy(); };
@@ -681,9 +690,29 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       railOpen = open;
       renderRailVisibility(true);
       onRailOpenChange(open);
+      onDrawerChange();
     },
     isRailOpen() {
       return railOpen;
+    },
+    drawer() {
+      return destroyed ? null : { open: railOpen, scroll: scroller.scrollTop, thread: activeThreadId };
+    },
+    restoreDrawer(saved) {
+      if (destroyed) return;
+      // No reading position to keep: the page restores its scroll after the drawer.
+      if (saved.open !== railOpen) {
+        railOpen = saved.open;
+        renderRailVisibility();
+        onRailOpenChange(railOpen);
+      }
+      if (railOpen && saved.thread && state.threads.some(thread => thread.id === saved.thread)) {
+        activeThreadId = saved.thread;
+        syncDecorations();
+        updateExpansion(undefined, false);
+      }
+      stopThreadScroll();
+      scroller.scrollTop = saved.scroll;
     },
     closeFootnotePopover() {
       editorRoot?.ownerDocument.querySelector(".wm-footnote-popover")?.remove();
@@ -1300,9 +1329,10 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     activeThreadId = threadId;
     syncDecorations();
     updateExpansion(threadId ?? undefined);
+    onDrawerChange();
   }
 
-  function updateExpansion(alignId?: string): void {
+  function updateExpansion(alignId?: string, animate = true): void {
     stopThreadScroll();
     const before = new Map([...cards.values()].map(({ card }) => [card, card.getBoundingClientRect().height]));
     for (const animation of threadAnimations.values()) animation.cancel();
@@ -1329,7 +1359,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const alignedCard = alignId ? cards.get(alignId)?.card : undefined;
     const viewportTop = Math.max(scroller.getBoundingClientRect().top, rail.querySelector('.wm-annotation-rail-header')?.getBoundingClientRect().bottom ?? 0) + 12;
     const destination = alignedCard ? scroller.scrollTop + alignedCard.getBoundingClientRect().top - viewportTop : undefined;
-    if (!(rail.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true)) {
+    if (animate && !(rail.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true)) {
       for (const { card } of cards.values()) {
         const from = before.get(card) ?? 0, to = card.getBoundingClientRect().height;
         if (!card.isConnected || Math.abs(from - to) < 1 || !card.animate) continue;

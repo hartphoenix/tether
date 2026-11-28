@@ -6,7 +6,7 @@ import { editorViewCtx, parserCtx, serializerCtx } from "@milkdown/kit/core";
 import { EditorState, Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet, type EditorView } from '@milkdown/kit/prose/view';
 import { DOMSerializer, type Node } from '@milkdown/kit/prose/model';
-import { Transform } from '@milkdown/kit/prose/transform';
+import { Step, Transform } from '@milkdown/kit/prose/transform';
 import { ChangeSet } from '@milkdown/kit/prose/changeset';
 import { $prose } from '@milkdown/kit/utils';
 import { trailingConfig } from '@milkdown/kit/plugin/trailing';
@@ -38,9 +38,11 @@ export type ReviewState = {
   /** Document positions inside hunks the reader has turned to their earlier wording. */
   before: readonly number[];
   authors: readonly AuthorSpan[] | null;
+  /** The changes marked seen, as the steps that folded them into the baseline, oldest first. The service stores them. */
+  marks: readonly unknown[];
 };
 type Action =
-  | { type: 'start'; base: Node; baseRevision: string }
+  | { type: 'start'; base: Node; baseRevision: string; marks: readonly unknown[] }
   | { type: 'seen'; hunk: Hunk }
   | { type: 'revert'; hunk: Hunk }
   | { type: 'toggle'; positions: number[] }
@@ -153,7 +155,7 @@ export const reviewPlugin = new Plugin<ReviewState | null>({
       if (action?.type === 'start') {
         const base = value?.base ?? action.base;
         const computed = compute(base, next.doc);
-        return computed.hunks.length ? { base, baseRevision: value?.baseRevision ?? action.baseRevision, ...computed, before: [], authors: null } : null;
+        return computed.hunks.length ? { base, baseRevision: value?.baseRevision ?? action.baseRevision, ...computed, before: [], authors: null, marks: value?.marks ?? action.marks } : null;
       }
       if (!value) return null;
       let state: ReviewState = value;
@@ -169,7 +171,7 @@ export const reviewPlugin = new Plugin<ReviewState | null>({
         for (const change of [...hunk.changes].reverse()) accepted.replace(change.fromA, change.toA, next.doc.slice(change.fromB, change.toB));
         renumberLists(accepted);
         const base = accepted.doc;
-        state = { ...state, base, ...compute(base, next.doc) };
+        state = { ...state, base, ...compute(base, next.doc), marks: [...state.marks, ...accepted.steps.map(step => step.toJSON())] };
       } else if (action?.type === 'toggle') {
         const before = new Set(state.before);
         for (const pos of action.positions) {
@@ -518,11 +520,30 @@ export function parseIncomingDocument(editor: Editor, markdown: string): Node | 
 }
 
 /**
- * Adopt `markdown` as the editor's document and review what changed from the
- * reader's current version. An active review keeps its baseline, so changes
- * that arrive mid-review join it. Returns the adopted document, or null.
+ * A review's baseline from what the service stored: the version last read, parsed as the editor
+ * holds it, with the steps of the changes marked seen applied. When a step no longer applies, the
+ * baseline is the version last read with no marks.
  */
-export function startIncomingDiff(editor: Editor, markdown: string, baseRevision = ''): Node | null {
+export function storedBaseline(editor: Editor, markdown: string, marks: readonly unknown[]): { base: Node; marks: readonly unknown[] } | null {
+  const read = parseIncomingDocument(editor, markdown);
+  if (!read) return null;
+  let base = read;
+  for (const mark of marks) {
+    let next: Node | null = null;
+    try { next = Step.fromJSON(read.type.schema, mark).apply(base).doc; } catch { /* stored by an editor with another schema */ }
+    if (!next) return { base: read, marks: [] };
+    base = next;
+  }
+  return { base, marks };
+}
+
+/**
+ * Adopt `markdown` as the editor's document and review what changed from the
+ * baseline: `stored`, or else the reader's current version. An active review
+ * keeps its baseline, so changes that arrive mid-review join it. Returns the
+ * adopted document, or null.
+ */
+export function startIncomingDiff(editor: Editor, markdown: string, baseRevision = '', stored?: { base: Node; marks: readonly unknown[] }): Node | null {
   const target = parseIncomingDocument(editor, markdown);
   if (!target) return null;
   const view = viewOf(editor);
@@ -530,7 +551,7 @@ export function startIncomingDiff(editor: Editor, markdown: string, baseRevision
   const current = view.state.doc;
   const tr = view.state.tr;
   applyChanges(tr, target, computeDocDiff(current, target, IGNORE));
-  view.dispatch(tr.setMeta(reviewKey, { type: 'start', base: current, baseRevision } satisfies Action).setMeta('addToHistory', false));
+  view.dispatch(tr.setMeta(reviewKey, { type: 'start', base: stored?.base ?? current, baseRevision, marks: stored?.marks ?? [] } satisfies Action).setMeta('addToHistory', false));
   return view.state.doc;
 }
 /** Compare serialized content without the editor-only caret paragraph. */

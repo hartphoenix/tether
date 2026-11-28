@@ -41,7 +41,7 @@ import { TurnHandoffs, handoffFailure } from "./turn-handoffs";
 import { turnAssignmentPrompt } from "./turn-prompt";
 import { profileCommandPrefix } from "./config";
 import { isHumanId, HUMAN_ID, nameYourself } from "../shared/agent-identity";
-import { ViewStore, type StoredView, cookieVerifier, verifiesCookie } from "./view-store";
+import { ViewStore, type StoredView, type ViewDrawer, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote } from "./quote-anchor";
 import { AgentReads, REPEAT_WINDOW_MS } from "../documents/agent-reads";
@@ -1421,6 +1421,12 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     };
   }
 
+  /** What a reader resumes a review from: the version the human last read, and the changes he has marked seen since. */
+  function reviewRecord(documentId: string) {
+    const read = privateStore.bodyRevisions.lastRead(documentId);
+    return { lastRead: read && { bodyRevision: read.revision, body: read.body }, marks: privateStore.bodyRevisions.marks(documentId) };
+  }
+
   /** A reader view's API. The view holds only its document's ID; each request reads the document's record. */
   async function viewApi(request: Request, view: ReaderView, path: string): Promise<Response> {
     const documentId = view.documentId;
@@ -1435,8 +1441,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(view.target), embedded: view.target?.host === PASEO_HOST && view.target.surface === "panel", apiBase: "folio/api", settingsUrl: "folio/settings" });
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(documentId);
+        privateStore.bodyRevisions.served(view.id, documentId, document.bodyRevision);
         const basePreferences = await preferences();
-        return json({ protocol: PROTOCOL_VERSION, sessionId: view.id, draft: views.draft(view.id), tableLayouts: views.tableLayouts(view.id), scroll: views.position(view.id), zoom: views.zoom(view.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(document.machineId!) }, directoryPicker: Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(view.target),...(document.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, view.target), basePreferences)), actor: options.actor ?? "assistant" });
+        return json({ protocol: PROTOCOL_VERSION, sessionId: view.id, draft: views.draft(view.id), tableLayouts: views.tableLayouts(view.id), scroll: views.position(view.id), zoom: views.zoom(view.id, basePreferences.defaultDocumentZoom ?? 100), document: { ...document, machine: privateStore.machines.get(document.machineId!) }, review: reviewRecord(documentId), drawer: views.drawer(view.id), directoryPicker: Boolean(pickMoveDirectory), capabilities: {...hostAdapter.capabilities(view.target),...(document.machineId !== privateStore.localMachineId ? {revealFile:false} : {})}, updateControls: true, preferences: displayPreferences(await hostThemes.preferences(themeClient(request, view.target), basePreferences)), actor: options.actor ?? "assistant" });
       }
       if (apiPath === "/machine" && request.method === "GET") return json({ machine: privateStore.machines.get(documentRecord(documentId).machine_id) });
       if (apiPath === "/revisions" && request.method === "GET") {
@@ -1458,13 +1465,24 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (typeof body.bodyRevision !== "string" || !/^sha256:[a-f0-9]{64}$/.test(body.bodyRevision)) throw invalidRequest("A body revision is required.");
         return json({ saved: privateStore.bodyRevisions.reviewed(documentId, body.bodyRevision) });
       }
+      if (apiPath === "/review" && request.method === "GET") return json(reviewRecord(documentId), { headers: { "cache-control": "no-store" } });
+      if (apiPath === "/review" && request.method === "PUT") {
+        const body = await requestJson(request);
+        if (typeof body.bodyRevision !== "string" || !Array.isArray(body.marks) || JSON.stringify(body.marks).length > 8_000_000) throw invalidRequest("Seen marks need the body revision they apply over and a list of marks.");
+        if (!privateStore.bodyRevisions.saveMarks(documentId, body.bodyRevision, body.marks)) return error("review_moved", "The last read moved; these marks apply over an earlier one.", 409);
+        return json({ saved: true });
+      }
       if (apiPath === "/position" && request.method === "POST") {
         const body = await requestJson(request);
         if (typeof body.scroll !== "number" || !Number.isFinite(body.scroll) || body.scroll < 0) throw invalidRequest("Invalid reader position.");
         if (body.zoom !== undefined && (typeof body.zoom !== "number" || !Number.isFinite(body.zoom) || body.zoom < 75 || body.zoom > 175)) throw invalidRequest("Invalid reader zoom.");
         if (body.tableLayouts !== undefined && !validTableLayouts(body.tableLayouts)) throw invalidRequest("Invalid table layouts.");
+        const drawer = body.drawer as { open?: unknown; scroll?: unknown; thread?: unknown } | undefined;
+        if (drawer !== undefined && (typeof drawer !== "object" || drawer === null || typeof drawer.open !== "boolean" || typeof drawer.scroll !== "number" || !Number.isFinite(drawer.scroll) || drawer.scroll < 0
+          || (drawer.thread !== null && (typeof drawer.thread !== "string" || drawer.thread.length > 200)))) throw invalidRequest("Invalid thread drawer.");
         views.savePosition(view.id, body.scroll, body.zoom as number | undefined);
         if (body.tableLayouts !== undefined) views.saveTableLayouts(view.id, body.tableLayouts);
+        if (drawer !== undefined) views.saveDrawer(view.id, drawer as ViewDrawer);
         return json({ saved: true });
       }
       if (apiPath === "/draft" && request.method === "POST") {
@@ -1478,6 +1496,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (apiPath === "/export" && request.method === "POST") return json(await service.exportReviews([documentId]));
       if (apiPath === "/file" && request.method === "GET") {
         const value = await service.read(documentId);
+        privateStore.bodyRevisions.served(view.id, documentId, value.bodyRevision);
         const etag = `"${value.bodyRevision}:${value.ledgerRevision}:${privateStore.acknowledgementRevision({ documentId })}"`;
         const headers = { etag, "cache-control": "no-store" };
         return request.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers }) : json(value, { headers });

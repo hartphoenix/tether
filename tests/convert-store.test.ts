@@ -561,10 +561,11 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   }
 });
 
-test("failed replacement reports the step and code; cleanup failure reports committed conversion", async () => {
+test("failed replacement reports the step and code, leaving the source's bytes as they were; cleanup failure reports committed conversion", async () => {
   const { root, source } = await fixture();
   await uncheckpointedWrite(root, source,
     `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const original = await storeBytes(source);
   const preload = await inject(root, `import * as fs from "node:fs";
 import { mock } from "bun:test";
 const rename = fs.renameSync;
@@ -575,6 +576,7 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   const failed = conversionProcess(root, ["--config", source], { preload });
   expect(failed.exitCode).toBe(1);
   expect(JSON.parse(failed.stdout.toString())).toEqual({ ok: false, error: "unexpected", step: "replace", code: "EIO" });
+  expect(await storeBytes(source)).toEqual(original);
   const old = new Database(join(source, "tether.sqlite"), { readonly: true });
   try {
     expect(old.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
@@ -653,6 +655,7 @@ db.exec(\`INSERT INTO settings VALUES ('local_machine_id','${machine}'),('librar
   INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body) VALUES
     ('doc','sha256:one',NULL,NULL,1,'# One\\n'),('doc','sha256:two','sha256:one','human',2,'# Two\\n');
   INSERT INTO review_observations VALUES ('r-1','doc','agent',0,'sha256:one',1,1);
+  INSERT INTO acknowledgements VALUES ('doc','agent','agent','r-1',0,'sha256:one',1,1);
   PRAGMA user_version = 2;\`);
 db.close();`);
   const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite"), ddl]);
@@ -679,7 +682,7 @@ test("converts a first-rebuild store (format 2) in place: a backup first, then f
   // A first-rebuild backup is the backup that release's `tether backup` writes.
   expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
   for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
-  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0, thread_views: 0 });
+  expect(counts(join(source, "tether.sqlite"))).toEqual({ ...before, body_baselines: 0, thread_views: 0, review_marks: 0, reader_drawers: 0, reader_served: 0 });
   const store = new PrivateStore(join(source, "tether.sqlite"));
   try {
     expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
@@ -701,7 +704,7 @@ test("converts a first-rebuild backup to a format-3 backup that restores", async
   const report = convert(root, "--backup", backup, "--output", output);
   expect(report).toMatchObject({ exit: 0, ok: true, backup: null });
   expect(await verifyManifest(output, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
-  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0, thread_views: 0 });
+  expect(counts(join(output, "tether.sqlite"))).toEqual({ ...counts(join(backup, "tether.sqlite")), body_baselines: 0, thread_views: 0, review_marks: 0, reader_drawers: 0, reader_served: 0 });
   const restored = await restoreState(output, join(root, "restored"));
   expect(restored.files).toBe(2);
   new PrivateStore(join(restored.directory, "tether.sqlite")).close();
@@ -719,4 +722,313 @@ test("refuses a format-2 store whose schema differs from the first rebuild's, be
     expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(before);
     expect((await readdir(root)).some(name => name.startsWith("backup-before-conversion-"))).toBe(false);
   }
+});
+
+/**
+ * A store as the second rebuild left it, format 3, in WAL mode, with versions the retention rule
+ * prunes: document A, acknowledged at its first version, then 60 large reader saves; B, which
+ * nothing points at; and C, with a last read, a pending review shown to an agent, an expired one,
+ * a Go on its way and a settled one, and same-author runs.
+ */
+async function formatThree() {
+  const root = await realpath(await mkdtemp("/tmp/tether-convert-test-"));
+  roots.push(root);
+  const source = join(root, "source");
+  await mkdir(source, { mode: 0o700 });
+  const ddl = join(root, "format-two.sql"), script = join(root, "format-three.ts");
+  await writeFile(ddl, formatTwoSchema);
+  await writeFile(script, `import { Database } from "bun:sqlite";
+import { addFormatThree } from ${JSON.stringify(join(checkout, "src/storage/schema.ts"))};
+const db = new Database(process.argv[2], { create: true });
+db.exec("PRAGMA journal_mode = WAL");
+db.exec(await Bun.file(process.argv[3]).text());
+addFormatThree(db);
+db.exec(\`INSERT INTO settings VALUES ('local_machine_id','${machine}'),('library_id','library'),('identity_revision','0');
+  INSERT INTO file_machines VALUES ('${machine}','fixture','fixture',0);
+  INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('A','/fixture/a.md','${machine}',1,1),('B','/fixture/b.md','${machine}',1,1),('C','/fixture/c.md','${machine}',1,1);\`);
+const version = db.query("INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body) VALUES (?,?,?,?,1,?) RETURNING seq");
+const baseline = db.query("INSERT INTO body_baselines VALUES (?,?)");
+let parent = null;
+const add = (doc, name, author, body = name, base = null) => {
+  const { seq } = version.get(doc, "sha256:" + name, parent, author, body);
+  if (base !== null) baseline.run(seq, base);
+  parent = "sha256:" + name;
+};
+add("A", "a0", null);
+for (let i = 1; i <= 60; i++) add("A", "a" + i, "human", "x".repeat(40000) + i, i === 1 ? "a0 respelled" : "x".repeat(40000) + (i - 1));
+parent = null;
+add("B", "b1", "agent"); add("B", "b2", null); add("B", "b3", "human");
+parent = null;
+add("C", "c1", null); add("C", "c2", "agent"); add("C", "c3", "agent"); add("C", "c4", "human"); add("C", "c5", "human"); add("C", "c6", "agent");
+const now = Date.now();
+db.exec(\`INSERT INTO acknowledgements VALUES ('A','agent','agent','r-a',0,'sha256:a0',1,5);
+  INSERT INTO review_observations VALUES ('r-a-old','A','agent',0,'sha256:a2',\${now},4);
+  INSERT INTO body_reviews VALUES ('C',65);
+  INSERT INTO review_observations VALUES ('r-c','C','reviewer',0,'sha256:c5',\${now},6),('r-c-expired','C','stale',0,'sha256:c2',1,7);
+  INSERT INTO host_turn_signals VALUES ('g-1','op-1','{"documentId":"C","state":"dispatching","seen":{"bodyRevision":"sha256:c4"}}'),
+    ('g-2','op-2','{"documentId":"C","state":"completed","seen":{"bodyRevision":"sha256:c2"}}');
+  PRAGMA user_version = 3;\`);
+db.close();`);
+  const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite"), ddl]);
+  expect(made.stderr.toString()).toBe("");
+  await writeFile(join(source, "preferences.json"), "{}\n");
+  return { root, source };
+}
+const storeBytes = async (source: string) => Promise.all(["tether.sqlite", "tether.sqlite-wal"].map(name => readFile(join(source, name)).then(hash, () => null)));
+
+test("converts a second-rebuild store (format 3): a backup first, the retention rule applied and checked, written compactly", async () => {
+  const { root, source } = await formatThree();
+  const report = convert(root, "--config", source);
+  expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [], versions: { before: 70, after: 9 } });
+  expect(report.size.after).toBeLessThan(report.size.before / 5);
+  // Every table keeps its rows but the versions and their baselines.
+  const { "rows.body_revisions": revisions, "rows.body_baselines": baselines, ...others } = report.counts as Record<string, { before: number; after: number }>;
+  expect(revisions).toEqual({ before: 70, after: 9 });
+  expect(baselines).toEqual({ before: 60, after: 1 });
+  for (const [key, pair] of Object.entries(others)) expect(pair.after, key).toBe(pair.before);
+  expect(await verifyManifest(report.backup, "tether-backup-v2")).toEqual(["preferences.json", "tether.sqlite"]);
+  const backup = new Database(join(report.backup, "tether.sqlite"), { readonly: true });
+  const converted = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(backup.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+    expect(backup.query("SELECT COUNT(*) AS n FROM body_revisions").get()).toEqual({ n: 70 });
+    // A: the acknowledged version, the save that respelled it, and the run's last; B: its latest;
+    // C: its last read, each run's last, the Go on its way, the pending review's version, the latest.
+    expect(converted.query("SELECT seq FROM body_revisions ORDER BY seq").values().flat()).toEqual([1, 2, 61, 64, 65, 67, 68, 69, 70]);
+    // The respelling keeps its baseline; the survivor of A's run reads as the save that replaced it, with nothing respelled.
+    expect(converted.query("SELECT r.seq, r.parent, b.baseline FROM body_revisions r LEFT JOIN body_baselines b ON b.seq=r.seq WHERE r.seq IN (2, 61) ORDER BY r.seq").all())
+      .toEqual([{ seq: 2, parent: "sha256:a0", baseline: "a0 respelled" }, { seq: 61, parent: "sha256:a1", baseline: null }]);
+    expect(converted.query("PRAGMA freelist_count").get()).toEqual({ freelist_count: 0 });
+  } finally { backup.close(); converted.close(); }
+  const store = new PrivateStore(join(source, "tether.sqlite"));
+  try { expect(store.bodyRevisions.since("A", "sha256:a0")?.map(version => version.baseline)).toEqual([null, "a0 respelled", null]); }
+  finally { store.close(); }
+});
+
+test("refuses, replacing nothing, when the versions kept differ from the rule's selection", async () => {
+  const { root, source } = await formatThree();
+  const before = await storeBytes(source);
+  const preload = await inject(root, `import { BodyRevisions } from ${JSON.stringify(join(checkout, "src/storage/body-revisions.ts"))};
+const prune = BodyRevisions.prototype.prune;
+BodyRevisions.prototype.prune = function (documentId, now) {
+  prune.call(this, documentId, now);
+  if (documentId === "B") this.db.exec("DELETE FROM body_revisions WHERE seq=64");
+};`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "versions_differ", missing: [64], unexpected: [], changed: [64] });
+  expect(await storeBytes(source)).toEqual(before);
+  expect((await readdir(source)).some(name => name.startsWith("convert-"))).toBe(false);
+});
+
+test("converts a second-rebuild backup to a current backup that restores", async () => {
+  const { root, source } = await formatThree();
+  const backup = join(root, "second-rebuild-backup"), output = join(root, "converted");
+  await mkdir(backup);
+  const live = new Database(join(source, "tether.sqlite"), { readonly: true });
+  live.query("VACUUM INTO ?").run(join(backup, "tether.sqlite"));
+  live.close();
+  await writeFile(join(backup, "preferences.json"), "{}\n");
+  await writeManifest(backup, "tether-backup-v2");
+  const sourceHash = hash(await readFile(join(backup, "tether.sqlite")));
+  const report = convert(root, "--backup", backup, "--output", output);
+  expect(report).toMatchObject({ exit: 0, ok: true, backup: null, versions: { before: 70, after: 9 } });
+  expect(hash(await readFile(join(backup, "tether.sqlite")))).toBe(sourceHash);
+  const restored = await restoreState(output, join(root, "restored"));
+  expect(restored.files).toBe(2);
+  new PrivateStore(join(restored.directory, "tether.sqlite")).close();
+});
+
+test("checks a store from before the rebuild against the backup's own versions: a body altered in the carry is refused", async () => {
+  const { root, source } = await fixture();
+  const before = await storeBytes(source);
+  const preload = await inject(root, `import { Database } from "bun:sqlite";
+const query = Database.prototype.query;
+Database.prototype.query = function (sql, ...rest) {
+  const statement = query.call(this, sql, ...rest);
+  if (typeof sql !== "string" || !sql.startsWith("INSERT INTO body_revisions (")) return statement;
+  return { run: (...values) => statement.run(...values.map(value => value === "Body" ? "Altered" : value)) };
+};`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "versions_differ", missing: [], unexpected: [], changed: [1] });
+  expect(await storeBytes(source)).toEqual(before);
+});
+
+test("a write by another connection just before the rename refuses the conversion and stays in the store", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+import { Database } from "bun:sqlite";
+const link = fs.linkSync;
+mock.module("node:fs", () => ({ ...fs, linkSync(from, to) {
+  if (String(to).endsWith(".before-conversion")) {
+    const db = new Database(${JSON.stringify(join(source, "tether.sqlite"))});
+    try { db.exec("INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)"); }
+    finally { db.close(); }
+  }
+  return link(from, to);
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "source_changed" });
+  const db = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+    expect(db.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "late", "wal"]);
+  } finally { db.close(); }
+  expect((await readdir(source)).some(name => name.includes("before-conversion") || name.startsWith("convert-"))).toBe(false);
+});
+
+test("an interruption after the live WAL moves aside puts it back, and the next run carries it", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(to).endsWith("-wal.before-conversion")) process.kill(process.pid, "SIGKILL");
+}}));`);
+  expect(conversionProcess(root, ["--config", source], { preload }).signalCode).toBe("SIGKILL");
+  expect(await Bun.file(join(source, "tether.sqlite-wal.before-conversion")).exists()).toBe(true);
+  expect(convert(root, "--config", source)).toMatchObject({ exit: 0, ok: true });
+  const db = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
+    expect(db.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "wal"]);
+  } finally { db.close(); }
+  expect((await readdir(source)).some(name => name.includes("before-conversion"))).toBe(false);
+});
+
+
+/**
+ * After a refusal for a log written during promotion: the store at its path is the old one with its
+ * own WAL, whole, with the row that lived only in that WAL; what the writer wrote is kept beside it.
+ */
+async function restoredAsBefore(source: string, database: Uint8Array, report: { ok: boolean; error: string; message: string }, kept = "tether.sqlite-wal") {
+  expect(report).toMatchObject({ ok: false, error: "leftover_conversion" });
+  const keptName = new RegExp(`${kept.replaceAll(".", "\\.")}\\.written-during-conversion-\\d+-\\d+`).exec(report.message)?.[0];
+  expect(keptName).toBeDefined();
+  expect(hash(await readFile(join(source, "tether.sqlite")))).toBe(hash(Buffer.from(database)));
+  expect(await Bun.file(join(source, keptName!)).exists()).toBe(true);
+  expect((await readdir(source)).some(name => name.startsWith("convert-") || name.includes(".before-conversion"))).toBe(false);
+  const db = new Database(join(source, "tether.sqlite"), { readonly: true });
+  try {
+    expect(db.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+    expect(db.query("SELECT id FROM documents ORDER BY id").values().flat()).toEqual(["a", "b", "wal"]);
+  } finally { db.close(); }
+}
+
+test("a writer that opens the store after its WAL moves aside refuses the conversion, keeping what it wrote apart", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  // The writer commits into a fresh WAL and leaves it there, as a process that never closes does.
+  const writer = join(root, "late-writer.ts");
+  await writeFile(writer, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA wal_autocheckpoint=0; INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)");
+process.kill(process.pid, "SIGKILL");`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(to).endsWith("-wal.before-conversion")) Bun.spawnSync([process.execPath, ${JSON.stringify(writer)}, ${JSON.stringify(join(source, "tether.sqlite"))}]);
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()));
+});
+
+/** A program outside Tether that opens the store, commits into a fresh WAL and keeps it, as one that never closes does. */
+async function lateWriter(root: string) {
+  const path = join(root, "late-wal-writer.ts");
+  await writeFile(path, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)");
+process.kill(process.pid, "SIGKILL");`);
+  return path;
+}
+
+for (const moment of ["after the last fingerprint", "after the rename", "after the rename, again after an earlier refusal"] as const) test(`a writer that opens the store ${moment} refuses the conversion, keeping the old store whole and what it wrote apart`, async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  const write = `Bun.spawnSync([process.execPath, ${JSON.stringify(await lateWriter(root))}, ${JSON.stringify(join(source, "tether.sqlite"))}])`;
+  // What an earlier refusal kept, under the name one used to get.
+  if (moment.includes("earlier")) await writeFile(join(source, "tether.sqlite-wal.written-during-conversion"), "kept");
+  const preload = await inject(root, moment.startsWith("after the rename") ? `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(from).includes("/convert-") && to === ${JSON.stringify(join(source, "tether.sqlite"))}) ${write};
+}}));` : `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const read = fs.readFileSync;
+mock.module("node:fs", () => ({ ...fs, readFileSync(path, ...rest) {
+  const bytes = read(path, ...rest);
+  // The aside WAL is the last part the final fingerprint reads.
+  if (String(path).endsWith("-wal.before-conversion")) ${write};
+  return bytes;
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()));
+});
+
+test("a writer that leaves a hot journal on the replacement refuses the conversion, keeping the old store whole and the journal apart", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  // The replacement is in rollback mode: a writer killed inside its transaction leaves a hot journal.
+  const writer = join(root, "journal-writer.ts");
+  await writeFile(writer, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA cache_size=1; BEGIN IMMEDIATE; INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('late','/fixture/late.md','m',1,1)");
+db.exec("INSERT INTO settings VALUES ('late', '" + "x".repeat(100000) + "')");
+process.kill(process.pid, "SIGKILL");`);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  rename(from, to);
+  if (String(from).includes("/convert-") && to === ${JSON.stringify(join(source, "tether.sqlite"))}) {
+    Bun.spawnSync([process.execPath, ${JSON.stringify(writer)}, to]);
+    if (!fs.existsSync(to + "-journal")) throw new Error("The writer left no journal.");
+  }
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  await restoredAsBefore(source, database, JSON.parse(result.stdout.toString()), "tether.sqlite-journal");
+});
+
+test("a rollback that can't put the old store back leaves its link and refuses", async () => {
+  const { root, source } = await fixture();
+  await uncheckpointedWrite(root, source,
+    `INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('wal','/fixture/wal.md','${machine}',1,1)`);
+  const database = await readFile(join(source, "tether.sqlite"));
+  const writer = await lateWriter(root);
+  const preload = await inject(root, `import * as fs from "node:fs";
+import { mock } from "bun:test";
+const rename = fs.renameSync;
+mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
+  if (String(from).endsWith(".before-conversion")) throw Object.assign(new Error("Injected"), { code: "EIO" });
+  rename(from, to);
+  if (String(from).includes("/convert-") && to === ${JSON.stringify(join(source, "tether.sqlite"))}) Bun.spawnSync([process.execPath, ${JSON.stringify(writer)}, to]);
+}}));`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "leftover_conversion" });
+  expect(hash(await readFile(join(source, "tether.sqlite.before-conversion")))).toBe(hash(database));
+  expect(await Bun.file(join(source, "tether.sqlite-wal.before-conversion")).exists()).toBe(true);
 });

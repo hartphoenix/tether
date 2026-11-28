@@ -5,7 +5,9 @@ import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveConfig, acquireStartupLock } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
-import { addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
+import { BodyRevisions, REVIEW_CURSOR_LIFETIME_MS } from "../src/storage/body-revisions";
+import { unsettledSql } from "../integrations/paseo/shared/turns";
 
 const databaseName = "tether.sqlite";
 const carriedFiles = ["preferences.json", "launch.json", "updates.json"];
@@ -83,11 +85,12 @@ const knownSettings = ["local_machine_id", "library_id", "identity_revision", "a
 type Counts = Record<string, number | string>;
 type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
 type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed" | "leftover_conversion";
-type Step = "backup" | "check" | "convert" | "counts" | "copy" | "replace" | "cleanup";
+type Step = "backup" | "check" | "convert" | "counts" | "retention" | "copy" | "replace" | "cleanup";
 type Progress = { step: Step };
 type Failure =
   | { ok: false; error: "unknown_schema"; unknown: string[] }
   | { ok: false; error: "counts_differ"; message: string; counts: Pairs }
+  | { ok: false; error: "versions_differ"; message: string; missing: number[]; unexpected: number[]; changed: number[] }
   | { ok: false; error: RefusalCode; message: string };
 class Refusal extends Error {
   constructor(readonly report: Failure) { super(report.error); }
@@ -574,34 +577,151 @@ function definitions(db: Database): Map<string, string> {
     .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
 }
 
-/** The format of a store to convert: 0, from before the rebuild, or 2, from the first rebuild. */
-function sourceFormat(db: Database): 0 | 2 {
+/** The format of a store to convert: 0, from before the rebuild, 2, from the first rebuild, or 3, from the second. */
+function sourceFormat(db: Database): 0 | 2 | 3 {
   const format = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
   if (format === 0) return 0;
-  if (format !== 2) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
-  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); return definitions(fresh); });
+  if (format !== 2 && format !== 3) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
+  // Format 3 is format 2 plus its addition, which no later change edits.
+  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); if (format === 3) addFormatThree(fresh); return definitions(fresh); });
   const actual = definitions(db);
   const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort();
   if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown });
-  return 2;
+  return format;
 }
 
-/** Format 2 to 3: the copied store gains format 3's tables, and every row it held stays as it was. */
-function addTables(source: Database, target: Database, progress: Progress) {
+/** Format 2 or 3 to the current format: the copied store gains the later formats' tables, and every row it held stays as it was. */
+function addTables(source: Database, target: Database, format: 2 | 3, progress: Progress) {
   const tables = source.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(({ name }) => name);
   const count = (db: Database) => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(db, table)]));
   const before = count(source);
-  addFormatThree(target);
+  if (format === 2) addFormatThree(target);
+  addFormatFour(target);
   target.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
   progress.step = "counts";
   const after = Object.fromEntries(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
     .map(({ name }) => [`rows.${name}`, rowCount(target, name)]));
-  // Format 3's tables start empty.
+  // The later formats' tables start empty.
   for (const key of Object.keys(after)) before[key] ??= 0;
   const counts = Object.fromEntries(Object.keys(before).sort().map(key => [key, { before: before[key]!, after: after[key]! }]));
   const differences = compareCounts(before, after);
   if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${differences.join(", ")}.`, counts });
   return { counts, notCarried: {}, notes: [] as string[] };
+}
+
+/**
+ * The versions the retention rule keeps, computed in SQL apart from the pruning code, so the
+ * conversion checks one against the other. Pointers: each document's last read; each agent's
+ * acknowledged version; each unexpired review shown to an agent after its acknowledgement, and each
+ * unsettled Go; each version a reader view was served. A hash names its latest stored copy, and a
+ * pointer to no stored version points at nothing. Kept: from a document's oldest pointer (else its
+ * latest version) onward, each version whose next has another author, each pointed-at version,
+ * each reader save that respelled the version it replaced (its baseline differs from that body)
+ * and the version it replaced, and the latest. A table the store lacks holds no pointers.
+ */
+function selectVersions(db: Database, now: number): { kept: number[]; pointed: number[]; latest: number[] } {
+  const has = (table: string) => !!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+  const seqs = (sql: string) => db.query<{ seq: number | bigint }, [number]>(sql).all(now - REVIEW_CURSOR_LIFETIME_MS).map(row => Number(row.seq));
+  const latestOf = (document: string, revision: string) => `(SELECT MAX(r.seq) FROM body_revisions r WHERE r.document_id=${document} AND r.revision=${revision})`;
+  const sources = [
+    ...has("body_reviews") ? ["SELECT document_id, reviewed_seq AS seq FROM body_reviews"] : [],
+    ...has("acknowledgements") ? [`SELECT a.document_id, ${latestOf("a.document_id", "a.body_revision")} FROM acknowledgements a`] : [],
+    ...has("review_observations") ? [`SELECT o.document_id, ${latestOf("o.document_id", "o.body_revision")}
+      FROM review_observations o LEFT JOIN acknowledgements a ON a.document_id=o.document_id AND a.consumer=o.consumer
+      WHERE o.created_at>=?1 AND (a.consumer IS NULL OR o.observation_order>a.observation_order)`] : [],
+    ...has("host_turn_signals") ? [`SELECT json_extract(g.payload,'$.documentId'), ${latestOf("json_extract(g.payload,'$.documentId')", "json_extract(g.payload,'$.seen.bodyRevision')")}
+      FROM host_turn_signals g WHERE ${unsettledSql("g.payload")}`] : [],
+    ...has("reader_served") ? ["SELECT v.document_id, s.seq FROM reader_served s JOIN reader_views v ON v.id=s.view_id"] : [],
+  ];
+  const pointers = `pointers AS (SELECT p.document_id, p.seq FROM (${sources.length ? sources.join(" UNION ") : "SELECT NULL AS document_id, NULL AS seq WHERE 0"}) p
+      JOIN body_revisions v ON v.seq=p.seq AND v.document_id=p.document_id)`;
+  const baseline = has("body_baselines") ? "(SELECT b.baseline FROM body_baselines b WHERE b.seq=r.seq)" : "NULL";
+  return {
+    kept: seqs(`WITH ${pointers},
+      floors AS (SELECT document_id, MIN(seq) AS floor FROM pointers GROUP BY document_id),
+      ordered AS (SELECT r.seq, r.document_id, r.author, LEAD(r.seq) OVER w AS next_seq, LEAD(r.author) OVER w AS next_author,
+        MAX(r.seq) OVER (PARTITION BY r.document_id) AS latest,
+        (${baseline} IS NOT NULL AND ${baseline} IS NOT LAG(r.body) OVER w) AS respelled
+        FROM body_revisions r WINDOW w AS (PARTITION BY r.document_id ORDER BY r.seq)),
+      flagged AS (SELECT *, LEAD(respelled) OVER (PARTITION BY document_id ORDER BY seq) AS next_respelled FROM ordered)
+      SELECT o.seq FROM flagged o LEFT JOIN floors f ON f.document_id=o.document_id
+      WHERE o.seq>=COALESCE(f.floor, o.latest)
+        AND (o.next_seq IS NULL OR o.next_author IS NOT o.author OR o.respelled OR o.next_respelled OR o.seq IN (SELECT seq FROM pointers))
+      ORDER BY o.seq`),
+    pointed: seqs(`WITH ${pointers} SELECT DISTINCT seq FROM pointers ORDER BY seq`),
+    latest: seqs("SELECT MAX(seq) AS seq FROM body_revisions WHERE ?1=?1 GROUP BY document_id ORDER BY seq"),
+  };
+}
+
+/**
+ * A store from before the rebuild, as the selection reads it: its versions and pointers taken from
+ * the backup's own tables, with review order as the conversion maps it (an observation's order, or
+ * its row number; an acknowledgement's order, or its observation's). The converted copy isn't read.
+ */
+function legacySelection(source: Database, schema: Schema): Database {
+  const db = new Database(":memory:");
+  db.exec(`CREATE TABLE body_revisions (seq INTEGER PRIMARY KEY, document_id TEXT, revision TEXT, author TEXT, body TEXT);
+    CREATE TABLE body_reviews (document_id TEXT, reviewed_seq INTEGER);
+    CREATE TABLE acknowledgements (document_id TEXT, consumer TEXT, body_revision TEXT, observation_order INTEGER);
+    CREATE TABLE review_observations (document_id TEXT, consumer TEXT, body_revision TEXT, created_at INTEGER, observation_order INTEGER);`);
+  const column = (table: string, name: string) => schema.get(table)?.has(name) ? name : `NULL AS ${name}`;
+  const copy = (table: string, columns: string[]) => {
+    if (!schema.has(table)) return;
+    const insert = db.query(`INSERT INTO ${table} VALUES (${columns.map(() => "?").join(",")})`);
+    for (const row of source.query<Row, []>(`SELECT ${columns.map(name => column(table, name)).join(",")} FROM ${table}`).iterate()) insert.run(...columns.map(name => row[name] ?? null));
+  };
+  copy("body_revisions", ["seq", "document_id", "revision", "author", "body"]);
+  copy("body_reviews", ["document_id", "reviewed_seq"]);
+  const orders = new Map<string, SQLQueryBindings>();
+  if (schema.has("review_observations")) {
+    const insert = db.query("INSERT INTO review_observations VALUES (?,?,?,?,?)");
+    for (const row of source.query<Row, []>(`SELECT rowid AS legacy_rowid, cursor, document_id, consumer, body_revision, created_at, ${column("review_observations", "observation_order")} FROM review_observations`).iterate()) {
+      const order = row.observation_order || row.legacy_rowid;
+      orders.set(String(row.cursor), order);
+      insert.run(row.document_id, row.consumer, row.body_revision, row.created_at, order);
+    }
+  }
+  if (schema.has("acknowledgements")) {
+    const insert = db.query("INSERT INTO acknowledgements VALUES (?,?,?,?)");
+    for (const row of source.query<Row, []>(`SELECT document_id, consumer, body_revision, cursor, ${column("acknowledgements", "observation_order")} FROM acknowledgements`).iterate()) {
+      insert.run(row.document_id, row.consumer, row.body_revision, row.observation_order || orders.get(String(row.cursor)) || 0);
+    }
+  }
+  return db;
+}
+
+/** Each listed version's body hash. */
+function bodyHashes(db: Database, seqs: number[]): Map<number, string> {
+  const body = db.query<{ body: string }, [number]>("SELECT body FROM body_revisions WHERE seq=?");
+  return new Map(seqs.flatMap(seq => { const row = body.get(seq); return row ? [[seq, digest(row.body)] as const] : []; }));
+}
+
+/**
+ * Apply the retention rule to the converted copy with the service's own pruning, then check it:
+ * every other table keeps its rows, the versions kept equal the independent selection, and every
+ * pointed-at and latest version is present with the same body.
+ */
+function applyRetention(target: Database, selection: { kept: number[]; pointed: number[]; latest: number[] }, hashes: Map<number, string>, now: number) {
+  const tables = target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT IN ('body_revisions','body_baselines') ORDER BY name").all().map(({ name }) => name);
+  const count = () => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(target, table)]));
+  const before = count(), versionsBefore = rowCount(target, "body_revisions");
+  target.transaction(() => {
+    const revisions = new BodyRevisions(target);
+    for (const { document_id } of target.query<{ document_id: string }, []>("SELECT DISTINCT document_id FROM body_revisions").all()) revisions.prune(document_id, now);
+  })();
+  const after = count();
+  const differences = compareCounts(before, after);
+  if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Retention changed other tables: ${differences.join(", ")}.`,
+    counts: Object.fromEntries(Object.keys(before).map(key => [key, { before: before[key]!, after: after[key]! }])) });
+  const kept = target.query<{ seq: number }, []>("SELECT seq FROM body_revisions ORDER BY seq").all().map(row => row.seq);
+  const keptSet = new Set(kept), expected = new Set(selection.kept);
+  const final = bodyHashes(target, [...hashes.keys()]);
+  const missing = selection.kept.filter(seq => !keptSet.has(seq)), unexpected = kept.filter(seq => !expected.has(seq));
+  const changed = [...hashes].filter(([seq, hash]) => final.get(seq) !== hash).map(([seq]) => seq);
+  if (missing.length || unexpected.length || changed.length) throw new Refusal({ ok: false, error: "versions_differ",
+    message: "The versions kept differ from the retention rule's selection.", missing, unexpected, changed });
+  return { before: versionsBefore, after: kept.length, pointed: selection.pointed.length, latest: selection.latest.length,
+    baselines: rowCount(target, "body_baselines") };
 }
 
 function fileInfo(path: string) {
@@ -655,6 +775,10 @@ const sqliteParts = [databaseName, databaseName + "-wal"];
 const sqliteSidecars = ["-wal", "-shm"];
 const observedFiles = [...discardedFiles, ...sqliteParts];
 const beforeConversion = databaseName + ".before-conversion";
+const walBeforeConversion = databaseName + "-wal.before-conversion";
+const liveSidecars = ["-wal", "-journal"];
+const writtenSuffix = ".written-during-conversion";
+const writtenDuringPromotion = (kept: string[]) => `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced, and the data is as it was before. What that program wrote is kept in the data folder as ${kept.join(" and ")}. Quit every program that uses Tether's data before converting again.`;
 const quit = "Quit Tether before converting: tether daemon stop";
 const originalCommand = "Run the command exactly as Tether printed it.";
 
@@ -720,7 +844,7 @@ function liveBackup(configDir: string, backup: string, progress: Progress): Map<
       writeBackupFile(partial, name, part.bytes);
       files[name] = part.checksum;
     }
-    // A first-rebuild store's backup is the backup that release's `tether backup` writes.
+    // A rebuilt store's backup is the backup that release's `tether backup` writes.
     writeManifest(partial, format === 0 ? "tether-backup-v1" : "tether-backup-v2", files);
     renameSync(partial, backup);
     return fingerprints;
@@ -738,9 +862,10 @@ function removePartial(partial: string, progress: Progress) {
   }
 }
 
-function convertBackup(directory: string, partial: string, progress: Progress, publish: () => string[]) {
+function convertBackup(directory: string, partial: string, progress: Progress, publish: () => string[], sizeBefore?: number) {
   progress.step = "check";
   const files = readBackup(directory);
+  const now = Date.now();
   // Read the exact verified snapshot, isolated from SQLite sidecars beside it.
   const source = Database.deserialize(files.get(databaseName)!, { readonly: true, safeIntegers: true });
   return withDatabase(source, () => {
@@ -753,17 +878,31 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
     progress.step = "convert";
     mkdirSync(partial, { mode: 0o700 });
     try {
-      const output = join(partial, databaseName);
-      if (format === 2) writeFileSync(output, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
-      const result = withDatabase(new Database(output, { safeIntegers: true }), target => {
+      const output = join(partial, databaseName), work = join(partial, "work.sqlite");
+      if (format !== 0) writeFileSync(work, files.get(databaseName)!, { flag: "wx", mode: 0o600 });
+      const result = withDatabase(new Database(work, { safeIntegers: true }), target => {
         target.exec("PRAGMA journal_mode = DELETE");
         target.exec("PRAGMA foreign_keys = ON");
         return target.transaction(() => {
-          const result = format === 2 ? addTables(source, target, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
+          const result = format !== 0 ? addTables(source, target, format, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
           return result;
         })();
       });
+      progress.step = "retention";
+      const versions = withDatabase(new Database(work), target => {
+        target.exec("PRAGMA foreign_keys = ON");
+        // The selection and the bodies it checks come from the backup, never the converted copy.
+        const from = format === 0 ? legacySelection(source, schema) : source;
+        const selection = selectVersions(from, now);
+        const hashes = bodyHashes(from, [...new Set([...selection.pointed, ...selection.latest])]);
+        if (from !== source) from.close();
+        const versions = applyRetention(target, selection, hashes, now);
+        // Written once, compactly: the space the pruned versions held isn't carried.
+        target.query("VACUUM INTO ?").run(output);
+        return versions;
+      });
+      rmSync(work);
       progress.step = "copy";
       chmodSync(output, 0o600);
       const manifest: Record<string, string> = { [databaseName]: digest(readFileSync(output)) };
@@ -774,8 +913,14 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       }
       writeManifest(partial, "tether-backup-v2", manifest);
       progress.step = "replace";
+      const size = { before: sizeBefore ?? files.get(databaseName)!.length, after: fileInfo(output)!.size };
+      // The only tables retention changes: their rows as the output holds them.
+      const { baselines, ...kept } = versions;
+      const counts: Pairs = result.counts;
+      if (counts["rows.body_revisions"]) counts["rows.body_revisions"].after = kept.after;
+      if (counts["rows.body_baselines"]) counts["rows.body_baselines"].after = baselines;
       result.notes.push(...publish());
-      return result;
+      return { ...result, versions: kept, size };
     } catch (error) {
       removePartial(partial, progress);
       throw error;
@@ -783,30 +928,54 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
   });
 }
 
+/**
+ * Put the converted database in place of the live one. Until the rename commits, the live files
+ * keep their bytes: nothing checkpoints them or changes their journal mode. The live WAL moves
+ * aside with the database's link, so it isn't applied to the new file, and moves back if the
+ * rename fails. The store is checked against the backup's fingerprints last, just before the rename.
+ */
 function replaceLiveDatabase(directory: string, partial: string, fingerprints: Map<string, string | null>, progress: Progress): string[] {
   const database = join(directory, databaseName);
   const before = join(directory, beforeConversion);
+  const wal = database + "-wal", walAside = join(directory, walBeforeConversion);
   const converted = join(partial, databaseName);
-  if (observedFiles.some(name => (readStorePart(directory, name, true)?.fingerprint ?? null) !== fingerprints.get(name))) {
-    sourceChanged();
-  }
-  const ready = withDatabase(new Database(database, { readwrite: true }), db => {
-    const checkpoint = db.query<{ busy: number }, []>("PRAGMA wal_checkpoint(TRUNCATE)").get();
-    if (checkpoint?.busy !== 0) return false;
-    return db.query<{ journal_mode: string }, []>("PRAGMA journal_mode=DELETE").get()?.journal_mode === "delete";
-  });
-  if (!ready || fileInfo(database + "-wal")) refuse("service_running", quit);
-  // SQLite can retain the old index after leaving WAL mode. Only remove it
-  // once the checkpoint and journal transition have succeeded and the WAL is gone.
-  rmSync(database + "-shm", { force: true });
-  if (sqliteSidecars.some(suffix => fileInfo(database + suffix))) refuse("service_running", quit);
-
+  if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
+  if (fileInfo(walAside)) refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
   linkSync(database, before);
+  let walMoved = false, renamed = false;
   try {
-    if (sqliteSidecars.some(suffix => fileInfo(converted + suffix))) throw new Error("Unexpected converted database sidecar.");
+    if (fileInfo(wal)) { renameSync(wal, walAside); walMoved = true; }
+    const now = (name: string) => readStorePart(directory, name === databaseName + "-wal" && walMoved ? walBeforeConversion : name, true)?.fingerprint ?? null;
+    if (observedFiles.some(name => now(name) !== fingerprints.get(name))) sourceChanged();
+    // A writer that opened the store since the move leaves its own WAL or journal at the original path.
+    const written = () => liveSidecars.some(suffix => fileInfo(database + suffix));
+    if (written()) sourceChanged();
     renameSync(converted, database);
+    renamed = true;
+    // One that opened it in the last instant: put the old store back.
+    if (written()) {
+      renameSync(database, converted);
+      renameSync(before, database);
+      sourceChanged();
+    }
   } catch (error) {
-    rmSync(before);
+    // Unless the old store is back at its path, its link is the only name it has: leave everything.
+    if (!oldStoreInPlace(before, database)) refuse("leftover_conversion", "The conversion could not put the old store back, and its files are still in the data folder.");
+    // A log written meanwhile belongs to neither the old store as it was nor the new one, once the
+    // WAL moved or the rename ran: keep it under a name of its own, and put the old store's own WAL back.
+    const kept: string[] = [];
+    if (walMoved || renamed) {
+      for (const suffix of liveSidecars) {
+        const name = databaseName + suffix, keptName = `${name}${writtenSuffix}-${Date.now()}-${process.pid}`;
+        if (!fileInfo(join(directory, name))) continue;
+        renameSync(join(directory, name), join(directory, keptName));
+        kept.push(keptName);
+      }
+      if (kept.length) rmSync(database + "-shm", { force: true });
+    }
+    if (walMoved) renameSync(walAside, wal);
+    rmSync(before, { force: true });
+    if (kept.length) refuse("leftover_conversion", writtenDuringPromotion(kept));
     throw error;
   }
 
@@ -814,25 +983,38 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   // rollback backup and reports the surviving path with the successful result.
   progress.step = "cleanup";
   const leftovers: string[] = [];
-  for (const path of [before, ...discardedFiles.map(name => join(directory, name)), partial]) {
+  for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {
     try { rmSync(path, { recursive: path === partial, force: true }); }
     catch { leftovers.push(basename(path)); }
   }
   return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
 }
 
-/** A link to the still-live inode can only be from before the atomic rename. */
+/** Whether the old store is at its path: its link is gone (an undone rename moved it back) or names the same file. */
+function oldStoreInPlace(before: string, database: string): boolean {
+  const flags = { bigint: true, throwIfNoEntry: false } as const;
+  const link = lstatSync(before, flags), current = lstatSync(database, flags);
+  return !!current && (!link || link.dev === current.dev && link.ino === current.ino);
+}
+
+/**
+ * A link to the still-live inode can only be from before the atomic rename; so can a WAL moved
+ * aside beside it, which goes back in place.
+ */
 function clearEarlierLink(directory: string): void {
   const names = readdirSync(directory).filter(name => name.startsWith(beforeConversion));
-  if (!names.length) return;
+  const walAside = join(directory, walBeforeConversion);
+  const movedWal = !!fileInfo(walAside);
+  if (!names.length && !movedWal) return;
   const flags = { bigint: true, throwIfNoEntry: false } as const;
   const before = join(directory, beforeConversion);
   const link = lstatSync(before, flags);
   const current = lstatSync(join(directory, databaseName), flags);
   if (names.length !== 1 || names[0] !== beforeConversion || !link?.isFile() || !current?.isFile() ||
-    link.dev !== current.dev || link.ino !== current.ino) {
+    link.dev !== current.dev || link.ino !== current.ino || movedWal && fileInfo(join(directory, databaseName + "-wal"))) {
     refuse("leftover_conversion", "An earlier conversion was interrupted, and its files are still in the data folder.");
   }
+  if (movedWal) renameSync(walAside, join(directory, databaseName + "-wal"));
   rmSync(before);
 }
 
@@ -860,9 +1042,10 @@ async function convertLive(directory: string, progress: Progress) {
     clearEarlierLink(config.configDir);
     if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
     const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
+    const sizeBefore = sqliteParts.reduce((total, name) => total + (fileInfo(join(config.configDir, name))?.size ?? 0), 0);
     const fingerprints = liveBackup(config.configDir, backup, progress);
     const partial = join(config.configDir, `convert-${process.pid}`);
-    const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress));
+    const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress), sizeBefore);
     return { ok: true, source: config.configDir, output: config.configDir, backup, ...result };
   } finally {
     await lock.release();

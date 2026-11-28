@@ -71,7 +71,12 @@ export type SessionBootstrap = {
   scroll?: number;
   zoom?: number;
   tableLayouts?: import("./table-layout").TableLayout[];
+  review?: ReviewRecord;
+  drawer?: { open: boolean; scroll: number; thread: string | null } | null;
 };
+
+/** What a reader resumes a review from: the version the human last read, and the changes he has marked seen since, as editor steps. */
+export type ReviewRecord = { lastRead: { bodyRevision: string; body: string } | null; marks: unknown[] };
 
 export type ProtocolSuccess<T = unknown> = {
   protocol: typeof PROTOCOL_VERSION;
