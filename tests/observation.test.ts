@@ -204,7 +204,8 @@ test("a watch starting or stopping makes every watched folder look again once a 
   await writeFile(otherPath, "Other\n");
   const reader = observer.observe((await service.open(otherPath)).documentId);
   await reader.reconciled;
-  await Bun.sleep(100);
+  // Past the look again its watch's start brought on, so only the stop can find this write.
+  await Bun.sleep(400);
   await writeFile(path, "Written as the other watch stopped\n");
   reader.release();
   await changed(revision(), 1_000);
