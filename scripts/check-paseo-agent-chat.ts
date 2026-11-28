@@ -61,7 +61,9 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
         chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
         await page.goto(url ?? (await daemon.launchView(grant.documentId, { host: hostName, hostId, workspaceId: 'workspace' })).url);
         await page.locator('.ProseMirror').waitFor();
-        await page.locator('#comment').click();
+        // A view restores its drawer once it's interactive; open it only if it came back closed.
+        await page.waitForFunction(() => !document.querySelector<HTMLElement>('#editor')?.inert);
+        if (await page.locator('.wm-annotation-rail[data-open="true"]').count() === 0) await page.locator('#comment').click();
       };
       let go = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
       let chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });
