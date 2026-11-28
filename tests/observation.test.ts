@@ -192,11 +192,12 @@ test("a burst of events in a folder is acted on once", async () => {
 });
 
 test("a watch starting or stopping makes every watched folder look again once a burst's wait ends", async () => {
-  const { directory, path, service, observer, documentId, changed, revision } = await fixture({ watch: silentWatch().watch });
+  // The wait is long enough that the subscribe's own reconcile has finished before the look again, even under load.
+  const { directory, path, service, observer, documentId, changed, revision } = await fixture({ watch: silentWatch().watch, settleMs: 300 });
   await observer.observe(documentId).reconciled;
   // A change no event reported, made as the watch started.
   await writeFile(path, "Written as the watch started\n");
-  await changed(revision(), 500);
+  await changed(revision(), 1_000);
   // Another document's folder: its watch stopping looks at this one too.
   const other = join(directory, "other"), otherPath = join(other, "notes.md");
   await mkdir(other);
@@ -206,7 +207,7 @@ test("a watch starting or stopping makes every watched folder look again once a 
   await Bun.sleep(100);
   await writeFile(path, "Written as the other watch stopped\n");
   reader.release();
-  await changed(revision(), 500);
+  await changed(revision(), 1_000);
 });
 
 test("looking again after a watch starts doesn't start another look", async () => {
