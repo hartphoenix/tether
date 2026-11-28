@@ -155,8 +155,6 @@ try {
   await ready(page);
   assert.equal(await reviewing(page), false, "A document read in one reader showed a review in another");
   await other.close();
-  // Let opening settle, as check-reader-events does: subscribing reconciles once.
-  await Bun.sleep(1_000);
 
   // Reverting during a review writes the file back; his revert is never shown back to him.
   await writeFile(path, later.replace("Omega line, also revised.", "Omega line, changed again."));
