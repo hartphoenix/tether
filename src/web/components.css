@@ -622,11 +622,11 @@ button.tether-badge { cursor: pointer; }
   border-radius: 50%;
   background: var(--tether-surface);
   color: var(--tether-text);
-  font: 600 calc(13px * var(--wm-ui-scale, 1)) / 1 var(--tether-ui-font, system-ui);
   cursor: pointer;
   pointer-events: auto;
   transition: transform 120ms ease-out;
 }
+.wm-turn-comment svg { width: calc(7.5px * var(--wm-ui-scale, 1)); height: calc(7.5px * var(--wm-ui-scale, 1)); fill: none; stroke: currentColor; stroke-width: 1.5; }
 .wm-turn-comment:hover { transform: scale(1.12); background: var(--tether-hover, var(--tether-surface)); }
 .wm-turn-comment:focus-visible { outline: 2px solid var(--wm-agent-color); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .wm-turn-comment { transition: none; } .wm-turn-comment:hover { transform: none; } }

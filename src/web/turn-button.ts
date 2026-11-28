@@ -115,7 +115,8 @@ export function createTurnControls(options: {
       const comment = document.createElement('button');
       comment.type = 'button';
       comment.className = 'wm-turn-comment';
-      comment.textContent = '+';
+      // A drawn cross: a font's «+» sits off its line box's centre by the font's metrics.
+      comment.innerHTML = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M4 0V8M0 4H8"/></svg>';
       const tip = document.createElement('span');
       tip.className = 'tether-pill--agent wm-turn-hint';
       tip.textContent = 'Add note';
