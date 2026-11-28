@@ -22,7 +22,7 @@
     "check:package-install": "bun --no-env-file scripts/check-package-install.ts",
     "check:package": "bun scripts/check-package.ts",
     "check:lifecycle": "bun scripts/check-resume.ts && bun scripts/check-lifecycle-recovery.ts",
-    "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts && bun scripts/check-reader-errors.ts && bun scripts/check-reader-events.ts && bun scripts/check-relink-draft.ts && bun scripts/check-reader-reload.ts && bun scripts/check-folio-relink.ts && bun scripts/check-agent-hosts.ts && bun scripts/check-heading-links.ts",
+    "check:reader": "bun scripts/check-reader-model.ts && bun scripts/check-reader-workflows.ts && bun scripts/check-reader-errors.ts && bun scripts/check-reader-events.ts && bun scripts/check-relink-draft.ts && bun scripts/check-reader-reload.ts && bun scripts/check-folio-relink.ts && bun scripts/check-agent-hosts.ts && bun scripts/check-heading-links.ts && bun scripts/check-go-plus.ts",
     "check:canvas": "bun scripts/check-document-canvas.ts",
     "check:codebar": "bun scripts/check-code-toolbar.ts",
     "check:diagramlayout": "bun scripts/check-diagram-layout.ts && bun scripts/check-diagram-targets.ts",
