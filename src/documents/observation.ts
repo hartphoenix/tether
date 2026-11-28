@@ -16,8 +16,10 @@ type Watch = { watcher: FSWatcher; path: string; identity: string };
  * Tells the document service when to look at the files readers have open. It watches each open document's folder,
  * never the file: an editor's atomic save replaces the file, and a watch on it would go silent. An event names nothing
  * reliable, so it is only a hint to compare metadata; it also renews the watch when its folder was deleted or replaced.
- * Reconciling happens on those hints and when a reader subscribes. Nothing runs on a schedule: a change made while the
- * machine sleeps reaches its disk after wake and fires the watch. The service reads a file only when its metadata changed.
+ * Reconciling happens on those hints, when a reader subscribes, and once a burst's wait after any watch starts or stops:
+ * on macOS a process's watches share one stream that restarts then, and drops an event made during the restart.
+ * Nothing runs on a schedule: a change made while the machine sleeps reaches its disk after wake and fires the watch.
+ * The service reads a file only when its metadata changed.
  */
 export class DocumentObserver {
   private readonly readers = new Map<string, number>();
@@ -86,9 +88,13 @@ export class DocumentObserver {
     return record && record.machine_id === this.service.store.localMachineId ? dirname(record.path) : undefined;
   }
 
-  /** Once per burst: the burst may be the folder going or coming back, so renew the watch if so, then look. */
-  private hint(folder: string): void {
-    if (this.settling.has(folder)) return;
+  /**
+   * Once per burst: the burst may be the folder going or coming back, so renew the watch if so, then look.
+   * Restarting the wait looks only after it ends, as after a watch starts or stops.
+   */
+  private hint(folder: string, restart = false): void {
+    if (this.settling.has(folder) && !restart) return;
+    clearTimeout(this.settling.get(folder));
     this.settling.set(folder, setTimeout(() => {
       this.settling.delete(folder);
       void this.arm().then(() => {
@@ -106,6 +112,7 @@ export class DocumentObserver {
   /** Watch exactly the open documents' folders. A watch is replaced when what it watches changed. */
   private arm(): Promise<void> {
     this.arming = this.arming.then(async () => {
+      let changed = false;
       this.folders.clear();
       for (const documentId of this.readers.keys()) {
         const folder = this.folderOf(documentId);
@@ -113,15 +120,14 @@ export class DocumentObserver {
       }
       const wanted = new Set(this.folders.values());
       for (const [folder, { watcher }] of this.watches) {
-        if (!wanted.has(folder)) { watcher.close(); this.watches.delete(folder); }
+        if (!wanted.has(folder)) { watcher.close(); this.watches.delete(folder); changed = true; }
       }
       for (const folder of this.failures.keys()) if (!wanted.has(folder)) this.failures.delete(folder);
       for (const folder of wanted) {
         const target = await existing(folder);
         const current = this.watches.get(folder);
         if (current && current.path === target?.path && current.identity === target.identity) continue;
-        current?.watcher.close();
-        this.watches.delete(folder);
+        if (current) { current.watcher.close(); this.watches.delete(folder); changed = true; }
         if (!target) continue;
         const listener = () => this.hint(folder);
         try {
@@ -134,9 +140,12 @@ export class DocumentObserver {
             this.fail(folder, watchFailure(cause));
           });
           this.watches.set(folder, { watcher, ...target });
+          changed = true;
           this.fail(folder, undefined);
         } catch (cause) { this.fail(folder, watchFailure(cause)); }
       }
+      // A change during the restart reached no watch: look at every watched folder once the stream is back.
+      if (changed) for (const folder of this.watches.keys()) this.hint(folder, true);
     }).catch(() => {});
     return this.arming;
   }
