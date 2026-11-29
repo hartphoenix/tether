@@ -615,42 +615,33 @@ function addTables(source: Database, target: Database, format: 2 | 3 | 4, progre
 }
 
 /**
- * Format 5: the stored event type "comment" becomes "note", in each event's `type` column and its
- * payload's `type`. Checked against the backup, apart from the UPDATE: every carried document's
- * events, read from the source with only that renaming applied, equal the converted ones; each
- * converted row's column agrees with its payload; and no `type` column or JSON column in any table still names the old type.
+ * Format 5: Tether's annotation event type "comment" becomes "note", in each event's `type` column
+ * and its payload's `type`; nothing else in the store is touched. Checked against the backup apart
+ * from the UPDATE: every event row, keyed by document and sequence from each side on its own, must
+ * equal the backup's in every column once only those two type values are mapped.
  */
 function renameNotes(source: Database, target: Database): { counts: Pairs; byType: { before: Record<string, number>; after: Record<string, number> } } {
   target.exec(`UPDATE annotation_events SET type='note', payload_json=json_set(payload_json,'$.type','note') WHERE type='comment'`);
+  const columns = target.query<{ name: string }, []>("PRAGMA table_info(annotation_events)").all().map(column => column.name);
   const hasEvents = !!source.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='annotation_events'").get();
-  const events = (db: Database) => db.query<{ seq: SQLQueryBindings; type: string; payload_json: string }, [string]>("SELECT seq, type, payload_json FROM annotation_events WHERE document_id=? ORDER BY seq");
-  const renamed = (type: string) => type === "comment" ? "note" : type;
-  const differing: string[] = [];
-  const byType = { before: {} as Record<string, number>, after: {} as Record<string, number> };
-  let before = 0, after = 0;
-  for (const { id } of target.query<{ id: string }, []>("SELECT id FROM documents ORDER BY id").all()) {
-    const old = hasEvents ? events(source).all(id).map(event => {
-      if (event.type === "comment") before++;
-      byType.before[event.type] = (byType.before[event.type] ?? 0) + 1;
-      const payload = JSON.parse(event.payload_json);
-      return { seq: String(event.seq), type: renamed(event.type), payload: { ...payload, type: renamed(payload.type) } };
-    }) : [];
-    const now = events(target).all(id).map(event => {
-      if (event.type === "note") after++;
-      byType.after[event.type] = (byType.after[event.type] ?? 0) + 1;
-      const payload = JSON.parse(event.payload_json);
-      if (payload.type !== event.type) differing.push(`${id}:${event.seq}`);
-      return { seq: String(event.seq), type: event.type, payload };
-    });
-    if (!Bun.deepEquals(old, now, true)) differing.push(id);
-  }
-  const remaining = target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all().flatMap(({ name }) =>
-    target.query<{ name: string }, []>(`PRAGMA table_info(${name})`).all().filter(column => column.name === "type" || /(^|_)(payload|json)$/.test(column.name)).map(column =>
-      Number(target.query(`SELECT COUNT(*) FROM ${name} WHERE ${column.name === "type" ? `${column.name}='comment'` : `${column.name} LIKE '%"type":"comment"%'`}`).values()[0]?.[0])));
-  const counts = { "events.renamedToNote": { before, after }, "events.namingComment": { before: 0, after: remaining.reduce((sum, n) => sum + n, 0) } };
-  if (differing.length || before !== after || counts["events.namingComment"].after) {
-    throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${[...differing, ...before !== after ? ["events.renamedToNote"] : [], ...counts["events.namingComment"].after ? ["events.namingComment"] : []].join(", ")}.`, counts });
-  }
+  const renamed = (type: unknown) => type === "comment" ? "note" : type;
+  const read = (db: Database, map: boolean) => new Map(db.query<Row, []>(`SELECT ${columns.join(",")} FROM annotation_events ORDER BY document_id, seq`).all().map(row => {
+    const payload = JSON.parse(String(row.payload_json));
+    const value: Record<string, unknown> = { ...row, payload_json: map ? { ...payload, type: renamed(payload.type) } : payload, type: map ? renamed(row.type) : row.type };
+    return [`${row.document_id}:${row.seq}`, value] as const;
+  }));
+  const old = hasEvents ? read(source, false) : new Map(), expected = hasEvents ? read(source, true) : new Map(), now = read(target, false);
+  const differing = [...new Set([...expected.keys(), ...now.keys()])].filter(key => !Bun.deepEquals(expected.get(key), now.get(key), true)).sort();
+  const tally = (rows: Map<string, Record<string, unknown>>) => {
+    const byType: Record<string, number> = {};
+    for (const row of rows.values()) byType[String(row.type)] = (byType[String(row.type)] ?? 0) + 1;
+    return byType;
+  };
+  const byType = { before: tally(old), after: tally(now) };
+  const left = [...now.values()].filter(row => row.type === "comment" || (row.payload_json as { type?: unknown }).type === "comment").length;
+  const counts = { "events.renamedToNote": { before: byType.before.comment ?? 0, after: byType.after.note ?? 0 }, "events.namingComment": { before: 0, after: left } };
+  const failing = [...differing.map(key => `annotation_events ${key}`), ...Object.entries(counts).filter(([, pair]) => pair.before !== pair.after).map(([key]) => key)];
+  if (failing.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${failing.join(", ")}.`, counts });
   return { counts, byType };
 }
 
@@ -960,6 +951,12 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       progress.step = "retention";
       const versions = withDatabase(new Database(work), target => {
         target.exec("PRAGMA foreign_keys = ON");
+        // Format 4 already follows the retention rule; from it only values change, and every version stays.
+        if (format === 4) {
+          const stored = rowCount(target, "body_revisions");
+          target.query("VACUUM INTO ?").run(output);
+          return { before: stored, after: stored, baselines: rowCount(target, "body_baselines") };
+        }
         // The selection and the bodies it checks come from the backup, never the converted copy.
         const from = format === 0 ? legacySelection(source, schema) : source;
         const selection = selectVersions(from, now);

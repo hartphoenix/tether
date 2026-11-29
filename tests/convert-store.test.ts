@@ -656,6 +656,7 @@ db.exec(\`INSERT INTO settings VALUES ('local_machine_id','${machine}'),('librar
     ('doc','sha256:one',NULL,NULL,1,'# One\\n'),('doc','sha256:two','sha256:one','human',2,'# Two\\n');
   INSERT INTO review_observations VALUES ('r-1','doc','agent',0,'sha256:one',1,1);
   INSERT INTO acknowledgements VALUES ('doc','agent','agent','r-1',0,'sha256:one',1,1);
+  INSERT INTO annotation_events VALUES ('doc',1,'c-doc','comment','human','t',NULL,NULL,'Why?',NULL,NULL,NULL,'{"type":"comment","id":"c-doc","seq":1,"actor":"human","body":"Why?"}');
   PRAGMA user_version = 2;\`);
 db.close();`);
   const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite"), ddl]);
@@ -687,6 +688,7 @@ test("converts a first-rebuild store (format 2) in place: a backup first, then f
   try {
     expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
     expect(store.bodyRevisions.since(documentId, "sha256:one")?.map(version => version.body)).toEqual(["# One\n", "# Two\n"]);
+    expect(store.db.query("SELECT type, json_extract(payload_json,'$.type') AS payload FROM annotation_events").all()).toEqual([{ type: "note", payload: "note" }]);
   } finally { store.close(); }
   expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "not_old_store" });
 });
@@ -764,6 +766,7 @@ const now = Date.now();
 db.exec(\`INSERT INTO acknowledgements VALUES ('A','agent','agent','r-a',0,'sha256:a0',1,5);
   INSERT INTO review_observations VALUES ('r-a-old','A','agent',0,'sha256:a2',\${now},4);
   INSERT INTO body_reviews VALUES ('C',65);
+  INSERT INTO annotation_events VALUES ('C',1,'c-C','comment','human','t',NULL,NULL,'Why?',NULL,NULL,NULL,'{"type":"comment","id":"c-C","seq":1,"actor":"human","body":"Why?"}');
   INSERT INTO review_observations VALUES ('r-c','C','reviewer',0,'sha256:c5',\${now},6),('r-c-expired','C','stale',0,'sha256:c2',1,7);
   INSERT INTO host_turn_signals VALUES ('g-1','op-1','{"documentId":"C","state":"dispatching","seen":{"bodyRevision":"sha256:c4"}}'),
     ('g-2','op-2','{"documentId":"C","state":"completed","seen":{"bodyRevision":"sha256:c2"}}');
@@ -801,7 +804,10 @@ test("converts a second-rebuild store (format 3): a backup first, the retention 
     expect(converted.query("PRAGMA freelist_count").get()).toEqual({ freelist_count: 0 });
   } finally { backup.close(); converted.close(); }
   const store = new PrivateStore(join(source, "tether.sqlite"));
-  try { expect(store.bodyRevisions.since("A", "sha256:a0")?.map(version => version.baseline)).toEqual([null, "a0 respelled", null]); }
+  try {
+    expect(store.bodyRevisions.since("A", "sha256:a0")?.map(version => version.baseline)).toEqual([null, "a0 respelled", null]);
+    expect(store.db.query("SELECT type, json_extract(payload_json,'$.type') AS payload FROM annotation_events").all()).toEqual([{ type: "note", payload: "note" }]);
+  }
   finally { store.close(); }
 });
 
@@ -1062,7 +1068,10 @@ addFormatFour(db);
 db.exec(\`INSERT INTO settings VALUES ('local_machine_id','${machine}'),('library_id','library'),('identity_revision','0');
   INSERT INTO file_machines VALUES ('${machine}','fixture','fixture',0);
   INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('doc','/fixture/format-four.md','${machine}',1,1);
-  INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body) VALUES ('doc','sha256:one',NULL,NULL,1,'# One\\\\n');
+  INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body) VALUES ('doc','sha256:one',NULL,NULL,1,'# One\\\\n'),
+    ('doc','sha256:two','sha256:one','human',2,'# Two\\\\n'),('doc','sha256:three','sha256:two','human',3,'# Three\\\\n');
+  INSERT INTO review_observations VALUES ('r-expired','doc','agent',0,'sha256:one',1,1);
+  INSERT INTO chat_local_batches VALUES ('chat','batch-1','${JSON.stringify({ id: "batch-1", attachments: [{ type: "comment", text: "external metadata" }] })}');
   INSERT INTO annotation_events VALUES ${rows};
   PRAGMA user_version = 4;\`);
 db.close();`);
@@ -1077,6 +1086,8 @@ test("converts a format-4 store to format 5: the stored type comment becomes not
   const report = convert(root, "--config", source);
   expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [] });
   expect(report.counts["events.renamedToNote"]).toEqual({ before: 1, after: 1 });
+  // Values only: every stored version stays, though retention would drop two (only an expired review points at them).
+  expect(report.versions).toMatchObject({ before: 3, after: 3 });
   expect(report.renamed).toEqual({ events: { before: { comment: 1, reply: 1, edit: 1 }, after: { note: 1, reply: 1, edit: 1 } }, "preferences.json commentTextSize→noteTextSize": 1 });
   expect(JSON.parse(await readFile(join(source, "preferences.json"), "utf8"))).toEqual({ theme: "tether-dark", noteTextSize: 20, uiScale: 1.1 });
   expect(JSON.parse(await readFile(join(report.backup, "preferences.json"), "utf8"))).toHaveProperty("commentTextSize", 20);
@@ -1090,6 +1101,9 @@ test("converts a format-4 store to format 5: the stored type comment becomes not
     const rows = store.db.query<{ type: string; payload_json: string }, []>("SELECT type, payload_json FROM annotation_events ORDER BY seq").all();
     expect(rows.map(row => row.type)).toEqual(["note", "reply", "edit"]);
     expect(rows.map(row => JSON.parse(row.payload_json))).toEqual(events.map(event => ({ ...event, type: event.type === "comment" ? "note" : event.type })));
+    expect(store.db.query("SELECT revision FROM body_revisions ORDER BY seq").values().flat()).toEqual(["sha256:one", "sha256:two", "sha256:three"]);
+    // Opaque chat data that happens to say "comment" is not Tether's annotation type: carried as it was.
+    expect(JSON.parse((store.db.query("SELECT payload FROM chat_local_batches").get() as { payload: string }).payload).attachments).toEqual([{ type: "comment", text: "external metadata" }]);
   } finally { store.close(); }
   expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "not_old_store" });
 });
@@ -1097,17 +1111,17 @@ test("converts a format-4 store to format 5: the stored type comment becomes not
 test("refuses, replacing nothing, when the renamed events differ from the backup's", async () => {
   const { root, source } = await formatFour();
   const before = await storeBytes(source);
-  // The renaming also alters a body: the check against the backup must catch it.
+  // The renaming also alters the body column alone: the check against the backup must catch it.
   const preload = await inject(root, `import { Database } from "bun:sqlite";
 const exec = Database.prototype.exec;
 Database.prototype.exec = function (sql, ...rest) {
   const result = exec.call(this, sql, ...rest);
-  if (typeof sql === "string" && sql.startsWith("UPDATE annotation_events SET type='note'")) exec.call(this, "UPDATE annotation_events SET payload_json=json_set(payload_json,'$.body','Altered') WHERE seq=2");
+  if (typeof sql === "string" && sql.startsWith("UPDATE annotation_events SET type='note'")) exec.call(this, "UPDATE annotation_events SET body='Altered' WHERE seq=2");
   return result;
 };`);
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "counts_differ", message: "Conversion checks differ: doc." });
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "counts_differ", message: "Conversion checks differ: annotation_events doc:2." });
   expect(await storeBytes(source)).toEqual(before);
   expect((await readdir(source)).some(name => name.startsWith("convert-"))).toBe(false);
 });
