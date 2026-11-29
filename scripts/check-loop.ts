@@ -138,7 +138,7 @@ try {
   await page.locator('[data-toolbar-item="comment"]').click();
   const composer = page.locator(".wm-comment-popover");
   await composer.locator("textarea").fill("Loop comment");
-  await composer.getByRole("button", { name: "Comment", exact: true }).click();
+  await composer.getByRole("button", { name: "Add note", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
   const review = data<Review>(await tool("review", { doc: path, name: "Loop observer" }));
   const anchored = review.threads.find(({ quote, messages }) => quote === "first passage" && messages?.[0]?.body === "Loop comment");

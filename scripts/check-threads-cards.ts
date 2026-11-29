@@ -163,7 +163,7 @@ try {
         await page.evaluate(() => (window as any).audit.comment()); await settled(page);
         const composer = page.locator('.wm-comment-popover');
         assert.equal(await composer.locator('.tether-pill--hint').count(), 0);
-        await composer.getByRole('button', { name: 'Comment', exact: true }).hover();
+        await composer.getByRole('button', { name: 'Add note', exact: true }).hover();
         await page.locator('.tether-pill--hint').waitFor({ state: 'visible' });
         await page.mouse.move(100, 100);
         assert.equal(await page.locator('.tether-pill--hint').count(), 0);
@@ -221,11 +221,11 @@ try {
           const css = getComputedStyle(node);
           return [css.color, css.backgroundColor, css.fontSize, css.fontFamily, css.lineHeight, css.borderColor, css.outlineStyle];
         });
-        await composer.getByRole('button', { name: 'Comment', exact: true }).click();
+        await composer.getByRole('button', { name: 'Add note', exact: true }).click();
         await page.evaluate(() => (window as any).audit.annotations.openThread('new-comment'));
-        await card('new-comment').getByRole('button', { name: 'Edit comment', exact: true }).click();
-        assert.equal(await card('new-comment').getByRole('textbox', { name: 'Edit comment text', exact: true }).inputValue(), raw);
-        const editedSkin = await card('new-comment').getByRole('textbox', { name: 'Edit comment text', exact: true }).evaluate(node => {
+        await card('new-comment').getByRole('button', { name: 'Edit note', exact: true }).click();
+        assert.equal(await card('new-comment').getByRole('textbox', { name: 'Edit note text', exact: true }).inputValue(), raw);
+        const editedSkin = await card('new-comment').getByRole('textbox', { name: 'Edit note text', exact: true }).evaluate(node => {
           const css = getComputedStyle(node);
           return [css.color, css.backgroundColor, css.fontSize, css.fontFamily, css.lineHeight, css.borderColor, css.outlineStyle];
         });

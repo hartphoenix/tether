@@ -253,7 +253,7 @@ const reviewMenu = createChangeReviewMenu({
     const range = hunkCommentRange(view, hunk);
     selectRange(view, range);
     const anchor = captureRange(view.state.doc, range.from, range.to, currentBodyRevision);
-    if (!anchor) { chrome.setNotice("Couldn’t select this change to comment on."); return; }
+    if (!anchor) { chrome.setNotice("Couldn’t select this change to add a note."); return; }
     // A comment made on the earlier wording keeps that wording with it.
     const before = state && showsBefore(state, hunk) ? hunkBeforeText(view, hunk) : "";
     annotationUi?.openCommentComposer(before && state?.baseRevision ? { ...anchor, before: { exact: before, bodyRevision: state.baseRevision } } : anchor);
@@ -811,7 +811,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
             functions.group.items = functions.group.items.filter(item => item.key !== "code" && item.key !== "latex");
             functions.addItem("comment", {
               icon: reviewNoteIconSvg,
-              label: "Comment",
+              label: "Add note",
               active: () => false,
               onRun: (ctx) => {
                 const view = ctx.get(editorViewCtx);
@@ -875,9 +875,9 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       onCreateComment: async ({ body, anchor }) => {
         const selectedDoc = getEditorView()?.state.doc;
         const annotationPath = currentPath;
-        if (documentResponse.readOnly || (!readOnly && !(await save()))) throw new Error("Save the document before commenting.");
-        if (generation !== documentGeneration || annotationPath !== currentPath) throw new Error("The document changed before the comment was sent.");
-        if (selectedDoc !== getEditorView()?.state.doc) throw new Error("The document changed while saving. Submit the comment again.");
+        if (documentResponse.readOnly || (!readOnly && !(await save()))) throw new Error("Save the document before adding a note.");
+        if (generation !== documentGeneration || annotationPath !== currentPath) throw new Error("The document changed before the note was sent.");
+        if (selectedDoc !== getEditorView()?.state.doc) throw new Error("The document changed while saving. Submit the note again.");
         const revision = currentBodyRevision;
         await postAnnotation("/api/annotations", { type: "comment", body, anchor: { ...anchor, bodyRevision: revision }, expectedBodyRevision: revision }, generation, annotationPath);
       },
@@ -984,7 +984,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     applyAnnotationState(documentResponse.annotations);
     if (readOnly) {
       chrome.setNotice(documentResponse.bodyEditable === false && !documentResponse.readOnly
-        ? "Reading and commenting. Document editing is unavailable in this session."
+        ? "Reading and adding notes. Document editing is unavailable in this session."
         : `Read-only: ${documentResponse.ledgerError ?? "Malformed annotation ledger."}`, 0);
     } else {
       chrome.setNotice("");

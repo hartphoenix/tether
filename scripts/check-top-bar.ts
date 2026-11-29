@@ -159,9 +159,9 @@ async function assertUnifiedZoom(page: Page) {
   const menu = page.locator('#zoom-menu');
   await page.locator('#zoom').click();
   assert.deepEqual(await menu.getByRole('slider').evaluateAll(inputs => inputs.map(input => input.getAttribute('aria-label'))),
-    ['Document zoom', 'Comment text', 'Interface scale']);
+    ['Document zoom', 'Note text', 'Interface scale']);
   const documentZoom = menu.getByRole('slider', { name: 'Document zoom', exact: true });
-  const commentText = menu.getByRole('slider', { name: 'Comment text', exact: true });
+  const commentText = menu.getByRole('slider', { name: 'Note text', exact: true });
   const interfaceScale = menu.getByRole('slider', { name: 'Interface scale', exact: true });
   const saveSlider = async (label: string, value: string) => {
     const saved = page.waitForResponse(response => response.url().endsWith('/api/preferences') && response.request().method() === 'PUT');
@@ -172,9 +172,9 @@ async function assertUnifiedZoom(page: Page) {
   assert.equal(await page.locator('#zoom-label').textContent(), '125%');
   const bodySize = await page.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize);
   const controlWidth = (await page.locator('#source').boundingBox())!.width;
-  await saveSlider('Comment text', '20');
+  await saveSlider('Note text', '20');
   assert.equal(await commentText.evaluate(input => input.nextElementSibling!.textContent), '20px');
-  assert.equal((await page.locator('#source').boundingBox())!.width, controlWidth, 'Comment text resized chrome');
+  assert.equal((await page.locator('#source').boundingBox())!.width, controlWidth, 'Note text resized chrome');
   await saveSlider('Interface scale', '125');
   near((await page.locator('#source').boundingBox())!.width, controlWidth * 1.25, 'Interface scale resizes controls');
   assert.equal(await page.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize), bodySize, 'Appearance resized document text');
@@ -211,10 +211,10 @@ async function assertUnifiedZoom(page: Page) {
   await page.locator('.ProseMirror').waitFor();
   await page.locator('#zoom').click();
   assert.equal(await documentZoom.inputValue(), '125', 'Document zoom did not survive reload');
-  assert.equal(await commentText.inputValue(), '20', 'Comment text did not survive reload');
+  assert.equal(await commentText.inputValue(), '20', 'Note text did not survive reload');
   assert.equal(await interfaceScale.inputValue(), '135', 'Settings scale did not survive reload');
   await saveSlider('Interface scale', '100');
-  await saveSlider('Comment text', '16');
+  await saveSlider('Note text', '16');
   await page.keyboard.press('Escape');
 }
 async function assertPinnedZoom(page: Page) {
@@ -281,10 +281,10 @@ async function assertPinnedZoom(page: Page) {
   await stable(enlarged, 'Keyboard ArrowRight'); await preview();
   await menu.getByRole('slider', { name: 'Document zoom', exact: true }).fill('175');
   await stable(enlarged, 'Document zoom');
-  await save(() => menu.getByRole('slider', { name: 'Comment text', exact: true }).fill('24'));
-  await stable(enlarged, 'Comment text');
+  await save(() => menu.getByRole('slider', { name: 'Note text', exact: true }).fill('24'));
+  await stable(enlarged, 'Note text');
   await save(() => slider.fill('100'));
-  await save(() => menu.getByRole('slider', { name: 'Comment text', exact: true }).fill('16'));
+  await save(() => menu.getByRole('slider', { name: 'Note text', exact: true }).fill('16'));
   await menu.getByRole('slider', { name: 'Document zoom', exact: true }).fill('100');
   await page.locator('#theme').click(); await released();
   assert(await page.locator('#theme-menu').evaluate(node => node.contains(document.activeElement)), 'Releasing Zoom stole the next menu focus');

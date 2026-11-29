@@ -42,7 +42,7 @@ try {
 
       await page.locator(".wm-code-comment-toolbar [data-toolbar-item=comment]").dispatchEvent("pointerdown");
       await page.locator(".wm-comment-popover textarea").fill("a note");
-      await page.getByRole("button", { name: "Comment", exact: true }).last().click();
+      await page.getByRole("button", { name: "Add note", exact: true }).last().click();
       await page.waitForSelector(".cm-line .wm-annotation-highlight");
       await page.waitForSelector(".cm-line .wm-annotation-count");
       await page.locator(".cm-selectionBackground").waitFor({ state: "detached" }).catch(() => check(false, `${name}: the commented code stayed selected after saving`));

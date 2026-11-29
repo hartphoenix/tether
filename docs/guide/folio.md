@@ -15,7 +15,7 @@ Folio is Tether's document organizer. It keeps active projects together and show
 
 ## Settings
 
-**Interface scale** sizes the application controls, and **Comment text** sets the size of conversation text, starting at 16px. Both apply to every reader in the current Tether profile; the threads drawer's zoom button has the same two controls. **Default document zoom** sets the scale for newly opened documents.
+**Interface scale** sizes the application controls, and **Note text** sets the size of conversation text, starting at 16px. Both apply to every reader in the current Tether profile; the threads drawer's zoom button has the same two controls. **Default document zoom** sets the scale for newly opened documents.
 
 **Archive retention** defaults to **Keep forever**. You can instead keep archived conversations for a number of days, or choose **Delete immediately**. When an archived entry expires, Tether deletes its conversation and recovery data and leaves the Markdown file alone. Restoring a document to Active cancels its expiry.
 
@@ -38,7 +38,7 @@ An agent that moves an active document's file records the move with `tether move
 
 ## Sharing
 
-Tether stores comments apart from your Markdown files, so sharing a file alone doesn't share its conversation. **Export with annotations**, in the reader or Folio, creates a `.tether` package containing the document body and its open threads, with authors, timestamps and anchors. The package leaves out resolved and deleted threads, event history, drafts, acknowledgement cursors and absolute source paths.
+Tether stores notes apart from your Markdown files, so sharing a file alone doesn't share its conversation. **Export with annotations**, in the reader or Folio, creates a `.tether` package containing the document body and its open threads, with authors, timestamps and anchors. The package leaves out resolved and deleted threads, event history, drafts, acknowledgement cursors and absolute source paths.
 
 To add a package from another machine or profile, choose **Import annotations** in the Folio menu and pick a destination directory. Tether won't overwrite existing files or conversations, and it adds imported documents to Active. If some items fail, fix their destinations and import the same package into the same directory again; Tether skips items it has already imported.
 

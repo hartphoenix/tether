@@ -59,7 +59,7 @@ try {
         if (scheme === "dark") {
           if (screenshots && name === "chromium") {
             await plus.click();
-            await page.getByRole("dialog", { name: "Comment + Go: Builder" }).getByRole("textbox", { name: "Comment" }).fill(REQUEST);
+            await page.getByRole("dialog", { name: "Note + Go: Builder" }).getByRole("textbox", { name: "Note" }).fill(REQUEST);
             await page.waitForTimeout(400); // The window's opening motion.
             await page.screenshot({ path: join(screenshots, `window-dark.png`) });
           }
@@ -68,17 +68,17 @@ try {
 
         settle();
         await plus.click();
-        const dialog = page.getByRole("dialog", { name: "Comment + Go: Builder" });
-        const submit = dialog.getByRole("button", { name: "Comment + Go", exact: true });
-        await dialog.getByRole("textbox", { name: "Comment" }).press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
-        // With no text, it says so, as every comment window does, and sends nothing.
-        await dialog.getByText("A comment cannot be empty.", { exact: true }).waitFor();
+        const dialog = page.getByRole("dialog", { name: "Note + Go: Builder" });
+        const submit = dialog.getByRole("button", { name: "Note + Go", exact: true });
+        await dialog.getByRole("textbox", { name: "Note" }).press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+        // With no text, it says so, as every note window does, and sends nothing.
+        await dialog.getByText("A note cannot be empty.", { exact: true }).waitFor();
         assert.equal(signals().length, 0, "⌘↩ with no text sends nothing");
-        await dialog.getByRole("textbox", { name: "Comment" }).fill(REQUEST);
+        await dialog.getByRole("textbox", { name: "Note" }).fill(REQUEST);
         if (screenshots) await page.waitForTimeout(400);
         if (screenshots) await page.screenshot({ path: join(screenshots, name === "chromium" ? "window-light.png" : `window-light-${name}.png`) });
         // ⌘↩ sends the press with the text as its request.
-        await dialog.getByRole("textbox", { name: "Comment" }).press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+        await dialog.getByRole("textbox", { name: "Note" }).press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
         await dialog.waitFor({ state: "detached" });
         const shortcut = signals();
         assert.equal(shortcut.length, 1);
@@ -88,7 +88,7 @@ try {
         // The button sends the same press.
         settle();
         await plus.click();
-        await dialog.getByRole("textbox", { name: "Comment" }).fill(REQUEST);
+        await dialog.getByRole("textbox", { name: "Note" }).fill(REQUEST);
         await submit.click();
         await dialog.waitFor({ state: "detached" });
         const clicked = signals();
@@ -104,7 +104,7 @@ try {
         settle();
         // Escape closes the window without a press.
         await plus.click();
-        await dialog.getByRole("textbox", { name: "Comment" }).fill("Never sent");
+        await dialog.getByRole("textbox", { name: "Note" }).fill("Never sent");
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached" });
         assert.equal(signals().length, 0);
@@ -113,5 +113,5 @@ try {
       }
     } finally { await browser.close(); }
   }
-  console.log("Go request passed in Chromium and WebKit: the «+» at the Go button's bottom right, growing on hover with its «Add note» tooltip, «Comment + Go» refuses blank text as every comment window does, ⌘↩ and the button send the same press with the request first, a plain press carries none, and Escape sends nothing.");
+  console.log("Go request passed in Chromium and WebKit: the «+» at the Go button's bottom right, growing on hover with its «Add note» tooltip, «Note + Go» refuses blank text as every note window does, ⌘↩ and the button send the same press with the request first, a plain press carries none, and Escape sends nothing.");
 } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }

@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [CLI reference](../reference/cli.md) · [HTTP API](../reference/http-api.md)
 
-Claude Code and Codex reach Tether through its plugin. The plugin connects the agent to Tether's eight review tools and carries two skills: the [review skill](../../integrations/agents/tether-review/SKILL.md) (`tether-review`), which teaches the agent when to reply, resolve and revise documents with its own file tools, and [Tetherball](../../integrations/agents/tetherball/SKILL.md). With the plugin, an agent reads and answers your comments without asking you to approve each step.
+Claude Code and Codex reach Tether through its plugin. The plugin connects the agent to Tether's eight review tools and carries two skills: the [review skill](../../integrations/agents/tether-review/SKILL.md) (`tether-review`), which teaches the agent when to reply, resolve and revise documents with its own file tools, and [Tetherball](../../integrations/agents/tetherball/SKILL.md). With the plugin, an agent reads and answers your notes without asking you to approve each step.
 
 Your agent must run under the same macOS account as your reader.
 
@@ -59,4 +59,4 @@ Tether doesn't update, record or check skills outside the plugin.
 
 ## Start a review
 
-Leaving a comment doesn't start an agent turn. When you're ready, ask your agent to review the document, as shown in [getting started](../getting-started.md). Each agent working on a document gets a **Go** button at the bottom of the threads drawer that starts its next turn.
+Leaving a note doesn't start an agent turn. When you're ready, ask your agent to review the document, as shown in [getting started](../getting-started.md). Each agent working on a document gets a **Go** button at the bottom of the threads drawer that starts its next turn.

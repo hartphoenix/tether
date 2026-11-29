@@ -45,8 +45,8 @@ function assertUnique(assignments: Map<string, Set<string>>) {
     assert(allowed && [...labels].every(label => allowed.has(label)),
       `${icon} carries different operations: ${[...labels].join(', ')}`);
   }
-  const commentIcons = [...assignments].filter(([, labels]) => labels.has('Comment')).map(([icon]) => icon);
-  if (commentIcons.length) assert.deepEqual(commentIcons, ['comment'], 'Comment must use the shared lined bubble everywhere');
+  const commentIcons = [...assignments].filter(([, labels]) => labels.has('Add note')).map(([icon]) => icon);
+  if (commentIcons.length) assert.deepEqual(commentIcons, ['comment'], 'Add note must use the shared lined bubble everywhere');
 }
 // Prove the guard rejects the original collisions, even across separate pages.
 for (const [icon, labels] of [
@@ -54,10 +54,10 @@ for (const [icon, labels] of [
   ['square-check', ['Select documents', 'Mark seen']],
   ['rotate-cw', ['Restart service', 'Revert']],
   ['circle-chevrons-left', ['Show earlier wording', 'Show current wording']],
-  ['message-square', ['Comment', 'Reselect']],
+  ['message-square', ['Add note', 'Reselect']],
 ] as const) assert.throws(() => assertUnique(new Map([[icon, new Set(labels)]])));
-assert.throws(() => assertUnique(new Map([['message-square', new Set(['Comment'])]])));
-assert.throws(() => assertUnique(new Map([['comment', new Set(['Comment'])], ['message-square', new Set(['Comment'])]])));
+assert.throws(() => assertUnique(new Map([['message-square', new Set(['Add note'])]])));
+assert.throws(() => assertUnique(new Map([['comment', new Set(['Add note'])], ['message-square', new Set(['Add note'])]])));
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
@@ -225,7 +225,7 @@ try {
         await folio.reload(); await folio.locator('#freshness').waitFor({ state: 'hidden' });
         assert.equal(await folio.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), design.colors.background);
         await openChangeMenu();
-        assert.equal(await reader.getByRole('menuitem', { name: 'Comment', exact: true }).locator('svg[data-tether-icon="comment"]').count(), 1);
+        assert.equal(await reader.getByRole('menuitem', { name: 'Add note', exact: true }).locator('svg[data-tether-icon="comment"]').count(), 1);
         await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
         await expectMenuStroke(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }));
         await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');

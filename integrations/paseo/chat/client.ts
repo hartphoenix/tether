@@ -24,7 +24,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   const queues = new Map<QueueWriter, { original: QueueWriter['write']; wrapper: QueueWriter['write'] }>();
   let stopped = false;
   const update = () => {
-    for (const chat of chats.values()) if (chat.notice === 'Comments weren’t attached' && !chat.controller.state.drafts.length) chat.notice = '';
+    for (const chat of chats.values()) if (chat.notice === 'Notes weren’t attached' && !chat.controller.state.drafts.length) chat.notice = '';
     if (!stopped && !document.hidden) { ui.render(); ui.refreshMarks(); }
     queueMicrotask(() => { if (!stopped) for (const chat of chats.values()) if (chat.controller.pending) reconcilePending(chat); });
   };
@@ -160,7 +160,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
         chat = { controller, input, host: c.voiceServerId, agent: c.voiceAgentId, notice: '',
           refresh: async () => {
             try { await controller.refresh(); chat!.notice = ''; }
-            catch (error) { console.warn('[Tether chat] Load failed', error); if (error instanceof Error && error.message === 'Couldn’t load comments') chat!.notice = 'Couldn’t load comments'; }
+            catch (error) { console.warn('[Tether chat] Load failed', error); if (error instanceof Error && error.message === 'Couldn’t load notes') chat!.notice = 'Couldn’t load notes'; }
             update();
           } };
         chats.set(key, chat);
@@ -220,7 +220,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           chat.direct = undefined; replaceText(input!, before + subsequent);
         }
       }, 0);
-    } catch (error) { console.warn('[Tether chat] Attachment failed', error); chat.notice = 'Comments weren’t attached'; update(); }
+    } catch (error) { console.warn('[Tether chat] Attachment failed', error); chat.notice = 'Notes weren’t attached'; update(); }
   };
   document.addEventListener('keydown', intercept, true); document.addEventListener('click', intercept, true);
   let scanTimer: ReturnType<typeof setTimeout> | undefined;

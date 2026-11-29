@@ -36,7 +36,7 @@ After a Tether update, reload the plugin in **Settings → Plugins** to load the
 
 ## Go
 
-An agent gets a Go button on a document by adding it, with `tether add FILE` or its `add` tool. Press its Go button to start its next turn on that document. If a press fails, the button turns red and its label says why until you press again. The Paseo daemon delivers the invitation even with the app closed; no agent watcher needs to stay running. Staged chat annotations go with the invitation, which appears as a Tether document chip in chat. A Go pressed with **Comment + Go** shows your text in the chip, along with any note it carried from a Go that didn't arrive.
+An agent gets a Go button on a document by adding it, with `tether add FILE` or its `add` tool. Press its Go button to start its next turn on that document. If a press fails, the button turns red and its label says why until you press again. The Paseo daemon delivers the invitation even with the app closed; no agent watcher needs to stay running. Staged chat annotations go with the invitation, which appears as a Tether document chip in chat. A Go pressed with **Note + Go** shows your text in the chip, along with any note it carried from a Go that didn't arrive.
 
 Right-click a Go button or its role label to choose **Rename agent…** or **Copy role takeover prompt**. Paste the prompt into the replacement agent's chat; it runs `tether join`. Takeover transfers that identity on every document, preserving its name, icon, color and attribution. It redirects future presses and retires outstanding invitations, which aren't replayed; a note one carried rides on your next press. It does not stop work already running in the old session.
 
@@ -46,11 +46,11 @@ A Go that arrives during a turn steers it, whatever Paseo's send setting. Subscr
 
 ## Chat annotations
 
-You can comment on passages in an agent chat and send all your comments with your next message.
+You can add notes to passages in an agent chat and send all your notes with your next message.
 
-1. Select a passage in the chat and choose the **Comment** icon. (The **Copy** icon copies the passage without annotating it.)
+1. Select a passage in the chat and choose the **Add note** icon. (The **Copy** icon copies the passage without annotating it.)
 2. Write your feedback, or leave it empty to send just the quote.
-3. Choose **Comment**, click away or press Escape to save it. **Cancel** discards your edits.
+3. Choose **Add note**, click away or press Escape to save it. **Cancel** discards your edits.
 
 Each saved passage gets a numbered badge. Click a badge or its highlight to edit that annotation. The **N annotations** pill above the composer lists them all; from there you can edit or delete one, or choose **Clear all**.
 
@@ -58,7 +58,7 @@ Send a message as usual, and your annotations go with it in the order you made t
 
 Queued annotations belong to that queued message; new annotations accompany your next send. Use Paseo’s queue edit control to revise the combined message. Paseo presents send failures and its retry controls.
 
-If comments cannot load, open the annotations pill and choose **Retry**. If comments could not be attached, use **Copy comments** there to include them yourself.
+If notes cannot load, open the annotations pill and choose **Retry**. If notes could not be attached, use **Copy notes** there to include them yourself.
 
 Unsent annotations stay saved until you send or delete them, including when you archive the chat.
 

@@ -151,8 +151,8 @@ try {
       await page.mouse.down();
       await page.mouse.move(box.x + box.width * .6, box.y + box.height * .7, { steps: 5 });
       await page.mouse.up();
-      await dialog.getByRole('textbox', { name: 'Comment', exact: true }).fill('Inspect this region');
-      await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
+      await dialog.getByRole('textbox', { name: 'Note', exact: true }).fill('Inspect this region');
+      await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Add note', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'Saved');
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
       const snapshot = await daemon.service.read(grant.documentId);

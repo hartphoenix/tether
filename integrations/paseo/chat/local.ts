@@ -50,7 +50,7 @@ export class LocalChat {
         const clean = new Set(this.dirty);
         const versions = new Map(this.state.drafts.map(d => [d.id, JSON.stringify(d)]));
         let remote: ChatState;
-        try { remote = await this.rpc({ kind: 'read' }); } catch (error) { throw new Error('Couldn’t load comments', { cause: error }); }
+        try { remote = await this.rpc({ kind: 'read' }); } catch (error) { throw new Error('Couldn’t load notes', { cause: error }); }
         for (const id of clean) if (!this.journal.some(op => op.kind === 'save' && op.draft.id === id || op.kind === 'remove' && op.id === id)
           && versions.get(id) === JSON.stringify(this.state.drafts.find(d => d.id === id))) this.dirty.delete(id);
         this.merge(remote);

@@ -72,7 +72,7 @@ export function createChangeReviewMenu(options: {
       });
       return [
         ...headings,
-        { label: "Comment", icon: reviewNoteIconSvg, run: () => options.onComment(view, hunk) },
+        { label: "Add note", icon: reviewNoteIconSvg, run: () => options.onComment(view, hunk) },
         { label: before ? "Show current wording" : "Show earlier wording", icon: iconSvg(before ? "circle-chevrons-right" : "circle-chevrons-left"), run: () => toggleHunks(view, [hunk]) },
         { label: "Mark seen", icon: iconSvg("check-check"), run: () => markHunkSeen(view, hunk) },
         { label: "Revert this change", icon: iconSvg("undo-2"), run: () => revertHunk(view, hunk) },

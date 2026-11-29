@@ -189,7 +189,7 @@ try {
           await region(second!).locator('button').click(); await rail.waitFor();
           assert.equal(await filter.getAttribute('aria-expanded'), 'false');
           // New region composer uses the same field/actions and pointer shortcut as text comments.
-          const comment = viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Comment', exact: true });
+          const comment = viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Add note', exact: true });
           await comment.click();
           await page.waitForFunction(() => document.querySelector('dialog')?.classList.contains('is-selecting-region'));
           const bounds = (await viewer.locator('.wm-region-overlay').boundingBox())!;
@@ -197,7 +197,7 @@ try {
           await page.mouse.move(bounds.x + bounds.width * .4, bounds.y + bounds.height * .5); await page.mouse.up();
           const composer = viewer.locator('.wm-region-composer.tether-comment-surface'); await composer.waitFor();
           await composer.getByRole('textbox').fill('A new region note');
-          const submit = composer.getByRole('button', { name: 'Comment', exact: true }); await submit.hover();
+          const submit = composer.getByRole('button', { name: 'Add note', exact: true }); await submit.hover();
           await page.locator('.tether-pill--hint').waitFor();
           await page.waitForTimeout(300);
           if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-${kind}-composer.png`) });

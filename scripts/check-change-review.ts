@@ -333,11 +333,11 @@ try {
           check(await reader.locator('.tether-menu-attribution').textContent() === 'Author unknown', 'neutral attribution heading missing');
           check(await reader.locator('.wm-context-menu [role="menuitem"]').count() === 4, 'heading entered action list');
           check(await reader.locator('.wm-context-menu').getAttribute('aria-description') === 'Edited by Author unknown', 'menu attribution description missing');
-          check(await reader.evaluate(() => document.activeElement?.textContent) === 'Comment', 'header stole initial focus');
-          check(await reader.getByRole('menuitem', { name: 'Comment', exact: true }).locator('svg[data-tether-icon="comment"]').count() === 1, 'change Comment must use the shared lined bubble');
+          check(await reader.evaluate(() => document.activeElement?.textContent) === 'Add note', 'header stole initial focus');
+          check(await reader.getByRole('menuitem', { name: 'Add note', exact: true }).locator('svg[data-tether-icon="comment"]').count() === 1, 'change Add note must use the shared lined bubble');
           await reader.keyboard.press('ArrowUp');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Revert this change', 'keyboard navigation did not skip heading');
-          await reader.getByRole('menuitem', { name: 'Comment', exact: true }).click();
+          await reader.getByRole('menuitem', { name: 'Add note', exact: true }).click();
           await reader.locator('.wm-comment-popover textarea').fill('Keep the incoming wording.');
           await reader.locator('.wm-comment-popover button[type="submit"]').click();
           await reader.locator('.wm-annotation-count').first().waitFor();
@@ -353,7 +353,7 @@ try {
           await reader.locator('.tether-review-line.is-before').waitFor();
           await reader.screenshot({ path: join(tmpdir(), `tether-${name}-review-before.png`) });
           await rightClick('.tether-review-before', 'original');
-          await reader.getByRole('menuitem', { name: 'Comment' }).click();
+          await reader.getByRole('menuitem', { name: 'Add note' }).click();
           const composer = reader.locator('.wm-comment-popover textarea');
           await composer.fill('Why drop the original?');
           await reader.locator('.wm-comment-popover button[type="submit"]').click();
@@ -567,7 +567,7 @@ try {
       }
       // Accept the middle insertion first, independently of the other two changes.
       await hunkLine(1).click({ button: 'right' });
-      for (const label of ['Comment', 'Show earlier wording', 'Mark seen', 'Revert this change']) {
+      for (const label of ['Add note', 'Show earlier wording', 'Mark seen', 'Revert this change']) {
         check(await reader.getByRole('menuitem', { name: label, exact: true }).isVisible(), `margin menu missing ${label}`);
       }
       check(await reader.locator('.tether-review-line').count() === 3, 'right-click accepted a change');

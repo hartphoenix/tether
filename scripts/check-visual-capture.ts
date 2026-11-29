@@ -118,7 +118,7 @@ try {
                 else
                     await page.locator('.milkdown-code-block .wm-visual-comment').click();
                 const dialog = page.locator('dialog.wm-diagram-viewer');
-                await dialog.getByRole('button', { name: 'Comment', exact: true }).waitFor();
+                await dialog.getByRole('button', { name: 'Add note', exact: true }).waitFor();
                 if (await dialog.locator('.wm-region-select svg[data-tether-icon="comment"]').count() !== 1) throw Error('Comment must use the shared lined bubble');
                 await page.waitForFunction(() => document.querySelector('.wm-region-overlay')?.getAttribute('style')?.includes('pointer-events: auto'));
                 await dialog.locator('.wm-region-overlay').click({ position: { x: 4, y: 4 } });
@@ -140,18 +140,18 @@ try {
                     const result={rx:Number(el.getAttribute('rx')),stroke:getComputedStyle(el).stroke,expected:getComputedStyle(probe).color};probe.remove();return result;
                 });
                 if(!(selected.rx > 0) || selected.stroke !== selected.expected)throw Error('Selected corners or annotation color are incorrect');
-                await dialog.getByRole('textbox', { name: 'Comment', exact: true }).fill('Inspect this region');
+                await dialog.getByRole('textbox', { name: 'Note', exact: true }).fill('Inspect this region');
                 if (!checkedStaleSave) {
                     const mark = dialog.locator('.wm-diagram-stage .pele-node rect').first();
                     const width = await mark.getAttribute('width');
                     await mark.evaluate(el => el.setAttribute('width', String(Number(el.getAttribute('width')) + 10)));
-                    await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
+                    await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Add note', exact: true }).click();
                     await dialog.getByText('The visual changed. Cancel and select a new region.', { exact: true }).waitFor();
                     if ((await daemon.service.read(grant.documentId)).annotations.threads?.length) throw Error('Stale visual comment was persisted');
                     await mark.evaluate((el, value) => { if (value === null) el.removeAttribute('width'); else el.setAttribute('width', value); }, width);
                     checkedStaleSave = true;
                 }
-                await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
+                await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Add note', exact: true }).click();
                 await page.waitForFunction(() => document.querySelector('.wm-visual-status')?.textContent === 'Saved');
                 await page.keyboard.press('Escape');
                 await dialog.waitFor({ state: 'detached' });
@@ -195,8 +195,8 @@ try {
                 await page.locator(`${block} .wm-visual-region[data-thread-id="${thread.id}"] .wm-visual-badge`).click();
                 const viewer = page.locator('dialog.wm-diagram-viewer');
                 const card = viewer.locator(`[data-thread-id="${thread.id}"].wm-thread-card`);
-                await card.getByRole('button', { name: 'Edit comment', exact: true }).click();
-                const field = card.getByRole('textbox', { name: 'Edit comment text', exact: true });
+                await card.getByRole('button', { name: 'Edit note', exact: true }).click();
+                const field = card.getByRole('textbox', { name: 'Edit note text', exact: true });
                 const draft = `Keep this ${kind} edit while redrawing`;
                 await field.fill(draft);
                 const redraw = card.locator('[data-message-id] .wm-thread-redraw');
@@ -401,7 +401,7 @@ try {
             await page.locator('[data-toolbar-item="comment"]').click();
             const composer=page.locator('.wm-annotation-composer');
             await composer.locator('textarea').fill('Checkbox selection regression');
-            await composer.getByRole('button',{name:'Comment',exact:true}).click();
+            await composer.getByRole('button',{name:'Add note',exact:true}).click();
             await composer.waitFor({state:'detached'});
             await page.locator('.milkdown-list-item-block .label-wrapper').click();
             if(await page.evaluate(()=>Boolean(window.getSelection()?.toString()))) throw Error('Checkbox restored the commented text selection');

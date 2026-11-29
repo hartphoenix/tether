@@ -269,8 +269,8 @@ class SelectionUi implements SelectionUiController {
     toolbar.setAttribute("aria-label", "Selection actions");
     const comment = button("", "toolbar-item");
     comment.dataset.toolbarItem = "comment";
-    comment.title = "Comment";
-    comment.setAttribute("aria-label", "Comment");
+    comment.title = "Add note";
+    comment.setAttribute("aria-label", "Add note");
     comment.innerHTML = reviewNoteIconSvg;
     comment.addEventListener("pointerdown", (event) => {
       event.preventDefault();

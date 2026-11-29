@@ -67,7 +67,7 @@ test("stored revision chains paint each agent's surviving text with its resolved
     target.className = "tether-review-before";
     target.dataset.hunk = String(review.reviewState(view)!.hunks[0]!.fromB);
     const items = menu.items(view, { target, clientX: 0, clientY: 0 } as unknown as MouseEvent)!;
-    const comment = items.find(item => item.label === 'Comment');
+    const comment = items.find(item => item.label === 'Add note');
     expect(comment && 'icon' in comment ? comment.icon : undefined).toBe(reviewNoteIconSvg);
     return items.filter(item => "kind" in item);
   };

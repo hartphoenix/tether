@@ -127,16 +127,16 @@ try {
       const range = document.createRange(); range.selectNodeContents(text); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
       document.dispatchEvent(new Event("selectionchange"));
     }, { key, index });
-    await page.getByRole("button", { name: "Comment", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Add note", exact: true }).waitFor();
   };
   const card = page.locator('[data-tether-chat="card"]');
   for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
     await applyTheme(theme);
-    await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
     assert.equal(await card.getByRole('button', { name: 'Delete', exact: true }).count(), 0);
     await card.locator('textarea').fill('Staged feedback');
     if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-new-comment.png`) });
-    await card.getByRole('button', { name: 'Comment', exact: true }).click();
+    await card.getByRole('button', { name: 'Add note', exact: true }).click();
     await card.waitFor({ state: 'detached' });
     await page.locator('#a [data-tether-chat="badge"]').click();
     await card.getByRole('button', { name: 'Delete', exact: true }).waitFor();
@@ -158,13 +158,13 @@ try {
   await applyTheme('tether');
   await select("a");
   assert.equal(await page.locator('[data-tether-chat="menu"] button').count(), 2);
-  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByRole("button", { name: "Add note", exact: true }).click();
   await page.locator('[data-tether-chat="card"] textarea').fill('cancel this draft');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.equal(saved().drafts.length, 0);
-  await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
   assert.equal(await page.locator('[data-tether-chat="card"] header,[data-tether-chat="card"] blockquote').count(), 0);
-  assert.equal(await page.locator('[data-tether-chat="card"] textarea').getAttribute('placeholder'), 'Comment...');
+  assert.equal(await page.locator('[data-tether-chat="card"] textarea').getAttribute('placeholder'), 'Note...');
   // Compare against the exact component used by the reader.
   await page.evaluate(() => {
     const w = window as any; w.previousThemeStyle = document.documentElement.getAttribute('style');
@@ -191,7 +191,7 @@ try {
     const w = window as any;
     if (w.previousThemeStyle === null) document.documentElement.removeAttribute('style'); else document.documentElement.setAttribute('style', w.previousThemeStyle);
   });
-  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("first feedback");
+  await page.getByRole("textbox", { name: "Note", exact: true }).fill("first feedback");
   // Pointer dismissal and Enter race must include the completed save.
   await page.mouse.click(1040, 740); await input.fill("with annotation"); await input.press("Enter");
   await page.waitForFunction(() => (window as any).sent.length === 2);
@@ -199,9 +199,9 @@ try {
   const sent = await page.evaluate(() => (window as any).sent[1]); assert.match(sent.text, /first feedback/); assert.equal(sent.options.images[0].data, "fixture-png");
   assert.equal(await page.locator('[data-tether-chat="card"]').count(), 0);
   // Empty feedback and no additional prose, while another chat retains its batch.
-  await select("b"); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await select("b"); await page.getByRole("button", { name: "Add note", exact: true }).click(); await page.getByRole("button", { name: "Add note", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#b summary')?.textContent === "1");
-  await select("a", 1); await page.getByRole("button", { name: "Comment", exact: true }).click(); await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await select("a", 1); await page.getByRole("button", { name: "Add note", exact: true }).click(); await page.getByRole("button", { name: "Add note", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1");
   // A host render can replace its classes without remounting the registered icon.
   await page.locator('#a summary').evaluate(pill => { pill.setAttribute('class', 'fixture-pill'); });
@@ -227,8 +227,8 @@ try {
   for (let n = 0; n < 100 && saved().drafts.length; n++) await page.waitForTimeout(20);
   assert.equal(saved(b).drafts.length, 1); assert.equal(saved().drafts.length, 0);
   // Save failure stays invisible; the completed local comment remains editable and sendable.
-  failSave = true; await select("a"); await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("preserve me"); await page.mouse.click(1040, 740);
+  failSave = true; await select("a"); await page.getByRole("button", { name: "Add note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note", exact: true }).fill("preserve me"); await page.mouse.click(1040, 740);
   await card.waitFor({ state: 'detached' });
   await page.locator('#a [data-tether-chat="badge"]').click();
   assert.equal(await card.locator('textarea').inputValue(), 'preserve me');
@@ -237,10 +237,10 @@ try {
   await input.fill('send despite save failure'); await input.press('Enter');
   await page.waitForFunction(() => (window as any).sent.at(-1).text.includes('preserve me'));
   assert.equal(await page.locator('#a [data-tether-chat="batch"] li').count(), 0);
-  assert.equal(await page.getByRole('button', { name: /Retry|Copy comments|Check acceptance/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /Retry|Copy notes|Check acceptance/ }).count(), 0);
   failSave = false; await page.waitForTimeout(2500);
-  await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await card.locator('textarea').fill('preserve me'); await card.getByRole('button', { name: 'Comment', exact: true }).click();
+  await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.locator('textarea').fill('preserve me'); await card.getByRole('button', { name: 'Add note', exact: true }).click();
   await card.waitFor({ state: 'detached' }); await page.waitForTimeout(250);
   // Source-relative badge moves exactly with the text; card remains stationary.
   await page.locator('#a [data-tether-chat="badge"]').click();
@@ -275,7 +275,7 @@ try {
   const batch = saved().batches![0]; assert.equal(batch.state, "prepared"); assert.equal(await page.evaluate(a => (window as any).queues.get(a)[0].id, a), batch.id);
   assert.equal(await page.locator('#a [data-tether-chat="batch"] li').count(), 0);
   await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; });
-  await select('a', 1); await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await select('a', 1); await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await card.locator('textarea').fill('separate B'); await input.fill('separate prose'); await input.press('Enter');
   await page.waitForFunction(() => (window as any).sent.at(-1).text.includes('separate B'));
   assert.ok(!(await page.evaluate(() => (window as any).sent.at(-1).text)).includes('preserve me'));
@@ -294,7 +294,7 @@ try {
   assert.equal(saved().batches, undefined);
   // Lost response belongs to Paseo; receipt checks run without delivery UI or a send gate.
   await page.evaluate(() => { (window as any).lose = true; });
-  await select("a"); await page.getByRole("button", { name: "Comment", exact: true }).click(); await card.locator('textarea').fill('lost response feedback'); await input.fill('lost prose'); await input.press("Enter");
+  await select("a"); await page.getByRole("button", { name: "Add note", exact: true }).click(); await card.locator('textarea').fill('lost response feedback'); await input.fill('lost prose'); await input.press("Enter");
   await page.waitForFunction(() => (window as any).lastError?.includes("lost acceptance"));
   await input.fill("newer unsent message");
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
@@ -335,8 +335,8 @@ try {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       document.dispatchEvent(new Event('selectionchange'));
     }, word);
-    await page.getByRole('button', { name: 'Comment', exact: true }).click();
-    await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.getByRole('button', { name: 'Add note', exact: true }).click();
+    await page.getByRole('button', { name: 'Add note', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
     const delta = await page.evaluate(word => {
       const node = document.querySelector('#wrapped')!.firstChild!, range = document.createRange(), start = node.textContent!.indexOf(word);
@@ -370,9 +370,9 @@ try {
     const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
   });
-  await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Comment', exact: true }).click();
+  await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Add note', exact: true }).click();
   await page.locator('[data-tether-chat="card"] textarea').fill('Commenting on the submitted quote.');
-  await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Comment', exact: true }).click();
+  await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Add note', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
   await page.waitForTimeout(250);
   assert.equal(saved().drafts[0].quote, 'A delivered passage.');
@@ -389,8 +389,8 @@ try {
     const row = document.querySelector('#a [data-message-id]')!;
     row.setAttribute('data-testid', 'assistant-message'); row.innerHTML = '<p>Finished Go comment passage.</p>';
   });
-  await select('a'); await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await card.locator('textarea').fill('Finished Go feedback'); await card.getByRole('button', { name: 'Comment', exact: true }).click();
+  await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.locator('textarea').fill('Finished Go feedback'); await card.getByRole('button', { name: 'Add note', exact: true }).click();
   await card.waitFor({ state: 'detached' }); await page.waitForTimeout(250);
   await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "1");
   let goText = '';
@@ -432,9 +432,9 @@ try {
       const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
       document.dispatchEvent(new Event('selectionchange'));
     }, id);
-    await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Add note', exact: true }).click();
     await page.locator('[data-tether-chat="card"] textarea').fill(`Comment on ${id}`);
-    await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Add note', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
     await page.waitForTimeout(250);
     assert.equal(saved().drafts.at(-1)?.anchor?.text, expected);

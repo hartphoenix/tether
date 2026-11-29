@@ -61,7 +61,7 @@ If another application occupies the saved listener port, `tether daemon status` 
 
 ## Back up and restore
 
-A backup holds the complete private history: comments, replies, resolved threads, Folio entries, drafts and preferences. Stop the service first:
+A backup holds the complete private history: notes, replies, resolved threads, Folio entries, drafts and preferences. Stop the service first:
 
 ```sh
 tether daemon stop

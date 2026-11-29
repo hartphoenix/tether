@@ -137,14 +137,14 @@ try {
   await diagram.getByRole('button', { name: 'Expand diagram' }).click();
   await viewer.waitFor();
   await closeWithEscape('Expand diagram');
-  await diagram.getByRole('button', { name: 'Comment', exact: true }).click();
+  await diagram.getByRole('button', { name: 'Add note', exact: true }).click();
   // Comment prepares/captures asynchronously. Escape before it is ready races
   // selection startup and tests ordinary viewer dismissal instead of cancellation.
   await page.locator('.wm-diagram-viewer.is-selecting-region').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('.wm-diagram-viewer:not(.is-selecting-region)').waitFor();
   assert(await viewer.isVisible(), 'Comment: cancelling selection must keep the viewer open');
-  assert.equal(await viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Comment', exact: true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Add note', exact: true }).getAttribute('aria-pressed'), 'false');
   await closeWithEscape('Comment after cancelling selection');
   await code.locator('.language-button').click();
   await code.locator('.language-list-item').filter({ hasText: /^JavaScript$/ }).click();
@@ -153,7 +153,7 @@ try {
   await code.getByRole('button', { name: 'Copy', exact: true }).click();
   assert.match(await page.locator('html').getAttribute('data-copied') ?? '', /const answer = 42;/);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${process.env.ENGINE}: preview/source, Expand Escape closes, Comment Escape cancels then closes, language change, copy`);
+  console.log(`PASS ${process.env.ENGINE}: preview/source, Expand Escape closes, Add note Escape cancels then closes, language change, copy`);
 } finally {
   await browser.close(); await daemon.stop(); await rm(root, { recursive: true, force: true });
 }

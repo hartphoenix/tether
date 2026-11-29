@@ -168,7 +168,7 @@ try {
         thread = (await threads())[0]!;
         await page.locator('#comment').click();
         await page.locator('.wm-thread-summary').click();
-        await page.locator('.wm-annotation-rail').getByRole('button', { name: 'Edit comment', exact: true }).click();
+        await page.locator('.wm-annotation-rail').getByRole('button', { name: 'Edit note', exact: true }).click();
         const edit = page.locator('.wm-annotation-rail [data-message-id] textarea');
         await edit.fill('Edited in the drawer.');
         await page.locator('.wm-annotation-rail').getByRole('button', { name: 'Save', exact: true }).click();
@@ -262,7 +262,7 @@ try {
         await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
         await page.locator('.tether-review-inserted').first().waitFor();
         await page.locator('.tether-review-inserted').first().click({ button: 'right' });
-        await page.getByRole('menuitem', { name: 'Comment', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Add note', exact: true }).click();
         const changeComposer = page.locator('.wm-comment-popover');
         await changeComposer.locator('textarea').fill('A comment on this change.');
         await changeComposer.locator('textarea').press('Meta+Enter'); await changeComposer.waitFor({ state: 'hidden' });

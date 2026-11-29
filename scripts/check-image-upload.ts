@@ -61,7 +61,7 @@ try {
       const viewer = page.locator("dialog.wm-diagram-viewer");
       const composer = viewer.locator(".wm-region-composer");
       const comment = async (body: string) => {
-        await viewer.locator(".wm-diagram-controls").getByRole("button", {name:"Comment",exact:true}).click();
+        await viewer.locator(".wm-diagram-controls").getByRole("button", {name:"Add note",exact:true}).click();
         await page.locator("dialog.is-selecting-region").waitFor();
         const bounds = (await viewer.locator(".wm-region-overlay").boundingBox())!;
         await page.mouse.move(bounds.x + bounds.width * .1, bounds.y + bounds.height * .1);
@@ -70,7 +70,7 @@ try {
         await page.mouse.up();
         await composer.getByRole("textbox").fill(body);
         const saved = page.waitForResponse(response => response.url().endsWith("/api/annotations") && response.request().method() === "POST");
-        await composer.getByRole("button", {name:"Comment",exact:true}).click();
+        await composer.getByRole("button", {name:"Add note",exact:true}).click();
         return saved;
       };
       for (const event of ["drop", "paste"] as const) {

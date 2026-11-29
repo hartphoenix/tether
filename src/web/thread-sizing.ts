@@ -6,7 +6,7 @@ export function createAppearanceSizing(menu: HTMLElement, change: (value: Sizing
   const inputs = new Map<keyof Sizing, HTMLInputElement>();
   const editing = new Set<keyof Sizing>();
   let queue = Promise.resolve();
-  for (const [key, label, min, max, step] of [['commentTextSize', 'Comment text', 12, 24, 1], ['uiScale', 'Interface scale', interfaceScale.min * 100, interfaceScale.max * 100, interfaceScale.step * 100]] as const) {
+  for (const [key, label, min, max, step] of [['commentTextSize', 'Note text', 12, 24, 1], ['uiScale', 'Interface scale', interfaceScale.min * 100, interfaceScale.max * 100, interfaceScale.step * 100]] as const) {
     const row = document.createElement('label');
     row.textContent = label;
     const input = document.createElement('input');

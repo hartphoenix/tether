@@ -77,7 +77,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     refreshMarks();
   }
   const comment = button("", () => { if (passage) void open(passage.key, passage.draft, passage.rect, passage.range).catch(e => { const chat = chats.get(passage!.key); if (chat) chat.notice = String(e); render(); }); });
-  comment.innerHTML = reviewNoteIconSvg; comment.title = "Comment"; comment.setAttribute("aria-label", "Comment");
+  comment.innerHTML = reviewNoteIconSvg; comment.title = "Add note"; comment.setAttribute("aria-label", "Add note");
   const copy = button("", () => { if (passage) void navigator.clipboard.writeText(passage.draft.quote).then(hideMenu, () => { copy.title = "Copy failed; use the native copy command"; }); });
   copy.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>';
   copy.title = "Copy"; copy.setAttribute("aria-label", "Copy"); menu.append(comment, copy);
@@ -172,8 +172,8 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
       })().catch(e => { chat.notice = String(e); render(); }); });
       clear.disabled = !drafts.length; clear.setAttribute("aria-label", "Remove all annotations");
       panel.recovery.append(clear);
-      if (chat.notice === "Couldn’t load comments") panel.recovery.append(button("Retry", () => { void chat.refresh().catch(() => {}); }));
-      if (chat.notice === "Comments weren’t attached") panel.recovery.append(button("Copy comments", () => { void navigator.clipboard.writeText(formatDrafts(chat.controller.state.drafts)); }));
+      if (chat.notice === "Couldn’t load notes") panel.recovery.append(button("Retry", () => { void chat.refresh().catch(() => {}); }));
+      if (chat.notice === "Notes weren’t attached") panel.recovery.append(button("Copy notes", () => { void navigator.clipboard.writeText(formatDrafts(chat.controller.state.drafts)); }));
     }
   }
   function clearMarks() {
