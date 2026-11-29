@@ -537,6 +537,9 @@ export function storedBaseline(editor: Editor, markdown: string, marks: readonly
   return { base, marks };
 }
 
+/** Crepe's link tooltip state (`linkTooltipState` in @milkdown/components). */
+const LINK_TOOLTIP_STATE = 'linkTooltipStateCtx';
+
 /**
  * Adopt `markdown` as the editor's document and review what changed from the
  * baseline: `stored`, or else the reader's current version. An active review
@@ -551,6 +554,11 @@ export function startIncomingDiff(editor: Editor, markdown: string, baseRevision
   const current = view.state.doc;
   const tr = view.state.tr;
   applyChanges(tr, target, computeDocDiff(current, target, IGNORE));
+  // An open link draft names a range in the version it was opened on, so adopting another version
+  // dismisses it: the link editor closes when the selection moves.
+  // By the slice's name: importing the link tooltip would load its DOM components where there is no DOM.
+  const linkDraft = editor.action(ctx => ctx.isInjected(LINK_TOOLTIP_STATE) && ctx.get<{ mode: string }, string>(LINK_TOOLTIP_STATE).mode === "edit");
+  if (linkDraft) tr.setSelection(TextSelection.near(tr.doc.resolve(tr.mapping.map(view.state.selection.head))));
   view.dispatch(tr.setMeta(reviewKey, { type: 'start', base: stored?.base ?? current, baseRevision, marks: stored?.marks ?? [] } satisfies Action).setMeta('addToHistory', false));
   return view.state.doc;
 }
