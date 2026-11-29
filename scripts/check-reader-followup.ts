@@ -76,7 +76,9 @@ try {
         check(Math.abs((await summaries.nth(i).evaluate(el => el.parentElement!.getBoundingClientRect().top)) - top) < 2, 'collapse moved clicked card');
       }
       await summaries.nth(1).click(); await page.waitForTimeout(250);
-      const reply = page.locator('.wm-thread-card').nth(1).locator('.wm-annotation-reply-form textarea');
+      // By ID: the fixture's threads share one position, so a reply can reorder their cards.
+      const draftThread = await page.locator('.wm-thread-card').nth(1).getAttribute('data-thread-id');
+      const reply = page.locator(`.wm-thread-card[data-thread-id="${draftThread}"] .wm-annotation-reply-form textarea`);
       await reply.fill('Unsent draft');
       await summaries.nth(1).dispatchEvent('click'); await page.waitForTimeout(60);
       await summaries.nth(1).dispatchEvent('click'); await page.waitForTimeout(250);
@@ -90,8 +92,9 @@ try {
       await page.locator('.wm-thread-body').getByText('Incoming reply during drafting', { exact: true }).waitFor({ timeout: 35000 });
       check(await reply.inputValue() === 'Unsent draft', 'incoming reply lost draft');
       check(await reply.evaluate(el => el === document.activeElement), 'incoming reply lost focus');
-      await page.locator('.wm-thread-card').nth(1).getByRole('button', { name: 'Reply', exact: true }).click();
-      await page.waitForFunction(() => (document.querySelectorAll('.wm-thread-card')[1]?.querySelector('textarea') as HTMLTextAreaElement)?.value === '');
+      const draftCard = page.locator(`.wm-thread-card[data-thread-id="${draftThread}"]`);
+      await draftCard.getByRole('button', { name: 'Reply', exact: true }).click();
+      await page.waitForFunction(id => document.querySelector<HTMLTextAreaElement>(`.wm-thread-card[data-thread-id="${id}"] textarea`)?.value === '', draftThread);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await summaries.nth(3).click();
       check(await summaries.nth(3).getAttribute('aria-expanded') === 'true', 'reduced-motion expansion');

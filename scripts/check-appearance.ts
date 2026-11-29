@@ -98,7 +98,9 @@ try {
       await reader.waitForFunction(() => document.querySelector('.wm-rail-resizer')?.getAttribute('aria-valuenow') === '316');
       await resized;
       check(JSON.parse(await readFile(config.preferencesPath, 'utf8')).railWidth === 316, 'rail width persisted');
-      await reader.reload(); await reader.locator('#comment').click();
+      await reader.reload();
+      // The view restores its open drawer after the reload (spec, Stop 2, November 27); a click would close it.
+      await reader.waitForFunction(() => document.querySelector('.wm-annotation-rail')?.getAttribute('data-open') === 'true');
       check(await reader.getByRole('separator', { name: 'Threads width' }).getAttribute('aria-valuenow') === '316', 'rail restored after reload');
       await reader.locator('#comment').click();
       await openSettings(); await scale(125); await folio.locator('#settings-save').click();

@@ -151,7 +151,8 @@ try {
         await composer.locator('textarea').fill('Unsaved at acknowledgement.');
         const snapshot = await daemon.service.read(grant.documentId);
         const observed = daemon.service.store.observe({ documentId: grant.documentId! }, 'canvas-check', thread.latestEvent.seq, snapshot.bodyRevision);
-        daemon.service.store.acknowledge({ documentId: grant.documentId! }, 'canvas-check', 'agent:canvas', observed.cursor);
+        // Through the service, which tells the reader; readers no longer poll (spec E, Stage 2).
+        await daemon.service.appendEvent({ type: 'ack', documentId: grant.documentId!, actor: 'agent:canvas', consumer: 'canvas-check', cursor: observed.cursor });
         await composer.waitFor({ state: 'hidden' });
         const receivedEditor = rail.locator('[data-message-id] textarea');
         await receivedEditor.waitFor();

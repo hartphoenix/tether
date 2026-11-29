@@ -49,6 +49,9 @@ try {
   // Capture its first seen report and require that the save response already rendered it.
   await page.reload();
   await page.locator(".ProseMirror").waitFor();
+  // The outside change's review survives the reload (spec, Stop 2, November 27); finish it so the edit below saves.
+  await page.locator("#save-review").click();
+  await page.locator("#save-review").waitFor({ state: "hidden" });
   await page.locator(".ProseMirror").click();
   await page.waitForTimeout(2000);
   const message = "Agent comment arriving during autosave";

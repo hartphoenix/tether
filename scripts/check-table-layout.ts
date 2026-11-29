@@ -98,6 +98,8 @@ try {
   const changed = '# Tables\n\n| Name | Value |\n| --- | --- |\n| x | y |\n\n| Status | Description | Name |\n| --- | --- | --- |\n| Ready | A long description with plenty of words that should wrap naturally across the width available to this table. Additional context keeps this example wider than the smaller desktop window. | Example |\n';
   await writeFile(path, changed);
   await page.reload(); await page.waitForTimeout(800);
+  // The review survives a reload (spec, Stop 2, November 27): the fixture's write is a change since the last read.
+  await page.locator('#save-review').click(); await page.locator('#save-review').waitFor({ state: 'hidden' });
   const matched = page.locator('table.children').nth(1);
   const widths = await matched.locator('th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
   assert(Math.abs(widths[2]! - resized[0]!) < 4, `Header match: ${resized} -> ${widths}`);

@@ -135,6 +135,17 @@ async function expectMenuStroke(control: Locator, scale = 1) {
   for (const stroke of icon.strokes) assert(Math.abs(stroke - icon.width * 2 / 24) < .001, `Menu stroke weight: ${stroke}px`);
 }
 
+// Bun can stall WebKit after Chromium closes in the same process on macOS; run each engine in its own.
+if (!process.env.TETHER_CHECK_ENGINE) {
+  for (const engine of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { ...process.env, TETHER_CHECK_ENGINE: engine }, stdout: 'inherit', stderr: 'inherit',
+    });
+    if (await child.exited !== 0) throw new Error(`${engine} icon checks failed`);
+  }
+  process.exit(0);
+}
+
 const scratch = await mkdtemp(join(tmpdir(), 'tether-icons-'));
 const config = resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') });
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
@@ -262,14 +273,13 @@ try {
       await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId, { host: 'paseo', hostId: 'icon-host', workspaceId: 'workspace' })).url);
       await reader.locator('.ProseMirror').waitFor();
       await reader.locator('#comment').click();
-      // Chat navigation does not provide a Go delivery adapter; its menu remains accessible.
-      const unavailableGo = reader.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
-      await unavailableGo.waitFor();
-      // A press is never refused, even for an unavailable agent.
-      assert.equal(await unavailableGo.getAttribute('aria-disabled'), 'false');
-      // Use the actual pointer so the unavailable control's native context menu path is exercised.
-      await unavailableGo.hover();
-      const goBox = await unavailableGo.boundingBox(); assert.ok(goBox);
+      // The wait above connects the Paseo host, so the agent is ready for Go; its menu adds chat navigation.
+      const agentGo = reader.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
+      await agentGo.waitFor();
+      assert.equal(await agentGo.getAttribute('aria-disabled'), 'false');
+      // Use the actual pointer so the control's native context menu path is exercised.
+      await agentGo.hover();
+      const goBox = await agentGo.boundingBox(); assert.ok(goBox);
       await reader.mouse.click(goBox.x + goBox.width / 2, goBox.y + goBox.height / 2, { button: 'right' });
       assert.equal(await reader.getByRole('menuitem', { name: 'Go', exact: true }).isDisabled(), false);
       const chat = reader.getByRole('menuitem', { name: 'Go to agent chat', exact: true });

@@ -55,7 +55,7 @@ try {
       const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
       await page.goto((await daemon.launchView(grant.documentId)).url);
       await page.locator('.wm-mermaid svg').waitFor();
-      await page.addScriptTag({ content: captureScript });
+      await page.evaluate(captureScript); // The reader's CSP (19da6e2) refuses an inline script tag.
       await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
       const ids: Record<string, string[]> = {};
       for (const kind of ['image', 'mermaid'] as const) {
@@ -265,7 +265,8 @@ try {
       await page.locator('.ProseMirror').waitFor();
       assert.equal(await page.locator('#editor .wm-mermaid > svg').count(), 0, 'Fixture must start with an unmounted diagram');
       const documentRail = page.locator('#annotations .wm-annotation-rail');
-      if (await documentRail.getAttribute('data-open') !== 'true') await page.locator('#comment').click();
+      // The view restores its open drawer after the reload (spec, Stop 2, November 27); a click before then would close it.
+      await page.waitForFunction(() => document.querySelector('#annotations .wm-annotation-rail')?.getAttribute('data-open') === 'true');
       const earlierId = ids.mermaid![0]!;
       const documentCard = documentRail.locator(`.wm-thread-card[data-thread-id="${earlierId}"]`);
       await documentCard.locator('.wm-thread-summary').click();

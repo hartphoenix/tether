@@ -56,6 +56,20 @@ try {
       await reader.locator('.ProseMirror').waitFor();
       await (await initialSeen).finished();
       const hunkLine = (index: number) => reader.locator('.tether-review-line').nth(index);
+      // The diff review survives a reload (spec, Stop 2, November 27), so a fixture written before a
+      // reload is a change since the last read. Mark it seen, so each scenario starts from its fixture.
+      const loadFixture = async (body: string, ready: string) => {
+        await writeFile(path, body); await reader.reload(); await reader.locator(ready).first().waitFor();
+        await reader.waitForFunction(async () => {
+          if (document.querySelector<HTMLElement>('#save-review')?.checkVisibility()) return true;
+          const [record, file] = await Promise.all(['api/review', 'api/file'].map(url => fetch(url).then(response => response.json())));
+          return record.lastRead?.bodyRevision === file.bodyRevision;
+        });
+        if (await reader.locator('#save-review').isVisible()) {
+          await reader.locator('#save-review').click();
+          await reader.locator('#save-review').waitFor({ state: 'hidden' });
+        }
+      };
       const rightClick = async (selector: string, text: string) => {
         const box = (await reader.locator(selector, { hasText: text }).first().boundingBox())!;
         await reader.mouse.click(box.x + 4, box.y + box.height / 2, { button: 'right' });
@@ -66,7 +80,7 @@ try {
         console.log(`${name}: ${phase}`);
         const modeOriginal = mode === 'blocked-controls' || mode === 'open-link-review' ? original.replace('const value = 1;', 'function demo() {\n  const value = 1;\n  return value;\n}') + '\n[Reading link](https://example.com)\n\n![Image](review-image.svg)\n' : original;
         const modeIncoming = modeOriginal.replaceAll('original', 'incoming');
-        await writeFile(path, modeOriginal); await reader.reload(); await reader.locator('.ProseMirror').waitFor();
+        await loadFixture(modeOriginal, '.ProseMirror');
         await reader.waitForTimeout(150);
         if (mode === 'open-link-review') {
           await reader.locator('.ProseMirror p', {hasText:'Unchanged separator.'}).click();
@@ -78,7 +92,7 @@ try {
         await writeFile(path, modeIncoming);
         await reader.evaluate(() => dispatchEvent(new Event('online')));
         await reader.locator('#save-review').waitFor({ state: 'visible' });
-        check(await reader.locator('#conflict-message').textContent() === '3 changes to review', 'review banner wording');
+        { const banner = await reader.locator('#conflict-message').textContent(); check(banner === '3 changes to review', 'review banner wording: ' + banner); }
         check(!await reader.locator('#reload').isVisible(), 'reload visible in review');
         check(await reader.locator('.ProseMirror').textContent().then(text => text!.includes('First incoming') && !text!.includes('original')), 'review does not show the disk version');
         check(await reader.locator('.tether-review-inserted', { hasText: 'incoming' }).count() === 3, 'inserted words not marked');
@@ -470,7 +484,7 @@ try {
       ] as const) {
         phase = `table review ${label}`;
         console.log(`${name}: ${phase}`);
-        await writeFile(path, table); await reader.reload(); await reader.locator('.ProseMirror table.children').waitFor();
+        await loadFixture(table, '.ProseMirror table.children');
         await reader.waitForTimeout(150);
         await writeFile(path, updated);
         await reader.evaluate(() => dispatchEvent(new Event('online')));
@@ -507,7 +521,7 @@ try {
         const prose = 'Original nearby paragraph.\n\nStable separator.\n\n';
         const base = prose + (wholeTable ? '' : wrappedTable) + '\nStable ending.\n';
         const next = prose.replace('Original', 'Updated') + (wholeTable ? wrappedTable : wrappedTable.replace('Additional words', 'Changed words')) + '\nStable ending.\n';
-        await writeFile(path, base); await reader.reload(); await reader.locator('.ProseMirror').waitFor();
+        await loadFixture(base, '.ProseMirror');
         await reader.waitForTimeout(200);
         await writeFile(path, next); await reader.evaluate(() => dispatchEvent(new Event('online')));
         await reader.locator('#save-review').waitFor({ state: 'visible' });
@@ -557,7 +571,7 @@ try {
       const combinedNext = combinedBase.replace('| Alpha | Planned | First unchanged row |', '| Alpha | Complete | Ready for review |')
         .replace('| Delta |', '| Midpoint | New | Inserted in the middle |\n| Delta |')
         .replace('| Zeta | Planned | Last unchanged row |', '| Zeta | Planned | Last unchanged row |\n| Eta | New | Added at the end |');
-      await writeFile(path, combinedBase); await reader.reload(); await reader.locator('.ProseMirror table.children').waitFor();
+      await loadFixture(combinedBase, '.ProseMirror table.children');
       await reader.waitForTimeout(150);
       await writeFile(path, combinedNext); await reader.evaluate(() => dispatchEvent(new Event('online')));
       await reader.waitForFunction(() => document.querySelectorAll('.tether-review-line').length === 3);
@@ -596,7 +610,7 @@ try {
       for (const test of listCases) {
         phase = `list review ${test.label}`;
         console.log(`${name}: ${phase}`);
-        await writeFile(path, test.base); await reader.reload(); await reader.locator('.ProseMirror li').first().waitFor();
+        await loadFixture(test.base, '.ProseMirror li');
         await reader.waitForTimeout(150);
         await writeFile(path, test.next); await reader.evaluate(() => dispatchEvent(new Event('online')));
         await reader.locator('#save-review').waitFor({ state: 'visible' });

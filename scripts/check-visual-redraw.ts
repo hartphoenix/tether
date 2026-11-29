@@ -36,7 +36,7 @@ try {
   await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator('.milkdown-code-block').scrollIntoViewIfNeeded();
   await page.locator('#editor .wm-mermaid > svg').waitFor();
-  await page.addScriptTag({ content: captureScript });
+  await page.evaluate(captureScript); // The reader's CSP (19da6e2) refuses an inline script tag.
   const capture: Awaited<ReturnType<typeof captureVisual>> = await page.evaluate(() => (window as any).captureVisual(document.querySelector('#editor .wm-mermaid > svg')));
   const originalBox = await page.locator('#editor .wm-mermaid > svg').getAttribute('viewBox');
   const wideRendering = await page.locator('#editor .wm-mermaid > svg').evaluate(svg => svg.outerHTML);
