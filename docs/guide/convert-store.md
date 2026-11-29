@@ -9,7 +9,7 @@ The conversion also drops stored versions of documents that no one will compare 
 1. Quit Tether: `tether daemon stop`.
 2. Run the command Tether printed, exactly as printed.
 3. Read its output, one JSON object.
-   - `"ok": true`: the conversion is done. `versions` and `size` say how many stored versions and bytes it had before and after. Start Tether.
+   - `"ok": true`: the conversion is done. `versions` and `size` say how many stored versions and bytes it had before and after; `renamed` counts the events by type before and after, and whether the note text size preference was renamed. Start Tether.
    - `"ok": false`: nothing was replaced. Tell the person the `error`, and the `unknown` list, the `counts` that differ, or the versions `missing`, `unexpected` or `changed`. Do not edit the database or retry with other options.
 
 The conversion expects Tether to be stopped and nothing else to have its data open. It refuses, and replaces nothing, when it sees Tether's data written while it works; what was written then is kept beside the data, under the name the message gives. A program outside Tether that keeps the data open and writes to it during the conversion is outside what it can detect.

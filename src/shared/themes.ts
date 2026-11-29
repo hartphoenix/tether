@@ -133,9 +133,6 @@ function appearancePreferences(raw: Record<string, unknown> | ThemePreferences, 
 export function storedPreferencesFrom(value: unknown): ThemePreferences {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const migrated = { ...raw };
-  // Tether before the rename stored the note text size as commentTextSize; read it once under its new name.
-  if (raw.noteTextSize === undefined && raw.commentTextSize !== undefined) migrated.noteTextSize = raw.commentTextSize;
-  delete migrated.commentTextSize;
   if (value && typeof value === 'object' && !Array.isArray(value) && raw.interfaceScaleVersion !== interfaceScale.version) {
     const oldScale = typeof raw.uiScale === 'number' && Number.isFinite(raw.uiScale) && raw.uiScale >= .7 && raw.uiScale <= 1.5 ? raw.uiScale : 1;
     // Do not round: a legacy 100% must still render at exactly its original size.

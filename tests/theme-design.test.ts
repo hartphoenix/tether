@@ -105,13 +105,6 @@ test('chip rings and incoming banner maintain preset contrast', () => {
 });
 
 
-test('a stored note text size from before the rename is read under its new name', () => {
-  const preferences = storedPreferencesFrom({ theme: 'tether', commentTextSize: 20 });
-  expect(preferences.noteTextSize).toBe(20);
-  expect(preferences).not.toHaveProperty('commentTextSize');
-  expect(storedPreferencesFrom({ theme: 'tether', commentTextSize: 20, noteTextSize: 14 }).noteTextSize).toBe(14);
-});
-
 test('stored legacy font sizes convert once before validation; new selections remain exact', () => {
   const legacy = custom();
   legacy.metrics = { ...legacy.metrics, headingSize: 22, bodySize: 14, codeSize: 11 };

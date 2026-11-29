@@ -620,21 +620,24 @@ function addTables(source: Database, target: Database, format: 2 | 3 | 4, progre
  * events, read from the source with only that renaming applied, equal the converted ones; each
  * converted row's column agrees with its payload; and no `type` column or JSON column in any table still names the old type.
  */
-function renameNotes(source: Database, target: Database): Pairs {
+function renameNotes(source: Database, target: Database): { counts: Pairs; byType: { before: Record<string, number>; after: Record<string, number> } } {
   target.exec(`UPDATE annotation_events SET type='note', payload_json=json_set(payload_json,'$.type','note') WHERE type='comment'`);
   const hasEvents = !!source.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='annotation_events'").get();
   const events = (db: Database) => db.query<{ seq: SQLQueryBindings; type: string; payload_json: string }, [string]>("SELECT seq, type, payload_json FROM annotation_events WHERE document_id=? ORDER BY seq");
   const renamed = (type: string) => type === "comment" ? "note" : type;
   const differing: string[] = [];
+  const byType = { before: {} as Record<string, number>, after: {} as Record<string, number> };
   let before = 0, after = 0;
   for (const { id } of target.query<{ id: string }, []>("SELECT id FROM documents ORDER BY id").all()) {
     const old = hasEvents ? events(source).all(id).map(event => {
       if (event.type === "comment") before++;
+      byType.before[event.type] = (byType.before[event.type] ?? 0) + 1;
       const payload = JSON.parse(event.payload_json);
       return { seq: String(event.seq), type: renamed(event.type), payload: { ...payload, type: renamed(payload.type) } };
     }) : [];
     const now = events(target).all(id).map(event => {
       if (event.type === "note") after++;
+      byType.after[event.type] = (byType.after[event.type] ?? 0) + 1;
       const payload = JSON.parse(event.payload_json);
       if (payload.type !== event.type) differing.push(`${id}:${event.seq}`);
       return { seq: String(event.seq), type: event.type, payload };
@@ -648,7 +651,28 @@ function renameNotes(source: Database, target: Database): Pairs {
   if (differing.length || before !== after || counts["events.namingComment"].after) {
     throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${[...differing, ...before !== after ? ["events.renamedToNote"] : [], ...counts["events.namingComment"].after ? ["events.namingComment"] : []].join(", ")}.`, counts });
   }
-  return counts;
+  return { counts, byType };
+}
+
+/**
+ * Format 5's preference: the note text size, stored as `commentTextSize`, becomes `noteTextSize`
+ * (a value already under the new name wins). Checked apart from the change: the parsed result
+ * equals the original with only that key renamed. Bytes that aren't a JSON object, or that lack
+ * the old key, are carried unchanged.
+ */
+export function renamePreference(bytes: Buffer): { bytes: Buffer; renamed: number } {
+  let value: unknown;
+  try { value = JSON.parse(bytes.toString("utf8")); } catch { return { bytes, renamed: 0 }; }
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("commentTextSize" in value)) return { bytes, renamed: 0 };
+  const { commentTextSize, ...rest } = value as Record<string, unknown>;
+  const output = Buffer.from(JSON.stringify({ ...rest, noteTextSize: rest.noteTextSize ?? commentTextSize }));
+  const expected = { ...(value as Record<string, unknown>) };
+  expected.noteTextSize = expected.noteTextSize ?? expected.commentTextSize;
+  delete expected.commentTextSize;
+  if (!Bun.deepEquals(JSON.parse(output.toString("utf8")), expected, true)) {
+    throw new Refusal({ ok: false, error: "counts_differ", message: "Conversion checks differ: preferences.json.", counts: {} });
+  }
+  return { bytes: output, renamed: 1 };
 }
 
 /**
@@ -928,8 +952,9 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
         return target.transaction(() => {
           const result = format !== 0 ? addTables(source, target, format, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
-          Object.assign(result.counts, renameNotes(source, target));
-          return result;
+          const notes = renameNotes(source, target);
+          Object.assign(result.counts, notes.counts);
+          return { ...result, eventsByType: notes.byType };
         })();
       });
       progress.step = "retention";
@@ -949,8 +974,11 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       progress.step = "copy";
       chmodSync(output, 0o600);
       const manifest: Record<string, string> = { [databaseName]: digest(readFileSync(output)) };
-      for (const [name, bytes] of files) {
+      let preferenceRenamed = 0;
+      for (const [name, original] of files) {
         if (!carriedFiles.includes(name) && !managedDocument(name)) continue;
+        const { bytes, renamed } = name === "preferences.json" ? renamePreference(original) : { bytes: original, renamed: 0 };
+        preferenceRenamed += renamed;
         writeBackupFile(partial, name, bytes);
         manifest[name] = digest(bytes);
       }
@@ -963,7 +991,10 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       if (counts["rows.body_revisions"]) counts["rows.body_revisions"].after = kept.after;
       if (counts["rows.body_baselines"]) counts["rows.body_baselines"].after = baselines;
       result.notes.push(...publish());
-      return { ...result, versions: kept, size };
+      const { eventsByType, ...report } = result;
+      // What format 5 renamed, for the deploy's evidence: events by type before and after, and the preference key.
+      const renamed = { events: eventsByType, "preferences.json commentTextSize→noteTextSize": preferenceRenamed };
+      return { ...report, renamed, versions: kept, size };
     } catch (error) {
       removePartial(partial, progress);
       throw error;
@@ -1025,12 +1056,23 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   // The rename above committed the conversion. A cleanup failure leaves the
   // rollback backup and reports the surviving path with the successful result.
   progress.step = "cleanup";
-  const leftovers: string[] = [];
+  const leftovers: string[] = [], notes: string[] = [];
+  // The renamed preferences go in place too, when the live file is still the one converted.
+  const preferences = join(directory, "preferences.json"), convertedPreferences = join(partial, "preferences.json");
+  const wanted = fileInfo(convertedPreferences) && readFileSync(convertedPreferences);
+  const live = wanted && fileInfo(preferences) && readFileSync(preferences);
+  if (wanted && live && !live.equals(wanted)) {
+    if (renamePreference(live).bytes.equals(wanted)) {
+      const temp = `${preferences}.${process.pid}.tmp`;
+      writeFileSync(temp, wanted, { mode: 0o600 });
+      renameSync(temp, preferences);
+    } else notes.push("preferences.json changed during the conversion and was left as it was; its note text size reverts to the default.");
+  }
   for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {
     try { rmSync(path, { recursive: path === partial, force: true }); }
     catch { leftovers.push(basename(path)); }
   }
-  return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
+  return [...leftovers.sort().map(name => `Conversion cleanup left ${name}.`), ...notes];
 }
 
 /** Whether the old store is at its path: its link is gone (an undone rename moved it back) or names the same file. */

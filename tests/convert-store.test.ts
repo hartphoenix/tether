@@ -1068,7 +1068,7 @@ db.exec(\`INSERT INTO settings VALUES ('local_machine_id','${machine}'),('librar
 db.close();`);
   const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite"), ddl]);
   expect(made.stderr.toString()).toBe("");
-  await writeFile(join(source, "preferences.json"), "{}\n");
+  await writeFile(join(source, "preferences.json"), JSON.stringify({ theme: "tether-dark", commentTextSize: 20, uiScale: 1.1 }));
   return { root, source, events };
 }
 
@@ -1077,6 +1077,9 @@ test("converts a format-4 store to format 5: the stored type comment becomes not
   const report = convert(root, "--config", source);
   expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [] });
   expect(report.counts["events.renamedToNote"]).toEqual({ before: 1, after: 1 });
+  expect(report.renamed).toEqual({ events: { before: { comment: 1, reply: 1, edit: 1 }, after: { note: 1, reply: 1, edit: 1 } }, "preferences.json commentTextSize→noteTextSize": 1 });
+  expect(JSON.parse(await readFile(join(source, "preferences.json"), "utf8"))).toEqual({ theme: "tether-dark", noteTextSize: 20, uiScale: 1.1 });
+  expect(JSON.parse(await readFile(join(report.backup, "preferences.json"), "utf8"))).toHaveProperty("commentTextSize", 20);
   for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
   const backup = new Database(join(report.backup, "tether.sqlite"), { readonly: true });
   try { expect(backup.query("SELECT type FROM annotation_events ORDER BY seq").values().flat()).toEqual(["comment", "reply", "edit"]); }
@@ -1107,4 +1110,40 @@ Database.prototype.exec = function (sql, ...rest) {
   expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "counts_differ", message: "Conversion checks differ: doc." });
   expect(await storeBytes(source)).toEqual(before);
   expect((await readdir(source)).some(name => name.startsWith("convert-"))).toBe(false);
+});
+
+test("converts a format-4 backup to a format-5 backup that restores, its preference renamed", async () => {
+  const { root, source } = await formatFour();
+  const backup = join(root, "format-four-backup"), output = join(root, "converted");
+  await mkdir(backup);
+  const live = new Database(join(source, "tether.sqlite"), { readonly: true });
+  live.query("VACUUM INTO ?").run(join(backup, "tether.sqlite"));
+  live.close();
+  await writeFile(join(backup, "preferences.json"), await readFile(join(source, "preferences.json")));
+  await writeManifest(backup, "tether-backup-v2");
+  const report = convert(root, "--backup", backup, "--output", output);
+  expect(report).toMatchObject({ exit: 0, ok: true, backup: null, renamed: { "preferences.json commentTextSize→noteTextSize": 1 } });
+  expect(JSON.parse(await readFile(join(output, "preferences.json"), "utf8"))).toEqual({ theme: "tether-dark", noteTextSize: 20, uiScale: 1.1 });
+  const restored = await restoreState(output, join(root, "restored"));
+  const store = new PrivateStore(join(restored.directory, "tether.sqlite"));
+  try { expect(store.db.query("SELECT type FROM annotation_events ORDER BY seq").values().flat()).toEqual(["note", "reply", "edit"]); }
+  finally { store.close(); }
+});
+
+test("leaves a preferences file changed during the conversion as it was, and says so", async () => {
+  const { root, source } = await formatFour();
+  // After the backup is taken, while the converted copy is written, something rewrites the live preferences.
+  const preload = await inject(root, `import { Database } from "bun:sqlite";
+import { writeFileSync } from "node:fs";
+const query = Database.prototype.query;
+let vacuums = 0;
+Database.prototype.query = function (sql, ...rest) {
+  if (typeof sql === "string" && sql.startsWith("VACUUM INTO") && ++vacuums === 2) writeFileSync(${JSON.stringify(join(source, "preferences.json"))}, '{"commentTextSize":18}');
+  return query.call(this, sql, ...rest);
+};`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.stderr.toString()).toBe("");
+  const report = JSON.parse(result.stdout.toString());
+  expect(report).toMatchObject({ ok: true, notes: ["preferences.json changed during the conversion and was left as it was; its note text size reverts to the default."] });
+  expect(await readFile(join(source, "preferences.json"), "utf8")).toBe('{"commentTextSize":18}');
 });
