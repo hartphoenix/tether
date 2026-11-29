@@ -525,7 +525,7 @@ export class DocumentService {
       const events: AnnotationEvent[] = [];
       for (const thread of item.threads) {
         if (!thread || thread.status !== "open" || !thread.comment || !Array.isArray(thread.replies) || thread.replies.length > 10_000) throw invalidRequest("Invalid Tether review package thread.");
-        if (typeof thread.comment.body !== "string" || Buffer.byteLength(thread.comment.body) > INPUT_LIMITS.review || typeof thread.comment.actor !== "string" || thread.comment.actor.length > 1_000 || typeof thread.comment.createdAt !== "string" || thread.comment.createdAt.length > 1_000) throw invalidRequest("Invalid Tether review package comment.");
+        if (typeof thread.comment.body !== "string" || Buffer.byteLength(thread.comment.body) > INPUT_LIMITS.review || typeof thread.comment.actor !== "string" || thread.comment.actor.length > 1_000 || typeof thread.comment.createdAt !== "string" || thread.comment.createdAt.length > 1_000) throw invalidRequest("Invalid Tether review package note.");
         const id = `a-${crypto.randomUUID()}`;
         events.push(validateAnnotationEvent({
           type: "comment", id, seq: events.length + 1, actor: thread.comment.actor,
