@@ -1056,14 +1056,19 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   const leftovers: string[] = [], notes: string[] = [];
   // The renamed preferences go in place too, when the live file is still the one converted.
   const preferences = join(directory, "preferences.json"), convertedPreferences = join(partial, "preferences.json");
-  const wanted = fileInfo(convertedPreferences) && readFileSync(convertedPreferences);
-  const live = wanted && fileInfo(preferences) && readFileSync(preferences);
-  if (wanted && live && !live.equals(wanted)) {
-    if (renamePreference(live).bytes.equals(wanted)) {
-      const temp = `${preferences}.${process.pid}.tmp`;
-      writeFileSync(temp, wanted, { mode: 0o600 });
-      renameSync(temp, preferences);
-    } else notes.push("preferences.json changed during the conversion and was left as it was; its note text size reverts to the default.");
+  const temp = `${preferences}.${process.pid}.tmp`;
+  try {
+    const wanted = fileInfo(convertedPreferences) && readFileSync(convertedPreferences);
+    const live = wanted && fileInfo(preferences) && readFileSync(preferences);
+    if (wanted && live && !live.equals(wanted)) {
+      if (renamePreference(live).bytes.equals(wanted)) {
+        writeFileSync(temp, wanted, { mode: 0o600 });
+        renameSync(temp, preferences);
+      } else notes.push("preferences.json changed during the conversion and was left as it was; its note text size reverts to the default.");
+    }
+  } catch {
+    rmSync(temp, { force: true });
+    notes.push("preferences.json could not be renamed and was left as it was; its note text size reverts to the default.");
   }
   for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {
     try { rmSync(path, { recursive: path === partial, force: true }); }

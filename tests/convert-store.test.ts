@@ -1161,3 +1161,22 @@ Database.prototype.query = function (sql, ...rest) {
   expect(report).toMatchObject({ ok: true, notes: ["preferences.json changed during the conversion and was left as it was; its note text size reverts to the default."] });
   expect(await readFile(join(source, "preferences.json"), "utf8")).toBe('{"commentTextSize":18}');
 });
+
+test("a preference rename that fails after the swap leaves the conversion committed, with a note", async () => {
+  const { root, source } = await formatFour();
+  // While the converted copy is written, the live preferences become unreadable (a folder in its place).
+  const preload = await inject(root, `import { Database } from "bun:sqlite";
+import { mkdirSync, rmSync } from "node:fs";
+const query = Database.prototype.query;
+let vacuums = 0;
+Database.prototype.query = function (sql, ...rest) {
+  if (typeof sql === "string" && sql.startsWith("VACUUM INTO") && ++vacuums === 2) { rmSync(${JSON.stringify(join(source, "preferences.json"))}); mkdirSync(${JSON.stringify(join(source, "preferences.json"))}); }
+  return query.call(this, sql, ...rest);
+};`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.stderr.toString()).toBe("");
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: true, notes: ["preferences.json could not be renamed and was left as it was; its note text size reverts to the default."] });
+  const store = new PrivateStore(join(source, "tether.sqlite"));
+  try { expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT }); }
+  finally { store.close(); }
+});
