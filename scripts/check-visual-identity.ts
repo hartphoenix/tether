@@ -46,7 +46,7 @@ try {
       const block = page.locator(selector).nth(index);
       await block.scrollIntoViewIfNeeded();
       await block.hover();
-      await block.locator('.wm-visual-comment').click();
+      await block.locator('.wm-visual-note').click();
       const dialog = page.locator('dialog.wm-diagram-viewer');
       await page.waitForFunction(() => document.querySelector('.wm-region-overlay')?.getAttribute('style')?.includes('pointer-events: auto'));
       const box = (await dialog.locator('.wm-region-overlay').boundingBox())!;
@@ -62,7 +62,7 @@ try {
       assert.equal(response.status(), 200, `${message}: ${await response.text()}`);
       await dialog.getByText('Saved', { exact: true }).waitFor();
       const threads = (await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[];
-      const thread = threads.find(t => t.comment.body === message)!;
+      const thread = threads.find(t => t.note.body === message)!;
       assert(thread, 'Saved thread missing');
       assert.equal(thread.anchor.projectionStart, locations[index]!.start);
       assert.equal(thread.anchor.projectionEnd, locations[index]!.end);
@@ -90,9 +90,9 @@ try {
         assert.match(await dialog.locator('.wm-thread-card').innerText(), new RegExp(`${kind} occurrence ${index + 1}`));
         await reopened.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached' });
-      } else assert.equal(await block.locator('.wm-visual-badge').count(), 0, 'Region attached to an uncommented occurrence');
+      } else assert.equal(await block.locator('.wm-visual-badge').count(), 0, 'Region attached to an occurrence without notes');
     }
-    assert.equal(await readFile(path, 'utf8'), body, 'Region comments modified Markdown');
+    assert.equal(await readFile(path, 'utf8'), body, 'Region notes modified Markdown');
     assert.deepEqual(errors, []);
     await reopened.close();
     console.log(`PASS ${process.env.ENGINE} ${kind}: second/third occurrence, daemon anchors, fresh-reader badges and isolated drawers`);

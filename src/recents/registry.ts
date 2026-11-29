@@ -377,7 +377,7 @@ export class RecentsRegistry {
         (!options.agentId || agent.receiverId === options.agentId) && (!options.roleId || agent.agentId === options.roleId))) continue;
       const view: FolioView = row.active ? "active" : "archive";
       if (options.view && options.view !== "all" && options.view !== view) continue;
-      const hasConversation = Boolean(this.database.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('comment','reply') LIMIT 1").get(row.id));
+      const hasConversation = Boolean(this.database.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('note','reply') LIMIT 1").get(row.id));
       let issue: FileIssue | null = null, missing = false, modifiedAt = row.body_mtime_ms, fileCreatedAt = row.created_at_ms;
       let name = row.title ?? basename(row.path).replace(/\.(md|markdown)$/i, "");
       if (row.machine_id !== this.localMachineId) {
@@ -428,7 +428,7 @@ export class RecentsRegistry {
     if (!this.database) return 0;
     try {
       const row = this.database.query(`SELECT COUNT(*) AS value FROM annotation_events e
-        WHERE e.document_id=? AND e.type='comment'
+        WHERE e.document_id=? AND e.type='note'
         AND NOT EXISTS (SELECT 1 FROM annotation_events d WHERE d.document_id=e.document_id
           AND d.type='delete' AND d.target_id=e.id)
         AND COALESCE((SELECT s.type FROM annotation_events s WHERE s.document_id=e.document_id
@@ -522,7 +522,7 @@ export class RecentsRegistry {
     const deleted: string[] = [];
     for (const found of await this.records(paths)) {
       const checkHistory = () => {
-        if (onlyWithoutConversation && this.database!.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('comment','reply') LIMIT 1").get(found.id)) throw Object.assign(new Error("This entry has conversation history. Archive it to keep the conversation."), { code: "conversation_present", status: 409 });
+        if (onlyWithoutConversation && this.database!.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('note','reply') LIMIT 1").get(found.id)) throw Object.assign(new Error("This entry has conversation history. Archive it to keep the conversation."), { code: "conversation_present", status: 409 });
       };
       checkHistory();
       await this.deletePrivateData(found.path, onlyWithoutConversation, found.id);

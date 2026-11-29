@@ -65,7 +65,7 @@ export function renderSafeMarkdown(source: string, options: { documentLinks?: bo
     }
     if (node.type === 'inlineCode') { const code = document.createElement('code'); code.textContent = node.value; return code; }
     if (node.type === 'table') {
-      const wrapper = document.createElement('div'); wrapper.className = 'wm-comment-table';
+      const wrapper = document.createElement('div'); wrapper.className = 'wm-note-table';
       const table = document.createElement('table');
       node.children.forEach((row, index) => {
         const tr = document.createElement('tr');
@@ -86,7 +86,7 @@ export function renderSafeMarkdown(source: string, options: { documentLinks?: bo
     if (node.type === 'list' && node.ordered && node.start != null) element.setAttribute('start', String(node.start));
     if (node.type === 'listItem' && node.checked != null) {
       const check = document.createElement('input'); check.type = 'checkbox'; check.checked = node.checked; check.disabled = true;
-      check.setAttribute('aria-label', node.checked ? 'Completed' : 'Not completed'); element.className = 'wm-comment-task'; element.append(check);
+      check.setAttribute('aria-label', node.checked ? 'Completed' : 'Not completed'); element.className = 'wm-note-task'; element.append(check);
     }
     if ('children' in node) element.append(...node.children.map(render));
     return element;

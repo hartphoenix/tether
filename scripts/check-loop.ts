@@ -119,7 +119,7 @@ try {
   await passage.waitFor();
   await page.waitForFunction(() => !document.querySelector<HTMLElement>("#editor")!.inert);
 
-  // Step 2. Comment on a selection and verify the anchor through review.
+  // Step 2. Add a note to a selection and verify the anchor through review.
   await editor.focus();
   await passage.evaluate(paragraph => {
     const text = paragraph.firstChild;
@@ -135,18 +135,18 @@ try {
     selection.addRange(range);
     document.dispatchEvent(new Event("selectionchange"));
   });
-  await page.locator('[data-toolbar-item="comment"]').click();
-  const composer = page.locator(".wm-comment-popover");
-  await composer.locator("textarea").fill("Loop comment");
+  await page.locator('[data-toolbar-item="note"]').click();
+  const composer = page.locator(".wm-note-popover");
+  await composer.locator("textarea").fill("Loop note");
   await composer.getByRole("button", { name: "Add note", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
   const review = data<Review>(await tool("review", { doc: path, name: "Loop observer" }));
-  const anchored = review.threads.find(({ quote, messages }) => quote === "first passage" && messages?.[0]?.body === "Loop comment");
-  assert(anchored, "review did not return the comment on the selected passage");
+  const anchored = review.threads.find(({ quote, messages }) => quote === "first passage" && messages?.[0]?.body === "Loop note");
+  assert(anchored, "review did not return the note on the selected passage");
   const threadId = anchored.id;
 
   // Step 3. Assign Go from the clipboard and accept its signal as the test host.
-  const railToggle = page.locator("#comment");
+  const railToggle = page.locator("#note");
   const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
   await empty.waitFor({ state: "attached" });
   if (!await empty.isVisible()) await railToggle.click();
@@ -194,7 +194,7 @@ try {
   assert(carried, "The Go did not carry the review");
   const turnReview = JSON.parse(carried) as Review;
   assert(turnReview.threads.some(({ id, messages }) =>
-    id === threadId && messages?.[0]?.body === "Loop comment"), "The Go did not carry the comment");
+    id === threadId && messages?.[0]?.body === "Loop note"), "The Go did not carry the note");
   assert.equal(await tool("reply", { doc: path, thread: threadId, body: "Reply through the tools", name: actor }, "loop"), "ok");
   const replyFile = join(directory, "reply.md");
   await writeFile(replyFile, "Reply through the CLI");
@@ -342,4 +342,4 @@ try {
   }
 }
 
-console.log("Loop check passed: open, comment, join from the copied prompt, Go carrying the comment, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, a reader edit in the agent's next changes, acknowledge, the agent's own edit in the reader, recorded moves the view follows, archives restored by add, and leave.");
+console.log("Loop check passed: open, note, join from the copied prompt, Go carrying the note, replies through tools and CLI with no call first, Go ending when the host reports the turn finished, reader update, resolve, a reader edit in the agent's next changes, acknowledge, the agent's own edit in the reader, recorded moves the view follows, archives restored by add, and leave.");

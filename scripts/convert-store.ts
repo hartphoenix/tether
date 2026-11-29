@@ -577,26 +577,31 @@ function definitions(db: Database): Map<string, string> {
     .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
 }
 
-/** The format of a store to convert: 0, from before the rebuild, 2, from the first rebuild, or 3, from the second. */
-function sourceFormat(db: Database): 0 | 2 | 3 {
+/** The format of a store to convert: 0, from before the rebuild, or 2, 3 or 4, from the rebuild's earlier formats. */
+function sourceFormat(db: Database): 0 | 2 | 3 | 4 {
   const format = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
   if (format === 0) return 0;
-  if (format !== 2 && format !== 3) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
-  // Format 3 is format 2 plus its addition, which no later change edits.
-  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); if (format === 3) addFormatThree(fresh); return definitions(fresh); });
+  if (format !== 2 && format !== 3 && format !== 4) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
+  // Each later format is format 2 plus its additions, which no later change edits.
+  const expected = withDatabase(new Database(":memory:"), fresh => {
+    fresh.exec(formatTwoSchema);
+    if (format >= 3) addFormatThree(fresh);
+    if (format >= 4) addFormatFour(fresh);
+    return definitions(fresh);
+  });
   const actual = definitions(db);
   const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort();
   if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown });
   return format;
 }
 
-/** Format 2 or 3 to the current format: the copied store gains the later formats' tables, and every row it held stays as it was. */
-function addTables(source: Database, target: Database, format: 2 | 3, progress: Progress) {
+/** Format 2, 3 or 4 to the current format's tables: the copied store gains the later formats' tables, and every row it held stays as it was. */
+function addTables(source: Database, target: Database, format: 2 | 3 | 4, progress: Progress) {
   const tables = source.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(({ name }) => name);
   const count = (db: Database) => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(db, table)]));
   const before = count(source);
   if (format === 2) addFormatThree(target);
-  addFormatFour(target);
+  if (format !== 4) addFormatFour(target);
   target.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
   progress.step = "counts";
   const after = Object.fromEntries(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
@@ -607,6 +612,61 @@ function addTables(source: Database, target: Database, format: 2 | 3, progress: 
   const differences = compareCounts(before, after);
   if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${differences.join(", ")}.`, counts });
   return { counts, notCarried: {}, notes: [] as string[] };
+}
+
+/**
+ * Format 5: Tether's annotation event type "comment" becomes "note", in each event's `type` column
+ * and its payload's `type`; nothing else in the store is touched. Checked against the backup apart
+ * from the UPDATE: every event row, keyed by document and sequence from each side on its own, must
+ * equal the backup's in every column once only those two type values are mapped, and each row's
+ * column must name the same type as its payload.
+ */
+function renameNotes(source: Database, target: Database): { counts: Pairs; byType: { before: Record<string, number>; after: Record<string, number> } } {
+  target.exec(`UPDATE annotation_events SET type='note', payload_json=json_set(payload_json,'$.type','note') WHERE type='comment'`);
+  const columns = target.query<{ name: string }, []>("PRAGMA table_info(annotation_events)").all().map(column => column.name);
+  const hasEvents = !!source.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='annotation_events'").get();
+  const renamed = (type: unknown) => type === "comment" ? "note" : type;
+  const read = (db: Database, map: boolean) => new Map(db.query<Row, []>(`SELECT ${columns.join(",")} FROM annotation_events ORDER BY document_id, seq`).all().map(row => {
+    const payload = JSON.parse(String(row.payload_json));
+    const value: Record<string, unknown> = { ...row, payload_json: map ? { ...payload, type: renamed(payload.type) } : payload, type: map ? renamed(row.type) : row.type };
+    return [`${row.document_id}:${row.seq}`, value] as const;
+  }));
+  const old = hasEvents ? read(source, false) : new Map(), expected = hasEvents ? read(source, true) : new Map(), now = read(target, false);
+  const differing = [...new Set([...expected.keys(), ...now.keys()])].filter(key => !Bun.deepEquals(expected.get(key), now.get(key), true)).sort();
+  // Every converted event's column names the same type as its payload.
+  const disagreeing = [...now].filter(([, row]) => row.type !== (row.payload_json as { type?: unknown }).type).map(([key]) => key).sort();
+  const tally = (rows: Map<string, Record<string, unknown>>) => {
+    const byType: Record<string, number> = {};
+    for (const row of rows.values()) byType[String(row.type)] = (byType[String(row.type)] ?? 0) + 1;
+    return byType;
+  };
+  const byType = { before: tally(old), after: tally(now) };
+  const left = [...now.values()].filter(row => row.type === "comment" || (row.payload_json as { type?: unknown }).type === "comment").length;
+  const counts = { "events.renamedToNote": { before: byType.before.comment ?? 0, after: byType.after.note ?? 0 }, "events.namingComment": { before: 0, after: left } };
+  const failing = [...differing.map(key => `annotation_events ${key}`), ...disagreeing.map(key => `annotation_events ${key} type`), ...Object.entries(counts).filter(([, pair]) => pair.before !== pair.after).map(([key]) => key)];
+  if (failing.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${failing.join(", ")}.`, counts });
+  return { counts, byType };
+}
+
+/**
+ * Format 5's preference: the note text size, stored as `commentTextSize`, becomes `noteTextSize`
+ * (a value already under the new name wins). Checked apart from the change: the parsed result
+ * equals the original with only that key renamed. Bytes that aren't a JSON object, or that lack
+ * the old key, are carried unchanged.
+ */
+export function renamePreference(bytes: Buffer): { bytes: Buffer; renamed: number } {
+  let value: unknown;
+  try { value = JSON.parse(bytes.toString("utf8")); } catch { return { bytes, renamed: 0 }; }
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("commentTextSize" in value)) return { bytes, renamed: 0 };
+  const { commentTextSize, ...rest } = value as Record<string, unknown>;
+  const output = Buffer.from(JSON.stringify({ ...rest, noteTextSize: rest.noteTextSize ?? commentTextSize }));
+  const expected = { ...(value as Record<string, unknown>) };
+  expected.noteTextSize = expected.noteTextSize ?? expected.commentTextSize;
+  delete expected.commentTextSize;
+  if (!Bun.deepEquals(JSON.parse(output.toString("utf8")), expected, true)) {
+    throw new Refusal({ ok: false, error: "counts_differ", message: "Conversion checks differ: preferences.json.", counts: {} });
+  }
+  return { bytes: output, renamed: 1 };
 }
 
 /**
@@ -886,12 +946,20 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
         return target.transaction(() => {
           const result = format !== 0 ? addTables(source, target, format, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
-          return result;
+          const notes = renameNotes(source, target);
+          Object.assign(result.counts, notes.counts);
+          return { ...result, eventsByType: notes.byType };
         })();
       });
       progress.step = "retention";
       const versions = withDatabase(new Database(work), target => {
         target.exec("PRAGMA foreign_keys = ON");
+        // Format 4 already follows the retention rule; from it only values change, and every version stays.
+        if (format === 4) {
+          const stored = rowCount(target, "body_revisions");
+          target.query("VACUUM INTO ?").run(output);
+          return { before: stored, after: stored, baselines: rowCount(target, "body_baselines") };
+        }
         // The selection and the bodies it checks come from the backup, never the converted copy.
         const from = format === 0 ? legacySelection(source, schema) : source;
         const selection = selectVersions(from, now);
@@ -906,8 +974,11 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       progress.step = "copy";
       chmodSync(output, 0o600);
       const manifest: Record<string, string> = { [databaseName]: digest(readFileSync(output)) };
-      for (const [name, bytes] of files) {
+      let preferenceRenamed = 0;
+      for (const [name, original] of files) {
         if (!carriedFiles.includes(name) && !managedDocument(name)) continue;
+        const { bytes, renamed } = name === "preferences.json" ? renamePreference(original) : { bytes: original, renamed: 0 };
+        preferenceRenamed += renamed;
         writeBackupFile(partial, name, bytes);
         manifest[name] = digest(bytes);
       }
@@ -920,7 +991,10 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
       if (counts["rows.body_revisions"]) counts["rows.body_revisions"].after = kept.after;
       if (counts["rows.body_baselines"]) counts["rows.body_baselines"].after = baselines;
       result.notes.push(...publish());
-      return { ...result, versions: kept, size };
+      const { eventsByType, ...report } = result;
+      // What format 5 renamed, for the deploy's evidence: events by type before and after, and the preference key.
+      const renamed = { events: eventsByType, "preferences.json commentTextSize→noteTextSize": preferenceRenamed };
+      return { ...report, renamed, versions: kept, size };
     } catch (error) {
       removePartial(partial, progress);
       throw error;
@@ -982,12 +1056,26 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   // The rename above committed the conversion. A cleanup failure leaves the
   // rollback backup and reports the surviving path with the successful result.
   progress.step = "cleanup";
-  const leftovers: string[] = [];
+  const leftovers: string[] = [], notes: string[] = [];
+  // The renamed preferences go in place too, when the live file is still the one converted.
+  const preferences = join(directory, "preferences.json"), convertedPreferences = join(partial, "preferences.json");
+  try {
+    const wanted = fileInfo(convertedPreferences) && readFileSync(convertedPreferences);
+    const live = wanted && fileInfo(preferences) && readFileSync(preferences);
+    if (wanted && live && !live.equals(wanted)) {
+      // The staged copy is in the same folder: renaming it over the live file is atomic.
+      if (renamePreference(live).bytes.equals(wanted)) renameSync(convertedPreferences, preferences);
+      else notes.push(`The data is converted, but preferences.json changed during the conversion and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
+    }
+  } catch {
+    // The database is already converted: never fail the run here. The original file stays readable.
+    notes.push(`The data is converted, but preferences.json could not be updated and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
+  }
   for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {
     try { rmSync(path, { recursive: path === partial, force: true }); }
     catch { leftovers.push(basename(path)); }
   }
-  return leftovers.sort().map(name => `Conversion cleanup left ${name}.`);
+  return [...leftovers.sort().map(name => `Conversion cleanup left ${name}.`), ...notes];
 }
 
 /** Whether the old store is at its path: its link is gone (an undone rename moved it back) or names the same file. */

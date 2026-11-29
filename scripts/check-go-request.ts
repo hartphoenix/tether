@@ -40,7 +40,7 @@ try {
         await page.waitForFunction(theme => document.documentElement.dataset.wmTheme === theme, theme);
         const go = page.locator('.wm-turn-button[aria-label="Take the next turn: Builder"]');
         await go.waitFor({ state: "attached" });
-        if (!await go.isVisible()) await page.locator("#comment").click();
+        if (!await go.isVisible()) await page.locator("#note").click();
         const plus = page.getByRole("button", { name: "Add note: Builder", exact: true });
         await plus.waitFor();
         await page.waitForTimeout(500); // The drawer's opening motion.

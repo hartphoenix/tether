@@ -40,7 +40,7 @@ try {
   const blocks = page.locator('.milkdown-code-block');
   const diagram = blocks.first(), code = blocks.nth(1);
   await diagram.locator('.wm-mermaid svg').waitFor();
-  await diagram.locator('.wm-visual-comment.tether-tool-button').waitFor();
+  await diagram.locator('.wm-visual-note.tether-tool-button').waitFor();
   // Narrow only the document blocks; the desktop viewport and host stay unchanged.
   await page.addStyleTag({ content: '#editor[data-wm-designed] .ProseMirror { max-width: 900px; } .milkdown .milkdown-code-block { width: var(--test-code-width); max-width: 100%; box-sizing: border-box; }' });
   for (const theme of ['tether', 'tether-dark', 'paseo-midnight', 'custom-codebar'] as const) {
@@ -138,14 +138,14 @@ try {
   await viewer.waitFor();
   await closeWithEscape('Expand diagram');
   await diagram.getByRole('button', { name: 'Add note', exact: true }).click();
-  // Comment prepares/captures asynchronously. Escape before it is ready races
+  // Note prepares/captures asynchronously. Escape before it is ready races
   // selection startup and tests ordinary viewer dismissal instead of cancellation.
   await page.locator('.wm-diagram-viewer.is-selecting-region').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('.wm-diagram-viewer:not(.is-selecting-region)').waitFor();
-  assert(await viewer.isVisible(), 'Comment: cancelling selection must keep the viewer open');
+  assert(await viewer.isVisible(), 'Note: cancelling selection must keep the viewer open');
   assert.equal(await viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Add note', exact: true }).getAttribute('aria-pressed'), 'false');
-  await closeWithEscape('Comment after cancelling selection');
+  await closeWithEscape('Note after cancelling selection');
   await code.locator('.language-button').click();
   await code.locator('.language-list-item').filter({ hasText: /^JavaScript$/ }).click();
   await code.getByRole('button', { name: 'Language: JavaScript', exact: true }).waitFor();

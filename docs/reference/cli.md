@@ -20,7 +20,7 @@ Ten commands make up what an agent does with Tether. Eight are also the agent to
 tether review <doc> [--all] [--continuation <c>]
 tether thread <doc> <thread> [--continuation <c>]
 tether reply <doc> <thread> [--body <text> | --body-file <f>] [--resolve | --reopen]
-tether comment <doc> --quote <text> (--body <text> | --body-file <f>) [--prefix <p>] [--suffix <s>]
+tether note <doc> --quote <text> (--body <text> | --body-file <f>) [--prefix <p>] [--suffix <s>]
 tether acknowledge <doc>
 tether add <doc>... [--name <n>]
 tether moved <doc> <to>
@@ -29,7 +29,7 @@ tether join <handoff>
 tether wait <doc> [--after <c>] [--timeout <s>]
 ```
 
-`<doc>` is a Markdown path or `id:UUID`, including the ID in a Go message. `--body-file` reads the text from a file, or from stdin for `-`. `review`, `reply`, `comment` and `add` take `--name`, the agent's name (see [Agent identity](#agent-identity)). Every command takes `--agent`, only when Tether issued the agent an ID, and `--json`.
+`<doc>` is a Markdown path or `id:UUID`, including the ID in a Go message. `--body-file` reads the text from a file, or from stdin for `-`. `review`, `reply`, `note` and `add` take `--name`, the agent's name (see [Agent identity](#agent-identity)). Every command takes `--agent`, only when Tether issued the agent an ID, and `--json`.
 
 **What a command prints.** A read (`review`, `thread`, `wait`) prints its data as JSON. A change prints its news and nothing else: one sentence, or JSON when it carries data, such as the messages a reply's author hadn't seen. A change with no news prints nothing. `--json` prints the whole result instead, in the protocol envelope described in [protocol details](protocol.md#responses-and-diagnostics).
 
@@ -37,34 +37,34 @@ tether wait <doc> [--after <c>] [--timeout <s>]
 
 ### review and thread
 
-`review` is what's new on a document since the agent last acknowledged it: the lines others changed, as `changes`, and each thread with messages the agent hasn't been shown, in the order they began. `--all` adds the threads with nothing new. An open thread carries `id`, its passage as `quote`, and its new messages after the one they follow, each with `author` and `body`; `earlier` counts the older ones. `author` is the agent's name, or `you` for the human. A resolved or deleted thread is one line, `{id, status}`. A passage that can no longer be found is marked `orphaned: true`; a comment on an image or diagram says which with `visual`. A message longer than 4 KiB arrives cut, with `truncated: true`; `thread` returns it whole.
+`review` is what's new on a document since the agent last acknowledged it: the lines others changed, as `changes`, and each thread with messages the agent hasn't been shown, in the order they began. `--all` adds the threads with nothing new. An open thread carries `id`, its passage as `quote`, and its new messages after the one they follow, each with `author` and `body`; `earlier` counts the older ones. `author` is the agent's name, or `you` for the human. A resolved or deleted thread is one line, `{id, status}`. A passage that can no longer be found is marked `orphaned: true`; a note on an image or diagram says which with `visual`. A message longer than 4 KiB arrives cut, with `truncated: true`; `thread` returns it whole.
 
 ```sh
 tether review /path/to/doc.md
 tether thread /path/to/doc.md THREAD_ID
 ```
 
-A page holds whole threads. `continuation` appears only when threads didn't fit; `--continuation` with it returns the rest. `thread` returns one thread with every message whole, a page at a time when they don't fit, and `status: "resolved"` when it is. A comment on an image or diagram carries `image`, the path of a PNG in Tether's private store with the commented region marked; open it with your image tool.
+A page holds whole threads. `continuation` appears only when threads didn't fit; `--continuation` with it returns the rest. `thread` returns one thread with every message whole, a page at a time when they don't fit, and `status: "resolved"` when it is. A note on an image or diagram carries `image`, the path of a PNG in Tether's private store with the noted region marked; open it with your image tool.
 
 What `review` and `thread` return counts as shown to the agent: a reply acknowledges its thread that far, and so does `acknowledge`.
 
-### reply, comment and acknowledge
+### reply, note and acknowledge
 
 ```sh
 tether reply /path/to/doc.md THREAD_ID --body "Done: the limit is now 20 MB."
 tether reply /path/to/doc.md THREAD_ID --body-file /tmp/reply.md --resolve
 tether reply /path/to/doc.md THREAD_ID --reopen
-tether comment /path/to/doc.md --quote "the limit" --suffix " is 20 MB" --body "Why this number?"
+tether note /path/to/doc.md --quote "the limit" --suffix " is 20 MB" --body "Why this number?"
 tether acknowledge /path/to/doc.md
 ```
 
 A reply acknowledges its thread as far as Tether had shown it to the agent. A message the agent hadn't seen comes back in the reply's result as `messages`, and stays new. `--resolve` resolves the thread after the reply, and `--reopen` reopens it before; either works without `--body`.
 
-`comment` starts a thread on a passage. `--quote` is the passage as it reads rendered, without Markdown syntax. When it repeats, add the words just before it with `--prefix` or just after it with `--suffix`. A quote that still repeats is refused with `candidates`, each with up to 120 characters before and after it as `prefix` and `suffix`; either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`. `--json` gives the new thread's ID as `thread`.
+`note` starts a thread on a passage. `--quote` is the passage as it reads rendered, without Markdown syntax. When it repeats, add the words just before it with `--prefix` or just after it with `--suffix`. A quote that still repeats is refused with `candidates`, each with up to 120 characters before and after it as `prefix` and `suffix`; either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`. `--json` gives the new thread's ID as `thread`.
 
 When a Go's turn ends, Tether acknowledges what the Go carried. After a review the agent started itself, `acknowledge` records the changes it showed and the threads it didn't reply to: it acknowledges the last review Tether showed the agent, and the threads it read whole with `thread`. The [protocol reference](protocol.md#acknowledging) gives the rules.
 
-**A repeat is applied once.** A reply repeated by the same agent, in the same thread, with the same text, within ten minutes, isn't applied again; neither is a comment repeated on the same passage with the same text. The repeat succeeds and prints «Your earlier identical reply landed; this one wasn't applied.» (or «comment»). There are no operation IDs.
+**A repeat is applied once.** A reply repeated by the same agent, in the same thread, with the same text, within ten minutes, isn't applied again; neither is a note repeated on the same passage with the same text. The repeat succeeds and prints «Your earlier identical reply landed; this one wasn't applied.» (or «note»). There are no operation IDs.
 
 Acknowledgement records what the agent has reviewed. Resolution records whether the human still needs to read or act on a thread.
 
@@ -116,7 +116,7 @@ How a press reaches the agent depends on its session's host:
 
 - **Paseo:** the Tether Paseo plugin sends the Go message into the session, steering a running turn. The plugin must be connected.
 - **cmux:** Claude Code sessions in cmux 0.65.2 or later. Tether sends the Go message as a cmux agent message (`agent.message.send`, the text as its JSON body). cmux delivers it through Claude Code's own hooks: an idle session wakes with it as a system reminder. Nothing is typed into the terminal, so the press can't land in a draft or in another tool's input. Before sending, Tether requires cmux's hook record for the session (`cmux hooks setup`), the recorded agent process still running with its recorded start time, and the hook reporting the agent idle. A press for a busy agent is held.
-  Codex sessions in cmux use the same delivery with a different route: Tether runs `codex queue --thread <session> --message <go>`, the message one argument to a process started without a shell, which adds it to the thread's server-side queue on Codex's shared app-server daemon. An idle thread starts a turn at once, and the composer and any draft are never touched. Tether queues only when the Codex process is a proven client of that daemon: one of its sockets is a connection the daemon accepted on its control socket. Codex runs embedded, without the daemon, when it gets any `-c` override, `--profile` or `--no-daemon`. cmux's launch wrapper adds `-c hooks.*` unless `cmux hooks codex install` has installed cmux's hooks. A line queued for a thread the daemon hasn't loaded would be stored until a later resume. For an embedded Codex, the cmux bridge instead types one line, `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`, built from IDs only and carrying no comments, since a typed newline would submit and control characters would act. It uses `cmux paste --submit` only when cmux's `surface.input_state` shows an agent at an empty prompt (`state: "empty"`, `lifecycle: "idle"`, nothing blocking typing, no dialog). cmux also refuses to paste over a draft or into a dialog. Any other state, including an unrecognized prompt, leaves the press for `tether wait`. A failed paste or a line left in the prompt is never resent; the press counts as sent.
+  Codex sessions in cmux use the same delivery with a different route: Tether runs `codex queue --thread <session> --message <go>`, the message one argument to a process started without a shell, which adds it to the thread's server-side queue on Codex's shared app-server daemon. An idle thread starts a turn at once, and the composer and any draft are never touched. Tether queues only when the Codex process is a proven client of that daemon: one of its sockets is a connection the daemon accepted on its control socket. Codex runs embedded, without the daemon, when it gets any `-c` override, `--profile` or `--no-daemon`. cmux's launch wrapper adds `-c hooks.*` unless `cmux hooks codex install` has installed cmux's hooks. A line queued for a thread the daemon hasn't loaded would be stored until a later resume. For an embedded Codex, the cmux bridge instead types one line, `tether-turn: take your next turn on document id:DOCUMENT_ID signal SIGNAL_ID`, built from IDs only and carrying no notes, since a typed newline would submit and control characters would act. It uses `cmux paste --submit` only when cmux's `surface.input_state` shows an agent at an empty prompt (`state: "empty"`, `lifecycle: "idle"`, nothing blocking typing, no dialog). cmux also refuses to paste over a draft or into a dialog. Any other state, including an unrecognized prompt, leaves the press for `tether wait`. A failed paste or a line left in the prompt is never resent; the press counts as sent.
 - **Other terminals,** and cmux sessions without a mapped surface: presses wait for [`tether wait`](#wait). `add` and `join` tell such a session the command to keep running.
 
 If any cmux check fails, the bridge can't be reached, or cmux or `codex queue` refuses the message (for example, an older cmux, agent messages turned off, or a Codex daemon without `thread/queue/add`), the press returns to `tether wait` and the Go button explains why. A refused message is never stored, so nothing arrives later. A message the system can't hand to cmux or `codex queue` at all (too large for a process argument, or holding a NUL character) fails the Go with that reason; it is never cut or replaced by the short line.
@@ -141,7 +141,7 @@ Paseo's server plugin owns delivery, independently of the app and model. A Go bu
 
 Accepted presses and receipts persist in private SQLite. After sleep, daemon restart or plugin reload, the adapter reconnects and resumes never-dispatched signals. A claim is recorded before sending. When a send's answer is lost, the adapter settles it by checking, cheapest first: the agent's first call on the document, then the recipient's timeline after its saved pre-send position and Paseo's durable receipt, retried briefly. Found, the Go arrived. Proven absent (the whole range read), it is sent once more, byte for byte with the same message ID, which Paseo also deduplicates. Otherwise it fails, and pressing again is safe. A Go ends when the plugin reports the agent idle, or failed when Paseo reports the turn failed.
 
-The Go message ends with `<tether-turn path="ABSOLUTE_PATH" document-id="UUID" signal-id="UUID" agent="NAME" />`. Before it, `<tether-review>` holds the agent's review as `review` returns it, whole, with every new comment and its passage and no size limit set by Tether; `<` inside it is escaped as `<`. Captured annotations come first. Paseo displays a Tether document chip and hides the review. Sends carry `messageId: signalId` and `activeTurnBehavior: "steer"`: Paseo's send setting lives in its app, which the plugin can read only from an open composer's internal props. Permission requests and archived/missing agents remain visible, and host events restore availability without model polling.
+The Go message ends with `<tether-turn path="ABSOLUTE_PATH" document-id="UUID" signal-id="UUID" agent="NAME" />`. Before it, `<tether-review>` holds the agent's review as `review` returns it, whole, with every new note and its passage and no size limit set by Tether; `<` inside it is escaped as `<`. Captured annotations come first. Paseo displays a Tether document chip and hides the review. Sends carry `messageId: signalId` and `activeTurnBehavior: "steer"`: Paseo's send setting lives in its app, which the plugin can read only from an open composer's internal props. Permission requests and archived/missing agents remain visible, and host events restore availability without model polling.
 
 The startup connection uses the installed Paseo CLI connector and SDK because the current plugin context only provides its API inside callbacks. This compatibility seam is verified against Paseo 0.11.4; the relevant 0.11.2 source contracts are unchanged. No credentials are sent in URLs or CLI output.
 
@@ -151,7 +151,7 @@ Annotations are captured at press time, so later drafts stay for the next send. 
 
 ## Folio and file operations
 
-Conversations have stable document IDs; local commands also accept canonical file paths. If you move a file outside Tether, Folio marks it; click its row and choose the file, or run `tether folio locate`. An agent that moved the file records it with [`moved`](#add-moved-and-leave). Tether treats annotation footers already in a Markdown file as file content; it doesn't import their comments.
+Conversations have stable document IDs; local commands also accept canonical file paths. If you move a file outside Tether, Folio marks it; click its row and choose the file, or run `tether folio locate`. An agent that moved the file records it with [`moved`](#add-moved-and-leave). Tether treats annotation footers already in a Markdown file as file content; it doesn't import their notes.
 
 Use `folio list --view active --open-threads` to find active entries with open conversations. Omit `--view active` to include archived entries. Focused help lists directory and repository filters and sort options. Address documents by path, since positions in the recent list can change.
 
@@ -225,6 +225,6 @@ The result's `bundle` lists each part with its `state`: `ok`, `changed`, `failed
 
 ## Visual evidence
 
-A comment on an image or diagram has a visual anchor. `review` marks its thread with `visual`, the kind of block, and `thread` returns `image`: the path of a private PNG, at most 1200 pixels on its longest side, with the commented region numbered on it, together with the other comments' regions on the same picture. Load it with the agent's image tool. A comment whose saved picture is missing reads without `image`.
+A note on an image or diagram has a visual anchor. `review` marks its thread with `visual`, the kind of block, and `thread` returns `image`: the path of a private PNG, at most 1200 pixels on its longest side, with the noted region numbered on it, together with the other notes' regions on the same picture. Load it with the agent's image tool. A note whose saved picture is missing reads without `image`.
 
-Visual anchors extend quote locators with a versioned `visual` record: kind, source identity, original occurrence count, layout revision, evidence hash, pixel dimensions, optional SVG viewBox and normalized rectangle. Package version 2 carries retained events and their referenced evidence; version 1 remains supported for text reviews. Unknown package versions and visual-anchor versions are rejected.
+Visual anchors extend quote locators with a versioned `visual` record: kind, source identity, original occurrence count, layout revision, evidence hash, pixel dimensions, optional SVG viewBox and normalized rectangle. Tether writes package version 3, which carries retained events and their referenced evidence when a thread has visual anchors or reattachment history. Versions 1 and 2, from earlier versions, still import: what they named "comment" is read as `note`. Unknown package versions and visual-anchor versions are rejected.

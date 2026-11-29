@@ -35,7 +35,7 @@ async function selectPassage(page: Page) {
   });
   await page.mouse.move(rect.x + 1, rect.y); await page.mouse.down();
   await page.mouse.move(rect.right, rect.y, { steps: 6 }); await page.mouse.up();
-  await page.locator('[data-toolbar-item=comment]').dispatchEvent('pointerdown');
+  await page.locator('[data-toolbar-item=note]').dispatchEvent('pointerdown');
 }
 try {
   await daemon.ready;
@@ -46,7 +46,7 @@ try {
     try {
       for (const theme of ['tether', 'tether-dark', 'paseo-midnight', 'custom-canvas'] as const) {
         const path = join(root, `${engineName}-${theme}.md`);
-        await writeFile(path, '# Document canvas\n\nA selected passage holds a comment until its agent receives it.\n\nComments keep their place in the document, and the drawer holds the conversation.\n');
+        await writeFile(path, '# Document canvas\n\nA selected passage holds a note until its agent receives it.\n\nNotes keep their place in the document, and the drawer holds the conversation.\n');
         const grant = await daemon.service.open(path);
         const threads = async () => ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[]).filter(thread => !thread.deleted);
         let page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
@@ -61,7 +61,7 @@ try {
         const design = builtInDesign(theme) ?? custom;
         await page.waitForFunction(design => document.documentElement.dataset.wmTheme === design.base
           && document.documentElement.style.getPropertyValue('--wm-color-primary') === design.colors.primary, design);
-        const composer = page.locator('.wm-comment-popover');
+        const composer = page.locator('.wm-note-popover');
         const highlight = page.locator('.wm-annotation-highlight[data-wm-annotation-id]').first();
         const badge = page.locator('.wm-annotation-count').first();
         const rail = page.locator('.wm-annotation-rail');
@@ -89,7 +89,7 @@ try {
         await composer.locator('textarea').press('Escape');
         await page.locator('.ProseMirror h1').click();
         assert.equal(await composer.locator('textarea').inputValue(), 'Please clarify this passage.');
-        await screenshot('comment-window');
+        await screenshot('note-window');
         await composer.locator('textarea').press('Meta+Enter');
         await composer.waitFor({ state: 'hidden' }); await highlight.waitFor();
         assert.equal(await page.locator('.wm-annotation-rail').getAttribute('data-open'), 'false');
@@ -136,10 +136,10 @@ try {
         await composer.getByRole('button', { name: 'Save', exact: true }).click();
         await composer.waitFor({ state: 'hidden' });
         let thread = (await threads())[0]!;
-        assert.equal(thread.comment.body, 'Updated before receipt.');
+        assert.equal(thread.note.body, 'Updated before receipt.');
         await deselected('floating Save');
         assert.equal(await highlight.evaluate(node => getComputedStyle(node).backgroundColor), original.color);
-        await badge.click(); assert.equal(await composer.locator('textarea').inputValue(), thread.comment.body);
+        await badge.click(); assert.equal(await composer.locator('textarea').inputValue(), thread.note.body);
         await composer.getByRole('button', { name: 'Delete', exact: true }).click();
         await composer.waitFor({ state: 'hidden' }); await highlight.waitFor({ state: 'hidden' });
         assert.equal((await threads()).length, 0);
@@ -157,37 +157,37 @@ try {
         const receivedEditor = rail.locator('[data-message-id] textarea');
         await receivedEditor.waitFor();
         assert.equal(await receivedEditor.inputValue(), 'Unsaved at acknowledgement.');
-        assert.equal((await threads())[0]!.comment.body, 'Ready for receipt.');
+        assert.equal((await threads())[0]!.note.body, 'Ready for receipt.');
         await badge.click(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at acknowledgement.');
         await rail.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.locator('#comment').click(); await deselected('acknowledgement drawer close');
+        await page.locator('#note').click(); await deselected('acknowledgement drawer close');
         // A reply also ends unreceived editing; existing drawer editing remains available.
         await daemon.service.appendEvent({ type: "delete",  documentId: grant.documentId, actor: 'human', threadId: thread.id, targetId: thread.id });
         await highlight.waitFor({ state: 'hidden' });
         await selectPassage(page); await composer.locator('textarea').fill('A second question.');
         await composer.locator('textarea').press('Meta+Enter'); await composer.waitFor({ state: 'hidden' });
         thread = (await threads())[0]!;
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         await page.locator('.wm-thread-summary').click();
         await page.locator('.wm-annotation-rail').getByRole('button', { name: 'Edit note', exact: true }).click();
         const edit = page.locator('.wm-annotation-rail [data-message-id] textarea');
         await edit.fill('Edited in the drawer.');
         await page.locator('.wm-annotation-rail').getByRole('button', { name: 'Save', exact: true }).click();
         await edit.waitFor({ state: 'hidden' });
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         await highlight.click(); await composer.waitFor();
         assert.equal(await composer.locator('textarea').inputValue(), 'Edited in the drawer.');
         await composer.locator('textarea').fill('Unsaved at reply.');
         await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'human', threadId: thread.id, body: 'A follow-up.' });
         await composer.waitFor({ state: 'hidden' });
         await receivedEditor.waitFor(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
-        assert.equal((await threads())[0]!.comment.body, 'Edited in the drawer.');
+        assert.equal((await threads())[0]!.note.body, 'Edited in the drawer.');
         await highlight.click(); assert.equal(await receivedEditor.inputValue(), 'Unsaved at reply.');
         await rail.getByRole('button', { name: 'Save', exact: true }).click();
         await receivedEditor.waitFor({ state: 'hidden' });
-        assert.equal((await threads())[0]!.comment.body, 'Unsaved at reply.');
+        assert.equal((await threads())[0]!.note.body, 'Unsaved at reply.');
         await deselected('drawer Save');
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         // Both received canvas targets must open the drawer and expand their thread.
         await highlight.click(); await selectedInDrawer(); await screenshot('drawer-open');
         await rail.locator('.wm-thread-card.is-active .wm-annotation-reply-form textarea').fill('Reply from the drawer.');
@@ -196,23 +196,23 @@ try {
         assert.ok((await threads())[0]!.replies.some(reply => reply.body === 'Reply from the drawer.'));
         await page.locator('.ProseMirror h1').click(); await deselected('post-reply caret placement');
         await rail.locator('.wm-thread-summary').click(); await selectedInDrawer();
-        await page.locator('#comment').click(); await deselected('drawer selection then close');
+        await page.locator('#note').click(); await deselected('drawer selection then close');
         await badge.click(); await selectedInDrawer();
         await page.locator('.ProseMirror h1').click(); await deselected('received highlight click-away');
         await highlight.click(); await selectedInDrawer();
         await page.keyboard.press('ArrowDown'); await deselected('keyboard caret movement');
         await badge.click(); await selectedInDrawer();
         await page.keyboard.press('Escape'); await deselected('drawer Escape');
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         // Selecting another thread restores the previous highlight; resolved highlights use the same selected skin.
         const secondSnapshot = await daemon.service.read(grant.documentId);
-        const exact = 'Comments keep their place', start = markdownProjection(secondSnapshot.body).indexOf(exact);
-        await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'agent:canvas', body: 'Another thread.', expectedBodyRevision: secondSnapshot.bodyRevision,
+        const exact = 'Notes keep their place', start = markdownProjection(secondSnapshot.body).indexOf(exact);
+        await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: 'agent:canvas', body: 'Another thread.', expectedBodyRevision: secondSnapshot.bodyRevision,
           anchor: { exact, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact.length, bodyRevision: secondSnapshot.bodyRevision } });
         const second = (await threads()).find(candidate => candidate.id !== thread.id)!;
         const otherHighlight = page.locator(`.wm-annotation-highlight[data-wm-annotation-id="${second.id}"]`);
         await otherHighlight.waitFor();
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         const appearance = (node: Element) => { const style = getComputedStyle(node); return { color: style.backgroundColor, glow: style.boxShadow, opacity: style.opacity }; };
         const unselectedOther = await otherHighlight.evaluate(appearance);
         await highlight.click(); await otherHighlight.click();
@@ -230,7 +230,7 @@ try {
         assert.notEqual(selectedResolved.glow, 'none');
         assert.equal(selectedResolved.opacity, '1');
         assert.equal(await highlight.evaluate(node => node.classList.contains('is-selected')), true);
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         // Exercise footnotes on their own document, without another workflow's body writes.
         const footnotePath = join(root, `${engineName}-${theme}-footnote.md`);
         await writeFile(footnotePath, '# Footnotes\n\nA passage for a footnote.\n');
@@ -264,10 +264,10 @@ try {
         await page.locator('.tether-review-inserted').first().waitFor();
         await page.locator('.tether-review-inserted').first().click({ button: 'right' });
         await page.getByRole('menuitem', { name: 'Add note', exact: true }).click();
-        const changeComposer = page.locator('.wm-comment-popover');
-        await changeComposer.locator('textarea').fill('A comment on this change.');
+        const changeComposer = page.locator('.wm-note-popover');
+        await changeComposer.locator('textarea').fill('A note on this change.');
         await changeComposer.locator('textarea').press('Meta+Enter'); await changeComposer.waitFor({ state: 'hidden' });
-        assert.ok(((await daemon.service.read(changeGrant.documentId)).annotations.threads as DerivedThread[]).some(thread => thread.comment.body === 'A comment on this change.'));
+        assert.ok(((await daemon.service.read(changeGrant.documentId)).annotations.threads as DerivedThread[]).some(thread => thread.note.body === 'A note on this change.'));
         assert.deepEqual(errors, []);
         console.log(`PASS ${engineName} ${theme}: selection color, stable badge, submit, reopen/edit/delete, drawer edit, live acknowledgement/reply, changes and footnotes`);
         for (const context of browser.contexts()) await context.close();

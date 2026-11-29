@@ -116,7 +116,7 @@ try {
   // A failed Go says why, on its button.
   daemon.hostTurns.lease("local", "fixture-host", "reader-errors");
   const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
-  if (!await empty.isVisible()) await page.locator("#comment").click();
+  if (!await empty.isVisible()) await page.locator("#note").click();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await empty.click();
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes(" join "));

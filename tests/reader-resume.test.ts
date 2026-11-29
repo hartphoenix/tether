@@ -75,8 +75,8 @@ test("the actual reader recovers its draft before post-mount requests, and prese
     expect(writes.filter(write => write.route === "api/draft").every(write => write.body.baseRevision === "original")).toBe(true);
     win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
     win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
-    doc.querySelector<HTMLButtonElement>("#comment")!.click();
-    expect(doc.querySelector("#comment")!.getAttribute("aria-pressed")).toBe("true");
+    doc.querySelector<HTMLButtonElement>("#note")!.click();
+    expect(doc.querySelector("#note")!.getAttribute("aria-pressed")).toBe("true");
     expect(doc.querySelector(".ProseMirror")).toBe(editor);
   } finally {
     win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: false }));

@@ -35,7 +35,7 @@ try {
   await page.goto((await daemon.launchView(grant.documentId)).url);
   const canvasSvg = page.locator('.milkdown-code-block .wm-pele svg');
   await canvasSvg.waitFor(); await page.evaluate(() => document.fonts.ready);
-  await page.locator('.milkdown-code-block .wm-visual-comment').click();
+  await page.locator('.milkdown-code-block .wm-visual-note').click();
   const viewer = page.locator('dialog.wm-diagram-viewer');
   await page.locator('dialog.is-selecting-region').waitFor();
   const viewerSvg = viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay)');
@@ -79,7 +79,7 @@ try {
   const wideBox = await canvasSvg.getAttribute('viewBox');
   const rail = page.locator('#annotations .wm-annotation-rail');
   for (const open of [true, false, true]) {
-    if (await rail.getAttribute('data-open') !== String(open)) await page.locator('#comment').click();
+    if (await rail.getAttribute('data-open') !== String(open)) await page.locator('#note').click();
     await page.waitForTimeout(500); // Observe through drawer motion and layout debounce.
     assert.equal(await canvasSvg.getAttribute('viewBox'), wideBox, 'Drawer movement must not reflow the copied diagram');
     await coversNodes(canvas);

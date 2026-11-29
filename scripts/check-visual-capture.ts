@@ -106,20 +106,20 @@ try {
             });
             if(!remountStable)throw Error('Mounted SVG IDs changed layout identity');
             for (const block of ['.milkdown-code-block', '.milkdown-image-block']) {
-                const icon = page.locator(`${block} .wm-visual-comment svg[data-tether-icon="comment"]`);
-                if (await icon.count() !== 1 || !await icon.locator('path').evaluateAll(paths => paths.every(path => getComputedStyle(path).fill === 'none'))) throw Error('Visual Comment must use the outlined lined bubble');
+                const icon = page.locator(`${block} .wm-visual-note svg[data-tether-icon="note"]`);
+                if (await icon.count() !== 1 || !await icon.locator('path').evaluateAll(paths => paths.every(path => getComputedStyle(path).fill === 'none'))) throw Error('Visual Note must use the outlined lined bubble');
             }
             let checkedStaleSave = false;
             for (const label of ['Expand diagram', 'image', 'Expand diagram']) {
                 if (label === 'image')
                     await page.locator('.milkdown-image-block').hover();
                 if (label === 'image')
-                    await page.locator('.milkdown-image-block .wm-visual-comment').click();
+                    await page.locator('.milkdown-image-block .wm-visual-note').click();
                 else
-                    await page.locator('.milkdown-code-block .wm-visual-comment').click();
+                    await page.locator('.milkdown-code-block .wm-visual-note').click();
                 const dialog = page.locator('dialog.wm-diagram-viewer');
                 await dialog.getByRole('button', { name: 'Add note', exact: true }).waitFor();
-                if (await dialog.locator('.wm-region-select svg[data-tether-icon="comment"]').count() !== 1) throw Error('Comment must use the shared lined bubble');
+                if (await dialog.locator('.wm-region-select svg[data-tether-icon="note"]').count() !== 1) throw Error('Note must use the shared lined bubble');
                 await page.waitForFunction(() => document.querySelector('.wm-region-overlay')?.getAttribute('style')?.includes('pointer-events: auto'));
                 await dialog.locator('.wm-region-overlay').click({ position: { x: 4, y: 4 } });
                 if (await dialog.locator('.wm-region-composer').count()) throw Error('A click created a region composer');
@@ -147,7 +147,7 @@ try {
                     await mark.evaluate(el => el.setAttribute('width', String(Number(el.getAttribute('width')) + 10)));
                     await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Add note', exact: true }).click();
                     await dialog.getByText('The visual changed. Cancel and select a new region.', { exact: true }).waitFor();
-                    if ((await daemon.service.read(grant.documentId)).annotations.threads?.length) throw Error('Stale visual comment was persisted');
+                    if ((await daemon.service.read(grant.documentId)).annotations.threads?.length) throw Error('Stale visual note was persisted');
                     await mark.evaluate((el, value) => { if (value === null) el.removeAttribute('width'); else el.setAttribute('width', value); }, width);
                     checkedStaleSave = true;
                 }
@@ -159,7 +159,7 @@ try {
             const snapshot = await daemon.service.read(grant.documentId);
             const threads = snapshot.annotations.threads! as import("../src/core/annotation-ledger").DerivedThread[];
             if (threads.length < 2)
-                throw Error('Visual comments not persisted');
+                throw Error('Visual notes not persisted');
             for(const thread of threads.slice(-2)){const r=thread.anchor.visual!.region;if(Math.abs(r.x-.1)>.02||Math.abs(r.y-.1)>.02||Math.abs(r.width-.5)>.02||Math.abs(r.height-.6)>.02)throw Error('Selection geometry did not account for the content transform');}
             for (const thread of threads) {
                 const overview = await daemon.service.visual(grant.documentId, thread.id);
@@ -187,7 +187,7 @@ try {
                 if(originalScale)root.style.setProperty('--wm-ui-scale',originalScale);else root.style.removeProperty('--wm-ui-scale');text.remove();return results;
             }, [interfaceScale.min,1,interfaceScale.max,1/interfaceScale.base].map(interfaceScaleFactor));
             for (const [text, visual] of sizing) if(JSON.stringify(text)!==JSON.stringify(visual))throw Error('Visual badge sizing differs from text badges');
-            // Current regions can be redrawn from an open comment editor without
+            // Current regions can be redrawn from an open note editor without
             // submitting or discarding its text, including consecutive redraws.
             for (const kind of ['mermaid', 'image'] as const) {
                 const thread = threads.find(thread => thread.anchor.visual!.kind === kind)!;
@@ -215,7 +215,7 @@ try {
                 await redraw.click();
                 await page.locator('dialog.is-selecting-region').waitFor();
                 await page.keyboard.press('Escape');
-                if (await field.inputValue() !== draft) throw Error('Cancelling redraw discarded the comment edit');
+                if (await field.inputValue() !== draft) throw Error('Cancelling redraw discarded the note edit');
                 // Escape also collapses thread selection; reopening retains the editor.
                 if (!await card.evaluate(node => node.classList.contains('is-expanded'))) await card.locator('.wm-thread-summary').click();
                 for (let attempt = 1; attempt <= 2; attempt++) {
@@ -228,21 +228,21 @@ try {
                     const response = await saved;
                     if (response.status() !== 200) throw Error(`Editor redraw failed: ${await response.text()}`);
                     await viewer.locator('.wm-region-composer').waitFor({state:'detached'});
-                    if (await field.inputValue() !== draft) throw Error('Redraw discarded the comment edit');
+                    if (await field.inputValue() !== draft) throw Error('Redraw discarded the note edit');
                     const updated = await daemon.service.thread(grant.documentId, thread.id);
-                    if (updated.thread.anchorHistory.length !== attempt || updated.thread.comment.body !== thread.comment.body) throw Error('Editor redraw must only replace this thread\'s region');
+                    if (updated.thread.anchorHistory.length !== attempt || updated.thread.note.body !== thread.note.body) throw Error('Editor redraw must only replace this thread\'s region');
                 }
                 await card.getByRole('button', { name: 'Save', exact: true }).click();
                 await field.waitFor({state:'detached'});
                 const edited = await daemon.service.thread(grant.documentId, thread.id);
-                if (edited.thread.comment.body !== draft) throw Error('Comment edit was not saved after redraw');
+                if (edited.thread.note.body !== draft) throw Error('Note edit was not saved after redraw');
                 await viewer.getByRole('button', {name:'Close',exact:true}).click(); await viewer.waitFor({state:'detached'});
             }
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             const reopened = page.locator('dialog.wm-diagram-viewer');
             await reopened.locator('.wm-thread-card.is-active').waitFor();
             if (await reopened.locator('.wm-thread-card').count() !== 2) throw Error('Viewer drawer must contain both diagram threads and exclude the image thread');
-            if (await reopened.getByRole('button', {name:'Close comment',exact:true}).count()) throw Error('Viewer drawer cards have close buttons');
+            if (await reopened.getByRole('button', {name:'Close note',exact:true}).count()) throw Error('Viewer drawer cards have close buttons');
             if (process.env.TETHER_VISUAL_ARTIFACT_DIR) await page.screenshot({path:join(process.env.TETHER_VISUAL_ARTIFACT_DIR, `drawer-${name}.png`), animations:'disabled'});
             const firstId = await reopened.locator('.wm-thread-card.is-active').getAttribute('data-thread-id');
             await reopened.locator('.wm-thread-card.is-active .wm-thread-summary').click();
@@ -255,7 +255,7 @@ try {
             await page.waitForFunction(() => document.querySelector('.wm-diagram-stage .wm-visual-badge')?.textContent === '2');
             await reopened.getByRole('button', {name:'Hide threads',exact:true}).click();
             await reopened.locator('.wm-annotation-rail').waitFor({state:'hidden'});
-            if (!await reopened.isVisible() || await reopened.locator('.wm-annotation-rail').isVisible()) throw Error('Closing comment should dismiss only the card');
+            if (!await reopened.isVisible() || await reopened.locator('.wm-annotation-rail').isVisible()) throw Error('Closing note should dismiss only the card');
             await reopened.locator('.wm-visual-badge').first().click();
             await reopened.getByRole('button', {name:'Hide threads',exact:true}).waitFor();
             const redraw = reopened.locator('.wm-diagram-controls').getByRole('button', { name: 'Reselect', exact: true });
@@ -271,13 +271,13 @@ try {
             });
             await page.keyboard.press('Escape');
             await reopened.waitFor({state:'detached'});
-            if (await page.locator('.wm-thread-popover').count()) throw Error('Escape left a visual comment card behind');
+            if (await page.locator('.wm-thread-popover').count()) throw Error('Escape left a visual note card behind');
             await page.waitForFunction(() => document.querySelector('.milkdown-code-block .wm-visual-badge')?.textContent === '2');
             await page.locator('.milkdown-code-block .wm-visual-badge').first().click();
             await reopened.getByRole('button', {name:'Hide threads',exact:true}).waitFor();
             await reopened.getByRole('button', {name:'Close',exact:true}).click();
             await reopened.waitFor({state:'detached'});
-            if (await page.locator('.wm-thread-popover').count()) throw Error('Closing viewer left a visual comment card behind');
+            if (await page.locator('.wm-thread-popover').count()) throw Error('Closing viewer left a visual note card behind');
             // A source edit should offer reattachment, while an unchanged visual must not.
             const beforeChange=await daemon.service.read(grant.documentId);
             await daemon.service.saveBody({ documentId: grant.documentId, body: beforeChange.body.replace('A[Start]', 'A[Changed start]'), expectedBodyRevision: beforeChange.bodyRevision, expectedLocationVersion: grant.locationVersion });
@@ -377,11 +377,11 @@ try {
             await corsPage.close();
             const textPath=join(root,'docs',`text-${name}.md`),textBody='Old quote.\n\nReplacement text.\n';
             await writeFile(textPath,textBody);const textGrant=await daemon.service.open(textPath);
-            const textCreated=await daemon.service.appendEvent({documentId: textGrant.documentId,type:'comment',actor:'human',body:'Reattach this',anchor:createAnchor('Old quote.\nReplacement text.',0,10,bodyRevision(textBody)),expectedBodyRevision:bodyRevision(textBody)});
+            const textCreated=await daemon.service.appendEvent({documentId: textGrant.documentId,type:'note',actor:'human',body:'Reattach this',anchor:createAnchor('Old quote.\nReplacement text.',0,10,bodyRevision(textBody)),expectedBodyRevision:bodyRevision(textBody)});
             const textId=(textCreated.annotations.threads[0] as {id:string}).id;
             await daemon.service.saveBody({documentId:textGrant.documentId,body:textBody.replace('Old quote.','Changed passage.'),expectedBodyRevision:bodyRevision(textBody),expectedLocationVersion:textGrant.locationVersion});
             await page.goto((await daemon.launchView(textGrant.documentId)).url);await page.waitForSelector('.ProseMirror p');
-            await page.locator('#comment').click();await page.locator('.wm-orphan-group .wm-thread-summary').click();
+            await page.locator('#note').click();await page.locator('.wm-orphan-group .wm-thread-summary').click();
             await page.getByRole('button',{name:'Reselect text',exact:true}).click();
             await page.keyboard.press('Escape');
             if(await page.locator('.wm-reselecting').count())throw Error('Text reselection did not cancel');
@@ -391,23 +391,23 @@ try {
             await page.waitForFunction(()=>!document.querySelector('.wm-reselecting'));
             const reattached=await daemon.service.thread(textGrant.documentId,textId);if(!reattached.thread.anchor.exact.includes('Replacement')||reattached.thread.anchorHistory.length!==1)throw Error('Text reselection lost its thread or anchor history');
             const checkboxPath=join(root,'docs',`checkbox-${name}.md`);
-            await writeFile(checkboxPath, 'Comment this passage.\n\n- [ ] Toggle after commenting\n');
+            await writeFile(checkboxPath, 'Note this passage.\n\n- [ ] Toggle after adding notes\n');
             const checkboxGrant=await daemon.service.open(checkboxPath);
             await page.goto((await daemon.launchView(checkboxGrant.documentId)).url);
             const passage=page.locator('.ProseMirror p').first();
             await passage.waitFor();
             const bounds=await passage.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);const b=r.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height};});
             await page.mouse.move(bounds.x+1,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width-1,bounds.y+bounds.height/2,{steps:6});await page.mouse.up();
-            await page.locator('[data-toolbar-item="comment"]').click();
+            await page.locator('[data-toolbar-item="note"]').click();
             const composer=page.locator('.wm-annotation-composer');
             await composer.locator('textarea').fill('Checkbox selection regression');
             await composer.getByRole('button',{name:'Add note',exact:true}).click();
             await composer.waitFor({state:'detached'});
             await page.locator('.milkdown-list-item-block .label-wrapper').click();
-            if(await page.evaluate(()=>Boolean(window.getSelection()?.toString()))) throw Error('Checkbox restored the commented text selection');
+            if(await page.evaluate(()=>Boolean(window.getSelection()?.toString()))) throw Error('Checkbox restored the noted text selection');
             if(!await page.locator('.wm-annotation-highlight').count()) throw Error('Checkbox removed the annotation highlight');
             if(errors.length)throw Error(errors.join('\n'));
-            console.log(`${name}: capture, stable identity, region comments, redraw, CORS limits, and text reattachment passed`);
+            console.log(`${name}: capture, stable identity, region notes, redraw, CORS limits, and text reattachment passed`);
         }
         finally {
             await browser.close();

@@ -40,7 +40,7 @@ test("one copied join command gives the session its role and its review, and rep
     expect((await f.cli(["join", handoff])).error.code).toBe("turn_host_unavailable");
     expect(f.daemon.hostTurns.subscriptions()).toHaveLength(0);
     f.lease();
-    expect((await f.cli(["comment", f.path, "--name", "human", "--quote", "Review this.", "--body", "Please review."], "human")).ok).toBe(true);
+    expect((await f.cli(["note", f.path, "--name", "human", "--quote", "Review this.", "--body", "Please review."], "human")).ok).toBe(true);
     const applied = await f.cli(["join", handoff]);
     expect(applied.ok).toBe(true);
     // Not named after the document, and not told to pass the ID Tether already knows.
@@ -317,7 +317,7 @@ test('Go-docs cannot remove a conversation and immediate archive requires confir
   const f = await fixture();
   try {
     const note = join(f.directory, 'note.txt'); await writeFile(note, 'Keep this conversation.');
-    expect((await f.cli(['comment', f.path, '--name', 'human', '--quote', 'Review this.', '--body-file', note], 'human')).ok).toBe(true);
+    expect((await f.cli(['note', f.path, '--name', 'human', '--quote', 'Review this.', '--body-file', note], 'human')).ok).toBe(true);
     const documentId = (await f.cli(['folio', 'list', '--view', 'all'])).data.files[0].id;
     const menu = (action: string, confirmed = false) => f.daemon.turnOperation('adapter', { action:'document-menu', hostId:'host', input:{ documentId, workspaceId:'workspace', action, confirmed } });
     await expect(menu('remove-entry', true)).rejects.toThrow('conversation history');
@@ -344,7 +344,7 @@ test("joined sessions keep MCP review under the Go role, known from the plugin U
       return { isError: result.isError, text: result.content[0].text as string };
     };
     expect((await call("review", { name: "Doc agent" }, "?callerAgentId=original")).isError).toBeUndefined();
-    expect((await call("comment", { name: "human", quote: "Review this", body: "Please review" })).text).toBe("ok");
+    expect((await call("note", { name: "human", quote: "Review this", body: "Please review" })).text).toBe("ok");
     const threadId = JSON.parse((await call("review", { all: true }, "?callerAgentId=original")).text).threads[0].id;
     const missing = await call("review", { name: "Doc agent" });
     expect(JSON.parse(missing.text).error).toEqual({ code: "agent_name_taken", message: 'Another agent is named "Doc agent". Pass a different name.' });

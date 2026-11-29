@@ -45,7 +45,7 @@ const annotations = createAnnotationUi({
   onReopen: thread => { threads = threads.map(t => t.id === thread.id ? { ...t, resolved: false } : t); update(); },
   onReply: ({ thread, body }) => { threads = threads.map(t => t.id === thread.id ? { ...t, replies: [...t.replies ?? [], { id: `reply-${Date.now()}`, actor: 'human', body, createdAt: '2026-10-26T12:10:00Z' }] } : t); update(); },
   onEdit: ({ thread, targetId, body }) => { threads = threads.map(t => t.id !== thread.id ? t : targetId === t.id ? { ...t, body } : { ...t, replies: t.replies?.map(r => r.id === targetId ? { ...r, body } : r) }); update(); },
-  onCreateComment: ({ anchor, body }) => { threads.push({ id: 'new-comment', actor: 'human', createdAt: '2026-10-26T12:10:00Z', body, anchor, unreceived: true }); update(); },
+  onCreateNote: ({ anchor, body }) => { threads.push({ id: 'new-note', actor: 'human', createdAt: '2026-10-26T12:10:00Z', body, anchor, unreceived: true }); update(); },
 });
 const crepe = new Crepe({ root, defaultValue: '# Threads drawer\n\n' + Array.from({ length: 30 }, (_, i) => `Passage ${i}: ` + 'This paragraph holds a conversation and enough surrounding words to keep the document readable. '.repeat(params.has('reflow') ? 4 : 1)).join('\n\n'), features: { [Crepe.Feature.BlockEdit]: false } });
 crepe.editor.use($prose(() => annotations.plugin));
@@ -70,5 +70,5 @@ update();
 view.dispatch(view.state.tr.setSelection(TextSelection.atStart(view.state.doc)));
 const railResize = createRailResize(document.querySelector('#workspace')!, document.querySelector('.wm-annotation-rail')!, async width => { (window as any).savedRailWidth = width; }, error => { throw error; });
 turns.update(['agent', 'second', 'third'].map(agentId => ({ agentId, state: 'ready' })));
-(window as any).audit = { annotations, canvas, view, turns, railResize, comment: () => annotations.openCommentComposer(anchor(0)), update };
+(window as any).audit = { annotations, canvas, view, turns, railResize, note: () => annotations.openNoteComposer(anchor(0)), update };
 (window as any).ready = true;

@@ -24,7 +24,7 @@ export type ContextMenuEntry = InsertMenuItem | { kind: "attribution"; label: st
 export interface SelectionUiOptions {
   insertItems?: () => InsertMenuItem[];
   onNotice: (message: string) => void;
-  onCodeComment?: (view: EditorView) => void;
+  onCodeNote?: (view: EditorView) => void;
   /** Items for a context menu at this event instead of the insert menu, or "handled" when the caller acted on it. */
   contextItems?: (view: EditorView, event: MouseEvent) => ContextMenuEntry[] | "handled" | null;
 }
@@ -101,10 +101,10 @@ class SelectionUi implements SelectionUiController {
 
   private readonly notice: (message: string) => void;
   private readonly insertItems: () => InsertMenuItem[];
-  private readonly codeComment: (view: EditorView) => void;
+  private readonly codeNote: (view: EditorView) => void;
   private readonly contextItems: NonNullable<SelectionUiOptions["contextItems"]>;
   private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && (this.overlay || this.codeCommentToolbar)) {
+    if (event.key === "Escape" && (this.overlay || this.codeNoteToolbar)) {
       event.preventDefault();
       this.close();
     }
@@ -116,8 +116,8 @@ class SelectionUi implements SelectionUiController {
   private overlay: HTMLElement | null = null;
   private overlayCleanup: (() => void) | null = null;
   private staleSelection = false;
-  private codeCommentToolbar: HTMLElement | null = null;
-  private codeCommentProvider: TooltipProvider | null = null;
+  private codeNoteToolbar: HTMLElement | null = null;
+  private codeNoteProvider: TooltipProvider | null = null;
   private editorView: EditorView | null = null;
   private selectionSnapshot: Selection | null = null;
   private destroyed = false;
@@ -125,7 +125,7 @@ class SelectionUi implements SelectionUiController {
   constructor(options: SelectionUiOptions) {
     this.notice = options.onNotice ?? NOOP;
     this.insertItems = options.insertItems ?? (() => []);
-    this.codeComment = options.onCodeComment ?? NOOP;
+    this.codeNote = options.onCodeNote ?? NOOP;
     this.contextItems = options.contextItems ?? (() => null);
     if (typeof document !== "undefined") {
       document.addEventListener("keydown", this.onDocumentKeydown, true);
@@ -135,7 +135,7 @@ class SelectionUi implements SelectionUiController {
 
   attachView(view: EditorView): void {
     this.editorView = view;
-    this.updateCodeCommentToolbar(view);
+    this.updateCodeNoteToolbar(view);
   }
 
   detachView(view: EditorView): void {
@@ -148,7 +148,7 @@ class SelectionUi implements SelectionUiController {
     this.overlayCleanup = null;
     this.overlay?.remove();
     this.overlay = null;
-    this.hideCodeCommentToolbar();
+    this.hideCodeNoteToolbar();
     this.selectionSnapshot = null;
   }
 
@@ -169,21 +169,21 @@ class SelectionUi implements SelectionUiController {
     this.editorView = view;
     this.selectionSnapshot = view.state.selection;
     const chosen = this.selectionSnapshot;
-    const popover = element("section", "wm-comment-popover wm-footnote-composer tether-comment-surface");
+    const popover = element("section", "wm-note-popover wm-footnote-composer tether-note-surface");
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", "Insert footnote");
-    const heading = element("h2", "tether-comment-title", "New footnote");
+    const heading = element("h2", "tether-note-title", "New footnote");
     const note = element("textarea");
     note.rows = 3;
     note.placeholder = "footnote text...";
     note.setAttribute("aria-label", "Footnote text");
-    const error = element("p", "tether-comment-error");
+    const error = element("p", "tether-note-error");
     error.setAttribute("role", "alert");
     error.hidden = true;
     const cancel = button("Cancel", "tether-button");
     const submit = button("Insert footnote", "tether-button primary");
     submit.type = "submit";
-    const actions = element("div", "tether-comment-actions");
+    const actions = element("div", "tether-note-actions");
     actions.append(cancel, submit);
     const form = element("form", "wm-annotation-form");
     form.append(heading, note, error, actions);
@@ -213,21 +213,21 @@ class SelectionUi implements SelectionUiController {
     this.editorView = view;
     this.selectionSnapshot = view.state.selection;
     const noteSelection = this.selectionSnapshot;
-    const popover = element("section", "wm-comment-popover tether-comment-surface");
+    const popover = element("section", "wm-note-popover tether-note-surface");
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", "Add review note");
-    const heading = element("h2", "tether-comment-title", "Add review note");
-    const context = element("p", "tether-comment-context", `Selected text: “${text.slice(0, 180)}${text.length > 180 ? "…" : ""}”`);
+    const heading = element("h2", "tether-note-title", "Add review note");
+    const context = element("p", "tether-note-context", `Selected text: “${text.slice(0, 180)}${text.length > 180 ? "…" : ""}”`);
     const textarea = element("textarea");
     textarea.rows = 5;
     textarea.placeholder = "Write a review note…";
     textarea.setAttribute("aria-label", "Review note");
-    const error = element("p", "tether-comment-error");
+    const error = element("p", "tether-note-error");
     error.setAttribute("role", "alert");
     error.hidden = true;
     const cancel = button("Cancel", "tether-button");
     const save = button("Add note", "tether-button primary");
-    const actions = element("div", "tether-comment-actions");
+    const actions = element("div", "tether-note-actions");
     actions.append(cancel, save);
     popover.append(heading, context, textarea, error, actions);
     cancel.addEventListener("click", () => this.close());
@@ -252,40 +252,40 @@ class SelectionUi implements SelectionUiController {
     textarea.focus();
   }
 
-  private updateCodeCommentToolbar(view: EditorView): void {
+  private updateCodeNoteToolbar(view: EditorView): void {
     const selection = view.state.selection;
     const root = view.dom.getRootNode() as Document | ShadowRoot;
     const active = root.activeElement;
     const codeBlock = active instanceof Element ? active.closest<HTMLElement>(".milkdown-code-block") : null;
     if (!view.editable || !codeBlock || !isCodeBlockTextSelection(selection)) {
-      this.hideCodeCommentToolbar();
+      this.hideCodeNoteToolbar();
       return;
     }
 
-    this.hideCodeCommentToolbar();
-    const toolbar = element("div", "milkdown-toolbar wm-code-comment-toolbar");
+    this.hideCodeNoteToolbar();
+    const toolbar = element("div", "milkdown-toolbar wm-code-note-toolbar");
     toolbar.dataset.show = "true";
     toolbar.setAttribute("role", "toolbar");
     toolbar.setAttribute("aria-label", "Selection actions");
-    const comment = button("", "toolbar-item");
-    comment.dataset.toolbarItem = "comment";
-    comment.title = "Add note";
-    comment.setAttribute("aria-label", "Add note");
-    comment.innerHTML = reviewNoteIconSvg;
-    comment.addEventListener("pointerdown", (event) => {
+    const note = button("", "toolbar-item");
+    note.dataset.toolbarItem = "note";
+    note.title = "Add note";
+    note.setAttribute("aria-label", "Add note");
+    note.innerHTML = reviewNoteIconSvg;
+    note.addEventListener("pointerdown", (event) => {
       event.preventDefault();
-      this.hideCodeCommentToolbar();
-      this.codeComment(view);
+      this.hideCodeNoteToolbar();
+      this.codeNote(view);
     });
-    toolbar.append(comment);
+    toolbar.append(note);
     (view.dom.closest(".milkdown") ?? view.dom.parentElement ?? view.dom).append(toolbar);
-    this.codeCommentToolbar = toolbar;
+    this.codeNoteToolbar = toolbar;
     const provider = new TooltipProvider({ content: toolbar, offset: 10 });
-    this.codeCommentProvider = provider;
-    provider.show({ getBoundingClientRect: () => this.codeCommentBounds(codeBlock) }, view);
+    this.codeNoteProvider = provider;
+    provider.show({ getBoundingClientRect: () => this.codeNoteBounds(codeBlock) }, view);
   }
 
-  private codeCommentBounds(codeBlock: HTMLElement): DOMRect {
+  private codeNoteBounds(codeBlock: HTMLElement): DOMRect {
     const renderedSelectionBounds = codeBlockSelectionBounds(codeBlock);
     let bounds: Bounds = renderedSelectionBounds ?? codeBlock.getBoundingClientRect();
     const nativeSelection = codeBlock.ownerDocument.getSelection();
@@ -297,11 +297,11 @@ class SelectionUi implements SelectionUiController {
     return new DOMRect(bounds.left, bounds.top, bounds.width, bounds.height);
   }
 
-  private hideCodeCommentToolbar(): void {
-    this.codeCommentProvider?.destroy();
-    this.codeCommentProvider = null;
-    this.codeCommentToolbar?.remove();
-    this.codeCommentToolbar = null;
+  private hideCodeNoteToolbar(): void {
+    this.codeNoteProvider?.destroy();
+    this.codeNoteProvider = null;
+    this.codeNoteToolbar?.remove();
+    this.codeNoteToolbar = null;
   }
 
   handleContextMenu(view: EditorView, event: MouseEvent): boolean {

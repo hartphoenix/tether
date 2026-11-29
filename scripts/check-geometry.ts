@@ -237,16 +237,16 @@ async function topology(page: Page, scale: number) {
   check(await preview.getAttribute('data-show') === 'true', 'preview did not recover after source loss');
   await stillPointerScroll(page, scale);
   check(await page.evaluate(() => (window as any).audit.crepe.getMarkdown()) === originalMarkdown, 'zoom, selection or hover changed Markdown');
-  await page.evaluate(() => (window as any).audit.comment(8));
-  const composer = page.locator('.wm-comment-popover');
+  await page.evaluate(() => (window as any).audit.note(8));
+  const composer = page.locator('.wm-note-popover');
   await composer.locator('textarea').fill('Keep this draft');
   await page.evaluate(() => { document.querySelector('.wm-document-scroll')!.scrollTop += 30; });
   await page.waitForTimeout(80);
-  check(await composer.locator('textarea').inputValue() === 'Keep this draft', 'comment lost input while repositioning');
+  check(await composer.locator('textarea').inputValue() === 'Keep this draft', 'note lost input while repositioning');
   const formBox = await composer.boundingBox();
-  check(formBox && formBox.x >= 0 && formBox.y >= 36 && formBox.x + formBox.width <= 1200 && formBox.y + formBox.height <= 800, 'comment outside canvas');
+  check(formBox && formBox.x >= 0 && formBox.y >= 36 && formBox.x + formBox.width <= 1200 && formBox.y + formBox.height <= 800, 'note outside canvas');
   await composer.getByRole('button', { name: 'Add note', exact: true }).click();
-  check(await page.locator('.wm-annotation-highlight').count() > 0, 'comment highlight missing');
+  check(await page.locator('.wm-annotation-highlight').count() > 0, 'note highlight missing');
   await page.locator('.ProseMirror p').nth(25).scrollIntoViewIfNeeded();
   const readAnchor = await captureReadingAnchor(page);
   await page.evaluate(z => (window as any).audit.setZoom(z), scale === 1 ? 1.13 : 1);
@@ -491,13 +491,13 @@ async function fontAndMediaSizing(page: Page) {
   check(Math.abs((await image.boundingBox())!.height - 85) < 1, 'rebased image jumps to legacy resize minimum');
   console.log('PASS point rendering and saved image ratio/resize');
 }
-async function duplicateComments(page: Page) {
+async function duplicateNotes(page: Page) {
   await page.goto(new URL('?duplicates', server.url).toString());
   await page.waitForFunction(() => (window as any).ready);
   for (const index of [2, 8]) {
     await page.locator('.ProseMirror p').nth(index).scrollIntoViewIfNeeded();
     await page.evaluate(i => (window as any).audit.selectDuplicate(i), index);
-    await page.locator('[data-toolbar-item="comment"]').click();
+    await page.locator('[data-toolbar-item="note"]').click();
     const highlight = page.locator('.wm-annotation-highlight');
     check(await highlight.count() === 1, 'duplicate selection did not receive exactly one highlight');
     check(await highlight.textContent() === 'duplicate target', 'duplicate quote changed');
@@ -505,10 +505,10 @@ async function duplicateComments(page: Page) {
     const selection = (await highlight.boundingBox())!;
     const composer = page.locator('.wm-annotation-composer');
     const box = (await composer.boundingBox())!;
-    check(Math.min(Math.abs(box.y - selection.y - selection.height), Math.abs(box.y + box.height - selection.y)) < 40, 'duplicate comment was not placed beside its selection');
+    check(Math.min(Math.abs(box.y - selection.y - selection.height), Math.abs(box.y + box.height - selection.y)) < 40, 'duplicate note was not placed beside its selection');
     await composer.getByRole('button', { name: 'Cancel', exact: true }).click();
   }
-  console.log('PASS duplicate comment highlight and placement');
+  console.log('PASS duplicate note highlight and placement');
 }
 async function documentSizing(page: Page, browser: string) {
   const measurements: Record<string, unknown> = {};
@@ -563,7 +563,7 @@ try {
         await context.close();
         continue;
       }
-      await duplicateComments(page);
+      await duplicateNotes(page);
       await sourceZoom(page);
       await fontAndMediaSizing(page);
       await selectionMenuScale(page);

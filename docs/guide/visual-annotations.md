@@ -22,4 +22,4 @@ An agent's `review` marks a note on an image or diagram with `visual`. Its `thre
 
 Evidence remains available after the viewer closes or the service restarts. A known source change is reported as stale, separately from a missing block.
 
-Review packages containing visual notes or reattachment history use version 2. They retain referenced evidence and the history of exported open threads. Older readers reject version 2 packages; existing text-only version 1 packages remain accepted.
+Tether writes review packages as version 3. A package containing visual notes or reattachment history retains referenced evidence and the history of exported open threads. Packages from earlier versions of Tether (versions 1 and 2) still import; earlier versions of Tether reject version 3.

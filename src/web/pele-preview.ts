@@ -6,7 +6,7 @@ let nextId = 0;
 const previews = new Map<string, string>();
 /**
  * Diagrams may grow past the text column on wide screens, up to MAX_WIDTH. Layout width is
- * quantized so small resizes keep the same geometry, and so the same comment regions.
+ * quantized so small resizes keep the same geometry, and so the same note regions.
  */
 const STEP = 80, MIN_WIDTH = 320, MAX_WIDTH = 1200, GUTTER = 32, BLOCK_PADDING = 32;
 let width = 0, observer: ResizeObserver | undefined, mutations: MutationObserver | undefined, observed: HTMLElement | undefined, frame = 0;

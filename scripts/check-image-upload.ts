@@ -60,7 +60,7 @@ try {
       };
       const viewer = page.locator("dialog.wm-diagram-viewer");
       const composer = viewer.locator(".wm-region-composer");
-      const comment = async (body: string) => {
+      const note = async (body: string) => {
         await viewer.locator(".wm-diagram-controls").getByRole("button", {name:"Add note",exact:true}).click();
         await page.locator("dialog.is-selecting-region").waitFor();
         const bounds = (await viewer.locator(".wm-region-overlay").boundingBox())!;
@@ -80,23 +80,23 @@ try {
           const images = [...document.querySelectorAll<HTMLImageElement>(".milkdown-image-block img")];
           return images.length === count && images.every(image => image.complete && image.naturalWidth > 0);
         }, count);
-        // Comment on the uploaded preview before any reload or image endpoint load.
+        // Add a note to the uploaded preview before any reload or image endpoint load.
         await page.locator('.milkdown-image-block img[src^="blob:"]').click({position:{x:3,y:3}});
-        const response = await comment(`Fresh ${event} region`);
-        check(response.ok(), `Fresh ${event} comment failed: ${await response.text()}`);
+        const response = await note(`Fresh ${event} region`);
+        check(response.ok(), `Fresh ${event} note failed: ${await response.text()}`);
         await viewer.getByText("Saved", {exact:true}).waitFor();
         check((await daemon.service.read(grant.documentId)).annotations.threads.length === count, "Fresh region was not persisted");
         const source = count === 1 ? "./diagram%3Aoverview%20photo.png" : "./diagram%3Aoverview%20photo-1.png";
         const filename = count === 1 ? "diagram:overview photo.png" : "diagram:overview photo-1.png";
         const visual = response.request().postDataJSON().anchor.visual;
-        check(visual.source === source, "Comment targeted the wrong image");
-        check(visual.sourceRevision === `sha256:${createHash("sha256").update(png).digest("hex")}`, "Comment did not retain the uploaded bytes' revision");
+        check(visual.source === source, "Note targeted the wrong image");
+        check(visual.sourceRevision === `sha256:${createHash("sha256").update(png).digest("hex")}`, "Note did not retain the uploaded bytes' revision");
         // A later server load must not relabel the still-displayed upload preview.
         await writeFile(join(directory, filename), encodePng({width:32,height:32,data:new Uint8Array(32 * 32 * 4).fill(100)}));
         check(await page.evaluate(async source => (await fetch(`api/image?src=${encodeURIComponent(source)}`)).ok, source), "Replacement image did not load");
-        const stale = await comment("Reject this stale preview");
-        check(stale.status() === 409 && (await stale.text()).includes("The image changed since it was loaded"), "Changed upload bytes accepted a stale comment");
-        check((await daemon.service.read(grant.documentId)).annotations.threads.length === count, "Stale comment was persisted");
+        const stale = await note("Reject this stale preview");
+        check(stale.status() === 409 && (await stale.text()).includes("The image changed since it was loaded"), "Changed upload bytes accepted a stale note");
+        check((await daemon.service.read(grant.documentId)).annotations.threads.length === count, "Stale note was persisted");
         await writeFile(join(directory, filename), png);
         await composer.getByRole("button", {name:"Cancel",exact:true}).click();
         await viewer.getByRole("button", {name:"Close",exact:true}).click();
@@ -133,10 +133,10 @@ try {
         }, event === "drop" ? 3 : 4);
       }
       for (const phase of ["fresh", "reloaded"] as const) {
-        console.log(`${name}: checking ${phase} consecutive image comments`);
+        console.log(`${name}: checking ${phase} consecutive image notes`);
         for (let index = 2; index < 4; index++) {
           await page.locator(".milkdown-image-block img").nth(index).click({position:{x:3,y:3}});
-          const response = await comment(`${phase} consecutive image ${index + 1}`);
+          const response = await note(`${phase} consecutive image ${index + 1}`);
           check(response.ok(), `Consecutive ${phase} image ${index + 1} failed: ${await response.text()}`);
           await viewer.getByText("Saved", {exact:true}).waitFor();
           const threads = (await daemon.service.read(grant.documentId)).annotations.threads;
@@ -169,7 +169,7 @@ try {
       check((await readdir(directory)).length === 5, "Unexpected upload files");
 
       check(errors.length === 0, errors.join("\n"));
-      console.log(`${name}: mixed image drop/paste, fresh and consecutive comments, empty-paragraph reload, stale preview rejection, colon filenames, collision, autosave, failure and read-only checks passed`);
+      console.log(`${name}: mixed image drop/paste, fresh and consecutive notes, empty-paragraph reload, stale preview rejection, colon filenames, collision, autosave, failure and read-only checks passed`);
     } catch (error) {
       console.error(`${name}: ${String(error).replace(/https?:\/\/\S+/g, "<test URL>")}`);
       throw error;

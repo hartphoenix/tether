@@ -292,13 +292,13 @@ test("a Go's request leads the review on each route that carries it; the typed r
   const keys = (text: string) => Object.keys(carriedReview(text) as object);
   const codexHook = (lifecycle: string, updatedAt = Date.now() / 1000) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
     sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
-  const comment = async (body: string) => {
+  const note = async (body: string) => {
     const { bodyRevision } = await f.daemon.service.read(f.grant.documentId);
-    await f.daemon.service.appendEvent({ type: "comment", documentId: f.grant.documentId, actor: "hart", operationId: crypto.randomUUID(), expectedBodyRevision: bodyRevision, body,
+    await f.daemon.service.appendEvent({ type: "note", documentId: f.grant.documentId, actor: "hart", operationId: crypto.randomUUID(), expectedBodyRevision: bodyRevision, body,
       anchor: { exact: "Review", prefix: "", suffix: " this.", projectionStart: 16, projectionEnd: 22, bodyRevision } });
   };
   try {
-    // A cmux agent message: a request with nothing new is the review alone; with a new comment it comes first.
+    // A cmux agent message: a request with nothing new is the review alone; with a new note it comes first.
     await f.hook("alpha", "idle", Date.now() / 1000 - 5);
     const r = await f.reader(CMUX);
     await f.agents.cmux("alpha")(["join", handoffOf((await r.prompt()).prompt)]);
@@ -310,7 +310,7 @@ test("a Go's request leads the review on each route that carries it; the typed r
     expect(carried.data.request).toBeUndefined();
     await Bun.sleep(30); await f.hook("alpha", "idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
-    await comment("Is this clear?");
+    await note("Is this clear?");
     await r.press("claude:alpha", REQUEST);
     await until(() => f.sent.length === 2);
     expect(keys(f.sent[1]!.text)).toEqual(["request", "threads"]);
@@ -330,7 +330,7 @@ test("a Go's request leads the review on each route that carries it; the typed r
     await codexHook("idle", Date.now() / 1000 - 5);
     const codex = await f.agents.cmuxCodex("thread")(["join", handoffOf((await r.prompt("?add=1")).prompt)]);
     expect(codex.data.delivery).toBe("cmux");
-    await comment("And this?");
+    await note("And this?");
     await r.press("codex:thread", REQUEST);
     await until(() => f.queued.length === 1);
     expect(keys(f.queued[0]!.text)[0]).toBe("request");
@@ -470,7 +470,7 @@ test("a Go retired by takeover or removal carries its note to the next press, pe
   } finally { await f.close(); }
 });
 
-test("a Go's request is held to a comment's limit", async () => {
+test("a Go's request is held to a note's limit", async () => {
   const f = await fixture();
   try {
     const r = await f.reader();

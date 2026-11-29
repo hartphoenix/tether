@@ -74,7 +74,7 @@ try {
     throw new Error(`${error.message}. api/reviewed: ${JSON.stringify(recorded)}; errors: ${JSON.stringify(errors)}; stored: ${JSON.stringify(store.db.query("SELECT seq FROM body_revisions WHERE document_id=?").all(documentId))}`);
   });
 
-  // A comment, so the drawer has a thread to select.
+  // A note, so the drawer has a thread to select.
   const passage = page.locator(".ProseMirror p").filter({ hasText: "Beta line." });
   await passage.evaluate(paragraph => {
     const text = paragraph.firstChild as Text, range = document.createRange();
@@ -82,8 +82,8 @@ try {
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
     document.dispatchEvent(new Event("selectionchange"));
   });
-  await page.locator('[data-toolbar-item="comment"]').click();
-  const composer = page.locator(".wm-comment-popover");
+  await page.locator('[data-toolbar-item="note"]').click();
+  const composer = page.locator(".wm-note-popover");
   await composer.locator("textarea").fill("A thread for the drawer");
   await composer.getByRole("button", { name: "Add note", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
@@ -112,7 +112,7 @@ try {
   assert.equal(lastRead(), bodyRevision(saved), "Marking a change seen moved the last read");
 
   // Open the drawer, select the thread, scroll both, and let the view store them.
-  await page.locator("#comment").click();
+  await page.locator("#note").click();
   await page.locator(".wm-thread-card").first().locator(".wm-thread-summary").click();
   // Selecting a thread scrolls to its passage; scroll once that motion ends.
   await page.waitForTimeout(1500);

@@ -24,7 +24,7 @@ if (!build.success) throw new Error(build.logs.join("\n"));
 const pillBuild = await Bun.build({ entrypoints: ["integrations/paseo/chat/pill-style.ts"], target: "browser" });
 if (!pillBuild.success) throw Error(pillBuild.logs.join("\n"));
 const pillSource = await pillBuild.outputs[0].text();
-const windowBuild = await Bun.build({ entrypoints: ['src/web/comment-window.ts'], target: 'browser' });
+const windowBuild = await Bun.build({ entrypoints: ['src/web/note-window.ts'], target: 'browser' });
 assert(windowBuild.success);
 const windowSource = await windowBuild.outputs[0].text();
 const goBuild = await Bun.build({ entrypoints: ['src/web/turn-button.ts'], target: 'browser' });
@@ -76,7 +76,7 @@ try {
     const pill = await import(URL.createObjectURL(new Blob([pillSource], { type: "text/javascript" })));
     const w = window as any; w.paseoDesktop = {}; w.storageScope = 'original'; w.sent = []; w.queues = new Map(); w.props = {}; w.receipts = new Set(); w.lose = false; w.newSends = 0;
     w.native = { async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } }, async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
-    w.createCommentWindow = (await import(URL.createObjectURL(new Blob([windowSource], { type: 'text/javascript' })))).createCommentWindow;
+    w.createNoteWindow = (await import(URL.createObjectURL(new Blob([windowSource], { type: 'text/javascript' })))).createNoteWindow;
     w.original = w.native.sendAgentMessage;
     for (const [key, agent] of [["a", a], ["b", b], ["new", "tab_draft"]]) {
       const input = document.querySelector<HTMLTextAreaElement>(`#${key} textarea`)!;
@@ -135,7 +135,7 @@ try {
     await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
     assert.equal(await card.getByRole('button', { name: 'Delete', exact: true }).count(), 0);
     await card.locator('textarea').fill('Staged feedback');
-    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-new-comment.png`) });
+    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-new-note.png`) });
     await card.getByRole('button', { name: 'Add note', exact: true }).click();
     await card.waitFor({ state: 'detached' });
     await page.locator('#a [data-tether-chat="badge"]').click();
@@ -146,7 +146,7 @@ try {
     await page.waitForTimeout(250);
     assert.equal(saved().drafts[0].feedback, 'Edited staged feedback');
     await page.locator('#a [data-tether-chat="badge"]').click();
-    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-edit-comment.png`) });
+    if (screenshots && engineName === 'chromium') await page.screenshot({ path: join(screenshots, `${theme}-edit-note.png`) });
 
     await card.getByRole('button', { name: 'Delete', exact: true }).click();
     await card.waitFor({ state: 'detached' });
@@ -168,26 +168,26 @@ try {
   // Compare against the exact component used by the reader.
   await page.evaluate(() => {
     const w = window as any; w.previousThemeStyle = document.documentElement.getAttribute('style');
-    const reference = w.createCommentWindow({ onSave() {}, onClose() {} }).node;
-    reference.id = 'shared-comment-reference'; reference.style.cssText = 'position:fixed;left:-1000px';
+    const reference = w.createNoteWindow({ onSave() {}, onClose() {} }).node;
+    reference.id = 'shared-note-reference'; reference.style.cssText = 'position:fixed;left:-1000px';
     document.body.append(reference);
   });
   for (const theme of ['tether', 'tether-dark', 'paseo-claude', 'custom'] as const) {
     await applyTheme(theme);
     const pair = await page.evaluate(() => {
       const properties = ['backgroundColor', 'color', 'borderTopColor', 'borderTopWidth', 'borderRadius', 'boxShadow', 'fontSize', 'fontFamily', 'padding', 'height', 'outlineStyle'];
-      return ['[data-tether-chat="card"]', '#shared-comment-reference'].map(selector => {
+      return ['[data-tether-chat="card"]', '#shared-note-reference'].map(selector => {
         const root = document.querySelector(selector)!;
         return [root, root.querySelector('textarea')!, ...root.querySelectorAll('button')].map(node => {
           const css = getComputedStyle(node); return Object.fromEntries(properties.map(key => [key, (css as any)[key]]));
         });
       });
     });
-    assert.deepEqual(pair[0], pair[1], `${theme}: chat differs from the shared comment window`);
-    if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-comment-window.png`) });
+    assert.deepEqual(pair[0], pair[1], `${theme}: chat differs from the shared note window`);
+    if (screenshots) await page.screenshot({ path: join(screenshots, `${theme}-chat-note-window.png`) });
   }
   await page.evaluate(() => {
-    document.querySelector('#shared-comment-reference')!.remove();
+    document.querySelector('#shared-note-reference')!.remove();
     const w = window as any;
     if (w.previousThemeStyle === null) document.documentElement.removeAttribute('style'); else document.documentElement.setAttribute('style', w.previousThemeStyle);
   });
@@ -226,7 +226,7 @@ try {
   await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 3);
   for (let n = 0; n < 100 && saved().drafts.length; n++) await page.waitForTimeout(20);
   assert.equal(saved(b).drafts.length, 1); assert.equal(saved().drafts.length, 0);
-  // Save failure stays invisible; the completed local comment remains editable and sendable.
+  // Save failure stays invisible; the completed local note remains editable and sendable.
   failSave = true; await select("a"); await page.getByRole("button", { name: "Add note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note", exact: true }).fill("preserve me"); await page.mouse.click(1040, 740);
   await card.waitFor({ state: 'detached' });
@@ -279,7 +279,7 @@ try {
   await card.locator('textarea').fill('separate B'); await input.fill('separate prose'); await input.press('Enter');
   await page.waitForFunction(() => (window as any).sent.at(-1).text.includes('separate B'));
   assert.ok(!(await page.evaluate(() => (window as any).sent.at(-1).text)).includes('preserve me'));
-  // Native queue edit restores its complete text; only new comments are appended.
+  // Native queue edit restores its complete text; only new notes are appended.
   await page.evaluate(a => {
     const w = window as any, item = w.queues.get(a)[0], button = document.createElement('button');
     button.id = 'native-edit'; button.setAttribute('aria-label', 'Edit queued'); button.textContent = 'Edit queued';
@@ -371,7 +371,7 @@ try {
     document.dispatchEvent(new Event('selectionchange'));
   });
   await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Add note', exact: true }).click();
-  await page.locator('[data-tether-chat="card"] textarea').fill('Commenting on the submitted quote.');
+  await page.locator('[data-tether-chat="card"] textarea').fill('Adding a note to the submitted quote.');
   await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Add note', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
   await page.waitForTimeout(250);
@@ -382,12 +382,12 @@ try {
   await input.fill(''); await input.press('Enter');
   await page.waitForFunction(() => !document.querySelector('#a [data-tether-chat="badge"]'));
   assert.equal(saved().drafts.length, 0);
-  assert.ok((await page.evaluate(() => (window as any).sent.at(-1).text)).includes('Commenting on the submitted quote.'));
+  assert.ok((await page.evaluate(() => (window as any).sent.at(-1).text)).includes('Adding a note to the submitted quote.'));
   // A Go press accepts outside the native composer; its open collection must
   // refresh without a chat reload, another send, or a manual reconciliation.
   await page.evaluate(() => {
     const row = document.querySelector('#a [data-message-id]')!;
-    row.setAttribute('data-testid', 'assistant-message'); row.innerHTML = '<p>Finished Go comment passage.</p>';
+    row.setAttribute('data-testid', 'assistant-message'); row.innerHTML = '<p>Finished Go note passage.</p>';
   });
   await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await card.locator('textarea').fill('Finished Go feedback'); await card.getByRole('button', { name: 'Add note', exact: true }).click();
@@ -433,7 +433,7 @@ try {
       document.dispatchEvent(new Event('selectionchange'));
     }, id);
     await page.locator('[data-tether-chat="menu"]').getByRole('button', { name: 'Add note', exact: true }).click();
-    await page.locator('[data-tether-chat="card"] textarea').fill(`Comment on ${id}`);
+    await page.locator('[data-tether-chat="card"] textarea').fill(`Note on ${id}`);
     await page.locator('[data-tether-chat="card"]').getByRole('button', { name: 'Add note', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[data-tether-chat="card"]'));
     await page.waitForTimeout(250);
@@ -458,5 +458,5 @@ try {
   assert.equal(await page.locator('[data-tether-chat]').count(), 0);
   assert.equal(await page.evaluate(() => (window as any).native.sendAgentMessage === (window as any).original), true);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${engineName}: shared comment create/edit/delete, silent background save failure/recovery, four themes, selection, local send, isolation, native queue edit, receipt cleanup, finished-comment Go, badge scrolling and teardown.`);
+  console.log(`PASS ${engineName}: shared note create/edit/delete, silent background save failure/recovery, four themes, selection, local send, isolation, native queue edit, receipt cleanup, finished-note Go, badge scrolling and teardown.`);
 } finally { store.close(); await browser.close(); owner.close(); }

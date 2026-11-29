@@ -53,7 +53,7 @@ test('icon choices persist across restart; stale, invalid, and cross-origin writ
   } finally { picker.server.stop(true); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('Go icon review includes earlier rounds and preserves selections and comments across restart', async () => {
+test('Go icon review includes earlier rounds and preserves selections and notes across restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'tether-go-icons-'));
   const source = join(dir, 'turn-icons');
   await Bun.write(join(source, 'go-icons.md'), '# Go icons\n## Shipped rotation\n`catapult`\n## Explorations\n`kettle`\n');
@@ -71,21 +71,21 @@ test('Go icon review includes earlier rounds and preserves selections and commen
     expect(initial.state.icons['svg/catapult'].selected).toBe(true);
     expect(initial.state.icons['svg-rejected/kettle'].selected).toBe(false);
     const state = initial.state;
-    state.icons['svg/catapult'] = { selected: false, comment: 'Too busy at small sizes' };
-    state.icons['svg-rejected/kettle'] = { selected: true, comment: 'Keep this one' };
+    state.icons['svg/catapult'] = { selected: false, note: 'Too busy at small sizes' };
+    state.icons['svg-rejected/kettle'] = { selected: true, note: 'Keep this one' };
     expect((await put(state, 'https://example.com')).status).toBe(403);
     expect((await put(state)).status).toBe(200);
     expect((await put(state)).status).toBe(409);
     state.revision++;
     expect((await put({ ...state, icons: {} })).status).toBe(400);
-    expect((await put({ ...state, icons: { ...state.icons, 'svg/catapult': { selected: 'yes', comment: '' } } })).status).toBe(400);
+    expect((await put({ ...state, icons: { ...state.icons, 'svg/catapult': { selected: 'yes', note: '' } } })).status).toBe(400);
     picker.server.stop(true);
     await Bun.write(join(source, 'svg/new-icon.svg'), svg);
     picker = await startPicker(options); origin = picker.server.url.origin;
     const restored = await read();
     expect(restored.state.icons['svg/catapult']).toEqual(state.icons['svg/catapult']);
     expect(restored.state.icons['svg-rejected/kettle']).toEqual(state.icons['svg-rejected/kettle']);
-    expect(restored.state.icons['svg/new-icon']).toEqual({ selected: false, comment: '' });
+    expect(restored.state.icons['svg/new-icon']).toEqual({ selected: false, note: '' });
     expect(restored.state.revision).toBe(2);
     expect((await fetch(`${origin}/go-icons`)).status).toBe(200);
     expect(await (await fetch(origin)).text()).toContain('href="/go-icons"');

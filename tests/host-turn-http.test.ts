@@ -35,7 +35,7 @@ test("clipboard prompts and CLI takeover preserve identity everywhere and sign n
     expect((await cli(["join", handoff], "third")).error.code).toBe("handoff_used");
     expect((await cli(["review", path], "old")).error.code).toBe("agent_role_reassigned");
     expect((await cli(["review", path], "new")).ok).toBe(true);
-    expect((await cli(["comment", path, "--quote", "Role", "--body", "Replacement's note."], "new")).ok).toBe(true);
+    expect((await cli(["note", path, "--quote", "Role", "--body", "Replacement's note."], "new")).ok).toBe(true);
     const review = await cli(["review", path, "--all"], "new");
     expect(review.data.threads[0].messages).toEqual([{ author: "Builder", body: "Replacement's note." }]);
     expect(daemon.service.store.identities.resolve(["paseo:old"])[0]).toEqual(identity);

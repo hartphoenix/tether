@@ -12,7 +12,7 @@ export type Revision = `sha256:${string}`;
 
 export type AnnotationAnchor = {
   visual?: VisualAnchor;
-  /** Earlier wording a comment was made on while reviewing a change; the anchor itself targets the current text. */
+  /** Earlier wording a note was made on while reviewing a change; the anchor itself targets the current text. */
   before?: { exact: string; bodyRevision: string };
   exact: string;
   prefix: string;
@@ -29,8 +29,8 @@ export type LedgerHeaderEvent = {
   createdAt: string;
 };
 
-export type CommentEvent = {
-  type: "comment";
+export type NoteEvent = {
+  type: "note";
   id: string;
   seq: number;
   actor: string;
@@ -100,7 +100,7 @@ export type AcknowledgeEvent = {
 
 export type ReanchorEvent = { type: "reanchor"; id: string; seq: number; actor: string; createdAt: string; threadId: string; anchor: AnnotationAnchor };
 
-export type ReviewEvent = ReanchorEvent | CommentEvent | ReplyEvent | ResolveEvent | ReopenEvent | EditEvent | DeleteEvent;
+export type ReviewEvent = ReanchorEvent | NoteEvent | ReplyEvent | ResolveEvent | ReopenEvent | EditEvent | DeleteEvent;
 export type AnnotationEvent = ReviewEvent | AcknowledgeEvent;
 
 export type AnnotationLedger = {
@@ -224,7 +224,7 @@ function requiredRevision(value: unknown, field: string, line?: number): string 
 
 function validateAnchor(value: unknown, line?: number): AnnotationAnchor {
   if (!isRecord(value)) {
-    throw new AnnotationLedgerError("invalid-event", "A comment anchor must be an object.", line);
+    throw new AnnotationLedgerError("invalid-event", "A note's anchor must be an object.", line);
   }
   const exact = requiredString(value.exact, "anchor.exact", line);
   const prefix = requiredStringAllowEmpty(value.prefix, "anchor.prefix", line);
@@ -280,9 +280,9 @@ export function validateAnnotationEvent(value: unknown, line?: number): Annotati
   const actor = requiredString(value.actor, "actor", line);
   const createdAt = requiredString(value.createdAt, "createdAt", line);
 
-  if (type === "comment") {
+  if (type === "note") {
     const body = requiredString(value.body, "body", line);
-    if (!body.trim()) throw new AnnotationLedgerError("invalid-event", "A comment body cannot be empty.", line);
+    if (!body.trim()) throw new AnnotationLedgerError("invalid-event", "A note cannot be empty.", line);
     return { type, id, seq, actor, createdAt, anchor: validateAnchor(value.anchor, line), body };
   }
   if (type === "reanchor") return { type, id, seq, actor, createdAt, threadId: requiredString(value.threadId, "threadId", line), anchor: validateAnchor(value.anchor, line) };
@@ -327,7 +327,7 @@ export function validateAnnotationLedger(value: AnnotationLedger): AnnotationLed
   const ids = new Set<string>();
   let previousSeq = 0;
   const threads = new Set<string>();
-  const editableEvents = new Map<string, { type: "comment" | "reply"; threadId: string; deleted: boolean }>();
+  const editableEvents = new Map<string, { type: "note" | "reply"; threadId: string; deleted: boolean }>();
   const acknowledgementWatermarks = new Map<string, number>();
 
   for (const [index, rawEvent] of value.events.entries()) {
@@ -337,9 +337,9 @@ export function validateAnnotationLedger(value: AnnotationLedger): AnnotationLed
     if (event.seq <= previousSeq) {
       throw new AnnotationLedgerError("invalid-sequence", "Annotation sequence numbers must increase strictly.", index + 2);
     }
-    if (event.type === "comment") {
+    if (event.type === "note") {
       threads.add(event.id);
-      editableEvents.set(event.id, { type: "comment", threadId: event.id, deleted: false });
+      editableEvents.set(event.id, { type: "note", threadId: event.id, deleted: false });
     }
     if (event.type === "reanchor" || event.type === "reply" || event.type === "resolve" || event.type === "reopen") {
       if (!threads.has(event.threadId)) {
@@ -533,7 +533,7 @@ function ledgerAndEvents(value: AnnotationLedger | AnnotationEvent[]): { header?
 
 export type DerivedThread = {
   id: string;
-  comment: CommentEvent;
+  note: NoteEvent;
   anchor: AnnotationAnchor;
   anchorHistory: AnnotationAnchor[];
   replies: ReplyEvent[];
@@ -564,16 +564,16 @@ export type DerivedAnnotationState = {
 export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[], projection?: RenderedTextProjection, received: readonly { actor: string; throughSeq: number }[] = []): DerivedAnnotationState {
   const { header, events: rawEvents } = ledgerAndEvents(value);
   const events = rawEvents.map((event) => validateAnnotationEvent(event));
-  const comments = new Map<string, DerivedThread>();
+  const notes = new Map<string, DerivedThread>();
   const acknowledgements = new Map<string, AcknowledgeEvent>();
   let maxSequence = 0;
 
   for (const event of events) {
     maxSequence = Math.max(maxSequence, event.seq);
-    if (event.type === "comment") {
-      comments.set(event.id, {
+    if (event.type === "note") {
+      notes.set(event.id, {
         id: event.id,
-        comment: event,
+        note: event,
         anchor: event.anchor,
         anchorHistory: [],
         replies: [],
@@ -583,27 +583,27 @@ export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[
         ...(projection ? { orphan: resolveAnchor(event.anchor, projection) } : {}),
       });
     } else if (event.type === "reanchor") {
-      const thread = comments.get(event.threadId);
+      const thread = notes.get(event.threadId);
       if (!thread) continue;
       thread.anchorHistory.push(thread.anchor);
       thread.anchor = event.anchor;
       thread.latestEvent = event;
       if (projection) thread.orphan = resolveAnchor(event.anchor, projection);
     } else if (event.type === "reply") {
-      const thread = comments.get(event.threadId);
+      const thread = notes.get(event.threadId);
       if (!thread) continue;
       thread.replies.push(event);
       thread.latestEvent = event;
     } else if (event.type === "resolve" || event.type === "reopen") {
-      const thread = comments.get(event.threadId);
+      const thread = notes.get(event.threadId);
       if (!thread) continue;
       thread.status = event.type === "resolve" ? "resolved" : "open";
       thread.latestEvent = event;
     } else if (event.type === "edit" || event.type === "delete") {
-      const thread = comments.get(event.threadId);
+      const thread = notes.get(event.threadId);
       if (!thread) continue;
-      if (event.targetId === thread.comment.id) {
-        if (event.type === "edit") thread.comment = { ...thread.comment, body: event.body };
+      if (event.targetId === thread.note.id) {
+        if (event.type === "edit") thread.note = { ...thread.note, body: event.body };
         else thread.deleted = true;
       } else {
         const replyIndex = thread.replies.findIndex((reply) => reply.id === event.targetId);
@@ -623,19 +623,19 @@ export function deriveAnnotationState(value: AnnotationLedger | AnnotationEvent[
 
   const covered = Math.max(0, ...[...acknowledgements.values(), ...received].filter(ack => !isHumanId(ack.actor)).map(ack => ack.throughSeq));
   const replied = new Set(events.filter(event => event.type === "reply").map(event => event.threadId));
-  for (const thread of comments.values()) {
-    thread.unreceived = !thread.deleted && isHumanId(thread.comment.actor) && !replied.has(thread.id) && thread.comment.seq > covered;
+  for (const thread of notes.values()) {
+    thread.unreceived = !thread.deleted && isHumanId(thread.note.actor) && !replied.has(thread.id) && thread.note.seq > covered;
   }
-  const threads = [...comments.values()].sort((a, b) => a.comment.seq - b.comment.seq);
-  const threadMap: ReadonlyMap<string, DerivedThread> = comments;
+  const threads = [...notes.values()].sort((a, b) => a.note.seq - b.note.seq);
+  const threadMap: ReadonlyMap<string, DerivedThread> = notes;
   const pending = (actor: string): PendingAnnotation[] => {
     const watermark = acknowledgements.get(actor)?.throughSeq ?? 0;
     return events
       .filter((event): event is ReviewEvent => event.type !== "ack" && event.seq > watermark && event.actor !== actor)
       .sort((a, b) => a.seq - b.seq)
       .flatMap((event) => {
-        const threadId = event.type === "comment" ? event.id : event.threadId;
-        const thread = comments.get(threadId);
+        const threadId = event.type === "note" ? event.id : event.threadId;
+        const thread = notes.get(threadId);
         return thread ? [{ event, thread }] : [];
       });
   };

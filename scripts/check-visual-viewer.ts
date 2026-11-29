@@ -67,7 +67,7 @@ try {
         }, kind);
         ids[kind] = [];
         for (let index = 0; index < 3; index++) {
-          const result = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: `${kind} ${index}: Please review this region.`, expectedBodyRevision: snapshot.bodyRevision,
+          const result = await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: 'assistant', body: `${kind} ${index}: Please review this region.`, expectedBodyRevision: snapshot.bodyRevision,
             currentVisualRevision: capture.layoutRevision, evidenceData: capture.png,
             anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision),
               visual: { version: 1, kind, source: block.source, occurrences: 1, ...capture, ...(kind === 'image' ? { sourceRevision } : {}), region: { x: .05 + index * .3, y: .2, width: .2, height: .6 } } } });
@@ -108,7 +108,7 @@ try {
           await checkBatchMotion(page, rail);
           const tools = await viewer.locator('.wm-diagram-controls button').evaluateAll(buttons => buttons.map(b => ({ shared: b.classList.contains('tether-tool-button'), label: b.getAttribute('aria-label'), icon: Boolean(b.querySelector('svg')) })));
           assert.equal(tools.length, 5); assert(tools.every(b => b.shared && b.label && b.icon));
-          assert.equal(await viewer.locator('.wm-region-select svg[data-tether-icon="comment"]').count(), 1, 'Viewer Comment must use the shared lined bubble');
+          assert.equal(await viewer.locator('.wm-region-select svg[data-tether-icon="note"]').count(), 1, 'Viewer Note must use the shared lined bubble');
           // Rectangles and badges both open the same card; selection follows card clicks.
           await region(first!).click({ position: { x: 5, y: 10 } });
           assert(await card(first!).evaluate(el => el.classList.contains('is-active')));
@@ -188,14 +188,14 @@ try {
           await rail.waitFor({ state: 'hidden' });
           await region(second!).locator('button').click(); await rail.waitFor();
           assert.equal(await filter.getAttribute('aria-expanded'), 'false');
-          // New region composer uses the same field/actions and pointer shortcut as text comments.
-          const comment = viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Add note', exact: true });
-          await comment.click();
+          // New region composer uses the same field/actions and pointer shortcut as text notes.
+          const note = viewer.locator('.wm-diagram-controls').getByRole('button', { name: 'Add note', exact: true });
+          await note.click();
           await page.waitForFunction(() => document.querySelector('dialog')?.classList.contains('is-selecting-region'));
           const bounds = (await viewer.locator('.wm-region-overlay').boundingBox())!;
           await page.mouse.move(bounds.x + bounds.width * .1, bounds.y + bounds.height * .1); await page.mouse.down();
           await page.mouse.move(bounds.x + bounds.width * .4, bounds.y + bounds.height * .5); await page.mouse.up();
-          const composer = viewer.locator('.wm-region-composer.tether-comment-surface'); await composer.waitFor();
+          const composer = viewer.locator('.wm-region-composer.tether-note-surface'); await composer.waitFor();
           await composer.getByRole('textbox').fill('A new region note');
           const submit = composer.getByRole('button', { name: 'Add note', exact: true }); await submit.hover();
           await page.locator('.tether-pill--hint').waitFor();

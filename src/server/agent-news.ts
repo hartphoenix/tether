@@ -5,10 +5,10 @@ import { nameYourself, type Identity } from "../shared/agent-identity";
  * no instructions the server's own instructions already give, and nothing about retrying.
  */
 
-/** A reply or comment repeated by the same agent with the same text within ten minutes. */
+/** A reply or note repeated by the same agent with the same text within ten minutes. */
 export const REPEATED = {
   reply: "Your earlier identical reply landed; this one wasn't applied.",
-  comment: "Your earlier identical comment landed; this one wasn't applied.",
+  note: "Your earlier identical note landed; this one wasn't applied.",
 } as const;
 
 /** A reply whose thread had messages its author hadn't been shown; they come back in `messages`. */

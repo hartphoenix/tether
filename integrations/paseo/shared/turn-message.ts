@@ -13,7 +13,7 @@ function reviewRequests(review: string | undefined): string[] | undefined {
 
 /**
  * Only the terminal invitation marker, and the review a Go carries just before it, are
- * presentation; the user wrote the review's comments and sees them in Tether. Preceding feedback
+ * presentation; the user wrote the review's notes and sees them in Tether. Preceding feedback
  * remains intact.
  */
 export function parseTurnMessage(text: string): TurnMessage | undefined {

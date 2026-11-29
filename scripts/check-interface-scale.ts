@@ -97,7 +97,7 @@ try {
       await reader.reload(); await reader.locator('.ProseMirror').waitFor();
       near(await controlWidth(), 32 * factor, 'Reload changed saved size');
       assert.equal(await readFile(path, 'utf8'), body, 'Scale edited Markdown');
-      console.log(`PASS ${name} ${scenario}: label ${Math.round(expected * 100)}%, physical ${factor}, exact preview/save/reload, independent document/comment sizing`);
+      console.log(`PASS ${name} ${scenario}: label ${Math.round(expected * 100)}%, physical ${factor}, exact preview/save/reload, independent document/note sizing`);
     } finally { await context.close(); await daemon.stop(); }
   }
 } finally { await browser.close(); await rm(scratch, { recursive: true, force: true }); }

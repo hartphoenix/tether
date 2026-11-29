@@ -235,20 +235,20 @@ export const diagramViewer = $prose(() => new Plugin({
         };
         block.addEventListener("wheel", pinch, { passive: false });
         block.addEventListener("gesturestart", pinch, { passive: false });
-        const comment = document.createElement('button');
-        comment.type = 'button'; comment.className = 'wm-visual-comment';
-        comment.innerHTML = reviewNoteIconSvg + 'Add note';
-        comment.onclick = () => {
+        const note = document.createElement('button');
+        note.type = 'button'; note.className = 'wm-visual-note';
+        note.innerHTML = reviewNoteIconSvg + 'Add note';
+        note.onclick = () => {
           const svg = block.querySelector<SVGSVGElement>('.wm-mermaid svg');
           if (!svg) return;
           const options = selectionOptions(svg, view);
-          if (options) { options.startSelecting = true; close = openDiagramViewer(svg, comment, options); }
+          if (options) { options.startSelecting = true; close = openDiagramViewer(svg, note, options); }
         };
-        tools.append(button, comment);
+        tools.append(button, note);
         controls.set(block, () => {
           block.removeEventListener("wheel", pinch);
           block.removeEventListener("gesturestart", pinch);
-          button.remove(); comment.remove();
+          button.remove(); note.remove();
         });
       }
     };
@@ -257,19 +257,19 @@ export const diagramViewer = $prose(() => new Plugin({
         if (controls.has(block)) continue;
         const operations = block.querySelector('.image-wrapper .operation');
         if (!operations) continue;
-        const comment = document.createElement('button');
-        comment.type = 'button'; comment.className = 'operation-item wm-visual-comment';
-        comment.innerHTML = reviewNoteIconSvg + 'Add note';
-        comment.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
-        comment.onclick = event => {
+        const note = document.createElement('button');
+        note.type = 'button'; note.className = 'operation-item wm-visual-note';
+        note.innerHTML = reviewNoteIconSvg + 'Add note';
+        note.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
+        note.onclick = event => {
           event.preventDefault(); event.stopPropagation();
           const image = block.querySelector<HTMLImageElement>('.image-wrapper > img');
           if (!image?.naturalWidth) return;
           const options = selectionOptions(image, view);
-          if (options) { options.startSelecting = true; close = openDiagramViewer(image, comment, options); }
+          if (options) { options.startSelecting = true; close = openDiagramViewer(image, note, options); }
         };
-        operations.append(comment);
-        controls.set(block, () => comment.remove());
+        operations.append(note);
+        controls.set(block, () => note.remove());
       }
     };
     const badgeRecords = new Map<Element, { source: Element; signature: string; dispose: () => void }>();

@@ -52,7 +52,7 @@ test('empty document and drawer recover independently, ignoring padding and hidd
   // A shrink within the same padded/min-height container must still be detected.
   const stablePage = pageScroll;
   threadEnd = rail.scrollTop - 50;
-  content.firstElementChild!.textContent = 'Shortened comment';
+  content.firstElementChild!.textContent = 'Shortened note';
   await tick();
   expect(threadEnd - rail.scrollTop).toBeCloseTo(640);
   expect(pageScroll).toBe(stablePage);

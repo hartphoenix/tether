@@ -42,7 +42,7 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(view.url);
   await page.locator(".ProseMirror").waitFor();
-  await page.locator("#comment").click();
+  await page.locator("#note").click();
   const trigger = page.getByRole("button", { name: "Agent connections" });
   const panel = page.getByRole("dialog", { name: "Agent connections" });
   const row = (host: string) => panel.locator(`[data-host="${host}"]`);

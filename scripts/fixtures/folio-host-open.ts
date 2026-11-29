@@ -29,7 +29,7 @@ export async function checkFolioHostOpen(browser: Browser, web: WebResponder): P
     await controlRecentsAdd(config, path);
     const grant = await daemon.service.open(path);
     const snapshot = await daemon.service.read(grant.documentId);
-    await daemon.service.appendEvent({ type: "comment", documentId: grant.documentId, actor: 'reviewer', body: 'A thread to open.', anchor: { exact: 'Open this document from Folio.', prefix: '', suffix: '', projectionStart: 22, projectionEnd: 51, bodyRevision: snapshot.bodyRevision }, expectedBodyRevision: snapshot.bodyRevision, operationId: 'host-badge-thread' });
+    await daemon.service.appendEvent({ type: "note", documentId: grant.documentId, actor: 'reviewer', body: 'A thread to open.', anchor: { exact: 'Open this document from Folio.', prefix: '', suffix: '', projectionStart: 22, projectionEnd: 51, bodyRevision: snapshot.bodyRevision }, expectedBodyRevision: snapshot.bodyRevision, operationId: 'host-badge-thread' });
     await controlRecentsAdd(config, path);
     const identity = { window_id: windowId, workspace_id: focusedWorkspace, surface_id: surfaceId, surface_type: 'terminal' };
     const tree = { windows: [{ id: windowId, workspaces: [workspaceId, focusedWorkspace].map(id => ({ id, panes: [{ id: paneId, surfaces: [{ id: surfaceId, type: 'terminal' }] }] })) }] };
@@ -87,7 +87,7 @@ console.log(JSON.stringify(result));
     const reader = await browser.newPage();
     await reader.goto(threadLaunch.url); await reader.locator('.ProseMirror').waitFor();
     await reader.locator('.wm-annotation-rail[data-open="true"]').waitFor();
-    await reader.locator('#comment').click();
+    await reader.locator('#note').click();
     await reader.evaluate(() => { location.hash = ''; });
     await reader.evaluate(() => { location.hash = 'tether-threads'; });
     await reader.locator('.wm-annotation-rail[data-open="true"]').waitFor();

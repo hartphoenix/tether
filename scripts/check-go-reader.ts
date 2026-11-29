@@ -25,7 +25,7 @@ try {
   await page.goto((await daemon.launchView(grant.documentId)).url);
   const empty = page.locator('.wm-turn-agent[data-state="none"] .wm-turn-button');
   await empty.waitFor({ state: "attached" });
-  if (!await empty.isVisible()) await page.locator("#comment").click();
+  if (!await empty.isVisible()) await page.locator("#note").click();
   await empty.click();
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes(" join "));
   const assignment = await page.evaluate(() => navigator.clipboard.readText());
@@ -35,8 +35,8 @@ try {
   await control(daemon, "review", { doc: `id:${documentId}`, agent: "paseo:fixture", name: "Reader fixture" });
   const button = page.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
   await button.waitFor({ state: "attached" });
-  // The comments drawer contains Go on small screens.
-  if (!await button.isVisible()) await page.locator("#comment").click();
+  // The notes drawer contains Go on small screens.
+  if (!await button.isVisible()) await page.locator("#note").click();
   await button.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy role takeover prompt" }).click();
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("Take over this agent"));
@@ -61,7 +61,7 @@ try {
   // A Go waiting for its host stays underway while the host is away, and says so.
   await page.waitForFunction(() => document.querySelector('.wm-turn-agent[data-state="underway"] .wm-turn-button')?.getAttribute("aria-label")?.includes("The host turn adapter is disconnected") === true);
   const queuedButton = page.locator('.wm-turn-agent[data-state="underway"] .wm-turn-button');
-  if (!await queuedButton.isVisible()) await page.locator("#comment").click();
+  if (!await queuedButton.isVisible()) await page.locator("#note").click();
   await queuedButton.press("ContextMenu");
   await page.getByRole("menuitem", { name: "Cancel queued turn", exact: true }).waitFor();
   await page.keyboard.press("Escape");
@@ -78,7 +78,7 @@ try {
   daemon.hostTurns.activity("local", "fixture-host", lease.token, "paseo:replacement", false);
   assert.equal(daemon.hostTurns.signal(signal.signalId)?.state, "completed");
   await button.waitFor({ state: "attached" });
-  if (!await button.isVisible()) await page.locator("#comment").click();
+  if (!await button.isVisible()) await page.locator("#note").click();
   await button.click({ button: "right" });
   const signalCount = daemon.hostTurns.snapshot("local", "fixture-host").signals.length;
   await page.getByRole("menuitem", { name: "Add another agent", exact: true }).click();
@@ -98,7 +98,7 @@ try {
   assert.equal(await unavailable.getAttribute("aria-disabled"), "false", "a press is never refused");
   assert.match(await unavailable.getAttribute("aria-label") ?? "", /disconnected/);
   assert.equal(await unavailable.getAttribute("title"), null, "Go reasons use the shared caption, without native tooltips");
-  if (!await unavailable.isVisible()) await page.locator("#comment").click();
+  if (!await unavailable.isVisible()) await page.locator("#note").click();
   await unavailable.hover();
   await page.locator('.wm-turn-hint:visible').filter({ hasText: 'The host turn adapter is disconnected' }).waitFor();
   await unavailable.press("ContextMenu");

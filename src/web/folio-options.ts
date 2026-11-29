@@ -14,7 +14,7 @@ export type FolioPageOptions = {
   exportPackages?: boolean;
   serviceControls?: boolean;
   uiScale?: number;
-  commentTextSize?: number;
+  noteTextSize?: number;
   defaultDocumentZoom?: number;
   theme?: ThemeId;
   design?: ThemeDesign;

@@ -157,9 +157,9 @@ test("control requests refuse a foreign Origin and accept none", async () => {
   const control = (pathname: string, body: Record<string, unknown>, headers: Record<string, string> = {}) => fetch(`${daemon.origin}${pathname}`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
   });
-  const comment = await (await control("/control/comment", { doc: file.path, name: "human", body: "A note", quote: "Target" })).json() as { thread: string };
+  const note = await (await control("/control/note", { doc: file.path, name: "human", body: "A note", quote: "Target" })).json() as { thread: string };
   const ledger = async () => JSON.stringify((await daemon.service.read((await daemon.service.open(file.path)).documentId)).annotations);
-  const reply = { doc: file.path, thread: comment.thread, body: "An answer" };
+  const reply = { doc: file.path, thread: note.thread, body: "An answer" };
   const refused = await control("/control/reply", reply, { origin: "http://unrelated.invalid" });
   expect(refused.status).toBe(403);
   expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("origin_mismatch");
@@ -612,7 +612,7 @@ describe("session API", () => {
     const session = await exchange(daemon, file.path);
     const initial = await (await sessionFetch(daemon, session.location, session.cookie, "api/file")).json() as { bodyRevision: string };
     const payload = (body: string) => JSON.stringify({
-      type: "comment", actor: "hart", body, expectedBodyRevision: initial.bodyRevision,
+      type: "note", actor: "hart", body, expectedBodyRevision: initial.bodyRevision,
       anchor: { exact: "Concurrent", prefix: "", suffix: " target", projectionStart: 0, projectionEnd: 10, bodyRevision: initial.bodyRevision },
     });
     expect((await sessionFetch(daemon, session.location, session.cookie, "api/annotations", { method: "POST", body: payload("missing origin") })).status).toBe(403);
@@ -930,7 +930,7 @@ test("Folio protects conversation history, locates stale records and reports mix
   await controlRecentsAdd(file.config, file.path); await controlRecentsAdd(file.config, file.other);
   const store = daemon.service.store;
   const entry = store.documentForPath(file.path)!;
-  store.db.query("INSERT INTO annotation_events(document_id,seq,id,type,actor,created_at,payload_json) VALUES (?,?,?,?,?,?,?)").run(entry.id, 1, "comment", "comment", "human", "2026-01-01", "{}");
+  store.db.query("INSERT INTO annotation_events(document_id,seq,id,type,actor,created_at,payload_json) VALUES (?,?,?,?,?,?,?)").run(entry.id, 1, "note", "note", "human", "2026-01-01", "{}");
   const session = await exchangeRecents(daemon, file.config);
   const post = (endpoint: string, body: object) => fetch(recentsUrl(daemon, session.location, `api/${endpoint}`), { method: "POST", headers: { cookie: session.cookie, origin: daemon.origin, "content-type": "application/json" }, body: JSON.stringify(body) });
   const target = join(file.directory, "relocated.md"); await rename(file.path, target); await symlink(target, file.path);
@@ -961,8 +961,8 @@ test('appearance preview reaches ordinary readers without persistence and cancel
   const readPreferences = async () => (await sessionFetch(daemon, reader.location, reader.cookie, 'api/preferences')).json() as Promise<any>;
   {
     expect((await readPreferences()).committedUiScale).toBe(1);
-    expect((await post('preferences', { uiScale: 1.1, railWidth: 410, commentTextSize: 18 })).status).toBe(200);
-    expect(await readPreferences()).toMatchObject({ uiScale: 1.1, railWidth: 410, commentTextSize: 18, committedUiScale: 1.1 });
+    expect((await post('preferences', { uiScale: 1.1, railWidth: 410, noteTextSize: 18 })).status).toBe(200);
+    expect(await readPreferences()).toMatchObject({ uiScale: 1.1, railWidth: 410, noteTextSize: 18, committedUiScale: 1.1 });
     const saved = await readFile(file.config.preferencesPath, 'utf8');
     expect((await post('preferences-preview', { owner: 'one', uiScale: 1.5 })).status).toBe(200);
     expect(await readPreferences()).toMatchObject({ uiScale: 1.5, committedUiScale: 1.1 });
@@ -973,8 +973,8 @@ test('appearance preview reaches ordinary readers without persistence and cancel
     expect(await readPreferences()).toMatchObject({ uiScale: 1.2, railWidth: 410, committedUiScale: 1.2 });
     expect((await post('preferences-preview', { owner: 'one', uiScale: 9 })).status).toBe(400);
     expect((await post('preferences', { railWidth: 900 })).status).toBe(400);
-    expect((await post('preferences', { commentTextSize: 40 })).status).toBe(400);
-    expect((await readPreferences()).commentTextSize).toBe(18);
+    expect((await post('preferences', { noteTextSize: 40 })).status).toBe(400);
+    expect((await readPreferences()).noteTextSize).toBe(18);
     expect((await post('preferences-preview', { owner: 'one', uiScale: 1 }, 'https://other.invalid')).status).toBe(403);
     expect((await fetch(recentsUrl(daemon, folio.location, 'api/preferences'), { method: 'POST', headers: { origin: daemon.origin }, body: '{}' })).status).toBe(401);
   }
@@ -1089,11 +1089,11 @@ test('interface scale migration commits atomically before launch and survives re
   for (const old of [.7, .85, 1, 1.5, undefined]) {
     const file = await fixture();
     await mkdir(file.config.configDir, { recursive: true });
-    await writeFile(file.config.preferencesPath, JSON.stringify({ fontSizingVersion: 1, theme: 'tether', uiScale: old, commentTextSize: 20, defaultDocumentZoom: 125 }));
+    await writeFile(file.config.preferencesPath, JSON.stringify({ fontSizingVersion: 1, theme: 'tether', uiScale: old, noteTextSize: 20, defaultDocumentZoom: 125 }));
     const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
     daemons.push(daemon); await daemon.ready;
     const stored = JSON.parse(await readFile(file.config.preferencesPath, 'utf8'));
-    expect(stored).toMatchObject({ interfaceScaleVersion: 1, uiScale: (old ?? 1) / .85, commentTextSize: 20, defaultDocumentZoom: 125 });
+    expect(stored).toMatchObject({ interfaceScaleVersion: 1, uiScale: (old ?? 1) / .85, noteTextSize: 20, defaultDocumentZoom: 125 });
     const session = await exchange(daemon, file.path);
     const loaded = await (await sessionFetch(daemon, session.location, session.cookie, 'api/preferences')).json();
     expect(loaded.uiScale).toBe(stored.uiScale);

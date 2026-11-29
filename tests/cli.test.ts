@@ -372,18 +372,18 @@ test("the CLI exposes local profile operations", async () => {
   }
 });
 
-test("creates a private comment from a server-resolved quote", async () => {
-  const directory = await mkdtemp(join("/tmp", "tether-cli-comment-"));
+test("creates a private note from a server-resolved quote", async () => {
+  const directory = await mkdtemp(join("/tmp", "tether-cli-note-"));
   directories.push(directory);
   const path = join(directory, "review.md");
   await writeFile(path, "A quoted passage.\n");
-  const config = resolveConfig({ profile: "comment", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const config = resolveConfig({ profile: "note", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const daemon = createDaemon({ config, startupGraceMs: 600_000, web: () => new Response("web") });
   daemons.push(daemon);
   await daemon.ready;
 
-  const created = await runCli(["comment", path, "--quote", "quoted passage", "--body-file", "-"], { config, env: { CODEX_THREAD_ID: "assistant" }, readBody: async () => "Please review this passage." });
-  expect(created.response).toMatchObject({ ok: true, command: "comment", data: { thread: expect.stringMatching(/^a-/) } });
+  const created = await runCli(["note", path, "--quote", "quoted passage", "--body-file", "-"], { config, env: { CODEX_THREAD_ID: "assistant" }, readBody: async () => "Please review this passage." });
+  expect(created.response).toMatchObject({ ok: true, command: "note", data: { thread: expect.stringMatching(/^a-/) } });
   expect(await readFile(path, "utf8")).toBe("A quoted passage.\n");
   expect(JSON.parse((await runCli(["review", path, "--all"], { config, env: {} })).output!)).toMatchObject({ threads: [{ quote: "quoted passage", messages: [{ body: "Please review this passage." }] }] });
 });
@@ -421,10 +421,10 @@ test("runs the private review workflow with retry-safe mutations", async () => {
 
   const seedGrant = await daemon.service.open(path);
   const initial = await daemon.service.read(seedGrant.documentId);
-  const seeded = await daemon.service.appendEvent({ type: "comment", 
+  const seeded = await daemon.service.appendEvent({ type: "note", 
     documentId: seedGrant.documentId,
     actor: "hart",
-    operationId: "seed-comment",
+    operationId: "seed-note",
     expectedBodyRevision: initial.bodyRevision,
     body: "Please revise and explain.",
     anchor: { exact: "Review", prefix: "", suffix: " target", projectionStart: 0, projectionEnd: 6, bodyRevision: initial.bodyRevision },
@@ -495,7 +495,7 @@ test("validates daemon success shapes instead of trusting JSON casts", async () 
   expect(validateControlResponse("/control/acknowledge", {})).toBe(true);
   expect(validateControlResponse("/control/review", { threads: [] })).toBe(true);
   expect(validateControlResponse("/control/launch", { url: "x", expiresAt: "tomorrow", path: "x" })).toBe(false);
-  expect(validateControlResponse("/control/folio/export", { format: "tether-review", version: 1, documents: [] })).toBe(true);
+  expect(validateControlResponse("/control/folio/export", { format: "tether-review", version: 3, documents: [] })).toBe(true);
   expect(validateControlResponse("/control/folio/list", { files: "none" })).toBe(false);
 });
 

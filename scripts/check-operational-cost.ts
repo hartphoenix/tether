@@ -26,7 +26,7 @@ async function call(args: string[], expected = true) {
 }
 try {
   await writeFile(path, "# Fixture\n\nReview this paragraph.\n"); await writeFile(bodyFile, "Answered.");
-  const seeded = await runCli(["comment", path, "--name", "human", "--quote", "Review this paragraph.", "--body-file", bodyFile, "--json"], { config, env: {} });
+  const seeded = await runCli(["note", path, "--name", "human", "--quote", "Review this paragraph.", "--body-file", bodyFile, "--json"], { config, env: {} });
   if (!seeded.response.ok) throw new Error("Fixture failed");
   const threadId = seeded.response.data.thread;
   begin("registration"); await call(["add", path, "--name", "Replay"]); row.completed = true;

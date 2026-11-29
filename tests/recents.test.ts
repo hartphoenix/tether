@@ -364,15 +364,15 @@ test("tracks unresolved-thread attention without treating a deleted reply as a d
   const id = store.documentForPath(canonical)!.id;
   const insert = store.db.query(`INSERT INTO annotation_events
     (document_id,seq,id,type,actor,created_at,thread_id,target_id,payload_json) VALUES (?,?,?,?,?,?,?,?,?)`);
-  insert.run(id, 1, "comment", "comment", "hart", new Date().toISOString(), null, null, "{}");
-  insert.run(id, 2, "reply", "reply", "assistant", new Date().toISOString(), "comment", null, "{}");
-  insert.run(id, 3, "delete-reply", "delete", "assistant", new Date().toISOString(), "comment", "reply", "{}");
+  insert.run(id, 1, "note", "note", "hart", new Date().toISOString(), null, null, "{}");
+  insert.run(id, 2, "reply", "reply", "assistant", new Date().toISOString(), "note", null, "{}");
+  insert.run(id, 3, "delete-reply", "delete", "assistant", new Date().toISOString(), "note", "reply", "{}");
   expect((await registry.listFolio())[0]?.needsAttention).toBe(true);
   expect((await registry.listFolio())[0]?.attentionCount).toBe(1);
-  insert.run(id, 4, "delete-comment", "delete", "hart", new Date().toISOString(), "comment", "comment", "{}");
+  insert.run(id, 4, "delete-note", "delete", "hart", new Date().toISOString(), "note", "note", "{}");
   expect((await registry.listFolio())[0]?.needsAttention).toBe(false);
-  insert.run(id, 5, "second", "comment", "hart", new Date().toISOString(), null, null, "{}");
-  insert.run(id, 6, "third", "comment", "hart", new Date().toISOString(), null, null, "{}");
+  insert.run(id, 5, "second", "note", "hart", new Date().toISOString(), null, null, "{}");
+  insert.run(id, 6, "third", "note", "hart", new Date().toISOString(), null, null, "{}");
   insert.run(id, 7, "resolved", "resolve", "hart", new Date().toISOString(), "second", null, "{}");
   expect((await registry.listFolio())[0]?.attentionCount).toBe(1);
   insert.run(id, 8, "reopened", "reopen", "hart", new Date().toISOString(), "second", null, "{}");
@@ -517,7 +517,7 @@ test("record actions survive redirected paths, missing files, and repeated archi
   } finally { store.close(); }
 });
 
-test("conversation history includes resolved and deleted comments", async () => {
+test("conversation history includes resolved and deleted notes", async () => {
   const directory = await mkdtemp(join("/tmp", "tether-history-")); directories.push(directory);
   const path = join(directory, "review.md"); await writeFile(path, "Review\n");
   const store = new PrivateStore(join(directory, "tether.sqlite"));
@@ -525,10 +525,10 @@ test("conversation history includes resolved and deleted comments", async () => 
     const registry = new RecentsRegistry({ path: join(directory, "recents.json"), database: store.db });
     await registry.add(path); const entry = (await registry.listFolio())[0]!;
     const insert = store.db.query("INSERT INTO annotation_events(document_id,seq,id,type,actor,created_at,thread_id,target_id,payload_json) VALUES (?,?,?,?,?,?,?,?,?)");
-    insert.run(entry.id, 1, "comment", "comment", "human", "2026-01-01", null, null, "{}");
-    insert.run(entry.id, 2, "resolved", "resolve", "human", "2026-01-01", "comment", null, "{}");
+    insert.run(entry.id, 1, "note", "note", "human", "2026-01-01", null, null, "{}");
+    insert.run(entry.id, 2, "resolved", "resolve", "human", "2026-01-01", "note", null, "{}");
     expect((await registry.listFolio())[0]).toMatchObject({ hasConversation: true, attentionCount: 0 });
-    insert.run(entry.id, 3, "deleted", "delete", "human", "2026-01-01", "comment", "comment", "{}");
+    insert.run(entry.id, 3, "deleted", "delete", "human", "2026-01-01", "note", "note", "{}");
     expect((await registry.listFolio())[0]).toMatchObject({ hasConversation: true, attentionCount: 0 });
   } finally { store.close(); }
 });

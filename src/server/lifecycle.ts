@@ -280,7 +280,7 @@ export function validateControlResponse(pathname: string, payload: unknown): boo
   if (pathname === "/control/updates/check") return typeof value.managed === "boolean" && typeof value.checkFailed === "boolean" && typeof value.installing === "boolean";
   if (pathname.endsWith("/launch")) return typeof value.url === "string" && (value.expiresAt === undefined || typeof value.expiresAt === "number") && (pathname !== "/control/launch" || typeof value.path === "string");
   if (pathname === "/control/folio/list") return Array.isArray(value.files);
-  if (pathname === "/control/folio/export") return value.format === "tether-review" && value.version === 1 && Array.isArray(value.documents);
+  if (pathname === "/control/folio/export") return value.format === "tether-review" && value.version === 3 && Array.isArray(value.documents);
   if (pathname === "/control/folio/import") return value.cancelled === true || Array.isArray(value.completed) && Array.isArray(value.failed) && Array.isArray(value.paths) && ["applied", "partially_applied", "not_applied"].includes(value.outcome as string);
   if (pathname === "/control/folio/sync") return ["succeeded", "failed", "unsupported", "skipped"].includes(value.hostSyncStatus as string);
   return Object.keys(value).length > 0;

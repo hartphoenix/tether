@@ -50,7 +50,7 @@ test('visual creation, retained evidence, receipts, reanchor conflicts, package 
         await writeFile(path, body);
         let service = new DocumentService({ store });
         let grant = await service.open(path);
-        const input = { documentId: grant.documentId, type: 'comment' as const, actor: 'human', body: 'Check region', anchor: anchor(), expectedBodyRevision: revision, currentVisualRevision: hash, operationId: 'create' };
+        const input = { documentId: grant.documentId, type: 'note' as const, actor: 'human', body: 'Check region', anchor: anchor(), expectedBodyRevision: revision, currentVisualRevision: hash, operationId: 'create' };
         await expect(service.appendEvent(input)).rejects.toThrow('evidence');
         expect((await service.read(grant.documentId)).annotations.threads).toHaveLength(0);
         const created = await service.appendEvent({ ...input, evidenceData: png.toString('base64') });
@@ -61,7 +61,7 @@ test('visual creation, retained evidence, receipts, reanchor conflicts, package 
         const mutation = { documentId: grant.documentId, type: 'reanchor' as const, actor: 'human', threadId: thread.id, anchor: replacement, expectedBodyRevision: revision, expectedThreadSequence: thread.latestEvent.seq, currentVisualRevision: hash, operationId: 'redraw' };
         const updated = await service.appendEvent(mutation);
         expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).anchorHistory).toHaveLength(1);
-        expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).comment.anchor).toEqual(anchor());
+        expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).note.anchor).toEqual(anchor());
         await expect(service.appendEvent({ ...mutation, operationId: 'stale' })).rejects.toThrow('thread changed');
         expect((await service.appendEvent(mutation)).mutation.replayed).toBe(true);
         const historic = await service.visual(grant.documentId, thread.id, 'overview', 0, 0);
@@ -70,7 +70,7 @@ test('visual creation, retained evidence, receipts, reanchor conflicts, package 
         await expect(service.appendEvent({ ...mutation, operationId: 'changed-body', expectedThreadSequence: 2 })).rejects.toThrow('body revision');
         await writeFile(path, body);
         const exported = await service.exportReviews([grant.documentId]);
-        expect(exported.version).toBe(2);
+        expect(exported.version).toBe(3);
         const [imported] = await service.importReviews(exported, join(root, 'import'));
         const ig = await service.open(imported!);
         const it = ((await service.read(ig.documentId)).annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread);
@@ -99,12 +99,12 @@ test('text reanchor preserves messages and resolution and agent context uses eff
         const path = join(root, 'doc.md');
         await writeFile(path, 'Old and New');
         const service = new DocumentService({ store }), grant = await service.open(path), revision = bodyRevision('Old and New');
-        const created = await service.appendEvent({ documentId: grant.documentId, type: 'comment', actor: 'human', body: 'Question', anchor: createAnchor('Old and New', 0, 3, revision), expectedBodyRevision: revision });
+        const created = await service.appendEvent({ documentId: grant.documentId, type: 'note', actor: 'human', body: 'Question', anchor: createAnchor('Old and New', 0, 3, revision), expectedBodyRevision: revision });
         const t = (created.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread);
         await service.appendEvent({ documentId: grant.documentId, type: 'resolve', actor: 'human', threadId: t.id });
         const updated = await service.appendEvent({ documentId: grant.documentId, type: 'reanchor', actor: 'human', threadId: t.id, anchor: createAnchor('Old and New', 8, 11, revision), expectedBodyRevision: revision, expectedThreadSequence: 2 });
         expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).status).toBe('resolved');
-        expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).comment.anchor.exact).toBe('Old');
+        expect((updated.annotations.threads![0]! as import("../src/core/annotation-ledger").DerivedThread).note.anchor.exact).toBe('Old');
         expect(new AgentReads(store).thread(grant.path, 'Old and New', t.id, { actor: 'assistant' }).quote).toBe('New');
     }
     finally {
@@ -151,7 +151,7 @@ test('captured regions on consecutive block images save without including the pr
             const captured = captureRange(doc, position, position + 1, revision);
             expect(captured).not.toBeNull();
             const a = { ...captured!, visual: { ...anchor().visual, kind: 'image' as const, source, sourceRevision: hash } };
-            const created = await service.appendEvent({ documentId: grant.documentId, type: 'comment', actor: 'human', body: 'Region', anchor: a, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString('base64') });
+            const created = await service.appendEvent({ documentId: grant.documentId, type: 'note', actor: 'human', body: 'Region', anchor: a, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString('base64') });
             expect(created.annotations.threads).toHaveLength(position + 1);
             expect(captured).toMatchObject({ exact: '\uFFFC', projectionStart: position * 2, projectionEnd: position * 2 + 1 });
         }
@@ -170,7 +170,7 @@ test('local image replacement without Markdown edits rejects stale capture and r
         await writeFile(image, png);
         const service = new DocumentService({ store }), grant = await service.open(path), revision = bodyRevision(body);
         const a = { ...createAnchor('Before\n\uFFFC\nAfter', 7, 8, revision), visual: { ...anchor().visual, kind: 'image' as const, source: 'local.png', sourceRevision: hash } };
-        const created = await service.appendEvent({ documentId: grant.documentId, type: 'comment', actor: 'human', body: 'Region', anchor: a, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString('base64') });
+        const created = await service.appendEvent({ documentId: grant.documentId, type: 'note', actor: 'human', body: 'Region', anchor: a, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString('base64') });
         const thread = created.annotations.threads[0] as import('../src/core/annotation-ledger').DerivedThread;
         const changed = encodePng({ width: 30, height: 20, data: new Uint8Array(30 * 20 * 4).fill(100) });
         await writeFile(image, changed);

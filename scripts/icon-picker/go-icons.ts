@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-type Choice = { selected: boolean; comment: string };
+type Choice = { selected: boolean; note: string };
 type State = { version: 1; revision: number; icons: Record<string, Choice> };
 
 export async function createGoPicker(directory: string, statePath: string) {
@@ -19,7 +19,7 @@ export async function createGoPicker(directory: string, statePath: string) {
     }
   }
   let state: State = { version: 1, revision: 0, icons: Object.fromEntries(catalog.map(icon => [icon.id, {
-    selected: !icon.earlier && shipped.has(icon.name.replace(/^lucide-/, '')), comment: '',
+    selected: !icon.earlier && shipped.has(icon.name.replace(/^lucide-/, '')), note: '',
   }])) };
   function validate(value: unknown): asserts value is State {
     const s = value as State;
@@ -27,7 +27,7 @@ export async function createGoPicker(directory: string, statePath: string) {
       typeof s.icons !== 'object' || Array.isArray(s.icons) || Object.keys(s.icons).length !== catalog.length) throw new Error('Invalid icon selections');
     for (const icon of catalog) {
       const choice = s.icons[icon.id];
-      if (!choice || typeof choice.selected !== 'boolean' || typeof choice.comment !== 'string' || choice.comment.length > 2000) throw new Error(`Invalid choice for ${icon.name}`);
+      if (!choice || typeof choice.selected !== 'boolean' || typeof choice.note !== 'string' || choice.note.length > 2000) throw new Error(`Invalid choice for ${icon.name}`);
     }
   }
   async function persist(next: State) {
@@ -59,7 +59,7 @@ export async function createGoPicker(directory: string, statePath: string) {
         validate(proposed);
         if (proposed.revision !== state.revision) { answer = json({ error: 'Selections changed in another page. Reload before editing further.' }, 409); return; }
         const next: State = { version: 1, revision: state.revision + 1, icons: Object.fromEntries(catalog.map(icon => [icon.id, {
-          selected: proposed.icons[icon.id]!.selected, comment: proposed.icons[icon.id]!.comment,
+          selected: proposed.icons[icon.id]!.selected, note: proposed.icons[icon.id]!.note,
         }])) };
         await persist(next); state = next; answer = json({ revision: state.revision });
       } catch (error) { answer = json({ error: (error as Error).message }, 400); }

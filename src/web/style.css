@@ -384,15 +384,15 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
   border-radius: var(--wm-region-radius);
 }
 
-/* Visual comment entry points share the reader's comment icon and label. */
-.wm-visual-comment { display: inline-flex; align-items: center; gap: .35em; }
-.wm-visual-comment svg { width: 1em; height: 1em; flex-shrink: 0; }
-.milkdown .milkdown-image-block .operation > .operation-item:not(.wm-visual-comment) { display: none; }
-.milkdown .milkdown-image-block .image-wrapper .operation > .operation-item.wm-visual-comment { width: auto; gap: .35em; padding: 6px 10px; border-radius: 6px; font: inherit; }
-.milkdown .milkdown-image-block .image-wrapper .operation > .wm-visual-comment svg { width: 1em; height: 1em; }
+/* Visual note entry points share the reader's note icon and label. */
+.wm-visual-note { display: inline-flex; align-items: center; gap: .35em; }
+.wm-visual-note svg { width: 1em; height: 1em; flex-shrink: 0; }
+.milkdown .milkdown-image-block .operation > .operation-item:not(.wm-visual-note) { display: none; }
+.milkdown .milkdown-image-block .image-wrapper .operation > .operation-item.wm-visual-note { width: auto; gap: .35em; padding: 6px 10px; border-radius: 6px; font: inherit; }
+.milkdown .milkdown-image-block .image-wrapper .operation > .wm-visual-note svg { width: 1em; height: 1em; }
 
 /* Use the shared thread drawer inside the visual viewer. */
-:root .milkdown .milkdown-code-block .tools .tools-button-group button.wm-visual-comment svg { fill: none; stroke: currentColor; }
+:root .milkdown .milkdown-code-block .tools .tools-button-group button.wm-visual-note svg { fill: none; stroke: currentColor; }
 .wm-diagram-viewer[open]:not(:has(.wm-region-composer)) {
   display: grid; grid-template-columns: minmax(0, 1fr) 0px; grid-template-rows: auto minmax(0, 1fr);
   transition: grid-template-columns var(--tether-drawer-duration) var(--tether-ease);
@@ -401,7 +401,7 @@ html[data-wm-scheme="dark"] { --wm-series-l: .74; --wm-series-c: .09; }
 .wm-diagram-viewer .wm-diagram-controls { grid-column: 1 / -1; }
 .wm-diagram-viewer .wm-diagram-viewport { grid-column: 1; grid-row: 2; min-height: 0; }
 .wm-visual-drawer { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: hidden; }
-/* A new comment's composer takes the drawer's column until it is saved or cancelled. */
+/* A new note's composer takes the drawer's column until it is saved or cancelled. */
 .wm-diagram-viewer:has(.wm-region-composer) .wm-visual-drawer { display: none; }
 .wm-visual-drawer .wm-annotation-rail { position: relative; inset: auto; width: min(360px, 40vw); min-width: 0; height: 100%; max-height: 100%; box-sizing: border-box; }
 @media (prefers-reduced-motion: reduce) { .wm-diagram-viewer[open] { transition: none; } }

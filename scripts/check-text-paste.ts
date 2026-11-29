@@ -32,7 +32,7 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
       ui.openThread('unsent');
     };
     window.testRename = () => openAgentRename({ x: 0, y: 0, name: 'Agent', save: async () => {} });
-    ui.openCommentComposer({ exact: 'passage', prefix: '', suffix: '', projectionStart: 0,
+    ui.openNoteComposer({ exact: 'passage', prefix: '', suffix: '', projectionStart: 0,
       projectionEnd: 7, bodyRevision: 'sha256:' + '0'.repeat(64) });
   </script>`, { headers: { 'content-type': 'text/html' } });
 } });
@@ -104,7 +104,7 @@ try {
     check(await input.inputValue() === original + ' one two', `${selector}: Redo failed`);
   };
   await verifyField('.wm-annotation-reply-form textarea');
-  check(await page.locator('.wm-inline-edit').count() === 0, 'Received comments and replies must not offer Edit');
+  check(await page.locator('.wm-inline-edit').count() === 0, 'Received notes and replies must not offer Edit');
   await page.evaluate(() => (window as any).testOwnUnreceived());
   await page.getByRole('button', { name: 'Edit note', exact: true }).click();
   await verifyField('textarea[aria-label="Edit note text"]');

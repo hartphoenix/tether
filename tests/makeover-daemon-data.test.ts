@@ -10,7 +10,7 @@ import { RecentsRegistry, type FolioAgent } from "../src/recents/registry";
 import { runCli } from "../src/cli/main";
 
 const anchor = { exact: "Test", prefix: "", suffix: "", projectionStart: 2, projectionEnd: 6, bodyRevision: bodyRevision("# Test\n") };
-const comment = (seq = 1, actor = "human"): AnnotationEvent => ({ type: "comment", id: `comment-${seq}`, seq, actor, createdAt: new Date(0).toISOString(), body: "First", anchor });
+const note = (seq = 1, actor = "human"): AnnotationEvent => ({ type: "note", id: `note-${seq}`, seq, actor, createdAt: new Date(0).toISOString(), body: "First", anchor });
 
 test("seen markers exclude human activity, advance independently and survive history pruning", () => {
   const store = new PrivateStore();
@@ -22,7 +22,7 @@ test("seen markers exclude human activity, advance independently and survive his
     expect(store.seen.unread(id)).toBe(false); // The first observation establishes a baseline.
     advance("base");
     record("own", "human");
-    store.appendEvent({ path: { documentId: id }, event: comment(), operationId: "first", payloadHash: "first" });
+    store.appendEvent({ path: { documentId: id }, event: note(), operationId: "first", payloadHash: "first" });
     expect(store.seen.unread(id)).toBe(false);
     record("agent change", "agent", "turn");
     expect(store.seen.unread(id)).toBe(true);
@@ -37,7 +37,7 @@ test("seen markers exclude human activity, advance independently and survive his
     expect(store.seen.unread(id)).toBe(true); // Pruning must not erase unread activity.
     advance("human-79", 1);
     expect(store.seen.unread(id)).toBe(false);
-    store.appendEvent({ path: { documentId: id }, event: comment(2, "agent"), operationId: "other", payloadHash: "other" });
+    store.appendEvent({ path: { documentId: id }, event: note(2, "agent"), operationId: "other", payloadHash: "other" });
     expect(store.seen.unread(id)).toBe(true);
     expect(advance("missing", 2)).toBe(false);
     expect(advance("human-79", 3)).toBe(false);
@@ -52,10 +52,10 @@ test("seen markers exclude human activity, advance independently and survive his
 });
 
 test("unreceived ends on any reply or agent acknowledgement, including private cursors", () => {
-  const first = comment(), events = [first];
+  const first = note(), events = [first];
   const flag = (values: AnnotationEvent[], acks: { actor: string; throughSeq: number }[] = []) => deriveAnnotationState(values, undefined, acks).threads[0]!.unreceived;
   expect(flag(events)).toBe(true);
-  expect(flag([comment(1, "agent")])).toBe(false);
+  expect(flag([note(1, "agent")])).toBe(false);
   expect(flag(events, [{ actor: "human", throughSeq: 1 }])).toBe(true);
   expect(flag(events, [{ actor: "agent", throughSeq: 0 }])).toBe(true);
   expect(flag(events, [{ actor: "agent", throughSeq: 1 }])).toBe(false);
@@ -106,7 +106,7 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     expect(changed.unread).toBe(true); // Folio notices external writes even without a reader poll.
     expect(changed.seen).toEqual(marker);
     const snapshot = await daemon.service.read(grant.documentId);
-    const created = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "comment" });
+    const created = await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: "human", body: "First", anchor: { ...anchor, bodyRevision: snapshot.bodyRevision, exact: "Changed", projectionEnd: 9 }, expectedBodyRevision: snapshot.bodyRevision, operationId: "note" });
     expect((created.annotations.threads[0] as import("../src/core/index").DerivedThread).unreceived).toBe(true);
     const socket = await readerSocket(daemon, { base, cookie });
     const beforeAck = await socket.next(event => event.type === "document");

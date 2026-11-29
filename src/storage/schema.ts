@@ -6,7 +6,11 @@ import type { Database } from "bun:sqlite";
  * has 3; each is converted once by `scripts/convert-store.ts`, which builds its
  * output with this file too.
  */
-export const STORE_FORMAT = 4;
+/**
+ * 5: format 4's tables, with the stored event type "comment" renamed "note" in `annotation_events`
+ * (its `type` column and its payload's `type`). The conversion does the renaming; no table changes.
+ */
+export const STORE_FORMAT = 5;
 
 export function createSchema(db: Database): void {
   db.exec(`

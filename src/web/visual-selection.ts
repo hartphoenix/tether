@@ -17,7 +17,7 @@ export type VisualSelectionOptions = {
     startSelecting?: boolean;
     currentSource?: string;
 };
-/** Mermaid and Pele groups that make sense to comment on as a whole. */
+/** Mermaid and Pele groups that make sense to add a note to as a whole. */
 const SNAP_TARGETS = '.pele-node, .pele-edge-label, .pele-cluster-label, .pele-cluster, g.node, g.edgeLabel, g.cluster, .actor, .messageText, .note, .task, [data-id]';
 const SNAP_MARKS = 'rect, circle, ellipse, polygon';
 /** The pointer loop only maps coordinates and paints an SVG rectangle. */
@@ -99,7 +99,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         y: number;
     } | null = null, pointer: number | null = null, region: Region | null = null, frame = 0, composer: HTMLElement | null = null, saving = false;
     let savedCurrent = false;
-    // A viewer opened from a thread still offers new comments; it redraws only a stale or requested region.
+    // A viewer opened from a thread still offers new notes; it redraws only a stale or requested region.
     let redrawing = false;
     const setRedrawing = (value: boolean) => {
         redrawing = value;
@@ -262,7 +262,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
     }
     function compose() {
         const form = document.createElement('form');
-        form.className = 'wm-comment-popover wm-annotation-form wm-region-composer tether-comment-surface';
+        form.className = 'wm-note-popover wm-annotation-form wm-region-composer tether-note-surface';
         composer = form;
         const text = document.createElement('textarea');
         text.rows = 3;
@@ -270,7 +270,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         text.placeholder = 'Note on this region';
         text.required = !redrawing;
         const error = document.createElement('div');
-        error.className = 'tether-comment-error';
+        error.className = 'tether-note-error';
         error.setAttribute('role', 'status');
         const save = document.createElement('button');
         save.type = 'submit';
@@ -283,7 +283,7 @@ export function installVisualSelection(dialog: HTMLDialogElement, controls: HTML
         discard.textContent = 'Cancel';
         discard.onclick = cancel;
         const actions = document.createElement('div');
-        actions.className = 'tether-comment-actions';
+        actions.className = 'tether-note-actions';
         actions.append(discard, save);
         if (!redrawing)
             form.append(text);

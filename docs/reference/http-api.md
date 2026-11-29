@@ -52,14 +52,14 @@ An `initialize` request:
 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
 ```
 
-`instructions` says four things: what a Go is, to answer each comment by its thread ID, to edit a document with the agent's own file tools, and that `quote` is rendered text. Each tool has a short description and a `readOnlyHint` annotation. The tools are the [agent commands](cli.md#agent-commands) other than `join` and `wait`, with the same words:
+`instructions` says four things: what a Go is, to answer each note by its thread ID, to edit a document with the agent's own file tools, and that `quote` is rendered text. Each tool has a short description and a `readOnlyHint` annotation. The tools are the [agent commands](cli.md#agent-commands) other than `join` and `wait`, with the same words:
 
 | Tool | Read-only | Does |
 | --- | --- | --- |
 | `review` | yes | Returns `changes` others made to the body and each thread with new messages; `all` adds the rest |
-| `thread` | yes | Returns one thread with every message whole, and `image` for a visual comment |
+| `thread` | yes | Returns one thread with every message whole, and `image` for a visual note |
 | `reply` | no | Replies in a thread; `resolve` or `reopen` sets its status, with or without `body` |
-| `comment` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats |
+| `note` | no | Starts a thread on a quoted passage; `prefix` and `suffix` choose among repeats |
 | `acknowledge` | no | Records that the agent handled the last review shown to it, and the threads it read whole |
 | `add` | no | Adds documents to the Folio, restoring an archived one, and gives the caller its Go button on each |
 | `moved` | no | Records that the agent moved a document's file to `to`, when that file holds the same text |
@@ -85,7 +85,7 @@ An `agent` the agent passes wins over all three, so a Claude subagent that share
 
 Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`.
 
-**Agent commands.** Each is `POST /control/<command>`, from `/control/review` to `/control/wait`, and its body is the tool's arguments as JSON, the same words. A successful response is the whole result: a read's data, or a change's news (`news`, `messages`, `review`) with its details, such as the new thread of a comment or each document's Go registration from `add`. The CLI and the agent tools both use these routes, and show the agent only the news. A refusal has a 4xx status and `{error: {code, message, details?}}`, with no outcome or retry advice. Three fields are not tool arguments: `limit` and `maxBytes` on `review` and `thread`, and `beforeSequence` on `thread`, page by count and size, for tests; `hostId` on `add` and `join` names the host that delivers Go to the caller's session, which the CLI finds and the tools look up. `wait` holds at most 25 seconds; the CLI repeats it.
+**Agent commands.** Each is `POST /control/<command>`, from `/control/review` to `/control/wait`, and its body is the tool's arguments as JSON, the same words. A successful response is the whole result: a read's data, or a change's news (`news`, `messages`, `review`) with its details, such as the new thread of a note or each document's Go registration from `add`. The CLI and the agent tools both use these routes, and show the agent only the news. A refusal has a 4xx status and `{error: {code, message, details?}}`, with no outcome or retry advice. Three fields are not tool arguments: `limit` and `maxBytes` on `review` and `thread`, and `beforeSequence` on `thread`, page by count and size, for tests; `hostId` on `add` and `join` names the host that delivers Go to the caller's session, which the CLI finds and the tools look up. `wait` holds at most 25 seconds; the CLI repeats it.
 
 **Other routes.** A successful response is the result data as JSON. The CLI wraps that data in its protocol-v1 envelope, described in [protocol details](protocol.md#responses-and-diagnostics). An error response has an HTTP error status and `{error: {code, message, details}}`. Every error's `details` carries `outcome`, whether the change applied (`applied`, `not_applied`, `partially_applied` or `outcome_unknown`), and `retrySafe`, whether repeating the identical request is harmless. A failed read is always `not_applied`. The reader's `/s/<view>/api/*` errors carry the same fields.
 
@@ -151,11 +151,11 @@ The reader reviews what changed since the user last read the document, in any re
 
 `POST api/seen` with `{bodyRevision, threadSequence, focused: true, visible: true}` records what the reader has seen. The reader sends it only while the document has focus and is visible; other values return `saved: false`. The daemon validates the revision and sequence and advances each value only forward. The marker is private, keyed by document ID, and survives moves and restarts. It grants no access and doesn't change agent acknowledgements. Folio publishes it as `seen`, with the resulting `unread` flag.
 
-A thread is `unreceived` when the human wrote its root comment, nobody has replied, it isn't deleted, and no agent acknowledgement covers the root's sequence. A deleted reply doesn't make a thread unreceived again. The reader's events report `acknowledgementRevision` separately from body and conversation revisions, so the reader refreshes these flags after an acknowledgement; the file's ETag includes it too.
+A thread is `unreceived` when the human wrote its root note, nobody has replied, it isn't deleted, and no agent acknowledgement covers the root's sequence. A deleted reply doesn't make a thread unreceived again. The reader's events report `acknowledgementRevision` separately from body and conversation revisions, so the reader refreshes these flags after an acknowledgement; the file's ETag includes it too.
 
 ### Go
 
-- `POST api/turn` with `{agentId, operationId, request?}` presses an agent's Go button, in any state. `request` is the human's note on the whole document for this turn, up to a comment's 256 KB; blank text counts as none. The press also carries, first, any note from the agent's earlier Gos that failed before arriving or that this press replaces. It returns `{signalId, agentId, state, reason?}`. The reader names each press with its own operation ID; repeating one returns the original signal, and using it for a different agent is refused.
+- `POST api/turn` with `{agentId, operationId, request?}` presses an agent's Go button, in any state. `request` is the human's note on the whole document for this turn, up to a note's 256 KB; blank text counts as none. The press also carries, first, any note from the agent's earlier Gos that failed before arriving or that this press replaces. It returns `{signalId, agentId, state, reason?}`. The reader names each press with its own operation ID; repeating one returns the original signal, and using it for a different agent is refused.
 - `POST api/turn-cancel` cancels a press before a host takes it.
 - `GET api/turns` returns each agent's `state` (`ready`, `busy`, `underway`, `failed` or `unavailable`, as in the [CLI reference](cli.md#turn-signals)), `reason`, `wait`, `cancellable` and the latest signal ID. The reader's events carry the same snapshots.
 - `GET api/turn-prompt` returns `{prompt, host}`: an assignment prompt for an empty Go slot, or with `?agentId=ROLE_ID` a takeover prompt for that role. `?add=1` returns a prompt that adds another agent. `host` is `paseo`, `cmux`, `browser` or `unknown`. Each prompt is one sentence and a command with a handoff reference that expires after seven days.
@@ -168,7 +168,7 @@ A thread is `unreceived` when the human wrote its root comment, nobody has repli
 
 ### Annotations
 
-`POST api/annotations` also accepts `type: reanchor`, with `threadId`, `anchor`, `expectedBodyRevision`, `expectedThreadSequence` and `operationId`. It keeps the original comment and derives the current anchor from later events. Creating or replacing a visual anchor also requires `evidenceData` (a base64 PNG) and `currentVisualRevision`. A stale body, thread sequence or image revision refuses the change; operation receipts make retries safe.
+`POST api/annotations` also accepts `type: reanchor`, with `threadId`, `anchor`, `expectedBodyRevision`, `expectedThreadSequence` and `operationId`. It keeps the original note and derives the current anchor from later events. Creating or replacing a visual anchor also requires `evidenceData` (a base64 PNG) and `currentVisualRevision`. A stale body, thread sequence or image revision refuses the change; operation receipts make retries safe.
 
 ## Compatibility
 

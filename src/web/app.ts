@@ -58,7 +58,7 @@ import { createChromeControls } from "./chrome-controls";
 import { createCanvas } from './canvas';
 import { scrollSelectionIntoView } from './scroll-geometry';
 import './canvas.css';
-import { createIncomingNavigator, reviewCursors, endIncomingDiff, revertAllHunks, incomingDiffPlugins, reviewKey, reviewState, startIncomingDiff, storedBaseline, setReviewColors, setReviewAuthors, authorsFromChain, hunkBeforeText, hunkCommentRange, selectRange, showsBefore, type RevisionChain } from "./incoming-diff";
+import { createIncomingNavigator, reviewCursors, endIncomingDiff, revertAllHunks, incomingDiffPlugins, reviewKey, reviewState, startIncomingDiff, storedBaseline, setReviewColors, setReviewAuthors, authorsFromChain, hunkBeforeText, hunkNoteRange, selectRange, showsBefore, type RevisionChain } from "./incoming-diff";
 import { createChangeReviewMenu } from "./change-review-menu";
 import { documentLinkPath, localDocumentLink, opensAsDocument } from "./local-document-link";
 import { prepareMarkdown, restoreMarkdown } from "../core/markdown-codec";
@@ -82,9 +82,9 @@ import "./thread-layout.css";
 
 document.addEventListener("paste", pasteTextInput);
 
-type ServerComment = { id: string; seq: number; actor: string; createdAt: string; body: string; anchor: AnnotationThread["anchor"] };
+type ServerNote = { id: string; seq: number; actor: string; createdAt: string; body: string; anchor: AnnotationThread["anchor"] };
 type ServerReply = { id: string; seq: number; actor: string; createdAt: string; body: string };
-type ServerThread = { id: string; unreceived: boolean; anchor?: AnnotationThread["anchor"]; latestEvent?: { seq: number }; comment: ServerComment; replies: ServerReply[]; status: "open" | "resolved"; orphan?: { status?: string }; deleted?: boolean };
+type ServerThread = { id: string; unreceived: boolean; anchor?: AnnotationThread["anchor"]; latestEvent?: { seq: number }; note: ServerNote; replies: ServerReply[]; status: "open" | "resolved"; orphan?: { status?: string }; deleted?: boolean };
 type AnnotationState = {
   events?: ThreadActivity[];
   header?: { baseBodyRevision?: string };
@@ -122,7 +122,7 @@ const zoomButton = document.querySelector<HTMLButtonElement>("#zoom")!;
 const zoomMenu = document.querySelector<HTMLElement>("#zoom-menu")!;
 const zoomSlider = document.querySelector<HTMLInputElement>("#zoom-slider")!;
 const zoomLabel = document.querySelector<HTMLElement>("#zoom-label")!;
-const commentButton = document.querySelector<HTMLButtonElement>("#comment")!;
+const noteButton = document.querySelector<HTMLButtonElement>("#note")!;
 const pendingCount = document.querySelector<HTMLElement>("#pending-count")!;
 const editorRoot = document.querySelector<HTMLElement>("#editor")!;
 const annotationsRoot = document.querySelector<HTMLElement>("#annotations")!;
@@ -248,15 +248,15 @@ const reviewMenu = createChangeReviewMenu({
   getView: () => getEditorView(),
   closeMenus: () => selectionUi?.close(),
   onAgentMenu: (id, x, y) => agentMenu.open(id, x, y, undefined, 'author'),
-  onComment: (view, hunk) => {
+  onNote: (view, hunk) => {
     const state = reviewState(view);
-    const range = hunkCommentRange(view, hunk);
+    const range = hunkNoteRange(view, hunk);
     selectRange(view, range);
     const anchor = captureRange(view.state.doc, range.from, range.to, currentBodyRevision);
     if (!anchor) { chrome.setNotice("Couldn’t select this change to add a note."); return; }
-    // A comment made on the earlier wording keeps that wording with it.
+    // A note made on the earlier wording keeps that wording with it.
     const before = state && showsBefore(state, hunk) ? hunkBeforeText(view, hunk) : "";
-    annotationUi?.openCommentComposer(before && state?.baseRevision ? { ...anchor, before: { exact: before, bodyRevision: state.baseRevision } } : anchor);
+    annotationUi?.openNoteComposer(before && state?.baseRevision ? { ...anchor, before: { exact: before, bodyRevision: state.baseRevision } } : anchor);
   },
 });
 let turnAgents: readonly TurnAgent[] = [];
@@ -332,11 +332,11 @@ const agentHosts = createAgentHosts({
   status: fresh => api(`api/agent-hosts${fresh ? '?fresh' : ''}`, {}, 60_000),
   connect: host => api('api/agent-hosts', { method: 'POST', body: JSON.stringify({ host }) }, 180_000),
 });
-let appearance: { uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number } = {};
+let appearance: { uiScale?: number; railWidth?: number; folioWidth?: number; noteTextSize?: number } = {};
 function applyAppearance(value: typeof appearance) {
   appearance = value;
   document.documentElement.style.setProperty('--wm-ui-scale', String(interfaceScaleFactor(value.uiScale)));
-  document.documentElement.style.setProperty('--wm-comment-text-size', `${value.commentTextSize ?? 16}px`);
+  document.documentElement.style.setProperty('--wm-note-text-size', `${value.noteTextSize ?? 16}px`);
   appearanceSizing.update(value);
   railResize?.update(value.railWidth);
   folioDrawer?.update(value.folioWidth);
@@ -556,15 +556,15 @@ function normalizeThreads(state: AnnotationState): AnnotationThread[] {
   const changed = changedThreadsSince(state.events ?? [], attentionSequence);
   return (state.threads ?? []).map((thread) => ({
     id: thread.id,
-    actor: thread.comment.actor,
-    createdAt: thread.comment.createdAt,
-    body: thread.comment.body,
-    anchor: thread.anchor ?? thread.comment.anchor,
-    before: thread.comment.anchor?.before,
+    actor: thread.note.actor,
+    createdAt: thread.note.createdAt,
+    body: thread.note.body,
+    anchor: thread.anchor ?? thread.note.anchor,
+    before: thread.note.anchor?.before,
     replies: thread.replies,
     resolved: thread.status === "resolved",
     orphaned: thread.orphan?.status === "orphan" || thread.orphan?.status === "ambiguous",
-    seq: thread.latestEvent?.seq ?? thread.comment.seq,
+    seq: thread.latestEvent?.seq ?? thread.note.seq,
     deleted: thread.deleted,
     unreceived: thread.unreceived,
     hasNewActivity: changed.has(thread.id),
@@ -572,7 +572,7 @@ function normalizeThreads(state: AnnotationState): AnnotationThread[] {
 }
 function applyAnnotationState(state: AnnotationState): void {
   annotationState = state;
-  identities.want((state.threads ?? []).flatMap(thread => [thread.comment.actor, ...(thread.replies ?? []).map(reply => reply.actor)]));
+  identities.want((state.threads ?? []).flatMap(thread => [thread.note.actor, ...(thread.replies ?? []).map(reply => reply.actor)]));
   annotationUi?.setState({ threads: normalizeThreads(state) });
 }
 async function refreshAnnotations(generation = documentGeneration, path = currentPath): Promise<void> {
@@ -709,7 +709,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     sourceEditor?.destroy();
     sourceEditor = null;
     sourceButton.setAttribute('aria-pressed', 'false');
-    commentButton.disabled = false;
+    noteButton.disabled = false;
     toolbarLabelObserver?.disconnect();
     headingMenuCleanup?.();
     overflowMenu?.destroy();
@@ -719,8 +719,8 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     annotationUi?.destroy();
     selectionUi = null;
     annotationUi = null;
-    commentButton.classList.remove("is-active");
-    commentButton.setAttribute("aria-pressed", "false");
+    noteButton.classList.remove("is-active");
+    noteButton.setAttribute("aria-pressed", "false");
     await previousCrepe?.destroy();
     clearImageDisplayCache();
     canvas?.destroy();
@@ -748,9 +748,9 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       insertItems: () => insertItems,
       onNotice: (message) => chrome.setNotice(message),
       contextItems: (view, event) => reviewMenu.items(view, event),
-      onCodeComment: (view) => {
+      onCodeNote: (view) => {
         const anchor = captureAnchor(view, currentBodyRevision);
-        if (anchor) nextAnnotationUi.openCommentComposer(anchor);
+        if (anchor) nextAnnotationUi.openNoteComposer(anchor);
       },
     });
     let nextAnnotationUi!: AnnotationUiController;
@@ -809,14 +809,14 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
           buildToolbar: (builder) => {
             const functions = builder.getGroup("function");
             functions.group.items = functions.group.items.filter(item => item.key !== "code" && item.key !== "latex");
-            functions.addItem("comment", {
+            functions.addItem("note", {
               icon: reviewNoteIconSvg,
               label: "Add note",
               active: () => false,
               onRun: (ctx) => {
                 const view = ctx.get(editorViewCtx);
                 const anchor = captureAnchor(view, currentBodyRevision);
-                if (anchor) nextAnnotationUi.openCommentComposer(anchor);
+                if (anchor) nextAnnotationUi.openNoteComposer(anchor);
               },
             });
           },
@@ -838,7 +838,7 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       },
       save: async (anchor, evidenceData, body, operationId, thread) => {
         if (anchor.bodyRevision !== currentBodyRevision || currentMarkdown() !== savedEditorMarkdown || generation !== documentGeneration) throw new Error("The document changed. Select a new region.");
-        await postAnnotation(thread ? "/api/annotations/reanchor" : "/api/annotations", { type: thread ? "reanchor" : "comment", body, anchor, evidenceData, currentVisualRevision: anchor.visual!.layoutRevision, operationId, expectedBodyRevision: anchor.bodyRevision, ...(thread ? { threadId: thread.id, expectedThreadSequence: thread.seq } : {}) }, generation, currentPath);
+        await postAnnotation(thread ? "/api/annotations/reanchor" : "/api/annotations", { type: thread ? "reanchor" : "note", body, anchor, evidenceData, currentVisualRevision: anchor.visual!.layoutRevision, operationId, expectedBodyRevision: anchor.bodyRevision, ...(thread ? { threadId: thread.id, expectedThreadSequence: thread.seq } : {}) }, generation, currentPath);
         if (thread) { const updated=normalizeThreads(annotationState).find(t=>t.id===thread.id);if(updated)Object.assign(thread,updated); }
       },
     });
@@ -864,22 +864,22 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
       onPendingCountChange: (count) => {
         pendingCount.textContent = String(count);
         pendingCount.hidden = count === 0;
-        commentButton.title = count ? `Threads · ${count} ${count === 1 ? "needs" : "need"} your attention` : "Threads";
-        commentButton.setAttribute("aria-label", commentButton.title);
+        noteButton.title = count ? `Threads · ${count} ${count === 1 ? "needs" : "need"} your attention` : "Threads";
+        noteButton.setAttribute("aria-label", noteButton.title);
       },
       onRailOpenChange: (open) => {
-        commentButton.classList.toggle("is-active", open);
-        commentButton.setAttribute("aria-pressed", String(open));
+        noteButton.classList.toggle("is-active", open);
+        noteButton.setAttribute("aria-pressed", String(open));
       },
       onDrawerChange: schedulePosition,
-      onCreateComment: async ({ body, anchor }) => {
+      onCreateNote: async ({ body, anchor }) => {
         const selectedDoc = getEditorView()?.state.doc;
         const annotationPath = currentPath;
         if (documentResponse.readOnly || (!readOnly && !(await save()))) throw new Error("Save the document before adding a note.");
         if (generation !== documentGeneration || annotationPath !== currentPath) throw new Error("The document changed before the note was sent.");
         if (selectedDoc !== getEditorView()?.state.doc) throw new Error("The document changed while saving. Submit the note again.");
         const revision = currentBodyRevision;
-        await postAnnotation("/api/annotations", { type: "comment", body, anchor: { ...anchor, bodyRevision: revision }, expectedBodyRevision: revision }, generation, annotationPath);
+        await postAnnotation("/api/annotations", { type: "note", body, anchor: { ...anchor, bodyRevision: revision }, expectedBodyRevision: revision }, generation, annotationPath);
       },
       onReply: async ({ thread, body }) => postAnnotation("/api/annotations/reply", { threadId: thread.id, body }, generation, currentPath),
       onResolve: async (thread) => postAnnotation("/api/annotations/resolve", { threadId: thread.id }, generation, currentPath),
@@ -1228,7 +1228,7 @@ addEventListener("scroll", (event) => {
   if (event.target === canvas?.scroller) schedulePosition();
 }, { passive: true, capture: true });
 
-commentButton.addEventListener("click", () => {
+noteButton.addEventListener("click", () => {
   if (!annotationUi) return;
   const open = !annotationUi.isRailOpen();
   annotationUi.setRailOpen(open);
@@ -1252,7 +1252,7 @@ sourceButton.addEventListener('click', async () => {
     selectionUi?.close();
     annotationUi?.setRailOpen(false);
     annotationUi?.closeFootnotePopover();
-    commentButton.disabled = true;
+    noteButton.disabled = true;
     canvas?.shell.classList.add('wm-source-mode');
     canvas?.scroller.before(sourceEditor.dom);
     sourceEditor.scroller.scrollTop = fraction * (sourceEditor.scroller.scrollHeight - sourceEditor.scroller.clientHeight);
@@ -1288,7 +1288,7 @@ revertReviewButton.addEventListener("click", () => { const view = getEditorView(
 let pageOpensLinks = false;
 document.addEventListener("click", (event) => {
   const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-  if (!link || (!editorRoot.contains(link) && !link.closest("[data-comment-body]"))) return;
+  if (!link || (!editorRoot.contains(link) && !link.closest("[data-note-body]"))) return;
   const href = link.getAttribute("href") ?? "";
   const target = localDocumentLink(href);
   const fragment = href.startsWith('#') ? href : target?.format === 'wikilink' && target.target.startsWith('#') ? linkFragment(target.target, target.format) : '';

@@ -5,7 +5,7 @@ description: >-
 ---
 # Tetherball
 
-Use `tether-review` for document and comment handling.
+Use `tether-review` for documents and their notes.
 
 ## Chat
 
@@ -64,7 +64,7 @@ Agents often produce prose that has to be parsed backwards. Purge it. Its main f
 5. "One" where an article works ("Fetches one provided URL"), and question words heading noun phrases ("What touches one record:").
 6. Inlined counterfactuals: "A body that passes this check holds nothing a column would refuse."
 
-Fix Backwards English by rewriting the sentence from scratch. Rearranging its words, chopping it into staccato or swapping synonyms leaves the problem in place. Keep the rewrite to the affected passage so that comment threads on neighboring text stay anchored.
+Fix Backwards English by rewriting the sentence from scratch. Rearranging its words, chopping it into staccato or swapping synonyms leaves the problem in place. Keep the rewrite to the affected passage so that threads on neighboring text stay anchored.
 
 ## Purpose
 

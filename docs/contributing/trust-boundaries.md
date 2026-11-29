@@ -7,7 +7,7 @@ A *security check* here means code that refuses a request or an operation becaus
 ## What Tether protects
 
 * The contents of the user's Markdown documents.
-* Private review data: comments, replies and review state, which Tether keeps in its own store and not in the documents.
+* Private review data: notes, replies and review state, which Tether keeps in its own store and not in the documents.
 * Credentials that Tether holds, such as reader cookies.
 * Deliberate change: a document or a review changes only because the user, or a program acting for them, asked for that change.
 
@@ -70,7 +70,7 @@ Some checks exist to stop lost work, and need no attacker to justify them:
 * A save replaces the file in one step.
 * Changes to one path run one at a time.
 * Within a single read or save, Tether confirms that the file it opened is the file it acts on.
-* A reply or comment repeated within ten minutes is recognized by its content and applied once.
+* A reply or note repeated within ten minutes is recognized by its content and applied once.
 * A reply marks as handled only what Tether has shown that agent. A message the agent has not seen comes back with the reply's result.
 * `moved` follows a file only when the file at the new place holds the same text.
 
@@ -101,7 +101,7 @@ A new change outside Tether's folders goes to the maintainer first, because the 
 
 **Applying this page needs no approval.** A new route that changes state gets the Origin check. A new way of displaying document content keeps script from running. This is ordinary work.
 
-**Write the reason beside the check.** When you add or change a security check, say in a comment which caller above it defends against, what action it stops, and which ordinary use it could also refuse. An existing check with no stated reason is not wrong for that. Find its reason in the Git history, the tests and this page before you judge it. A test that asserts a check shows what the code does, not that the check is needed.
+**Write the reason beside the check.** When you add or change a security check, say in a note which caller above it defends against, what action it stops, and which ordinary use it could also refuse. An existing check with no stated reason is not wrong for that. Find its reason in the Git history, the tests and this page before you judge it. A test that asserts a check shows what the code does, not that the check is needed.
 
 **If you believe an attack gets past the checks on this page,** do not add a new kind of check on your own. Describe the attack: which caller in the table carries it out, the steps, what the caller reads or changes, the smallest change that would stop it, and what ordinary use that change would cost. Give that to the maintainer, who decides. The reason: checks added against attacks that nobody had described have refused users their own documents after a reboot or a checkout, and stopped no one.
 

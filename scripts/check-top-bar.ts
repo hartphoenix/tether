@@ -67,7 +67,7 @@ async function assertLayout(page: Page) {
     function assertVisible(el: Element, selector: string) {
       if (!el.getBoundingClientRect().width) throw Error(`${selector} is hidden`);
     }
-    return ['#source', '#theme', '#zoom', '.wm-overflow-trigger', '.top-bar-heading-button', '#comment'].map(rect);
+    return ['#source', '#theme', '#zoom', '.wm-overflow-trigger', '.top-bar-heading-button', '#note'].map(rect);
   });
   for (let i = 1; i < boxes.length; i++) assert(boxes[i]!.x >= boxes[i - 1]!.right, 'Top-bar controls overlap or are reordered');
   assert(boxes[3]!.x - boxes[2]!.right > 20, 'No room between left and right groups');
@@ -161,7 +161,7 @@ async function assertUnifiedZoom(page: Page) {
   assert.deepEqual(await menu.getByRole('slider').evaluateAll(inputs => inputs.map(input => input.getAttribute('aria-label'))),
     ['Document zoom', 'Note text', 'Interface scale']);
   const documentZoom = menu.getByRole('slider', { name: 'Document zoom', exact: true });
-  const commentText = menu.getByRole('slider', { name: 'Note text', exact: true });
+  const noteText = menu.getByRole('slider', { name: 'Note text', exact: true });
   const interfaceScale = menu.getByRole('slider', { name: 'Interface scale', exact: true });
   const saveSlider = async (label: string, value: string) => {
     const saved = page.waitForResponse(response => response.url().endsWith('/api/preferences') && response.request().method() === 'PUT');
@@ -173,20 +173,20 @@ async function assertUnifiedZoom(page: Page) {
   const bodySize = await page.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize);
   const controlWidth = (await page.locator('#source').boundingBox())!.width;
   await saveSlider('Note text', '20');
-  assert.equal(await commentText.evaluate(input => input.nextElementSibling!.textContent), '20px');
+  assert.equal(await noteText.evaluate(input => input.nextElementSibling!.textContent), '20px');
   assert.equal((await page.locator('#source').boundingBox())!.width, controlWidth, 'Note text resized chrome');
   await saveSlider('Interface scale', '125');
   near((await page.locator('#source').boundingBox())!.width, controlWidth * 1.25, 'Interface scale resizes controls');
   assert.equal(await page.locator('.ProseMirror').evaluate(el => getComputedStyle(el).fontSize), bodySize, 'Appearance resized document text');
   assert.equal(await documentZoom.inputValue(), '125', 'Appearance changed document zoom');
-  assert.equal(await commentText.inputValue(), '20', 'Interface scale changed comment text');
+  assert.equal(await noteText.inputValue(), '20', 'Interface scale changed note text');
   await page.keyboard.press('Escape');
-  await page.locator('#comment').click();
+  await page.locator('#note').click();
   const rail = page.locator('.wm-annotation-rail');
   await rail.locator('.wm-thread-card').first().click();
   assert.equal(await rail.locator('.tether-message-body').first().evaluate(el => getComputedStyle(el).fontSize), '20px');
   assert.equal(await page.getByRole('button', { name: 'Thread zoom', exact: true }).count(), 0);
-  await page.locator('#comment').click();
+  await page.locator('#note').click();
 
   // The real Settings view reads the same preference and previews/saves back to this reader.
   const settings = await page.context().newPage();
@@ -211,7 +211,7 @@ async function assertUnifiedZoom(page: Page) {
   await page.locator('.ProseMirror').waitFor();
   await page.locator('#zoom').click();
   assert.equal(await documentZoom.inputValue(), '125', 'Document zoom did not survive reload');
-  assert.equal(await commentText.inputValue(), '20', 'Note text did not survive reload');
+  assert.equal(await noteText.inputValue(), '20', 'Note text did not survive reload');
   assert.equal(await interfaceScale.inputValue(), '135', 'Settings scale did not survive reload');
   await saveSlider('Interface scale', '100');
   await saveSlider('Note text', '16');
@@ -293,7 +293,7 @@ async function assertPinnedZoom(page: Page) {
   await open(); await page.locator('#zoom').click(); await released();
 }
 async function markGeometry(page: Page) {
-  return page.locator('#comment').evaluate(button => {
+  return page.locator('#note').evaluate(button => {
     const b = button.getBoundingClientRect(), mark = button.querySelector('.tether-mark')!.getBoundingClientRect();
     const style = getComputedStyle(button);
     return { x: mark.x - b.x, y: mark.y - b.y, width: mark.width, height: mark.height,
@@ -323,7 +323,7 @@ try {
       await assertThemeMenuUpdates(page);
       const unbadged = await markGeometry(page);
       const body = await daemon.service.read(grant.documentId);
-      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: 'A pending review question.',
+      await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: 'assistant', body: 'A pending review question.',
         anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 8, projectionEnd: 31, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision });
       await page.evaluate(() => dispatchEvent(new Event('online')));
       await page.locator('#pending-count').waitFor({ state: 'visible' });
@@ -353,7 +353,7 @@ try {
         await shot('threads-closed');
         await page.locator('#pending-count').evaluate(el => (el as HTMLElement).hidden = false);
         await shot('pending-badge');
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         await page.locator('.wm-annotation-rail[data-open="true"]').waitFor();
         await page.waitForTimeout(250);
         const opened = await markGeometry(page);
@@ -361,7 +361,7 @@ try {
         assert.equal(opened.shadow, 'none');
         near(opened.dx, 0, 'Open mark centered');
         await shot('threads-open');
-        await page.locator('#comment').click();
+        await page.locator('#note').click();
         await page.waitForTimeout(250);
         await page.locator('#theme').click();
         await assertMenuOnscreen(page, '#theme-menu');
@@ -408,7 +408,7 @@ try {
       await page.locator('#zoom').click();
       assert.equal(await page.locator('#zoom-menu').getByRole('slider').count(), 3);
       await page.keyboard.press('Escape');
-      assert(await page.locator('.top-bar-inner').isHidden()); assert(await page.locator('#comment').isDisabled());
+      assert(await page.locator('.top-bar-inner').isHidden()); assert(await page.locator('#note').isDisabled());
       await page.locator('.wm-source-editor .cm-content').press('ControlOrMeta+End');
       await page.keyboard.insertText('\nSource roundtrip.\n');
       await page.locator('#source').click();

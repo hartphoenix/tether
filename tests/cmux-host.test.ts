@@ -897,7 +897,7 @@ test("reads cmux's prompt state and pastes one submitted Tether line without --f
     ["cmux", "rpc", "surface.input_state", JSON.stringify({ workspace_id: ids.workspace, surface_id: ids.source })],
   ]);
   // Typed text reaches a terminal, where a newline submits and control characters act: the typing
-  // route cannot carry a Go's comments, so it declares that it cannot and types only this line.
+  // route cannot carry a Go's notes, so it declares that it cannot and types only this line.
   for (const text of ["two\nlines", "back\\slash", "", "$(id)", "`id`", "esc\x1b[2J", "ctl\x03", "tab\tx", "-flag", "a; b"]) await expect(host.typeLine(target, text)).rejects.toMatchObject({ code: "invalid_target" });
   expect(calls).toHaveLength(3);
 });

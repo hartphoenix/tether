@@ -127,9 +127,9 @@ try {
         // Pointer hints never occupy a static slot, and shortcut submission retains one target.
         const reply = card('thread-7').locator('.wm-annotation-reply-form');
         assert.equal(await reply.locator('.tether-pill--hint').count(), 0);
-        await page.evaluate(() => document.documentElement.style.setProperty('--wm-comment-text-size', '22px'));
+        await page.evaluate(() => document.documentElement.style.setProperty('--wm-note-text-size', '22px'));
         assert.equal(await reply.locator('textarea').evaluate(node => getComputedStyle(node).fontSize), '22px');
-        await page.evaluate(() => document.documentElement.style.removeProperty('--wm-comment-text-size'));
+        await page.evaluate(() => document.documentElement.style.removeProperty('--wm-note-text-size'));
         await reply.locator('textarea').fill('A reply sent with the shortcut.'); await settled(page);
         await reply.getByRole('button', { name: 'Reply', exact: true }).hover();
         const hint = page.locator('.tether-pill--hint');
@@ -158,10 +158,10 @@ try {
         await page.locator('.wm-turn-button:visible').first().click();
         assert.equal(await page.locator('.wm-turn-agent[data-state="underway"]').count(), 1);
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-short-go.png`) });
-        // The floating Comment window uses the same pointer-only hint.
+        // The floating Note window uses the same pointer-only hint.
         await page.setViewportSize({ width: 1440, height: 900 });
-        await page.evaluate(() => (window as any).audit.comment()); await settled(page);
-        const composer = page.locator('.wm-comment-popover');
+        await page.evaluate(() => (window as any).audit.note()); await settled(page);
+        const composer = page.locator('.wm-note-popover');
         assert.equal(await composer.locator('.tether-pill--hint').count(), 0);
         await composer.getByRole('button', { name: 'Add note', exact: true }).hover();
         await page.locator('.tether-pill--hint').waitFor({ state: 'visible' });
@@ -212,30 +212,30 @@ try {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.evaluate(() => (window as any).audit.annotations.openThread('thread-0'));
         assert.equal(await rail.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length), 0);
-        // Inline edit uses the ordinary comment field's shared skin and text-size preference.
-        await page.evaluate(() => document.documentElement.style.setProperty('--wm-comment-text-size', '19px'));
-        await page.evaluate(() => (window as any).audit.comment());
+        // Inline edit uses the ordinary note field's shared skin and text-size preference.
+        await page.evaluate(() => document.documentElement.style.setProperty('--wm-note-text-size', '19px'));
+        await page.evaluate(() => (window as any).audit.note());
         const raw = '**Raw source** with [[notes.md|Notes]].';
         await composer.locator('textarea').fill(raw);
-        const commentSkin = await composer.locator('textarea').evaluate(node => {
+        const noteSkin = await composer.locator('textarea').evaluate(node => {
           const css = getComputedStyle(node);
           return [css.color, css.backgroundColor, css.fontSize, css.fontFamily, css.lineHeight, css.borderColor, css.outlineStyle];
         });
         await composer.getByRole('button', { name: 'Add note', exact: true }).click();
-        await page.evaluate(() => (window as any).audit.annotations.openThread('new-comment'));
-        await card('new-comment').getByRole('button', { name: 'Edit note', exact: true }).click();
-        assert.equal(await card('new-comment').getByRole('textbox', { name: 'Edit note text', exact: true }).inputValue(), raw);
-        const editedSkin = await card('new-comment').getByRole('textbox', { name: 'Edit note text', exact: true }).evaluate(node => {
+        await page.evaluate(() => (window as any).audit.annotations.openThread('new-note'));
+        await card('new-note').getByRole('button', { name: 'Edit note', exact: true }).click();
+        assert.equal(await card('new-note').getByRole('textbox', { name: 'Edit note text', exact: true }).inputValue(), raw);
+        const editedSkin = await card('new-note').getByRole('textbox', { name: 'Edit note text', exact: true }).evaluate(node => {
           const css = getComputedStyle(node);
           return [css.color, css.backgroundColor, css.fontSize, css.fontFamily, css.lineHeight, css.borderColor, css.outlineStyle];
         });
-        assert.deepEqual(editedSkin, commentSkin, 'Inline editing matches the shared comment window');
+        assert.deepEqual(editedSkin, noteSkin, 'Inline editing matches the shared note window');
         assert.equal(editedSkin[2], '19px');
         if (out && engineName === 'chromium') await page.screenshot({ path: join(out, `${theme}-inline-edit.png`) });
-        await page.evaluate(() => document.documentElement.style.removeProperty('--wm-comment-text-size'));
-        await card('new-comment').getByRole('button', { name: 'Cancel', exact: true }).click();
-        assert.equal(await card('new-comment').locator('strong').textContent(), 'Raw source');
-        assert.equal(await card('new-comment').getByRole('link', { name: 'Notes', exact: true }).getAttribute('href'), '/_tether/wikilink/notes.md%7CNotes');
+        await page.evaluate(() => document.documentElement.style.removeProperty('--wm-note-text-size'));
+        await card('new-note').getByRole('button', { name: 'Cancel', exact: true }).click();
+        assert.equal(await card('new-note').locator('strong').textContent(), 'Raw source');
+        assert.equal(await card('new-note').getByRole('link', { name: 'Notes', exact: true }).getAttribute('href'), '/_tether/wikilink/notes.md%7CNotes');
         assert.deepEqual(errors, []);
         console.log(`PASS ${engineName} ${theme}: drawer, focus, grouping, expansion, reply hint, Go`);
         await page.close();

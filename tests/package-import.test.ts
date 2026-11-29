@@ -62,7 +62,7 @@ test("package replay fingerprints ignore generated annotation IDs but retain rep
   directories.push(directory);
   const store = new PrivateStore(join(directory, "store.sqlite"));
   const item = (id: string): ValidatedImportItem => ({ name: "review.md", body: "Hello", events: [
-    { type: "comment", id, seq: 1, actor: "hart", body: "Comment", createdAt: "2026-09-07T00:00:00.000Z", anchor: { exact: "Hello", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: bodyRevision("Hello") } },
+    { type: "note", id, seq: 1, actor: "hart", body: "Note", createdAt: "2026-09-07T00:00:00.000Z", anchor: { exact: "Hello", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: bodyRevision("Hello") } },
     { type: "reply", id: `${id}-reply`, seq: 2, threadId: id, actor: "assistant", body: "Reply", createdAt: "2026-09-07T00:00:00.000Z" },
   ] });
   expect((await importPackageItems([item("first")], directory, store)).outcome).toBe("applied");

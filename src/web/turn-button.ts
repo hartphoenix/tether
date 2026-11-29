@@ -2,7 +2,7 @@ import { bindCursorPill } from "./cursor-pill";
 import { turnIcon, turnIcons } from './turn-icons';
 import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
-import { createCommentWindow } from './comment-window';
+import { createNoteWindow } from './note-window';
 import { placeOverlay } from './overlay';
 
 /**
@@ -32,7 +32,7 @@ export function turnStatus(agent: TurnAgent): string {
 }
 
 /** `failure` holds why the last press's request itself failed, until the next press or the next status. */
-type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; comment?: HTMLButtonElement; icon?: string; agent?: TurnAgent; pending: boolean; failure?: string };
+type Slot = { item: HTMLElement; button: HTMLButtonElement; caption: HTMLElement; hint: HTMLElement; note?: HTMLButtonElement; icon?: string; agent?: TurnAgent; pending: boolean; failure?: string };
 
 /**
  * One Go button per agent on this document, stacked from the drawer's bottom-right corner. Each
@@ -43,7 +43,7 @@ export function createTurnControls(options: {
   compact?: boolean;
   /** A press; `request` is the human's note on the whole document for this turn. */
   request: (agentId: string, request?: string) => Promise<TurnPress>;
-  /** Give each agent's button a «+» («Add note») that opens the comment window, whose «Note + Go» presses with the text as the request. Only the reader's threads drawer sets it. */
+  /** Give each agent's button a «+» («Add note») that opens the note window, whose «Note + Go» presses with the text as the request. Only the reader's threads drawer sets it. */
   requests?: boolean;
   notice: (message: string) => void;
   identity?: IdentityLookup;
@@ -58,14 +58,14 @@ export function createTurnControls(options: {
   let agents: readonly TurnAgent[] = [];
   let composer: { node: HTMLElement; agentId: string; close(): void } | undefined;
 
-  /** The comment window for a Go with a request, above the Go button whose «+» opened it. A failed press keeps the window and its text. */
+  /** The note window for a Go with a request, above the Go button whose «+» opened it. A failed press keeps the window and its text. */
   const compose = (entry: Slot, trigger: HTMLElement) => {
     const agentId = entry.agent?.agentId;
     if (!agentId) return;
     if (composer?.agentId === agentId) { composer.node.querySelector('textarea')?.focus({ preventScroll: true }); return; }
     composer?.close();
     const close = () => { if (composer?.node === node) composer = undefined; node.remove(); trigger.focus({ preventScroll: true }); };
-    const dialog = createCommentWindow({
+    const dialog = createNoteWindow({
       submitLabel: 'Note + Go', onClose: close,
       onSave: async text => {
         if (!entry.agent || entry.agent.agentId !== agentId) throw new Error('This agent is no longer on the document.');
@@ -74,7 +74,7 @@ export function createTurnControls(options: {
       },
     });
     const node = dialog.node;
-    node.classList.add('wm-comment-popover', 'wm-turn-request');
+    node.classList.add('wm-note-popover', 'wm-turn-request');
     node.setAttribute('aria-label', `Note + Go: ${spokenName(entry.agent!)}`);
     node.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
     trigger.ownerDocument.body.append(node);
@@ -112,18 +112,18 @@ export function createTurnControls(options: {
     existing = { item, button, caption, hint, pending: false };
     const current = existing;
     if (key && options.requests) {
-      const comment = document.createElement('button');
-      comment.type = 'button';
-      comment.className = 'wm-turn-comment';
+      const note = document.createElement('button');
+      note.type = 'button';
+      note.className = 'wm-turn-note';
       // A drawn cross: a font's «+» sits off its line box's centre by the font's metrics.
-      comment.innerHTML = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M4 0V8M0 4H8"/></svg>';
+      note.innerHTML = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M4 0V8M0 4H8"/></svg>';
       const tip = document.createElement('span');
       tip.className = 'tether-pill--agent wm-turn-hint';
       tip.textContent = 'Add note';
-      bindCursorPill(comment, tip, { focus: true });
-      comment.addEventListener('click', event => { event.stopPropagation(); compose(current, comment); });
-      item.append(comment);
-      current.comment = comment;
+      bindCursorPill(note, tip, { focus: true });
+      note.addEventListener('click', event => { event.stopPropagation(); compose(current, note); });
+      item.append(note);
+      current.note = note;
     }
     button.addEventListener('click', event => {
       if (options.compact && key && options.agentMenu) {
@@ -174,7 +174,7 @@ export function createTurnControls(options: {
     hint.textContent = `${name}${status ? ` · ${status}` : ''}`;
     const spoken = spokenName(agent);
     button.setAttribute('aria-label', status ? `${spoken}: ${status}` : `Take the next turn: ${spoken}`);
-    entry.comment?.setAttribute('aria-label', `Add note: ${spoken}`);
+    entry.note?.setAttribute('aria-label', `Add note: ${spoken}`);
     caption.textContent = hint.textContent;
   };
 

@@ -21,15 +21,15 @@ async function fixture() {
     if (!result.response.ok) throw new Error(JSON.stringify(result.response));
     return result.response.data as any;
   };
-  /** A human comment; returns its thread ID. */
-  const comment = async (body = "A question") => (await call(["comment", path, "--name", "human", "--quote", "unique passage", "--body", body, "--json"])).thread as string;
-  return { root, path, config, run, call, comment };
+  /** A human note; returns its thread ID. */
+  const note = async (body = "A question") => (await call(["note", path, "--name", "human", "--quote", "unique passage", "--body", body, "--json"])).thread as string;
+  return { root, path, config, run, call, note };
 }
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 test("ordinary help is focused and invalid arguments cause no body read", async () => {
   const help = await runCli(["--help"]);
-  expect(help.response).toMatchObject({ protocol: 1, ok: true, data: { commands: expect.arrayContaining(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave", "join", "wait", "paseo", "cmux", "wave"]) } });
+  expect(help.response).toMatchObject({ protocol: 1, ok: true, data: { commands: expect.arrayContaining(["review", "thread", "reply", "note", "acknowledge", "add", "moved", "leave", "join", "wait", "paseo", "cmux", "wave"]) } });
   expect(JSON.stringify(help.response)).not.toContain('"pending"');
   expect(bytes(help.response)).toBeLessThan(1500);
   const focused = await runCli(["reply", "--help"]);
@@ -47,7 +47,7 @@ test("ordinary help is focused and invalid arguments cause no body read", async 
 
 test("ordinary changes print only news, and never touch the file", async () => {
   const f = await fixture(), original = await readFile(f.path, "utf8");
-  const id = await f.comment();
+  const id = await f.note();
   const review = JSON.parse((await f.run(["review", f.path, "--name", "Assistant"])).output!);
   expect(review).toEqual({ threads: [{ id, quote: "unique passage", messages: [{ author: "you", body: "A question" }] }] });
   expect(JSON.parse((await f.run(["thread", f.path, id])).output!)).toEqual({ id, quote: "unique passage", messages: [{ author: "you", body: "A question" }] });
@@ -62,7 +62,7 @@ test("ordinary changes print only news, and never touch the file", async () => {
 
 test("an oversized reply body file is refused before anything applies", async () => {
   const f = await fixture();
-  const threadId = await f.comment();
+  const threadId = await f.note();
   const replyFile = join(f.root, "reply.txt");
   await writeFile(replyFile, "r".repeat(300_000));
   // Use the actual file reader, which the fixture's body injection bypasses.
@@ -82,7 +82,7 @@ test("folio locate follows a symlinked parent to a missing document's conversati
   const body = "A unique passage to discuss.\n";
   await writeFile(original, body);
   await f.call(["add", original]);
-  const { thread: threadId } = await f.call(["comment", original, "--name", "human", "--quote", "unique passage", "--body", "A question"]);
+  const { thread: threadId } = await f.call(["note", original, "--name", "human", "--quote", "unique passage", "--body", "A question"]);
   await writeFile(destination, body);
   await rm(original);
   expect(await f.call(["folio", "locate", join(alias, "doc.md"), "--new-path", destination])).toMatchObject({ path: destination });
@@ -91,7 +91,7 @@ test("folio locate follows a symlinked parent to a missing document's conversati
 
 test("agent commands accept the document ID delivered by a Go press", async () => {
   const f = await fixture();
-  const threadId = await f.comment();
+  const threadId = await f.note();
   const reference = `id:${(await f.call(["folio", "list"])).files[0].id}`;
   expect((await f.call(["review", reference])).threads).toMatchObject([{ id: threadId }]);
   expect((await f.call(["thread", reference, threadId])).id).toBe(threadId);
@@ -104,7 +104,7 @@ async function reviewCycle(count: number) {
   const f = await fixture();
   await f.call(["review", f.path]);
   await f.call(["acknowledge", f.path]);
-  for (let i = 0; i < count; i++) await f.comment(`Question ${i}. ` + "Please consider this detail. ".repeat(20));
+  for (let i = 0; i < count; i++) await f.note(`Question ${i}. ` + "Please consider this detail. ".repeat(20));
   let total = 0, calls = 0;
   const measured = async (args: string[]) => {
     const result = await f.run(args);
@@ -135,7 +135,7 @@ test("ordinary review cycles stay below recorded verbose baselines", async () =>
 test("a long message is cut in a review and whole in thread", async () => {
   const f = await fixture();
   const text = '😀 \\"\n'.repeat(3000);
-  const id = await f.comment(text);
+  const id = await f.note(text);
   const review = await f.call(["review", f.path]);
   expect(review.threads[0].messages[0]).toMatchObject({ author: "you", truncated: true });
   expect((await f.call(["thread", f.path, id])).messages[0]).toEqual({ author: "you", body: text });

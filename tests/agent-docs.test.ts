@@ -33,6 +33,8 @@ const removedTerms = [
   /agent_id/,
   /\bpresence\b/i,
   /\blease\b/i,
+  /`comment`/,
+  /tether comment\b/,
 ];
 
 const roots: string[] = [], daemons: TetherDaemon[] = [];

@@ -9,7 +9,7 @@ A flowchart with subgraphs, labeled edges and a feedback cycle.
 ```mermaid
 flowchart LR
   subgraph Human
-    W[Write draft] --> C{Comment?}
+    W[Write draft] --> C{Note?}
   end
   subgraph Agent
     P[Read pending] --> R[Reply in thread]
@@ -21,7 +21,7 @@ flowchart LR
   D -- yes --> S
 ```
 
-## Comment round trip
+## Note round trip
 
 A sequence diagram with activations, a note and an alternative.
 
@@ -31,7 +31,7 @@ sequenceDiagram
   participant H as Human
   participant T as Tether daemon
   participant A as Agent
-  H->>T: Comment on a passage
+  H->>T: Add a note to a passage
   activate T
   T-->>A: pending event
   deactivate T
@@ -102,8 +102,8 @@ An entity-relationship diagram.
 ```mermaid
 erDiagram
   DOCUMENT ||--o{ THREAD : has
-  THREAD ||--|{ COMMENT : contains
-  COMMENT ||--o| EVIDENCE : cites
+  THREAD ||--|{ NOTE : contains
+  NOTE ||--o| EVIDENCE : cites
   DOCUMENT {
     string path PK
     string bodyRevision
@@ -165,7 +165,7 @@ A pie chart.
 pie showData
   title Review time
   "Reading" : 42
-  "Commenting" : 23
+  "Adding notes" : 23
   "Agent replies" : 18
   "Resolving" : 9
   "Searching" : 8
@@ -217,7 +217,7 @@ journey
   section Read
     Zoom and pan: 2: Human
     Follow an edge: 3: Human
-  section Comment
+  section Note
     Select a region: 3: Human, Agent
     Read the reply: 5: Human
 ```
@@ -236,7 +236,7 @@ quadrantChart
   quadrant-3 Skip
   quadrant-4 Reconsider
   Theme tokens: [0.2, 0.85]
-  Node comments: [0.55, 0.8]
+  Node notes: [0.55, 0.8]
   Mobile layout: [0.3, 0.7]
   Hover tracing: [0.35, 0.55]
   Custom shapes: [0.8, 0.3]
@@ -265,8 +265,8 @@ Reading,Understanding,40
 Reading,Skimming,20
 Diagrams,Understanding,25
 Diagrams,Confusion,10
-Understanding,Comments,30
-Confusion,Comments,10
+Understanding,Notes,30
+Confusion,Notes,10
 Skimming,Nothing,20
 ```
 
