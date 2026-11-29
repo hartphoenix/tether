@@ -1,9 +1,9 @@
 ---
 name: tether-review
-description: Use Tether to create or revise Markdown documents, respond to document comments, and register/edit files for review. Use whenever Tether is requested, but not when a brief chat answer suffices.
+description: Use Tether to create or revise Markdown documents, respond to notes on documents, and register/edit files for review. Use whenever Tether is requested, but not when a brief chat answer suffices.
 ---
 
-Tether's tools (`review`, `thread`, `reply`, `comment`, `acknowledge`, `add`, `moved`, `leave`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account: the same commands, with the same words. `tether --help` gives its syntax. This skill covers judgment.
+Tether's tools (`review`, `thread`, `reply`, `note`, `acknowledge`, `add`, `moved`, `leave`) and their server instructions carry the mechanics. If those tools aren't available, use the `tether` CLI from the reader's macOS account: the same commands, with the same words. `tether --help` gives its syntax. This skill covers judgment.
 
 On your first call, pass `name`: one or two words tied to your task, such as `"Go button design"`. That stays your name. If Tether refuses it as taken, choose one that's easy to tell apart.
 
@@ -17,7 +17,7 @@ To make a document for the human, write the file with your own tools, then `add`
 
 Tether keeps nothing inside a document's file; edit it with your own file tools. Review data is private: never edit it or add annotation footers. If you move an active document's file, record it with `moved` so its conversation follows.
 
-## Review comments
+## Review notes
 
 Handle every thread the review returns, or give it a clear next owner. A reply acknowledges its own thread, and the end of a Go's turn acknowledges what the Go carried. After a review you started yourself, acknowledge the changes it showed and threads you didn't reply to.
 

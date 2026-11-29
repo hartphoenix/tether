@@ -8,7 +8,7 @@ Use this reference to read agent results, work out what succeeded after an error
 
 `TETHER_RUNTIME_DIR` and `TETHER_CONFIG_DIR` can set exact private directories for an isolated run. Exit code `0` is success, `1` is an operational failure or refusal, and `2` is invalid usage.
 
-An agent command (`review`, `thread`, `reply`, `comment`, `acknowledge`, `add`, `moved`, `leave`, `join`, `wait`) prints only what the agent needs: a read's data as JSON; a change's news as one sentence, or as JSON when it carries data; nothing for a change with no news; and `{"error": {"code", "message"}}` for a refusal. Every other command, and an agent command with `--json`, prints one protocol-v1 JSON object:
+An agent command (`review`, `thread`, `reply`, `note`, `acknowledge`, `add`, `moved`, `leave`, `join`, `wait`) prints only what the agent needs: a read's data as JSON; a change's news as one sentence, or as JSON when it carries data; nothing for a change with no news; and `{"error": {"code", "message"}}` for a refusal. Every other command, and an agent command with `--json`, prints one protocol-v1 JSON object:
 
 ```json
 {"protocol":1,"ok":true,"command":"add","data":{"news":"Tether keeps nothing inside the file; edit it with your own tools.","added":["/absolute/path/to/document.md"]}}
@@ -33,7 +33,7 @@ The CLI and the service ship together; update both when adopting this contract.
 | `review` | `changes` when others changed the body, `threads`, `continuation` when more |
 | `thread` | `id`, `quote`, `status` when resolved, `orphaned`, `visual` and `image` when they apply, `messages`, `continuation` when more |
 | `reply` | News when there is any: `messages` the author hadn't been shown, a repeat's sentence, a request to name itself; `--json` adds `thread` |
-| `comment` | News when there is any; `--json` adds the new `thread` |
+| `note` | News when there is any; `--json` adds the new `thread` |
 | `add` | News when there is any; `--json` adds `added` and, for an agent session, `go` per document |
 | `join` | `news`, and the agent's `review` |
 | `wait` | `{turn: {doc, cursor}, review}`, `{turn: null, cursor}` or `{turn: null, stopped: true}` |
@@ -63,13 +63,13 @@ A document counts as reviewed by the agent that adds it, as of the add: its ackn
 
 Acknowledging records how far an agent has handled the review, bounded by what Tether showed it. A review page, a thread read whole, a Go once it arrives, and a reply's result count as shown.
 
-- When a Go's turn finishes, Tether acknowledges what that Go carried, for that agent. A comment that arrived after the Go stays new. A Go that failed acknowledges nothing, and a Go on a route that can't carry the review (a line typed into a cmux terminal) carries none, so the agent acknowledges itself.
+- When a Go's turn finishes, Tether acknowledges what that Go carried, for that agent. A note that arrived after the Go stays new. A Go that failed acknowledges nothing, and a Go on a route that can't carry the review (a line typed into a cmux terminal) carries none, so the agent acknowledges itself.
 - `acknowledge` acknowledges the last review Tether showed that agent on that document, and the threads it has read whole with `thread` since, as far as it read them. It is refused when there was nothing.
 - A reply acknowledges its thread as far as Tether had shown that agent the thread: the last review it was shown, the thread as it last read it, or its own earlier reply there. A message from someone else that it hadn't been shown stays new and comes back in the reply's result as `messages`; once returned, it counts as shown.
 
 ### Repeats
 
-There are no operation IDs. A reply repeated by the same agent, in the same thread, with the same text, within ten minutes, is applied once; so is a comment by the same agent on the same passage with the same text. The repeat succeeds and says the first landed and this one wasn't applied. A human's repeated comments are each applied.
+There are no operation IDs. A reply repeated by the same agent, in the same thread, with the same text, within ten minutes, is applied once; so is a note by the same agent on the same passage with the same text. The repeat succeeds and says the first landed and this one wasn't applied. A human's repeated notes are each applied.
 
 ### Pages
 
@@ -77,7 +77,7 @@ There are no operation IDs. A reply repeated by the same agent, in the same thre
 
 ### Quotes
 
-`comment`'s `quote` is the passage as it reads rendered, without Markdown syntax. When a quote repeats, pass `prefix` or `suffix` with the text just before or after the occurrence you mean; two or three words usually suffice. If the quote is still ambiguous, the refusal lists `candidates`, each with up to 120 characters before and after it as `prefix` and `suffix`. Either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`. A thread's passage is found by its words: if it is deleted while the same words remain exactly once elsewhere, it is found at that copy. When the same words occur more than once, it is told apart by the text around it.
+`note`'s `quote` is the passage as it reads rendered, without Markdown syntax. When a quote repeats, pass `prefix` or `suffix` with the text just before or after the occurrence you mean; two or three words usually suffice. If the quote is still ambiguous, the refusal lists `candidates`, each with up to 120 characters before and after it as `prefix` and `suffix`. Either selects that candidate, and so does the end of its `prefix` or the start of its `suffix`. A thread's passage is found by its words: if it is deleted while the same words remain exactly once elsewhere, it is found at that copy. When the same words occur more than once, it is told apart by the text around it.
 
 ## Limits and write guarantees
 

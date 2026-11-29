@@ -382,8 +382,8 @@ test("creates a private comment from a server-resolved quote", async () => {
   daemons.push(daemon);
   await daemon.ready;
 
-  const created = await runCli(["comment", path, "--quote", "quoted passage", "--body-file", "-"], { config, env: { CODEX_THREAD_ID: "assistant" }, readBody: async () => "Please review this passage." });
-  expect(created.response).toMatchObject({ ok: true, command: "comment", data: { thread: expect.stringMatching(/^a-/) } });
+  const created = await runCli(["note", path, "--quote", "quoted passage", "--body-file", "-"], { config, env: { CODEX_THREAD_ID: "assistant" }, readBody: async () => "Please review this passage." });
+  expect(created.response).toMatchObject({ ok: true, command: "note", data: { thread: expect.stringMatching(/^a-/) } });
   expect(await readFile(path, "utf8")).toBe("A quoted passage.\n");
   expect(JSON.parse((await runCli(["review", path, "--all"], { config, env: {} })).output!)).toMatchObject({ threads: [{ quote: "quoted passage", messages: [{ body: "Please review this passage." }] }] });
 });

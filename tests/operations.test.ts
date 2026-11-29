@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 test("the table defines the ten verbs, each taking only words it defines", () => {
-  expect(verbs.map(verb => verb.name)).toEqual(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave", "join", "wait"]);
+  expect(verbs.map(verb => verb.name)).toEqual(["review", "thread", "reply", "note", "acknowledge", "add", "moved", "leave", "join", "wait"]);
   expect(verbs.filter(verb => verb.readOnly).map(verb => verb.name)).toEqual(["review", "thread", "wait"]);
   for (const verb of verbs) {
     expect(verb.arguments.at(-1)).toBe("agent");
@@ -48,7 +48,7 @@ test("a verb returns the same through its route, the CLI and the agent tools", a
     if (rpc.result.isError) throw new Error(JSON.stringify(rpc.result));
     return rpc.result.content[0].text as string;
   };
-  const { thread } = await http("comment", { doc: path, quote: "unique passage", body: "A question", name: "human" });
+  const { thread } = await http("note", { doc: path, quote: "unique passage", body: "A question", name: "human" });
   // Reads: the route's data is what the CLI prints and what the tool returns.
   const review = await http("review", { doc: path, all: true, agent: "codex:reader", name: "Reader" });
   expect(JSON.parse(await cli(["review", path, "--all"]))).toEqual(review);

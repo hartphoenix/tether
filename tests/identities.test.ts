@@ -158,7 +158,7 @@ test("a rename reaches an open reader's socket without a request from the reader
 
 test("agents sign with their IDs; review and acknowledgement key on the ID; a human rename outranks name", async () => {
   const { path, api, cli } = await fixture();
-  const comment = await cli(["comment", path, "--name", "Reviewer", "--quote", "unique passage", "--body", "A note."], agentA);
+  const comment = await cli(["note", path, "--name", "Reviewer", "--quote", "unique passage", "--body", "A note."], agentA);
   expect(comment.ok).toBe(true);
   expect(comment.data).not.toHaveProperty("agent");
   // Another active agent can't take the name.
@@ -177,7 +177,7 @@ test("agents sign with their IDs; review and acknowledgement key on the ID; a hu
   expect(reply.data.news).toBe('The human named you "Security sweep"; Tether shows that name instead of yours.');
   expect((await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Array<{ name: string }> }).identities[0]!.name).toBe("Security sweep");
   // The human's own CLI comments stay the human's.
-  expect((await cli(["comment", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA)).ok).toBe(true);
+  expect((await cli(["note", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA)).ok).toBe(true);
   const threads = (await cli(["review", path], agentB)).data.threads as Array<{ messages: Array<{ author: string }> }>;
   expect(threads.map(thread => thread.messages.at(-1)!.author)).toEqual(["Security sweep", "you"]);
 });
@@ -225,7 +225,7 @@ test("waits are keyed by agent ID and the reader presses one agent by ID", async
 
 test("a reply without a name lands under a placeholder, and the agent's first name replaces it on that message", async () => {
   const { path, api, cli } = await fixture();
-  const comment = await cli(["comment", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA);
+  const comment = await cli(["note", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA);
   const reply = await cli(["reply", path, comment.data.thread, "--body", "Unnamed reply."], agentA);
   expect(reply.ok).toBe(true);
   const shown = async () => (await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Identity[] }).identities[0]!;

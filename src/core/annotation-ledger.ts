@@ -224,7 +224,7 @@ function requiredRevision(value: unknown, field: string, line?: number): string 
 
 function validateAnchor(value: unknown, line?: number): AnnotationAnchor {
   if (!isRecord(value)) {
-    throw new AnnotationLedgerError("invalid-event", "A comment anchor must be an object.", line);
+    throw new AnnotationLedgerError("invalid-event", "A note's anchor must be an object.", line);
   }
   const exact = requiredString(value.exact, "anchor.exact", line);
   const prefix = requiredStringAllowEmpty(value.prefix, "anchor.prefix", line);
@@ -282,7 +282,7 @@ export function validateAnnotationEvent(value: unknown, line?: number): Annotati
 
   if (type === "comment") {
     const body = requiredString(value.body, "body", line);
-    if (!body.trim()) throw new AnnotationLedgerError("invalid-event", "A comment body cannot be empty.", line);
+    if (!body.trim()) throw new AnnotationLedgerError("invalid-event", "A note cannot be empty.", line);
     return { type, id, seq, actor, createdAt, anchor: validateAnchor(value.anchor, line), body };
   }
   if (type === "reanchor") return { type, id, seq, actor, createdAt, threadId: requiredString(value.threadId, "threadId", line), anchor: validateAnchor(value.anchor, line) };

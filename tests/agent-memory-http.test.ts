@@ -52,7 +52,7 @@ async function fixture(text: string) {
     return { signalId, review: carriedReview(daemon.hostTurns.signal(signalId)!.text) as any, receipt };
   };
   const comment = async (quote: string, text: string) =>
-    (await cli(["comment", path, "--name", "human", "--quote", quote, "--body", text], "human")).thread as string;
+    (await cli(["note", path, "--name", "human", "--quote", quote, "--body", text], "human")).thread as string;
   const reply = (session: string, name: string, thread: string, text: string) =>
     cli(["reply", path, thread, "--name", name, "--body-file", "-"], session, text);
   const pending = (session: string, name: string) => cli(["review", path, "--name", name], session);

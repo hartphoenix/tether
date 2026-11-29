@@ -1154,7 +1154,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /** Route-only fields: paging for tests, and the host the CLI found for its session. */
   const routeFields: Record<string, readonly string[]> = { review: ["limit", "maxBytes"], thread: ["limit", "maxBytes", "beforeSequence"], add: ["hostId"], join: ["hostId"] };
   /** Verbs signed by the caller's identity; the others read `agent` themselves, or need none. */
-  const signedVerbs = new Set(["review", "thread", "reply", "comment", "acknowledge", "wait"]);
+  const signedVerbs = new Set(["review", "thread", "reply", "note", "acknowledge", "wait"]);
   async function verbOperation(item: Verb, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     checkArguments(item, body, routeFields[item.name]);
     validateControlInput(body, `/control/${item.name}`);
@@ -1262,11 +1262,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (body.resolve) await appendReview(documentId, { actor, threadId }, "resolve");
       return { thread: threadId, ...(messages.length ? { news: UNSEEN, messages } : {}) };
     }),
-    comment: body => withControlDocument(body, async ({ documentId }) => {
+    note: body => withControlDocument(body, async ({ documentId }) => {
       const doc = await service.read(documentId), actor = body.actor as string;
       const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix });
       const repeat = !isHumanId(actor) && agentReads.repeatedComment({ documentId }, actor, anchor, body.body, doc.body, now() - REPEAT_WINDOW_MS);
-      if (repeat) return { news: REPEATED.comment, thread: repeat };
+      if (repeat) return { news: REPEATED.note, thread: repeat };
       const saved = await appendReview(documentId, { actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision }, "comment");
       return { thread: saved.mutation.appliedEventId };
     }),
@@ -1533,7 +1533,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (action && request.method === "POST") return json(await appendReview(documentId, await requestJson(request), action));
       if (apiPath === "/annotations" && request.method === "POST") {
         const body = await requestJson(request);
-        if (body.type !== "comment" && body.type !== "reanchor") throw invalidRequest("Post a comment or a reanchor here.");
+        if (body.type !== "comment" && body.type !== "reanchor") throw invalidRequest("Post a note or a reanchor here.");
         return json(await appendReview(documentId, body, body.type));
       }
       if (apiPath === "/events" && request.method === "GET") {

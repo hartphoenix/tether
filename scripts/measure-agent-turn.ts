@@ -59,7 +59,7 @@ async function run(encoding: "mcp" | "cli") {
     // Before the turn: four threads, each a comment, the agent's answer and a follow-up; then acknowledged.
     const threads: string[] = [];
     for (const index of [5, 10, 15, 20]) {
-      const id = (await cli(["comment", path, "--quote", `Passage ${index} is quoted here.`, "--body", `Question about paragraph ${index}: ${"why this way? ".repeat(12)}`, "--json"])).response.data.thread;
+      const id = (await cli(["note", path, "--quote", `Passage ${index} is quoted here.`, "--body", `Question about paragraph ${index}: ${"why this way? ".repeat(12)}`, "--json"])).response.data.thread;
       threads.push(id);
       await cli(["review", path, "--name", "Measure reviewer"], true);
       await cli(["reply", path, id, "--body", `Answer for paragraph ${index}. ${"Here is the reasoning in some detail. ".repeat(10)}`], true);
@@ -112,7 +112,7 @@ async function run(encoding: "mcp" | "cli") {
 async function oneComment() {
   const { daemon, path, cli, close } = await fixture();
   try {
-    const thread = (await cli(["comment", path, "--quote", "Passage 7 is quoted here.", "--body", "Is paragraph 7 still right?", "--json"])).response.data.thread;
+    const thread = (await cli(["note", path, "--quote", "Passage 7 is quoted here.", "--body", "Is paragraph 7 still right?", "--json"])).response.data.thread;
     const go = await pressGo(daemon, path);
     const before: string[] = [];
     if (!go.review?.threads?.some((t: any) => t.id === thread && t.messages?.some((m: any) => m.body === "Is paragraph 7 still right?"))) { await cli(["review", path], true); before.push("review"); }

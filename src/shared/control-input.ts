@@ -17,7 +17,7 @@ export function validateControlInput(body: Record<string, unknown>, path: string
     if (body[key] !== undefined && (!Number.isSafeInteger(body[key]) || Number(body[key]) < (key === "offset" ? 0 : 1))) throw invalidRequest(`Invalid ${key}.`);
   }
   for (const key of ["body", "text", "quote", "prefix", "suffix"] as const) {
-    const limit = ["quote", "prefix", "suffix"].includes(key) ? INPUT_LIMITS.quote : /^\/control\/(reply|comment)$/.test(path) || path.includes("annotations") ? INPUT_LIMITS.review : INPUT_LIMITS.markdown;
+    const limit = ["quote", "prefix", "suffix"].includes(key) ? INPUT_LIMITS.quote : /^\/control\/(reply|note)$/.test(path) || path.includes("annotations") ? INPUT_LIMITS.review : INPUT_LIMITS.markdown;
     if (body[key] !== undefined && (typeof body[key] !== "string" || Buffer.byteLength(body[key] as string) > limit)) throw invalidRequest(`${key} exceeds its byte limit or is not text.`);
   }
 }

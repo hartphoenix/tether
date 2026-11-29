@@ -107,8 +107,8 @@ test('continued ambiguity filters context before limiting candidates', () => {
 
 test('quote context is validated as bounded text and retains whitespace', () => {
   for (const key of ['prefix', 'suffix']) {
-    for (const value of [12, null, {}, 'x'.repeat(65537)]) expect(() => validateControlInput({ [key]: value }, '/control/comment')).toThrow();
-    for (const value of ['', ' ', '\n']) expect(() => validateControlInput({ [key]: value }, '/control/comment')).not.toThrow();
+    for (const value of [12, null, {}, 'x'.repeat(65537)]) expect(() => validateControlInput({ [key]: value }, '/control/note')).toThrow();
+    for (const value of ['', ' ', '\n']) expect(() => validateControlInput({ [key]: value }, '/control/note')).not.toThrow();
   }
 });
 
@@ -121,7 +121,7 @@ test('CLI comments resolve repeats in one call and keep the body bytes', async (
     await daemon.ready;
     await writeFile(path, repeatedBody);
     const run = (args: string[]) => runCli(args, { config, env: { CODEX_THREAD_ID: 'quoter' }, readBody: async () => 'A note' });
-    const comment = (extra: string[] = [], quote = 'shared phrase', body = 'A note') => ['comment', path, '--quote', quote, '--body', body, ...extra];
+    const comment = (extra: string[] = [], quote = 'shared phrase', body = 'A note') => ['note', path, '--quote', quote, '--body', body, ...extra];
     for (const [index, context] of [['--prefix', 'Other two words '], ['--suffix', ' after sunset.']].entries()) {
       const result = await run([...comment(context, 'shared phrase', `Note ${index}`), '--json']);
       expect(result.response.ok).toBe(true);
@@ -129,7 +129,7 @@ test('CLI comments resolve repeats in one call and keep the body bytes', async (
       expect(thread).toMatchObject({ quote: 'shared phrase' });
       expect(thread).not.toHaveProperty('orphaned');
       // The same comment again is recognized, not applied twice.
-      expect((await run(comment(context, 'shared phrase', `Note ${index}`))).output).toStartWith("Your earlier identical comment landed; this one wasn't applied.");
+      expect((await run(comment(context, 'shared phrase', `Note ${index}`))).output).toStartWith("Your earlier identical note landed; this one wasn't applied.");
     }
     const ambiguous = await run(comment());
     expect(ambiguous.response).toMatchObject({ ok: false, error: { code: 'quote_ambiguous', details: { candidates: [{ prefix: expect.any(String), suffix: expect.any(String) }, { prefix: expect.any(String), suffix: expect.any(String) }] } } });

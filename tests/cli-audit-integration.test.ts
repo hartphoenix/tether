@@ -23,10 +23,10 @@ async function fixture() {
 
 test("a comment picks a repeated passage by its words around it, and the conversation follows a recorded move", async () => {
   const f = await fixture();
-  const ambiguous = await runCli(["comment", f.path, "--quote", "repeated phrase", "--body", "Which?"], { config: f.config });
+  const ambiguous = await runCli(["note", f.path, "--quote", "repeated phrase", "--body", "Which?"], { config: f.config });
   expect(ambiguous.exitCode).toBe(1);
   expect((ambiguous.response as any).error).toMatchObject({ code: "quote_ambiguous", details: { candidates: [expect.objectContaining({ prefix: expect.any(String) }), expect.objectContaining({ prefix: expect.any(String) })] } });
-  const comment = await f.cli(["comment", f.path, "--quote", "repeated phrase", "--prefix", "Second ", "--body", "This one."]);
+  const comment = await f.cli(["note", f.path, "--quote", "repeated phrase", "--prefix", "Second ", "--body", "This one."]);
   const thread = comment.thread as string;
   expect((await f.cli(["thread", f.path, thread])).quote).toBe("repeated phrase");
   await f.cli(["reply", f.path, thread, "--body", "A reply."]);
@@ -43,7 +43,7 @@ test("a comment picks a repeated passage by its words around it, and the convers
 
 test("a quote that isn't in the document is refused before anything is appended", async () => {
   const f = await fixture();
-  const result = await runCli(["comment", f.path, "--quote", "absent words", "--body", "Hm"], { config: f.config });
+  const result = await runCli(["note", f.path, "--quote", "absent words", "--body", "Hm"], { config: f.config });
   expect((result.response as any).error.code).toBe("quote_not_found");
   expect(f.daemon.service.store.db.query("SELECT COUNT(*) AS n FROM annotation_events").get()).toEqual({ n: 0 });
 });

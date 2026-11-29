@@ -90,9 +90,9 @@ test('start fresh clears conversation while retaining file, Folio entry, and act
 test('a comment sent again after its answer was lost is recognized, not applied twice',async()=>{
  const f=await fixture();const daemon=await startDaemon({config:f.config,web:()=>new Response('reader')});daemons.push(daemon);
  const request={doc:f.path,agent:'codex:retrier',name:'Retrier',body:'A note',quote:'Target'};
- const first=await controlRequest<any>(f.config,'/control/comment',request);
- const again=await controlRequest<any>(f.config,'/control/comment',request);
- expect(again).toEqual({news:"Your earlier identical comment landed; this one wasn't applied.",thread:first.thread});
+ const first=await controlRequest<any>(f.config,'/control/note',request);
+ const again=await controlRequest<any>(f.config,'/control/note',request);
+ expect(again).toEqual({news:"Your earlier identical note landed; this one wasn't applied.",thread:first.thread});
 });
 
 test('quote anchoring ignores Markdown decorations and rejects ambiguous quotations',()=>{

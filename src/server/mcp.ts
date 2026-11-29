@@ -10,7 +10,7 @@ const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 /** What every agent session with Tether's tools reads: what a Go is, reply by thread, edit the file yourself, and how to quote. */
 export const mcpInstructions = [
   "A Go asks for your next turn on a document: a message ending in `<tether-turn … />`, with your review before it in `<tether-review>`, or a `tether-turn:` line naming the document, which carries no review; call `review` for it. A `request` in the review is the human's note on the whole document for this turn; a list holds notes from Gos that didn't reach you, earliest first.",
-  "Answer each comment with `reply`, by its thread ID.",
+  "Answer each note with `reply`, by its thread ID.",
   "Edit a document with your own file tools; Tether sees the change.",
   "`quote` is the passage as it reads rendered, without Markdown syntax.",
 ].join("\n");

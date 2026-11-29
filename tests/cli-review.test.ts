@@ -22,14 +22,14 @@ async function fixture() {
     return result.response.data as any;
   };
   /** A human comment; returns its thread ID. */
-  const comment = async (body = "A question") => (await call(["comment", path, "--name", "human", "--quote", "unique passage", "--body", body, "--json"])).thread as string;
+  const comment = async (body = "A question") => (await call(["note", path, "--name", "human", "--quote", "unique passage", "--body", body, "--json"])).thread as string;
   return { root, path, config, run, call, comment };
 }
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 test("ordinary help is focused and invalid arguments cause no body read", async () => {
   const help = await runCli(["--help"]);
-  expect(help.response).toMatchObject({ protocol: 1, ok: true, data: { commands: expect.arrayContaining(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave", "join", "wait", "paseo", "cmux", "wave"]) } });
+  expect(help.response).toMatchObject({ protocol: 1, ok: true, data: { commands: expect.arrayContaining(["review", "thread", "reply", "note", "acknowledge", "add", "moved", "leave", "join", "wait", "paseo", "cmux", "wave"]) } });
   expect(JSON.stringify(help.response)).not.toContain('"pending"');
   expect(bytes(help.response)).toBeLessThan(1500);
   const focused = await runCli(["reply", "--help"]);
@@ -82,7 +82,7 @@ test("folio locate follows a symlinked parent to a missing document's conversati
   const body = "A unique passage to discuss.\n";
   await writeFile(original, body);
   await f.call(["add", original]);
-  const { thread: threadId } = await f.call(["comment", original, "--name", "human", "--quote", "unique passage", "--body", "A question"]);
+  const { thread: threadId } = await f.call(["note", original, "--name", "human", "--quote", "unique passage", "--body", "A question"]);
   await writeFile(destination, body);
   await rm(original);
   expect(await f.call(["folio", "locate", join(alias, "doc.md"), "--new-path", destination])).toMatchObject({ path: destination });

@@ -39,7 +39,7 @@ test("stateless MCP negotiates all client revisions and exposes the eight tools"
   }
   expect((await rpc("server/discover")).value.result.protocolVersion).toBe("2026-07-28");
   const tools = (await rpc("tools/list")).value.result.tools;
-  expect(tools.map((tool: any) => tool.name)).toEqual(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave"]);
+  expect(tools.map((tool: any) => tool.name)).toEqual(["review", "thread", "reply", "note", "acknowledge", "add", "moved", "leave"]);
   expect(tools.filter((tool: any) => tool.annotations.readOnlyHint).map((tool: any) => tool.name)).toEqual(["review", "thread"]);
   expect((await rpc("ping")).value.result).toEqual({});
   expect((await fetch(`${daemon.origin}/mcp`)).status).toBe(405);
@@ -49,7 +49,7 @@ test("stateless MCP negotiates all client revisions and exposes the eight tools"
 });
 test("review loop: an unknown caller is issued an ID, replies, resolves, acknowledges; foreign Origins are refused", async () => {
   const { doc, rpc, call } = await fixture();
-  const { value } = await rpc("tools/call", { name: "comment", arguments: { doc, name: "human", quote: "unique passage", body: "Question" } });
+  const { value } = await rpc("tools/call", { name: "note", arguments: { doc, name: "human", quote: "unique passage", body: "Question" } });
   expect(Object.keys(value.result).sort()).toEqual(["content"]);
   expect(value.result.content).toEqual([{ type: "text", text: "ok" }]);
   const start = (await call("review", { doc, name: "Reviewer" }, "?callerAgentId=")).data;
@@ -67,19 +67,19 @@ test("review loop: an unknown caller is issued an ID, replies, resolves, acknowl
 });
 test("repeated quotes use context", async () => {
   const { doc, rpc, call } = await fixture();
-  const { value } = await rpc("tools/call", { name: "comment", arguments: { doc, name: "human", quote: "Repeat", body: "Which?" } });
+  const { value } = await rpc("tools/call", { name: "note", arguments: { doc, name: "human", quote: "Repeat", body: "Which?" } });
   expect(Object.keys(value.result).sort()).toEqual(["content", "isError"]);
   expect(value.result.isError).toBe(true);
   const ambiguous = JSON.parse(value.result.content[0].text);
   expect(ambiguous.error.code).toBe("quote_ambiguous");
   expect(ambiguous.error.message).toContain("prefix");
   expect(ambiguous.error.details.candidates[0].prefix).toBeString();
-  expect((await call("comment", { doc, name: "human", quote: "Repeat", suffix: " there.", body: "Here" })).isError).toBeUndefined();
+  expect((await call("note", { doc, name: "human", quote: "Repeat", suffix: " there.", body: "Here" })).isError).toBeUndefined();
 });
 test("thread returns long messages whole", async () => {
   const { doc, call } = await fixture();
   const text = "🐚".repeat(12000);
-  expect((await call("comment", { doc, name: "human", quote: "unique", body: text }, "?callerAgentId=large")).text).toBe("ok");
+  expect((await call("note", { doc, name: "human", quote: "unique", body: text }, "?callerAgentId=large")).text).toBe("ok");
   const id = (await call("review", { doc }, "?callerAgentId=reader")).data.threads[0].id;
   expect((await call("reply", { doc, thread: id, body: "Second" }, "?callerAgentId=large")).isError).toBeUndefined();
   const thread = (await call("thread", { doc, thread: id }, "?callerAgentId=reader")).data;
@@ -95,7 +95,7 @@ test("MCP refuses invalid arguments, naming what fixes them, and exposes no turn
   for (const [name, args] of [["turn_send", {}], ["thread", { doc }], ["thread", { doc, thread: "x", before: 0 }], ["review", { doc, all: "yes" }], ["add", { doc: [] }]]) {
     expect((await call(name as string, args)).isError).toBe(true);
   }
-  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, data: { error: { code: "invalid_request", message: "Tether has no such tool. Its tools are review, thread, reply, comment, acknowledge, add, moved, leave." } } });
+  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, data: { error: { code: "invalid_request", message: "Tether has no such tool. Its tools are review, thread, reply, note, acknowledge, add, moved, leave." } } });
   expect((await call("thread", { doc })).data.error.message).toBe("thread needs thread. It takes doc, thread, continuation, agent.");
   expect((await call("review", { doc, all: "yes" })).data.error.message).toBe("all must be true or false.");
   expect((await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { host: "foreign.example" }, body: "{}" })).status).toBe(403);
@@ -126,7 +126,7 @@ test("MCP reports a thrown non-Error as a failure, saying more only when the out
 test("a review pages through many threads by continuation", async () => {
   const { doc, call } = await fixture();
   await writeFile(doc, "# Review\n\n" + "A long body. ".repeat(5000));
-  for (let i = 0; i < 40; i++) expect((await call("comment", { doc, name: "human", quote: "Review", body: "Question ".repeat(50) })).isError).toBeUndefined();
+  for (let i = 0; i < 40; i++) expect((await call("note", { doc, name: "human", quote: "Review", body: "Question ".repeat(50) })).isError).toBeUndefined();
   let review = (await call("review", { doc, name: "Body reader" }, "?callerAgentId=pager")).data;
   const threads = new Set<string>();
   for (;;) {
@@ -142,7 +142,7 @@ test("a Codex Go role is known by its call's threadId, on every call, without ag
   const grant = await daemon.service.open(doc), role = "codex:review-thread", thread = { threadId: "review-thread" };
   daemon.service.store.identities.claim(role, "Codex reviewer");
   daemon.hostTurns.register({ documentId: grant.documentId, machineId: grant.machineId, path: grant.path, agentId: role, recipientId: role, hostId: "test-host", owner: "local" });
-  await call("comment", { doc, name: "human", quote: "unique", body: "Review" });
+  await call("note", { doc, name: "human", quote: "unique", body: "Review" });
   // Another conversation can't take the name, and isn't told whose it is.
   const other = await call("review", { doc, name: "Codex reviewer" });
   expect(other.data.error).toEqual({ code: "agent_name_taken", message: 'Another agent is named "Codex reviewer". Pass a different name.' });

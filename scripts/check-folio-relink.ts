@@ -39,7 +39,7 @@ try {
   await daemon.service.read(opened.documentId);
   const commentBody = join(directory, "comment.txt");
   await writeFile(commentBody, "Which reader?\n");
-  assert.equal((await runCli(["comment", original, "--name", "human", "--quote", "Ship the reader first.", "--body-file", commentBody], { config, env: {} })).exitCode, 0);
+  assert.equal((await runCli(["note", original, "--name", "human", "--quote", "Ship the reader first.", "--body-file", commentBody], { config, env: {} })).exitCode, 0);
   daemon.hostTurns.lease("local", "host", "relink-check");
   assert.equal((await runCli(["add", original, "--name", "Reviewer"], { config, env: { PASEO_AGENT_ID: "agent-relink", TETHER_PASEO_HOST_ID: "host" } })).exitCode, 0);
   const view = await openReader(daemon, opened.documentId);

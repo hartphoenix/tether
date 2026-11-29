@@ -7,7 +7,7 @@ A *security check* here means code that refuses a request or an operation becaus
 ## What Tether protects
 
 * The contents of the user's Markdown documents.
-* Private review data: comments, replies and review state, which Tether keeps in its own store and not in the documents.
+* Private review data: notes, replies and review state, which Tether keeps in its own store and not in the documents.
 * Credentials that Tether holds, such as reader cookies.
 * Deliberate change: a document or a review changes only because the user, or a program acting for them, asked for that change.
 
@@ -70,7 +70,7 @@ Some checks exist to stop lost work, and need no attacker to justify them:
 * A save replaces the file in one step.
 * Changes to one path run one at a time.
 * Within a single read or save, Tether confirms that the file it opened is the file it acts on.
-* A reply or comment repeated within ten minutes is recognized by its content and applied once.
+* A reply or note repeated within ten minutes is recognized by its content and applied once.
 * A reply marks as handled only what Tether has shown that agent. A message the agent has not seen comes back with the reply's result.
 * `moved` follows a file only when the file at the new place holds the same text.
 

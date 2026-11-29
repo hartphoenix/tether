@@ -45,14 +45,14 @@ async function fixture(text = "# Plan\n\nA unique passage. Repeat here. Repeat t
 
 /** A human comment, returning its thread ID. */
 async function humanComment(f: Awaited<ReturnType<typeof fixture>>, quote: string, body: string): Promise<string> {
-  const result = await f.run(["comment", f.path, "--quote", quote, "--body", body, "--name", "human", "--json"], null);
+  const result = await f.run(["note", f.path, "--quote", quote, "--body", body, "--name", "human", "--json"], null);
   expect(result.exitCode).toBe(0);
   return (result.response as any).data.thread;
 }
 
 test("the ten verbs are the CLI's agent commands, and eight of them are the tools", () => {
-  expect(verbs.map(verb => verb.name)).toEqual(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave", "join", "wait"]);
-  expect(mcpTools.map(tool => tool.name)).toEqual(["review", "thread", "reply", "comment", "acknowledge", "add", "moved", "leave"]);
+  expect(verbs.map(verb => verb.name)).toEqual(["review", "thread", "reply", "note", "acknowledge", "add", "moved", "leave", "join", "wait"]);
+  expect(mcpTools.map(tool => tool.name)).toEqual(["review", "thread", "reply", "note", "acknowledge", "add", "moved", "leave"]);
   for (const tool of mcpTools) {
     expect(tool.inputSchema.properties).toHaveProperty("agent");
     for (const name of Object.keys(tool.inputSchema.properties as object)) expect(name).toMatch(/^[a-z]+$/);
@@ -69,6 +69,7 @@ test("every removed command, tool and argument is refused with what fixes it", a
     ["document", "context", f.path, "t"], ["document", "diff", f.path], ["document", "move", f.path, f.path],
     ["turn", "register", f.path], ["turn", "unregister", f.path], ["turn", "assign", "handoff:x"], ["turn", "takeover", "handoff:x"],
     ["turn", "resume", "handoff:x"], ["turn", "wait", f.path],
+    ["comment", f.path, "--quote", "q", "--body", "b"],
   ];
   for (const args of removedCommands) {
     const result = await f.run(args);
@@ -80,7 +81,7 @@ test("every removed command, tool and argument is refused with what fixes it", a
     [["review", f.path, "--actor", "A"], "--actor"], [["review", f.path, "--agent-id", "x"], "--agent-id"], [["review", f.path, "--consumer", "c"], "--consumer"],
     [["review", f.path, "--limit", "1"], "--limit"], [["review", f.path, "--max-bytes", "4096"], "--max-bytes"], [["thread", f.path, "t", "--before-sequence", "1"], "--before-sequence"],
     [["reply", f.path, "t", "--body", "x", "--operation-id", "o"], "--operation-id"], [["review", f.path, "--restore"], "--restore"],
-    [["acknowledge", f.path, "--cursor", "c"], "--cursor"], [["comment", f.path, "--quote", "q", "--body", "b", "--candidate-id", "c"], "--candidate-id"],
+    [["acknowledge", f.path, "--cursor", "c"], "--cursor"], [["note", f.path, "--quote", "q", "--body", "b", "--candidate-id", "c"], "--candidate-id"],
   ];
   for (const [args, flag] of removedFlags) {
     const result = await f.run(args);
@@ -88,10 +89,10 @@ test("every removed command, tool and argument is refused with what fixes it", a
     expect((result.response as any).error.message).toMatch(/^[a-z]+ takes only doc, /);
     expect((result.response as any).error.message).not.toContain(flag);
   }
-  for (const name of ["review_start", "set_status", "read", "folio_add", "join", "wait"]) {
+  for (const name of ["review_start", "set_status", "read", "folio_add", "join", "wait", "comment"]) {
     const result = await f.tool(name, { doc: f.path });
     expect(result.isError).toBe(true);
-    expect(f.data(result.text).error.message).toContain("Its tools are review, thread, reply, comment, acknowledge, add, moved, leave.");
+    expect(f.data(result.text).error.message).toContain("Its tools are review, thread, reply, note, acknowledge, add, moved, leave.");
   }
   for (const [name, args] of [["review", { doc: f.path, actor: "A" }], ["review", { doc: f.path, agent_id: "x" }], ["reply", { doc: f.path, id: "t", text: "x" }],
     ["reply", { doc: f.path, thread: "t", body: "x", operation_id: "o" }], ["reply", { doc: f.path, thread: "t", body: "x", expected_sequence: 1 }],
@@ -106,8 +107,8 @@ test("no refusal carries outcome, retry advice, diagnostics or an HTTP status", 
   const f = await fixture();
   const refusals = [
     f.data((await f.tool("reply", { doc: f.path, thread: "a-missing", body: "Hi" })).text),
-    f.data((await f.tool("comment", { doc: f.path, quote: "Repeat", body: "Which?" })).text),
-    f.data((await f.tool("comment", { doc: f.path, quote: "absent passage", body: "Hm" })).text),
+    f.data((await f.tool("note", { doc: f.path, quote: "Repeat", body: "Which?" })).text),
+    f.data((await f.tool("note", { doc: f.path, quote: "absent passage", body: "Hm" })).text),
     f.data((await f.tool("thread", { doc: f.path, thread: "a-missing" })).text),
     f.data((await f.run(["reply", f.path, "a-missing", "--body", "Hi"])).output!),
     { error: ((await f.run(["reply", f.path, "a-missing", "--body", "Hi", "--json"])).response as any).error },
@@ -166,10 +167,10 @@ test("a repeated reply and comment apply once and say so; after ten minutes a re
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." }, "codex-3")).text).not.toContain("wasn't applied");
   expect(replies()).toBe(2);
 
-  expect((await f.tool("comment", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
-  expect((await f.tool("comment", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("Your earlier identical comment landed; this one wasn't applied.");
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("Your earlier identical note landed; this one wasn't applied.");
   // The same text on another passage is a new comment.
-  expect((await f.tool("comment", { doc: f.path, quote: "Repeat", suffix: " here.", body: "Why twice?" })).text).toBe("ok");
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " here.", body: "Why twice?" })).text).toBe("ok");
   const comments = () => (f.store().db.query("SELECT COUNT(*) AS n FROM annotation_events WHERE type='comment' AND body='Why twice?'").get() as { n: number }).n;
   expect(comments()).toBe(2);
 
@@ -177,7 +178,7 @@ test("a repeated reply and comment apply once and say so; after ten minutes a re
   f.store().db.query("UPDATE annotation_events SET created_at=? WHERE body IN ('Same words.', 'Why twice?')").run(earlier);
   // The other agent's reply comes back as unseen news; this one applies.
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).not.toContain("wasn't applied");
-  expect((await f.tool("comment", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
   expect(replies()).toBe(3);
   expect(comments()).toBe(3);
 });
