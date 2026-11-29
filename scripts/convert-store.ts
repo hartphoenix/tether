@@ -618,7 +618,8 @@ function addTables(source: Database, target: Database, format: 2 | 3 | 4, progre
  * Format 5: Tether's annotation event type "comment" becomes "note", in each event's `type` column
  * and its payload's `type`; nothing else in the store is touched. Checked against the backup apart
  * from the UPDATE: every event row, keyed by document and sequence from each side on its own, must
- * equal the backup's in every column once only those two type values are mapped.
+ * equal the backup's in every column once only those two type values are mapped, and each row's
+ * column must name the same type as its payload.
  */
 function renameNotes(source: Database, target: Database): { counts: Pairs; byType: { before: Record<string, number>; after: Record<string, number> } } {
   target.exec(`UPDATE annotation_events SET type='note', payload_json=json_set(payload_json,'$.type','note') WHERE type='comment'`);
@@ -632,6 +633,8 @@ function renameNotes(source: Database, target: Database): { counts: Pairs; byTyp
   }));
   const old = hasEvents ? read(source, false) : new Map(), expected = hasEvents ? read(source, true) : new Map(), now = read(target, false);
   const differing = [...new Set([...expected.keys(), ...now.keys()])].filter(key => !Bun.deepEquals(expected.get(key), now.get(key), true)).sort();
+  // Every converted event's column names the same type as its payload.
+  const disagreeing = [...now].filter(([, row]) => row.type !== (row.payload_json as { type?: unknown }).type).map(([key]) => key).sort();
   const tally = (rows: Map<string, Record<string, unknown>>) => {
     const byType: Record<string, number> = {};
     for (const row of rows.values()) byType[String(row.type)] = (byType[String(row.type)] ?? 0) + 1;
@@ -640,7 +643,7 @@ function renameNotes(source: Database, target: Database): { counts: Pairs; byTyp
   const byType = { before: tally(old), after: tally(now) };
   const left = [...now.values()].filter(row => row.type === "comment" || (row.payload_json as { type?: unknown }).type === "comment").length;
   const counts = { "events.renamedToNote": { before: byType.before.comment ?? 0, after: byType.after.note ?? 0 }, "events.namingComment": { before: 0, after: left } };
-  const failing = [...differing.map(key => `annotation_events ${key}`), ...Object.entries(counts).filter(([, pair]) => pair.before !== pair.after).map(([key]) => key)];
+  const failing = [...differing.map(key => `annotation_events ${key}`), ...disagreeing.map(key => `annotation_events ${key} type`), ...Object.entries(counts).filter(([, pair]) => pair.before !== pair.after).map(([key]) => key)];
   if (failing.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${failing.join(", ")}.`, counts });
   return { counts, byType };
 }
@@ -1064,11 +1067,12 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
       if (renamePreference(live).bytes.equals(wanted)) {
         writeFileSync(temp, wanted, { mode: 0o600 });
         renameSync(temp, preferences);
-      } else notes.push("preferences.json changed during the conversion and was left as it was; its note text size reverts to the default.");
+      } else notes.push(`The data is converted, but preferences.json changed during the conversion and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
     }
   } catch {
-    rmSync(temp, { force: true });
-    notes.push("preferences.json could not be renamed and was left as it was; its note text size reverts to the default.");
+    // The database is already converted: never fail the run here. The original file stays readable.
+    try { rmSync(temp, { force: true }); } catch { leftovers.push(basename(temp)); }
+    notes.push(`The data is converted, but preferences.json could not be updated and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
   }
   for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {
     try { rmSync(path, { recursive: path === partial, force: true }); }

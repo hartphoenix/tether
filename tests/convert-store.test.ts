@@ -1158,25 +1158,35 @@ Database.prototype.query = function (sql, ...rest) {
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.stderr.toString()).toBe("");
   const report = JSON.parse(result.stdout.toString());
-  expect(report).toMatchObject({ ok: true, notes: ["preferences.json changed during the conversion and was left as it was; its note text size reverts to the default."] });
+  expect(report).toMatchObject({ ok: true, notes: [`The data is converted, but preferences.json changed during the conversion and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${join(source, "preferences.json")}.`] });
   expect(await readFile(join(source, "preferences.json"), "utf8")).toBe('{"commentTextSize":18}');
 });
 
-test("a preference rename that fails after the swap leaves the conversion committed, with a note", async () => {
+test("a preference write that fails after the swap leaves the conversion committed, the old preferences readable, and says what remains", async () => {
   const { root, source } = await formatFour();
-  // While the converted copy is written, the live preferences become unreadable (a folder in its place).
-  const preload = await inject(root, `import { Database } from "bun:sqlite";
-import { mkdirSync, rmSync } from "node:fs";
-const query = Database.prototype.query;
-let vacuums = 0;
-Database.prototype.query = function (sql, ...rest) {
-  if (typeof sql === "string" && sql.startsWith("VACUUM INTO") && ++vacuums === 2) { rmSync(${JSON.stringify(join(source, "preferences.json"))}); mkdirSync(${JSON.stringify(join(source, "preferences.json"))}); }
-  return query.call(this, sql, ...rest);
-};`);
+  const preferences = join(source, "preferences.json"), original = await readFile(preferences, "utf8");
+  // A folder where the conversion writes its temporary preferences file.
+  const preload = await inject(root, `import { mkdirSync } from "node:fs";
+mkdirSync(${JSON.stringify(preferences)} + "." + process.pid + ".tmp");`);
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.stderr.toString()).toBe("");
-  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: true, notes: ["preferences.json could not be renamed and was left as it was; its note text size reverts to the default."] });
+  const report = JSON.parse(result.stdout.toString());
+  expect(result.exitCode).toBe(0);
+  expect(report.ok).toBe(true);
+  expect(report.notes).toContain(`The data is converted, but preferences.json could not be updated and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
+  expect(await readFile(preferences, "utf8")).toBe(original);
   const store = new PrivateStore(join(source, "tether.sqlite"));
   try { expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT }); }
   finally { store.close(); }
+});
+
+test("refuses, replacing nothing, an event whose column and payload name different types", async () => {
+  const { root, source } = await formatFour();
+  await uncheckpointedWrite(root, source, `UPDATE annotation_events SET payload_json=json_set(payload_json,'$.type','edit') WHERE seq=2`, { keepIndex: true });
+  const before = await storeBytes(source);
+  const result = conversionProcess(root, ["--config", source]);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "counts_differ", message: "Conversion checks differ: annotation_events doc:2 type." });
+  expect(await storeBytes(source)).toEqual(before);
+  expect((await readdir(source)).some(name => name.startsWith("convert-"))).toBe(false);
 });
