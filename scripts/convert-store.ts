@@ -577,26 +577,31 @@ function definitions(db: Database): Map<string, string> {
     .map(({ type, name, sql }) => [`${type} ${name}`, (sql ?? "").replace(/\s+/g, " ").trim()]));
 }
 
-/** The format of a store to convert: 0, from before the rebuild, 2, from the first rebuild, or 3, from the second. */
-function sourceFormat(db: Database): 0 | 2 | 3 {
+/** The format of a store to convert: 0, from before the rebuild, or 2, 3 or 4, from the rebuild's earlier formats. */
+function sourceFormat(db: Database): 0 | 2 | 3 | 4 {
   const format = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
   if (format === 0) return 0;
-  if (format !== 2 && format !== 3) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
-  // Format 3 is format 2 plus its addition, which no later change edits.
-  const expected = withDatabase(new Database(":memory:"), fresh => { fresh.exec(formatTwoSchema); if (format === 3) addFormatThree(fresh); return definitions(fresh); });
+  if (format !== 2 && format !== 3 && format !== 4) refuse("not_old_store", "Expected a tether.sqlite database from an earlier version.");
+  // Each later format is format 2 plus its additions, which no later change edits.
+  const expected = withDatabase(new Database(":memory:"), fresh => {
+    fresh.exec(formatTwoSchema);
+    if (format >= 3) addFormatThree(fresh);
+    if (format >= 4) addFormatFour(fresh);
+    return definitions(fresh);
+  });
   const actual = definitions(db);
   const unknown = [...new Set([...expected.keys(), ...actual.keys()])].filter(name => expected.get(name) !== actual.get(name)).sort();
   if (unknown.length) throw new Refusal({ ok: false, error: "unknown_schema", unknown });
   return format;
 }
 
-/** Format 2 or 3 to the current format: the copied store gains the later formats' tables, and every row it held stays as it was. */
-function addTables(source: Database, target: Database, format: 2 | 3, progress: Progress) {
+/** Format 2, 3 or 4 to the current format's tables: the copied store gains the later formats' tables, and every row it held stays as it was. */
+function addTables(source: Database, target: Database, format: 2 | 3 | 4, progress: Progress) {
   const tables = source.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(({ name }) => name);
   const count = (db: Database) => Object.fromEntries(tables.map(table => [`rows.${table}`, rowCount(db, table)]));
   const before = count(source);
   if (format === 2) addFormatThree(target);
-  addFormatFour(target);
+  if (format !== 4) addFormatFour(target);
   target.exec(`PRAGMA user_version = ${STORE_FORMAT}`);
   progress.step = "counts";
   const after = Object.fromEntries(target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
@@ -607,6 +612,43 @@ function addTables(source: Database, target: Database, format: 2 | 3, progress: 
   const differences = compareCounts(before, after);
   if (differences.length) throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${differences.join(", ")}.`, counts });
   return { counts, notCarried: {}, notes: [] as string[] };
+}
+
+/**
+ * Format 5: the stored event type "comment" becomes "note", in each event's `type` column and its
+ * payload's `type`. Checked against the backup, apart from the UPDATE: every carried document's
+ * events, read from the source with only that renaming applied, equal the converted ones; each
+ * converted row's column agrees with its payload; and no `type` column or JSON column in any table still names the old type.
+ */
+function renameNotes(source: Database, target: Database): Pairs {
+  target.exec(`UPDATE annotation_events SET type='note', payload_json=json_set(payload_json,'$.type','note') WHERE type='comment'`);
+  const hasEvents = !!source.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='annotation_events'").get();
+  const events = (db: Database) => db.query<{ seq: SQLQueryBindings; type: string; payload_json: string }, [string]>("SELECT seq, type, payload_json FROM annotation_events WHERE document_id=? ORDER BY seq");
+  const renamed = (type: string) => type === "comment" ? "note" : type;
+  const differing: string[] = [];
+  let before = 0, after = 0;
+  for (const { id } of target.query<{ id: string }, []>("SELECT id FROM documents ORDER BY id").all()) {
+    const old = hasEvents ? events(source).all(id).map(event => {
+      if (event.type === "comment") before++;
+      const payload = JSON.parse(event.payload_json);
+      return { seq: String(event.seq), type: renamed(event.type), payload: { ...payload, type: renamed(payload.type) } };
+    }) : [];
+    const now = events(target).all(id).map(event => {
+      if (event.type === "note") after++;
+      const payload = JSON.parse(event.payload_json);
+      if (payload.type !== event.type) differing.push(`${id}:${event.seq}`);
+      return { seq: String(event.seq), type: event.type, payload };
+    });
+    if (!Bun.deepEquals(old, now, true)) differing.push(id);
+  }
+  const remaining = target.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all().flatMap(({ name }) =>
+    target.query<{ name: string }, []>(`PRAGMA table_info(${name})`).all().filter(column => column.name === "type" || /(^|_)(payload|json)$/.test(column.name)).map(column =>
+      Number(target.query(`SELECT COUNT(*) FROM ${name} WHERE ${column.name === "type" ? `${column.name}='comment'` : `${column.name} LIKE '%"type":"comment"%'`}`).values()[0]?.[0])));
+  const counts = { "events.renamedToNote": { before, after }, "events.namingComment": { before: 0, after: remaining.reduce((sum, n) => sum + n, 0) } };
+  if (differing.length || before !== after || counts["events.namingComment"].after) {
+    throw new Refusal({ ok: false, error: "counts_differ", message: `Conversion checks differ: ${[...differing, ...before !== after ? ["events.renamedToNote"] : [], ...counts["events.namingComment"].after ? ["events.namingComment"] : []].join(", ")}.`, counts });
+  }
+  return counts;
 }
 
 /**
@@ -886,6 +928,7 @@ function convertBackup(directory: string, partial: string, progress: Progress, p
         return target.transaction(() => {
           const result = format !== 0 ? addTables(source, target, format, progress) : (createSchema(target), carryState(source, target, schema, files.get("recent-files.json"), progress));
           if (Number(target.query("PRAGMA user_version").values()[0]?.[0]) !== STORE_FORMAT) throw new Error("Unexpected target format.");
+          Object.assign(result.counts, renameNotes(source, target));
           return result;
         })();
       });

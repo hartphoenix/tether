@@ -1032,3 +1032,79 @@ mock.module("node:fs", () => ({ ...fs, renameSync(from, to) {
   expect(hash(await readFile(join(source, "tether.sqlite.before-conversion")))).toBe(hash(database));
   expect(await Bun.file(join(source, "tether.sqlite-wal.before-conversion")).exists()).toBe(true);
 });
+
+/**
+ * A store as the rebuild left it before notes were called notes, format 4, in WAL mode: a
+ * document with a note thread (the note, a reply and an edit), stored under the old type "comment".
+ */
+async function formatFour() {
+  const root = await realpath(await mkdtemp("/tmp/tether-convert-test-"));
+  roots.push(root);
+  const source = join(root, "source");
+  await mkdir(source, { mode: 0o700 });
+  const ddl = join(root, "format-two.sql"), script = join(root, "format-four.ts");
+  await writeFile(ddl, formatTwoSchema);
+  const at = "2026-11-01T00:00:00.000Z";
+  const anchor = { exact: "One", prefix: "# ", suffix: "", projectionStart: 0, projectionEnd: 3, bodyRevision: "sha256:one" };
+  const events = [
+    { type: "comment", id: "c-1", seq: 1, actor: "human", createdAt: at, anchor, body: "Why one?" },
+    { type: "reply", id: "r-1", seq: 2, threadId: "c-1", actor: "agent", createdAt: at, body: "Because." },
+    { type: "edit", id: "e-1", seq: 3, threadId: "c-1", targetId: "c-1", actor: "human", createdAt: at, body: "Why only one?" },
+  ];
+  const rows = events.map(event => `('doc',${event.seq},'${event.id}','${event.type}','${event.actor}','${at}',${"threadId" in event ? `'${event.threadId}'` : "NULL"},${"targetId" in event ? `'${event.targetId}'` : "NULL"},'${event.body}',${"anchor" in event ? `'${JSON.stringify(event.anchor)}'` : "NULL"},NULL,NULL,'${JSON.stringify(event)}')`).join(",");
+  await writeFile(script, `import { Database } from "bun:sqlite";
+import { addFormatFour, addFormatThree } from ${JSON.stringify(join(checkout, "src/storage/schema.ts"))};
+const db = new Database(process.argv[2], { create: true });
+db.exec("PRAGMA journal_mode = WAL");
+db.exec(await Bun.file(process.argv[3]).text());
+addFormatThree(db);
+addFormatFour(db);
+db.exec(\`INSERT INTO settings VALUES ('local_machine_id','${machine}'),('library_id','library'),('identity_revision','0');
+  INSERT INTO file_machines VALUES ('${machine}','fixture','fixture',0);
+  INSERT INTO documents(id,path,machine_id,added_at,opened_at) VALUES ('doc','/fixture/format-four.md','${machine}',1,1);
+  INSERT INTO body_revisions(document_id,revision,parent,author,saved_at,body) VALUES ('doc','sha256:one',NULL,NULL,1,'# One\\\\n');
+  INSERT INTO annotation_events VALUES ${rows};
+  PRAGMA user_version = 4;\`);
+db.close();`);
+  const made = Bun.spawnSync([process.execPath, script, join(source, "tether.sqlite"), ddl]);
+  expect(made.stderr.toString()).toBe("");
+  await writeFile(join(source, "preferences.json"), "{}\n");
+  return { root, source, events };
+}
+
+test("converts a format-4 store to format 5: the stored type comment becomes note, checked against the backup", async () => {
+  const { root, source, events } = await formatFour();
+  const report = convert(root, "--config", source);
+  expect(report).toMatchObject({ exit: 0, ok: true, output: source, notes: [] });
+  expect(report.counts["events.renamedToNote"]).toEqual({ before: 1, after: 1 });
+  for (const [key, pair] of Object.entries(report.counts as Record<string, { before: number; after: number }>)) expect(pair.after, key).toBe(pair.before);
+  const backup = new Database(join(report.backup, "tether.sqlite"), { readonly: true });
+  try { expect(backup.query("SELECT type FROM annotation_events ORDER BY seq").values().flat()).toEqual(["comment", "reply", "edit"]); }
+  finally { backup.close(); }
+  const store = new PrivateStore(join(source, "tether.sqlite"));
+  try {
+    expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT });
+    const rows = store.db.query<{ type: string; payload_json: string }, []>("SELECT type, payload_json FROM annotation_events ORDER BY seq").all();
+    expect(rows.map(row => row.type)).toEqual(["note", "reply", "edit"]);
+    expect(rows.map(row => JSON.parse(row.payload_json))).toEqual(events.map(event => ({ ...event, type: event.type === "comment" ? "note" : event.type })));
+  } finally { store.close(); }
+  expect(convert(root, "--config", source)).toMatchObject({ exit: 1, ok: false, error: "not_old_store" });
+});
+
+test("refuses, replacing nothing, when the renamed events differ from the backup's", async () => {
+  const { root, source } = await formatFour();
+  const before = await storeBytes(source);
+  // The renaming also alters a body: the check against the backup must catch it.
+  const preload = await inject(root, `import { Database } from "bun:sqlite";
+const exec = Database.prototype.exec;
+Database.prototype.exec = function (sql, ...rest) {
+  const result = exec.call(this, sql, ...rest);
+  if (typeof sql === "string" && sql.startsWith("UPDATE annotation_events SET type='note'")) exec.call(this, "UPDATE annotation_events SET payload_json=json_set(payload_json,'$.body','Altered') WHERE seq=2");
+  return result;
+};`);
+  const result = conversionProcess(root, ["--config", source], { preload });
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, error: "counts_differ", message: "Conversion checks differ: doc." });
+  expect(await storeBytes(source)).toEqual(before);
+  expect((await readdir(source)).some(name => name.startsWith("convert-"))).toBe(false);
+});
