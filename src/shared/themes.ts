@@ -59,7 +59,7 @@ export type CustomTheme = ThemeDesign & { id: `custom-${string}`; name: string }
 /** How Tether's theme relates to Paseo's; present only for Paseo clients. */
 export type PaseoThemeMode = 'set' | 'inherit' | 'separate';
 export const isPaseoThemeMode = (value: unknown): value is PaseoThemeMode => value === 'set' || value === 'inherit' || value === 'separate';
-export type ThemePreferences = { fontSizingVersion?: 1; interfaceScaleVersion?: 1; theme: ThemeId; customThemes: CustomTheme[]; paseoTheme?: PaseoThemeMode; uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number };
+export type ThemePreferences = { fontSizingVersion?: 1; interfaceScaleVersion?: 1; theme: ThemeId; customThemes: CustomTheme[]; paseoTheme?: PaseoThemeMode; uiScale?: number; railWidth?: number; folioWidth?: number; noteTextSize?: number; defaultDocumentZoom?: number };
 export type ThemeMutation = { paseoTheme?: PaseoThemeMode; theme?: ThemeId; saveTheme?: CustomTheme; deleteTheme?: string };
 
 // Migrate retired presets without losing custom designs based on them.
@@ -115,9 +115,9 @@ export function validateCustomTheme(value: unknown): CustomTheme {
   }
   return result;
 }
-function appearancePreferences(raw: Record<string, unknown> | ThemePreferences, strict: boolean): { uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number } {
-  const result: { uiScale?: number; railWidth?: number; folioWidth?: number; commentTextSize?: number; defaultDocumentZoom?: number } = {};
-  for (const [key, min, max] of [['uiScale', interfaceScale.min, interfaceScale.max], ['railWidth', 228, 640], ['folioWidth', 280, 640], ['commentTextSize', 12, 24], ['defaultDocumentZoom', 75, 175]] as const) {
+function appearancePreferences(raw: Record<string, unknown> | ThemePreferences, strict: boolean): { uiScale?: number; railWidth?: number; folioWidth?: number; noteTextSize?: number; defaultDocumentZoom?: number } {
+  const result: { uiScale?: number; railWidth?: number; folioWidth?: number; noteTextSize?: number; defaultDocumentZoom?: number } = {};
+  for (const [key, min, max] of [['uiScale', interfaceScale.min, interfaceScale.max], ['railWidth', 228, 640], ['folioWidth', 280, 640], ['noteTextSize', 12, 24], ['defaultDocumentZoom', 75, 175]] as const) {
     const value = raw[key];
     if (value === undefined) continue;
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
@@ -133,6 +133,9 @@ function appearancePreferences(raw: Record<string, unknown> | ThemePreferences, 
 export function storedPreferencesFrom(value: unknown): ThemePreferences {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const migrated = { ...raw };
+  // Tether before the rename stored the note text size as commentTextSize; read it once under its new name.
+  if (raw.noteTextSize === undefined && raw.commentTextSize !== undefined) migrated.noteTextSize = raw.commentTextSize;
+  delete migrated.commentTextSize;
   if (value && typeof value === 'object' && !Array.isArray(value) && raw.interfaceScaleVersion !== interfaceScale.version) {
     const oldScale = typeof raw.uiScale === 'number' && Number.isFinite(raw.uiScale) && raw.uiScale >= .7 && raw.uiScale <= 1.5 ? raw.uiScale : 1;
     // Do not round: a legacy 100% must still render at exactly its original size.

@@ -6,7 +6,7 @@ export type ThreadActivity = { id: string; type: string; actor: string; seq: num
 export function changedThreadsSince(events: readonly ThreadActivity[], sequence: number): Set<string> {
   return new Set(events.flatMap(event => {
     if (event.seq <= sequence || event.type === 'ack' || isHumanId(event.actor)) return [];
-    const threadId = event.type === 'comment' ? event.id : event.threadId;
+    const threadId = event.type === 'note' ? event.id : event.threadId;
     return threadId ? [threadId] : [];
   }));
 }

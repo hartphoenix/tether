@@ -53,9 +53,9 @@ try {
     button.innerHTML = icon.svg; button.querySelector('svg')?.setAttribute('aria-hidden', 'true');
     const label = document.createElement('span'); label.className = 'go-name'; label.textContent = icon.name;
     if (icon.earlier) { const note = document.createElement('small'); note.textContent = 'Earlier round'; label.append(note); }
-    const input = document.createElement('input'); input.type = 'text'; input.placeholder = 'Comment…'; input.maxLength = 2000;
-    input.setAttribute('aria-label', `Comment on ${icon.name}`); input.value = choice.comment;
-    input.oninput = () => { choice.comment = input.value; changed(); };
+    const input = document.createElement('input'); input.type = 'text'; input.placeholder = 'Note…'; input.maxLength = 2000;
+    input.setAttribute('aria-label', `Note on ${icon.name}`); input.value = choice.note;
+    input.oninput = () => { choice.note = input.value; changed(); };
     function update() { button.setAttribute('aria-pressed', String(choice.selected)); row.classList.toggle('included', choice.selected); }
     button.onclick = () => { choice.selected = !choice.selected; update(); changed(); };
     update(); row.append(button, label, input); $('#go-rows').append(row);

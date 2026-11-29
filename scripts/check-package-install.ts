@@ -169,21 +169,21 @@ async function checkUpdate(baseline: Package, update: Install) {
     await update.install(baseline);
     const [one, two, three] = ["one.md", "two.md", "three.md"].map(name => join(update.env.HOME, name)) as [string, string, string];
     const docs = [one, two, three];
-    for (const path of docs) await writeFile(path, "# Conversion fixture\n\nComment on this passage.\n");
+    for (const path of docs) await writeFile(path, "# Conversion fixture\n\nA note on this passage.\n");
     await update.cli("folio", "add", ...docs);
-    const comment = join(update.base, "comment.txt"), reply = join(update.base, "reply.txt");
-    await writeFile(comment, "Keep this comment.");
+    const note = join(update.base, "note.txt"), reply = join(update.base, "reply.txt");
+    await writeFile(note, "Keep this note.");
     await writeFile(reply, "Keep this reply.");
     const prior: LegacyThread[] = [];
     for (const [index, path] of [one, two].entries()) {
-      await update.cli("comment", path, "--actor", "human", "--quote", "Comment on this passage.", "--body-file", comment, "--operation-id", `h3-comment-${index}`);
+      await update.cli("comment", path, "--actor", "human", "--quote", "A note on this passage.", "--body-file", note, "--operation-id", `h3-note-${index}`);
       const { threads } = await update.cli<{ threads: { id: string }[] }>("threads", path);
       assert.equal(threads.length, 1);
       const { id } = threads[0]!;
       if (index === 0) await update.cli("reply", path, id, "--actor", "assistant", "--body-file", reply, "--operation-id", "h3-reply");
       prior.push(await update.cli<LegacyThread>("thread", path, id));
     }
-    assert.deepEqual(prior.map(thread => thread.messages.map(message => message.body)), [["Keep this comment.", "Keep this reply."], ["Keep this comment."]]);
+    assert.deepEqual(prior.map(thread => thread.messages.map(message => message.body)), [["Keep this note.", "Keep this reply."], ["Keep this note."]]);
     await update.cli("folio", "pin", one);
     await update.cli("folio", "archive", three);
     const before = await folio();
@@ -224,7 +224,7 @@ async function checkUpdate(baseline: Package, update: Install) {
       const thread = await agent<Thread>("thread", path, id);
       assert.equal(thread.id, id);
       assert.equal(thread.status ?? "open", status);
-      assert.equal(thread.quote, "Comment on this passage.");
+      assert.equal(thread.quote, "A note on this passage.");
       assert.deepEqual(thread.messages, previous.messages.map(({ actor, body }) => ({ author: actor === "human" ? "you" : actor, body })));
     }
     console.log(`Conversion counts: ${JSON.stringify(counts)}`);

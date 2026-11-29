@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { JSDOM } from 'jsdom';
-import { renderCommentBody } from '../src/web/comment-body';
+import { renderNoteBody } from '../src/web/note-body';
 const html=await Bun.file('./src/web/index.html').text();
 const dom=new JSDOM(html,{url:'http://localhost/s/test/',pretendToBeVisual:true,runScripts:'outside-only'});
 const w=dom.window;
@@ -24,7 +24,7 @@ w.HTMLElement.prototype.scrollTo = function(options?: ScrollToOptions | number, 
  this.scrollLeft = typeof options === 'number' ? options : options?.left ?? this.scrollLeft;
 };
 let doc={path:'/tmp/workflow.md',body:'---\ntitle: Test\n---\n\n# Heading\r\n\n[Guide](guide.md) and `code`.\n\nA \\$100 stock costs **only** \\$3.\n\n- list\n',bodyRevision:'sha256:original',ledgerRevision:'empty',annotations:{threads:[]}};
-let preferences={theme:'tether',customThemes:[],uiScale:1,commentTextSize:16};
+let preferences={theme:'tether',customThemes:[],uiScale:1,noteTextSize:16};
 const writes:string[]=[];
 const openedLinks: unknown[] = [];
 let revisionChain: unknown = { base: null, revisions: [] };
@@ -73,25 +73,25 @@ const beforeUrl = w.location.href;
 anchorLink.click();
 anchorLink.remove();
 if (!scrolled || w.location.href !== beforeUrl) throw new Error('Heading link failed to scroll without navigating');
-// Comments are portaled outside the editor in drawers, viewers and floating windows.
+// Notes are portaled outside the editor in drawers, viewers and floating windows.
 // They must enter the very same local-link handler as document links.
-for (const className of ['wm-annotation-rail', 'wm-diagram-viewer', 'wm-comment-popover']) {
+for (const className of ['wm-annotation-rail', 'wm-diagram-viewer', 'wm-note-popover']) {
  const surface = document.createElement('div'); surface.className = className;
- const body = renderCommentBody('[[notes.md|Notes]] [PDF](report.pdf) [heading](#heading)');
+ const body = renderNoteBody('[[notes.md|Notes]] [PDF](report.pdf) [heading](#heading)');
  surface.append(body); document.body.append(surface);
  const links = body.querySelectorAll('a');
  links[0]!.click(); links[1]!.click();
  scrolled = false; links[2]!.click();
- if (!scrolled || w.location.href !== beforeUrl) throw new Error('Comment heading link navigated instead of scrolling');
+ if (!scrolled || w.location.href !== beforeUrl) throw new Error('Note heading link navigated instead of scrolling');
  surface.remove();
 }
 await wait(() => openedLinks.length === 6);
 if (JSON.stringify(openedLinks) !== JSON.stringify(Array.from({length:3}, () => [
  {target:'notes.md|Notes',format:'wikilink'}, {target:'report.pdf',format:'markdown'},
-]).flat())) throw new Error('Comments did not reuse document link opening');
+]).flat())) throw new Error('Notes did not reuse document link opening');
 // Archived links must never restore on cancellation or dismissal.
 for (const outcome of ['confirm', 'cancel', 'escape', 'close', 'remove', 'backdrop']) {
- const body = renderCommentBody('[Archived](archived.md)'); document.body.append(body);
+ const body = renderNoteBody('[Archived](archived.md)'); document.body.append(body);
  const link = body.querySelector('a')!; link.focus(); link.click();
  await wait(() => !!document.querySelector('dialog[open]'));
  const dialog = document.querySelector<HTMLDialogElement>('dialog')!;

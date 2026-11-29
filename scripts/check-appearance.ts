@@ -92,7 +92,7 @@ try {
       await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1.45)));
       await folio.reload(); await folio.locator('#ui-scale').waitFor();
       await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1)));
-      await reader.locator('#comment').click();
+      await reader.locator('#note').click();
       const resize = reader.getByRole('separator', { name: 'Threads width' });
       await resize.focus(); const resized = reader.waitForResponse(response => response.url().endsWith('api/preferences') && response.request().method() === 'PUT'); await reader.keyboard.press('ArrowLeft');
       await reader.waitForFunction(() => document.querySelector('.wm-rail-resizer')?.getAttribute('aria-valuenow') === '316');
@@ -102,7 +102,7 @@ try {
       // The view restores its open drawer after the reload (spec, Stop 2, November 27); a click would close it.
       await reader.waitForFunction(() => document.querySelector('.wm-annotation-rail')?.getAttribute('data-open') === 'true');
       check(await reader.getByRole('separator', { name: 'Threads width' }).getAttribute('aria-valuenow') === '316', 'rail restored after reload');
-      await reader.locator('#comment').click();
+      await reader.locator('#note').click();
       await openSettings(); await scale(125); await folio.locator('#settings-save').click();
       await folio.waitForFunction(() => !(document.querySelector('#settings-save') as HTMLButtonElement).disabled);
       check(JSON.parse(await readFile(config.preferencesPath, 'utf8')).uiScale === 1.25, 'scale persisted');

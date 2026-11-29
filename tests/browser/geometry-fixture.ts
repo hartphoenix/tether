@@ -38,12 +38,12 @@ const markdown = new URL(location.href).searchParams.has('duplicates') ? '# Dupl
 let view: EditorView | null = null;
 const annotations = createAnnotationUi({
   root: document.querySelector<HTMLElement>('#annotations')!, editorRoot: root, getEditorView: () => view,
-  onCreateComment: ({body, anchor}) => annotations.setState({threads: [{id:'test-comment', actor:'human', createdAt:'2026-09-16T00:00:00Z', body, anchor}]}),
+  onCreateNote: ({body, anchor}) => annotations.setState({threads: [{id:'test-note', actor:'human', createdAt:'2026-09-16T00:00:00Z', body, anchor}]}),
 });
 const selection = createSelectionUi({onNotice: message => console.info(message)});
 const crepe = new Crepe({root, defaultValue: markdown, features: {[Crepe.Feature.TopBar]: true, [Crepe.Feature.BlockEdit]: false}, featureConfigs: {[Crepe.Feature.Placeholder]: {text: "..."}, [Crepe.Feature.Toolbar]: {
-  buildToolbar: builder => { builder.getGroup('function').addItem('comment', { icon: reviewNoteIconSvg, label: 'Add note', active: () => false,
-    onRun: ctx => annotations.openCommentComposer(captureAnchor(ctx.get(editorViewCtx)) ?? undefined) }); },
+  buildToolbar: builder => { builder.getGroup('function').addItem('note', { icon: reviewNoteIconSvg, label: 'Add note', active: () => false,
+    onRun: ctx => annotations.openNoteComposer(captureAnchor(ctx.get(editorViewCtx)) ?? undefined) }); },
 }}});
 crepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));
 crepe.editor.use(selection.plugin).use($prose(() => annotations.plugin));
@@ -90,6 +90,6 @@ const railResize = createRailResize(document.querySelector('#workspace')!, docum
     view!.focus();
     view!.dispatch(view!.state.tr.setSelection(TextSelection.create(view!.state.doc, from, from + 'duplicate target'.length)));
   },
-  comment(i: number) { annotations.openCommentComposer(this.selectLink(i) ?? undefined); },
+  note(i: number) { annotations.openNoteComposer(this.selectLink(i) ?? undefined); },
 };
 (window as any).ready = true;

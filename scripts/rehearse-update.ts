@@ -50,8 +50,8 @@ try {
   await run(["/bin/bash", resolve("scripts/install.sh"), "--archive", archives[0]!, "--sha256", hash, "--no-open"]);
   const document = join(base, "Update rehearsal.md");
   await writeFile(document, "# Update rehearsal\n\nThis document belongs to an isolated test installation.\n\nLeave a comment or edit this paragraph before updating. Your normal Tether documents and settings are separate.\n");
-  const note = join(base, "comment.txt"); await writeFile(note, "This thread should survive the update.");
-  await cli("comment", document, "--actor", "human", "--quote", "Leave a comment or edit this paragraph before updating.", "--body-file", note, "--operation-id", "rehearsal-comment");
+  const note = join(base, "note.txt"); await writeFile(note, "This thread should survive the update.");
+  await cli("comment", document, "--actor", "human", "--quote", "Leave a comment or edit this paragraph before updating.", "--body-file", note, "--operation-id", "rehearsal-note");
   const checked = await cli("update", "--check");
   assert(checked.available?.version === "0.2.0", "Local signed update was not discovered");
   const prefix = `#!/bin/bash\nset -euo pipefail\nexec env ${Object.entries(env).map(([key, value]) => `${key}=${shell(value)}`).join(" ")} ${shell(join(bin, "tether"))}`;

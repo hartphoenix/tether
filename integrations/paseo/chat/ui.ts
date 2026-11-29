@@ -1,5 +1,5 @@
 import { mountComponentStyles } from "../../../src/web/component-styles";
-import { createCommentWindow } from "../../../src/web/comment-window";
+import { createNoteWindow } from "../../../src/web/note-window";
 import { contrastRatio } from "../../../src/shared/themes";
 import type { CollectionHost } from "./collections";
 import { themePresets } from "../../../src/shared/theme-presets";
@@ -21,7 +21,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   const menu = document.createElement("div"); menu.dataset.tetherChat = "menu"; menu.className = "tether-menu tether-menu--toolbar"; menu.hidden = true; menu.style.display = "none"; menu.setAttribute("role", "toolbar"); menu.setAttribute("aria-label", "Selected passage"); document.body.append(menu);
   let passage: Passage | null = null, stopped = false;
   let preferred: { x: number; y: number } | null = null;
-  let card: { key: string; draft: Draft; sourceRange?: Range; persisted: boolean; node: HTMLElement; field: HTMLTextAreaElement; window: ReturnType<typeof createCommentWindow> } | null = null;
+  let card: { key: string; draft: Draft; sourceRange?: Range; persisted: boolean; node: HTMLElement; field: HTMLTextAreaElement; window: ReturnType<typeof createNoteWindow> } | null = null;
   let geometryObserver: ResizeObserver | undefined;
   const observed = new Set<HTMLElement>();
   const panels = new Map<string, { node: HTMLDivElement; signature: string; status: HTMLElement; list: HTMLOListElement; recovery: HTMLElement }>();
@@ -46,7 +46,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     const chat = chats.get(key); if (!chat) return;
     if (stopped) return;
     const persisted = chat.controller.state.drafts.some(d => d.id === draft.id);
-    const window = createCommentWindow({
+    const window = createNoteWindow({
       body: draft.feedback, editing: persisted, allowEmpty: true, drainChanges: true,
       onSave: async feedback => {
         await chat.controller.save({ ...draft, feedback });
@@ -76,11 +76,11 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
     field.focus({ preventScroll: true });
     refreshMarks();
   }
-  const comment = button("", () => { if (passage) void open(passage.key, passage.draft, passage.rect, passage.range).catch(e => { const chat = chats.get(passage!.key); if (chat) chat.notice = String(e); render(); }); });
-  comment.innerHTML = reviewNoteIconSvg; comment.title = "Add note"; comment.setAttribute("aria-label", "Add note");
+  const note = button("", () => { if (passage) void open(passage.key, passage.draft, passage.rect, passage.range).catch(e => { const chat = chats.get(passage!.key); if (chat) chat.notice = String(e); render(); }); });
+  note.innerHTML = reviewNoteIconSvg; note.title = "Add note"; note.setAttribute("aria-label", "Add note");
   const copy = button("", () => { if (passage) void navigator.clipboard.writeText(passage.draft.quote).then(hideMenu, () => { copy.title = "Copy failed; use the native copy command"; }); });
   copy.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>';
-  copy.title = "Copy"; copy.setAttribute("aria-label", "Copy"); menu.append(comment, copy);
+  copy.title = "Copy"; copy.setAttribute("aria-label", "Copy"); menu.append(note, copy);
   menu.onpointerdown = e => e.preventDefault();
   const selectionChanged = () => {
     const next = readSelection();

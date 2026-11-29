@@ -111,7 +111,7 @@ try {
     const captured: Awaited<ReturnType<typeof captureVisual>> = await canvasSvg.evaluate(node => (window as any).captureVisual(node));
     const snapshot = await daemon.service.read(grant.documentId);
     const { projection, blocks } = markdownProjectionDetails(body), block = blocks[0]!;
-    const result = await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: 'Keep this region current while opening threads.', expectedBodyRevision: snapshot.bodyRevision,
+    const result = await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: 'assistant', body: 'Keep this region current while opening threads.', expectedBodyRevision: snapshot.bodyRevision,
       currentVisualRevision: captured.layoutRevision, evidenceData: captured.png,
       anchor: { ...createAnchor(projection, block.start, block.end, snapshot.bodyRevision), visual: {
         version: 1, kind: 'mermaid', source: block.source, occurrences: 1, ...captured,
@@ -135,7 +135,7 @@ try {
     };
     await screenshot('wide-closed');
     for (const open of [true, false, true]) {
-      await page.locator('#comment').click();
+      await page.locator('#note').click();
       await page.waitForFunction(open => document.querySelector('#annotations .wm-annotation-rail')?.getAttribute('data-open') === String(open), open);
       // Observe beyond the drawer transition and relayout debounce: none of these
       // frames may replace the SVG or change its intrinsic geometry.
@@ -165,7 +165,7 @@ try {
     await checkSelectionMask(page, screenshot, 'diagram');
     await page.keyboard.press('Escape'); await viewer.waitFor({ state: 'detached' });
     await assertCurrent();
-    if (await rail.getAttribute('data-open') === 'true') await page.locator('#comment').click();
+    if (await rail.getAttribute('data-open') === 'true') await page.locator('#note').click();
     // This is a narrow desktop window, not a phone viewport or a drawer-induced width.
     await page.setViewportSize({ width: 800, height: 900 });
     await page.waitForFunction(() => {

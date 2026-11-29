@@ -43,12 +43,12 @@ describe("DocumentService grants and body writes", () => {
 });
 
 describe("private review storage", () => {
-  test("open, comment, reply, and acknowledge never alter Markdown bytes or mtime", async () => {
+  test("open, note, reply, and acknowledge never alter Markdown bytes or mtime", async () => {
     const file = await fixture(); const database = join(file.directory, "tether.sqlite");
     const before = await stat(file.path); const service = new DocumentService({ storePath: database }); const session = await service.open(file.path);
     const initial = await service.read(session.documentId);
-    const comment = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Clarify.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "comment-1" });
-    const threadId = (comment.annotations.events[0] as { id: string }).id;
+    const note = await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "hart", body: "Clarify.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "note-1" });
+    const threadId = (note.annotations.events[0] as { id: string }).id;
     await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "Done.", operationId: "reply-1" });
     const pending = await service.pending(session.documentId, "assistant", "review-bot");
     await service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", consumer: "review-bot", cursor: pending.cursor, operationId: "ack-1" });
@@ -59,10 +59,10 @@ describe("private review storage", () => {
   test("persists private conversations across a service restart", async () => {
     const file = await fixture(); const database = join(file.directory, "tether.sqlite");
     let store = new PrivateStore(database); let service = new DocumentService({ store }); let session = await service.open(file.path); const initial = await service.read(session.documentId);
-    const written = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Persist me.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "persist-1" });
+    const written = await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "hart", body: "Persist me.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "persist-1" });
     const id = (written.annotations.events[0] as { id: string }).id; store.close();
     store = new PrivateStore(database); service = new DocumentService({ store }); session = await service.open(file.path);
-    expect((await service.thread(session.documentId, id)).thread.comment.body).toBe("Persist me."); expect(await readFile(file.path, "utf8")).toBe("Hello world\n"); store.close();
+    expect((await service.thread(session.documentId, id)).thread.note.body).toBe("Persist me."); expect(await readFile(file.path, "utf8")).toBe("Hello world\n"); store.close();
   });
 
   test("an in-flight read cannot recreate a document record deleted after its grant check", async () => {
@@ -105,9 +105,9 @@ describe("private review storage", () => {
   test("replays identical operation IDs and conflicts on changed payloads", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path); const initial = await service.read(session.documentId);
     const input = { documentId: session.documentId, actor: "hart", body: "Once.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "stable-id" };
-    const first = await service.appendEvent({ ...input, type: "comment" }); const replay = await service.appendEvent({ ...input, type: "comment" });
+    const first = await service.appendEvent({ ...input, type: "note" }); const replay = await service.appendEvent({ ...input, type: "note" });
     expect(replay.mutation).toEqual({ ...first.mutation, replayed: true }); expect(replay.annotations.events).toHaveLength(1);
-    await expect(service.appendEvent({ type: "comment",  ...input, body: "Different." })).rejects.toBeInstanceOf(DocumentConflictError);
+    await expect(service.appendEvent({ type: "note",  ...input, body: "Different." })).rejects.toBeInstanceOf(DocumentConflictError);
   });
 
   test("uses consumer-specific opaque cursors, including an empty observation", async () => {
@@ -115,7 +115,7 @@ describe("private review storage", () => {
     const empty = await service.pending(session.documentId, "assistant", "worker-a"); expect(empty.events).toHaveLength(0); expect(empty.cursor).toMatch(/^r-/);
     await service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", consumer: "worker-a", cursor: empty.cursor, operationId: "ack-empty" });
     const initial = await service.read(session.documentId);
-    await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "New.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "new-comment" });
+    await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "hart", body: "New.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "new-note" });
     expect((await service.pending(session.documentId, "assistant", "worker-a")).events).toHaveLength(1);
     expect((await service.pending(session.documentId, "assistant", "worker-b")).events).toHaveLength(1);
     await expect(service.appendEvent({ type: "ack",  documentId: session.documentId, actor: "assistant", consumer: "worker-b", cursor: empty.cursor, operationId: "wrong-consumer" })).rejects.toBeInstanceOf(DocumentConflictError);
@@ -132,8 +132,8 @@ describe("private review storage", () => {
 
   test("checks a thread's expected latest sequence", async () => {
     const file = await fixture(); const service = new DocumentService(); const session = await service.open(file.path); const initial = await service.read(session.documentId);
-    const comment = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Thread.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "c" });
-    const threadId = (comment.annotations.events[0] as { id: string }).id;
+    const note = await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "hart", body: "Thread.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "c" });
+    const threadId = (note.annotations.events[0] as { id: string }).id;
     await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "Reply.", expectedThreadSequence: 1, operationId: "r" });
     await expect(service.appendEvent({ type: "resolve",  documentId: session.documentId, actor: "hart", threadId, expectedThreadSequence: 1, operationId: "stale" })).rejects.toBeInstanceOf(DocumentConflictError);
     expect((await service.appendEvent({ type: "resolve",  documentId: session.documentId, actor: "hart", threadId, expectedThreadSequence: 2, operationId: "current" })).annotations.threads[0]).toMatchObject({ status: "resolved" });
@@ -141,8 +141,8 @@ describe("private review storage", () => {
 
   test("exports only displayed unresolved content and imports it without absolute paths or history", async () => {
     const first = await fixture(); const service = new DocumentService(); const session = await service.open(first.path); const initial = await service.read(session.documentId);
-    const comment = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Old secret text.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "ec" });
-    const threadId = (comment.annotations.events[0] as { id: string }).id;
+    const note = await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "hart", body: "Old secret text.", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision, operationId: "ec" });
+    const threadId = (note.annotations.events[0] as { id: string }).id;
     await service.appendEvent({ type: "edit",  documentId: session.documentId, actor: "hart", threadId, targetId: threadId, body: "Current text.", operationId: "ee" });
     const reply = await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "Remove this reply.", operationId: "er" });
     const replyId = (reply.annotations.events[2] as { id: string }).id;
@@ -151,7 +151,24 @@ describe("private review storage", () => {
     expect(encoded).toContain("Current text."); expect(encoded).not.toContain("Old secret text."); expect(encoded).not.toContain("Remove this reply."); expect(encoded).not.toContain(first.directory); expect(encoded).not.toContain("latestEvent");
     const destination = join(first.directory, "imported"); const paths = await service.importReviews(exported, destination);
     const imported = await service.open(paths[0]); const importedThreads = (await service.read(imported.documentId)).annotations;
-    expect(importedThreads.threads[0]).toMatchObject({ status: "open", comment: { actor: "hart", body: "Current text." }, replies: [] });
+    expect(importedThreads.threads[0]).toMatchObject({ status: "open", note: { actor: "hart", body: "Current text." }, replies: [] });
+  });
+
+  test("imports packages from earlier versions, whose threads and events used the old name comment", async () => {
+    const first = await fixture(); const service = new DocumentService(); const session = await service.open(first.path); const initial = await service.read(session.documentId);
+    const at = "2026-01-01T00:00:00.000Z", old = anchor(initial.bodyRevision);
+    const versionOne = { format: "tether-review", version: 1, documents: [{ name: "one.md", body: "Hello world\n", threads: [{ comment: { actor: "hart", createdAt: at, anchor: old, body: "From version 1." }, replies: [{ actor: "assistant", createdAt: at, body: "Answer." }], status: "open" }] }] };
+    const versionTwo = { format: "tether-review", version: 2, documents: [{ name: "two.md", body: "Hello world\n", threads: [], events: [
+      { type: "comment", id: "c-1", seq: 1, actor: "hart", createdAt: at, anchor: old, body: "From version 2." },
+      { type: "reply", id: "r-1", seq: 2, threadId: "c-1", actor: "assistant", createdAt: at, body: "Answer." },
+    ] }] };
+    for (const [value, body] of [[versionOne, "From version 1."], [versionTwo, "From version 2."]] as const) {
+      const [path] = await service.importReviews(value, join(first.directory, `imported-${value.version}`));
+      const { annotations } = await service.read((await service.open(path!)).documentId);
+      expect(annotations.threads[0]).toMatchObject({ status: "open", note: { actor: "hart", body }, replies: [{ body: "Answer." }] });
+      expect((annotations.events as Array<{ type: string }>).map(event => event.type)).toEqual(["note", "reply"]);
+    }
+    expect((await service.exportReviews([session.documentId])).version).toBe(3);
   });
 
   test("suffixes exported basenames case-insensitively so its own package can import", async () => {
@@ -180,7 +197,7 @@ describe("private review storage", () => {
     const exported = await service.exportReviews([session.documentId]); const destination = join(source.directory, "missing-record");
     await mkdir(destination);
     const target = join(await realpath(destination), "example.md"); service.store.ensureDocument(target, 1);
-    const existingEvent = validateAnnotationEvent({ type: "comment", id: "existing", seq: 1, actor: "hart", createdAt: "now", body: "Existing private conversation", anchor: anchor(bodyRevision("Absent\n")) });
+    const existingEvent = validateAnnotationEvent({ type: "note", id: "existing", seq: 1, actor: "hart", createdAt: "now", body: "Existing private conversation", anchor: anchor(bodyRevision("Absent\n")) });
     service.store.replaceEvents(target, [existingEvent], 1);
     await expect(service.importReviews(exported, destination)).rejects.toBeInstanceOf(DocumentConflictError);
     expect(service.store.events(target)).toEqual([existingEvent]);
@@ -206,11 +223,11 @@ test("document loads expose the stored seen cursor without advancing it", async 
     const session = await service.open(file.path);
     const initial = await service.read(session.documentId);
     expect(initial.seenThreadSequence).toBe(0);
-    const commented = await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "assistant", body: "Review this", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision });
-    await service.markSeen(session.documentId, { bodyRevision: initial.bodyRevision, threadSequence: commented.annotations.maxSequence });
+    const noted = await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "assistant", body: "Review this", anchor: anchor(initial.bodyRevision), expectedBodyRevision: initial.bodyRevision });
+    await service.markSeen(session.documentId, { bodyRevision: initial.bodyRevision, threadSequence: noted.annotations.maxSequence });
     const loaded = await service.read(session.documentId);
     expect(loaded.seenThreadSequence).toBe(1);
-    const threadId = (commented.annotations.threads[0] as { id: string }).id;
+    const threadId = (noted.annotations.threads[0] as { id: string }).id;
     const replied = await service.appendEvent({ type: "reply",  documentId: session.documentId, actor: "assistant", threadId, body: "New activity" });
     expect((await service.read(session.documentId)).seenThreadSequence).toBe(1);
     await service.markSeen(session.documentId, { bodyRevision: initial.bodyRevision, threadSequence: replied.annotations.maxSequence });

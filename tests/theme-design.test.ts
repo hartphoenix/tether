@@ -105,6 +105,13 @@ test('chip rings and incoming banner maintain preset contrast', () => {
 });
 
 
+test('a stored note text size from before the rename is read under its new name', () => {
+  const preferences = storedPreferencesFrom({ theme: 'tether', commentTextSize: 20 });
+  expect(preferences.noteTextSize).toBe(20);
+  expect(preferences).not.toHaveProperty('commentTextSize');
+  expect(storedPreferencesFrom({ theme: 'tether', commentTextSize: 20, noteTextSize: 14 }).noteTextSize).toBe(14);
+});
+
 test('stored legacy font sizes convert once before validation; new selections remain exact', () => {
   const legacy = custom();
   legacy.metrics = { ...legacy.metrics, headingSize: 22, bodySize: 14, codeSize: 11 };
@@ -123,11 +130,11 @@ test('interface scale rebases persisted values once without quantizing or changi
   expect(interfaceScaleFactor()).toBe(.85);
   expect(storedPreferencesFrom(null).uiScale).toBeUndefined();
   for (const old of [.7, .85, 1, 1.2, 1.5, undefined]) {
-    const migrated = storedPreferencesFrom({ fontSizingVersion: 1, theme: 'tether', uiScale: old, commentTextSize: 19, defaultDocumentZoom: 125 });
+    const migrated = storedPreferencesFrom({ fontSizingVersion: 1, theme: 'tether', uiScale: old, noteTextSize: 19, defaultDocumentZoom: 125 });
     expect(migrated.interfaceScaleVersion).toBe(interfaceScale.version);
     expect(migrated.uiScale).toBe((old ?? 1) / .85);
     expect(interfaceScaleFactor(migrated.uiScale)).toBeCloseTo(old ?? 1, 14);
-    expect(migrated.commentTextSize).toBe(19);
+    expect(migrated.noteTextSize).toBe(19);
     expect(migrated.defaultDocumentZoom).toBe(125);
     expect(storedPreferencesFrom(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
     expect(updatePreferences(migrated, { theme: 'tether-dark' }).uiScale).toBe(migrated.uiScale);

@@ -20,7 +20,7 @@ import { normalizeFootnotes } from './footnotes';
  * inserted words in their author's color, a margin line beside each hunk, and
  * the earlier wording available in place. Marking a hunk seen moves the
  * baseline forward; reverting it moves the document back. Either way the
- * editor's document stays the file on disk, so comments and saves work as usual.
+ * editor's document stays the file on disk, so notes and saves work as usual.
  */
 
 export type Range = { fromA: number; toA: number; fromB: number; toB: number };
@@ -620,8 +620,8 @@ export function hunkAtPoint(view: EditorView, x: number, y: number, target?: Eve
   if (!found) return undefined;
   return hunkAtPos(view, found.pos) ?? (found.inside >= 0 ? hunkAtPos(view, found.inside) : undefined);
 }
-/** Range to select and quote when commenting on a hunk; a pure deletion falls back to its block. */
-export function hunkCommentRange(view: EditorView, hunk: Hunk): { from: number; to: number } {
+/** Range to select and quote when adding a note to a hunk; a pure deletion falls back to its block. */
+export function hunkNoteRange(view: EditorView, hunk: Hunk): { from: number; to: number } {
   const doc = view.state.doc;
   const range = hunk.inline ? snapToWords(doc, hunk.fromB, hunk.toB) : { from: hunk.fromB, to: hunk.toB };
   if (doc.textBetween(range.from, range.to, ' ', ' ').trim()) return range;

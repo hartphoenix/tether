@@ -189,7 +189,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
         if (active) {
           active.editing = active.controller.batches.get(edit.item.id);
           // Native edit returns the combined text and original user attachments.
-          // Keep comments embedded there rather than adding them a second time.
+          // Keep notes embedded there rather than adding them a second time.
         }
         return;
       }

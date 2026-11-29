@@ -43,8 +43,8 @@ async function fixture(text = "# Plan\n\nA unique passage. Repeat here. Repeat t
   return { root, path, config, daemon, run, cli, tool, data, store };
 }
 
-/** A human comment, returning its thread ID. */
-async function humanComment(f: Awaited<ReturnType<typeof fixture>>, quote: string, body: string): Promise<string> {
+/** A human note, returning its thread ID. */
+async function humanNote(f: Awaited<ReturnType<typeof fixture>>, quote: string, body: string): Promise<string> {
   const result = await f.run(["note", f.path, "--quote", quote, "--body", body, "--name", "human", "--json"], null);
   expect(result.exitCode).toBe(0);
   return (result.response as any).data.thread;
@@ -124,7 +124,7 @@ test("no refusal carries outcome, retry advice, diagnostics or an HTTP status", 
 
 test("a CLI change prints nothing, --json prints its details, and a read prints its data without an envelope", async () => {
   const f = await fixture();
-  const thread = await humanComment(f, "unique passage", "Question?");
+  const thread = await humanNote(f, "unique passage", "Question?");
   await f.cli(["review", f.path, "--name", "Builder"]);
   const reply = await f.cli(["reply", f.path, thread, "--body", "Answer."]);
   expect(reply.output).toBe("");
@@ -141,7 +141,7 @@ test("a CLI change prints nothing, --json prints its details, and a read prints 
 
 test("reply with resolve is one call and one result", async () => {
   const f = await fixture();
-  const thread = await humanComment(f, "unique passage", "Done?");
+  const thread = await humanNote(f, "unique passage", "Done?");
   await f.tool("review", { doc: f.path, name: "Closer" });
   const result = await f.tool("reply", { doc: f.path, thread, body: "Yes, done.", resolve: true });
   expect(result).toEqual({ isError: false, text: "ok" });
@@ -154,9 +154,9 @@ test("reply with resolve is one call and one result", async () => {
   expect(f.data((await f.tool("reply", { doc: f.path, thread })).text).error.message).toBe("reply needs body, resolve or reopen.");
 });
 
-test("a repeated reply and comment apply once and say so; after ten minutes a repeat applies", async () => {
+test("a repeated reply and note apply once and say so; after ten minutes a repeat applies", async () => {
   const f = await fixture();
-  const thread = await humanComment(f, "unique passage", "Question?");
+  const thread = await humanNote(f, "unique passage", "Question?");
   await f.tool("review", { doc: f.path, name: "Repeater" });
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).toBe("ok");
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).toBe("Your earlier identical reply landed; this one wasn't applied.");
@@ -169,10 +169,10 @@ test("a repeated reply and comment apply once and say so; after ten minutes a re
 
   expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
   expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("Your earlier identical note landed; this one wasn't applied.");
-  // The same text on another passage is a new comment.
+  // The same text on another passage is a new note.
   expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " here.", body: "Why twice?" })).text).toBe("ok");
-  const comments = () => (f.store().db.query("SELECT COUNT(*) AS n FROM annotation_events WHERE type='comment' AND body='Why twice?'").get() as { n: number }).n;
-  expect(comments()).toBe(2);
+  const notes = () => (f.store().db.query("SELECT COUNT(*) AS n FROM annotation_events WHERE type='note' AND body='Why twice?'").get() as { n: number }).n;
+  expect(notes()).toBe(2);
 
   const earlier = new Date(Date.now() - 11 * 60 * 1000).toISOString();
   f.store().db.query("UPDATE annotation_events SET created_at=? WHERE body IN ('Same words.', 'Why twice?')").run(earlier);
@@ -180,13 +180,13 @@ test("a repeated reply and comment apply once and say so; after ten minutes a re
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).not.toContain("wasn't applied");
   expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
   expect(replies()).toBe(3);
-  expect(comments()).toBe(3);
+  expect(notes()).toBe(3);
 });
 
 test("a message first read through thread and then replied to is acknowledged; one it didn't return stays new", async () => {
   const f = await fixture();
-  const thread = await humanComment(f, "unique passage", "First.");
-  const other = await humanComment(f, "Repeat here", "Elsewhere.");
+  const thread = await humanNote(f, "unique passage", "First.");
+  const other = await humanNote(f, "Repeat here", "Elsewhere.");
   await f.tool("review", { doc: f.path, name: "Reader" });
   await f.tool("acknowledge", { doc: f.path });
   await f.cli(["reply", f.path, thread, "--body", "Second, from you.", "--name", "human"], null);
@@ -212,7 +212,7 @@ test("a message first read through thread and then replied to is acknowledged; o
 
 test("moved follows a file with the same text, refuses a different one, and never touches the disk", async () => {
   const f = await fixture();
-  const thread = await humanComment(f, "unique passage", "Keep me.");
+  const thread = await humanNote(f, "unique passage", "Keep me.");
   await f.tool("review", { doc: f.path, name: "Mover" });
   const before = f.store().documentForPath(f.path)!;
   const to = join(f.root, "renamed.md");

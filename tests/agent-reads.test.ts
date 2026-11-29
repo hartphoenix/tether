@@ -7,8 +7,8 @@ const path="/tmp/agent-read.md",body="# Heading\n\nA unique passage.\n",revision
 function fixture(text="A question",replyCount=0) {
   const store=new PrivateStore();store.ensureDocument(path);
   const anchor=createAnchor("Heading\nA unique passage.",8,24,revision);
-  const events:AnnotationEvent[]=[{type:"comment",id:"comment-1",seq:1,actor:"hart",createdAt:new Date().toISOString(),anchor,body:text}];
-  for(let i=0;i<replyCount;i++)events.push({type:"reply",id:`reply-${i}`,seq:i+2,actor:i%2?"assistant":"hart",createdAt:new Date().toISOString(),threadId:"comment-1",body:`Reply ${i}`});
+  const events:AnnotationEvent[]=[{type:"note",id:"note-1",seq:1,actor:"hart",createdAt:new Date().toISOString(),anchor,body:text}];
+  for(let i=0;i<replyCount;i++)events.push({type:"reply",id:`reply-${i}`,seq:i+2,actor:i%2?"assistant":"hart",createdAt:new Date().toISOString(),threadId:"note-1",body:`Reply ${i}`});
   store.replaceEvents(path,events);return {store,reads:new AgentReads(store)};
 }
 const size=(value:unknown)=>Buffer.byteLength(JSON.stringify(value));
@@ -27,17 +27,17 @@ describe("review",()=>{
     const {store,reads}=fixture("Question",3);
     reviewOf(reads,body);ack(store);
     const events=store.events(path),stamp={createdAt:now()};
-    events.push({...stamp,type:"reply",id:"new-1",seq:5,actor:"hart",threadId:"comment-1",body:"Follow-up"});
-    events.push({...stamp,type:"comment",id:"comment-2",seq:6,actor:"hart",anchor:(events[0] as any).anchor,body:"Second"});
-    events.push({...stamp,type:"resolve",id:"resolve-2",seq:7,actor:"hart",threadId:"comment-2"});
-    events.push({...stamp,type:"comment",id:"comment-3",seq:8,actor:"hart",anchor:(events[0] as any).anchor,body:"Third"});
-    events.push({...stamp,type:"delete",id:"delete-3",seq:9,actor:"hart",threadId:"comment-3",targetId:"comment-3"});
+    events.push({...stamp,type:"reply",id:"new-1",seq:5,actor:"hart",threadId:"note-1",body:"Follow-up"});
+    events.push({...stamp,type:"note",id:"note-2",seq:6,actor:"hart",anchor:(events[0] as any).anchor,body:"Second"});
+    events.push({...stamp,type:"resolve",id:"resolve-2",seq:7,actor:"hart",threadId:"note-2"});
+    events.push({...stamp,type:"note",id:"note-3",seq:8,actor:"hart",anchor:(events[0] as any).anchor,body:"Third"});
+    events.push({...stamp,type:"delete",id:"delete-3",seq:9,actor:"hart",threadId:"note-3",targetId:"note-3"});
     replace(store,events);
     const review=reviewOf(reads,body);
     expect(review.threads).toEqual([
-      {id:"comment-1",quote:"A unique passage",earlier:3,messages:[{author:"hart",body:"Reply 2"},{author:"hart",body:"Follow-up"}]},
-      {id:"comment-2",status:"resolved"},
-      {id:"comment-3",status:"deleted"},
+      {id:"note-1",quote:"A unique passage",earlier:3,messages:[{author:"hart",body:"Reply 2"},{author:"hart",body:"Follow-up"}]},
+      {id:"note-2",status:"resolved"},
+      {id:"note-3",status:"deleted"},
     ]);
     expect(review).not.toHaveProperty("continuation");
     expect(JSON.stringify(review)).not.toContain("Second");
@@ -47,25 +47,25 @@ describe("review",()=>{
     const {store,reads}=fixture("Question",2);
     reviewOf(reads,body);ack(store);
     const events=store.events(path);
-    events.push({type:"reply",id:"own",seq:4,actor:"assistant",createdAt:now(),threadId:"comment-1",body:"Mine"});
+    events.push({type:"reply",id:"own",seq:4,actor:"assistant",createdAt:now(),threadId:"note-1",body:"Mine"});
     replace(store,events);
     expect(reviewOf(reads,body).threads).toEqual([]);
-    events.push({type:"edit",id:"edit-1",seq:5,actor:"hart",createdAt:now(),threadId:"comment-1",targetId:"comment-1",body:"Revised question"});
+    events.push({type:"edit",id:"edit-1",seq:5,actor:"hart",createdAt:now(),threadId:"note-1",targetId:"note-1",body:"Revised question"});
     replace(store,events);
     expect((reviewOf(reads,body).threads[0] as any).messages).toEqual([{author:"hart",body:"Revised question",edited:true},{author:"hart",body:"Reply 0"},{author:"assistant",body:"Reply 1"},{author:"assistant",body:"Mine"}]);
     store.close();
   });
   test("a reopened thread with no new message shows its last message",()=>{
     const {store,reads}=fixture("Question",2);
-    const events=store.events(path);events.push({type:"resolve",id:"r",seq:4,actor:"hart",createdAt:now(),threadId:"comment-1"});replace(store,events);
+    const events=store.events(path);events.push({type:"resolve",id:"r",seq:4,actor:"hart",createdAt:now(),threadId:"note-1"});replace(store,events);
     reviewOf(reads,body);ack(store);
-    events.push({type:"reopen",id:"o",seq:5,actor:"hart",createdAt:now(),threadId:"comment-1"});replace(store,events);
-    expect(reviewOf(reads,body).threads).toEqual([{id:"comment-1",quote:"A unique passage",earlier:2,messages:[{author:"assistant",body:"Reply 1"}]}]);
+    events.push({type:"reopen",id:"o",seq:5,actor:"hart",createdAt:now(),threadId:"note-1"});replace(store,events);
+    expect(reviewOf(reads,body).threads).toEqual([{id:"note-1",quote:"A unique passage",earlier:2,messages:[{author:"assistant",body:"Reply 1"}]}]);
     store.close();
   });
   test("pages hold whole threads; a page's cursor covers only threads it showed",()=>{
     const {store,reads}=fixture("Question");const events=store.events(path);
-    for(let i=2;i<=4;i++)events.push({...events[0]!,id:`comment-${i}`,seq:i,body:"x".repeat(900)} as AnnotationEvent);
+    for(let i=2;i<=4;i++)events.push({...events[0]!,id:`note-${i}`,seq:i,body:"x".repeat(900)} as AnnotationEvent);
     replace(store,events);
     const first=reviewOf(reads,body,{maxBytes:2048});
     expect(size(first)).toBeLessThanOrEqual(2048);expect(first.continuation).toStartWith("p-");
@@ -73,7 +73,7 @@ describe("review",()=>{
     ack(store);
     expect(store.acknowledgement(path,"assistant")?.throughSeq).toBe(shown);
     const next=reviewOf(reads,body,{maxBytes:2048,continuation:first.continuation!});
-    expect((next.threads[0] as any).id).toBe(`comment-${shown+1}`);
+    expect((next.threads[0] as any).id).toBe(`note-${shown+1}`);
     expect(()=>reviewOf(reads,body,{actor:"different",continuation:first.continuation!})).toThrow("belongs to another call");
     expect(()=>reviewOf(reads,body+"changed",{continuation:first.continuation!})).toThrow("document changed since");
     expect(reviewOf(reads,body,{limit:1}).threads).toHaveLength(1);
@@ -83,7 +83,7 @@ describe("review",()=>{
     const text='😀 \\"\n'.repeat(3000),{store,reads}=fixture(text);
     const shown=reviewOf(reads,body,{maxBytes:2048});expect(size(shown)).toBeLessThanOrEqual(2048);
     expect((shown.threads[0] as any).messages[0]).toMatchObject({author:"hart",truncated:true});
-    expect(threadOf(reads,body,"comment-1",{maxBytes:2048}).messages[0]).toEqual({author:"hart",body:text});
+    expect(threadOf(reads,body,"note-1",{maxBytes:2048}).messages[0]).toEqual({author:"hart",body:text});
     expect(store.acknowledgement(path,"assistant")).toBeNull();store.close();
   });
   test("the review carries no revision, review state, sequence or cursor",()=>{
@@ -98,23 +98,23 @@ describe("review",()=>{
 describe("history reads",()=>{
   test("thread messages paginate and include current edits, suppress deleted replies",()=>{
     const {store,reads}=fixture("Question",4);
-    const events=store.events(path);events.push({type:"edit",id:"edit-1",seq:6,actor:"hart",createdAt:now(),threadId:"comment-1",targetId:"reply-0",body:"Edited"});
-    events.push({type:"delete",id:"delete-1",seq:7,actor:"assistant",createdAt:now(),threadId:"comment-1",targetId:"reply-1"});
+    const events=store.events(path);events.push({type:"edit",id:"edit-1",seq:6,actor:"hart",createdAt:now(),threadId:"note-1",targetId:"reply-0",body:"Edited"});
+    events.push({type:"delete",id:"delete-1",seq:7,actor:"assistant",createdAt:now(),threadId:"note-1",targetId:"reply-1"});
     replace(store,events);
-    const first=threadOf(reads,body,"comment-1",{limit:2,maxBytes:2048});expect(first.messages[1]).toEqual({author:"hart",body:"Edited",edited:true});
+    const first=threadOf(reads,body,"note-1",{limit:2,maxBytes:2048});expect(first.messages[1]).toEqual({author:"hart",body:"Edited",edited:true});
     expect(JSON.stringify(first)).not.toMatch(/bodyRevision|sequence|"seq"|sha256/);
     expect(first.messages[0]).not.toHaveProperty("selectedText");
-    const next=threadOf(reads,body,"comment-1",{limit:2,maxBytes:2048,continuation:first.continuation!});expect(next.messages.map((v:unknown)=>(v as {body:string}).body)).toEqual(["Reply 2","Reply 3"]);
+    const next=threadOf(reads,body,"note-1",{limit:2,maxBytes:2048,continuation:first.continuation!});expect(next.messages.map((v:unknown)=>(v as {body:string}).body)).toEqual(["Reply 2","Reply 3"]);
     expect(next).not.toHaveProperty("continuation");
-    expect(threadOf(reads,body,"comment-1",{beforeSequence:2}).messages).toHaveLength(1);store.close();
+    expect(threadOf(reads,body,"note-1",{beforeSequence:2}).messages).toHaveLength(1);store.close();
   });
   test("all adds the threads with nothing new; resolved ones are one line",()=>{
     const {store,reads}=fixture("Question",1);
-    const events=store.events(path);events.push({...events[0]!,id:"comment-2",seq:3} as AnnotationEvent);events.push({type:"resolve",id:"resolve-1",seq:4,actor:"hart",createdAt:now(),threadId:"comment-2"});
+    const events=store.events(path);events.push({...events[0]!,id:"note-2",seq:3} as AnnotationEvent);events.push({type:"resolve",id:"resolve-1",seq:4,actor:"hart",createdAt:now(),threadId:"note-2"});
     replace(store,events);
     reviewOf(reads,body);ack(store);
     expect(reviewOf(reads,body).threads).toEqual([]);
-    expect(reviewOf(reads,body,{all:true}).threads).toEqual([{id:"comment-1",quote:"A unique passage",earlier:1,messages:[{author:"hart",body:"Reply 0"}]},{id:"comment-2",status:"resolved"}]);
+    expect(reviewOf(reads,body,{all:true}).threads).toEqual([{id:"note-1",quote:"A unique passage",earlier:1,messages:[{author:"hart",body:"Reply 0"}]},{id:"note-2",status:"resolved"}]);
     store.close();
   });
   test("same-sequence observations cannot regress reviewed body even when timestamps are equal",()=>{
@@ -181,19 +181,19 @@ describe("selection metadata", () => {
     const events = store.events(path);
     (events[0] as any).anchor = anchor;
     replace(store, events);
-    expect(reviewOf(reads,source).threads[0]).toEqual({id:"comment-1",quote:"Second item",messages:[{author:"hart",body:"A question"}]});
-    expect(threadOf(reads,source,"comment-1")).toMatchObject({id:"comment-1",quote:"Second item"});
-    expect(threadOf(reads,"Intro\n\n" + source,"comment-1")).not.toHaveProperty("orphaned");
+    expect(reviewOf(reads,source).threads[0]).toEqual({id:"note-1",quote:"Second item",messages:[{author:"hart",body:"A question"}]});
+    expect(threadOf(reads,source,"note-1")).toMatchObject({id:"note-1",quote:"Second item"});
+    expect(threadOf(reads,"Intro\n\n" + source,"note-1")).not.toHaveProperty("orphaned");
     expect(reviewOf(reads,"Removed",{all:true}).threads[0]).toMatchObject({quote:"Second item",orphaned:true});
-    expect(threadOf(reads,"Removed","comment-1")).toMatchObject({quote:"Second item",orphaned:true});
+    expect(threadOf(reads,"Removed","note-1")).toMatchObject({quote:"Second item",orphaned:true});
     store.close();
   });
-  test("latest reanchors replace thread selections without rewriting comment events", () => {
+  test("latest reanchors replace thread selections without rewriting note events", () => {
     const {store,reads}=fixture(); const events=store.events(path);
-    events.push({type:"reanchor",id:"new-anchor",seq:2,actor:"hart",createdAt:new Date().toISOString(),threadId:"comment-1",
+    events.push({type:"reanchor",id:"new-anchor",seq:2,actor:"hart",createdAt:new Date().toISOString(),threadId:"note-1",
       anchor:createAnchor("Heading\nA unique passage.",0,7,revision)});
     store.db.query("DELETE FROM annotation_events").run();store.replaceEvents(path,events);
-    expect(threadOf(reads,body,"comment-1").quote).toBe("Heading");
+    expect(threadOf(reads,body,"note-1").quote).toBe("Heading");
     expect(reviewOf(reads,body).threads[0]).toMatchObject({quote:"Heading"});
     store.close();
   });

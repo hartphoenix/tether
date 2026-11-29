@@ -59,12 +59,12 @@ try {
       await page.evaluate(async () => {
         const file = await (await fetch('api/file')).json();
         for (let i = 0; i < 4; i++) {
-          const response = await fetch('api/annotations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'comment', actor: i % 2 ? 'assistant' : 'human', body: `Thread ${i}\n\n` + 'A long reply body. '.repeat(i === 1 ? 70 : 3), expectedBodyRevision: file.bodyRevision, anchor: { exact: `Paragraph ${i}`, prefix: '', suffix: ':', projectionStart: 0, projectionEnd: `Paragraph ${i}`.length, bodyRevision: file.bodyRevision } }) });
+          const response = await fetch('api/annotations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'note', actor: i % 2 ? 'assistant' : 'human', body: `Thread ${i}\n\n` + 'A long reply body. '.repeat(i === 1 ? 70 : 3), expectedBodyRevision: file.bodyRevision, anchor: { exact: `Paragraph ${i}`, prefix: '', suffix: ':', projectionStart: 0, projectionEnd: `Paragraph ${i}`.length, bodyRevision: file.bodyRevision } }) });
           if (!response.ok) throw new Error(await response.text());
         }
       });
       await page.reload(); await page.locator('.ProseMirror').waitFor();
-      await page.locator('#comment').click();
+      await page.locator('#note').click();
       await page.locator('.wm-thread-summary').nth(3).waitFor().catch(async error => { console.log(await page.evaluate(() => ({cards:document.querySelectorAll('.wm-thread-summary').length,rail:document.querySelector('.wm-annotation-rail')?.outerHTML.slice(0,400),notice:document.querySelector('#notice')?.textContent})),errors); throw error; }); await page.waitForTimeout(250);
       const summaries = page.locator('.wm-thread-summary');
       for (const i of [0, 1, 3]) {
@@ -98,7 +98,7 @@ try {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await summaries.nth(3).click();
       check(await summaries.nth(3).getAttribute('aria-expanded') === 'true', 'reduced-motion expansion');
-      await page.locator('#comment').click(); check(await page.locator('.wm-annotation-rail').isHidden(), 'reduced-motion drawer close');
+      await page.locator('#note').click(); check(await page.locator('.wm-annotation-rail').isHidden(), 'reduced-motion drawer close');
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.locator('#theme').click();
       check(await page.locator('#theme-menu').isVisible(), 'theme menu did not open'); await page.keyboard.press('Escape');

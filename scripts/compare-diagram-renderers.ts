@@ -122,7 +122,7 @@ try {
     metrics.contrast = contrast;
   }
 
-  // Annotation parity: tap a node to select it, comment, and confirm the saved region.
+  // Annotation parity: tap a node to select it, note, and confirm the saved region.
   await page.setViewportSize({ width: 1400, height: 900 });
   const annotation: Record<string, unknown> = {};
   for (const r of renderers) {
@@ -133,7 +133,7 @@ try {
     await page.evaluate(() => document.documentElement.style.setProperty("--wm-lineWidth", "100ch"));
     if (r === "pele") await page.waitForFunction(() => document.querySelector<SVGSVGElement>(".wm-pele svg")!.viewBox.baseVal.width > 600);
     await block.hover();
-    await block.locator(".wm-visual-comment").click();
+    await block.locator(".wm-visual-note").click();
     const dialog = page.locator("dialog.wm-diagram-viewer");
     await page.waitForFunction(() => document.querySelector(".wm-region-overlay")?.getAttribute("style")?.includes("pointer-events: auto"), undefined, { timeout: 15000 });
     const node = dialog.locator("svg :is(.pele-node, g.node)").filter({ hasText: "Write draft" }).first();
@@ -142,16 +142,16 @@ try {
     const composer = dialog.locator(".wm-region-composer");
     const snapped = await composer.count() > 0;
     if (snapped) {
-      await composer.locator("textarea").fill(`Snapped comment (${r})`);
+      await composer.locator("textarea").fill(`Snapped note (${r})`);
       await composer.locator("button[type=submit]").click();
       await dialog.locator(".wm-visual-status", { hasText: "Saved" }).waitFor({ timeout: 15000 });
       await dialog.locator(".wm-visual-region").first().waitFor({ timeout: 15000 });
     }
     if (r === "pele") {
-      // Draw around two nodes: the comment should name both and follow them through relayout.
+      // Draw around two nodes: the note should name both and follow them through relayout.
       await dialog.locator(".wm-region-select").click();
       await page.waitForFunction(() => document.querySelector(".wm-region-overlay")?.getAttribute("style")?.includes("pointer-events: auto"));
-      const boxes = await Promise.all(["Write draft", "Comment?"].map(text => dialog.locator("svg .pele-node").filter({ hasText: text }).first().boundingBox()));
+      const boxes = await Promise.all(["Write draft", "Note?"].map(text => dialog.locator("svg .pele-node").filter({ hasText: text }).first().boundingBox()));
       const [a, b] = boxes as { x: number; y: number; width: number; height: number }[];
       await page.mouse.move(Math.min(a!.x, b!.x) - 6, Math.min(a!.y, b!.y) - 6);
       await page.mouse.down();
@@ -167,7 +167,7 @@ try {
     annotation[r] = { snapped, region, viewBox };
     await page.keyboard.press("Escape");
   }
-  // Relayout: the same comment viewed at a narrow width, where Pele changes the layout.
+  // Relayout: the same note viewed at a narrow width, where Pele changes the layout.
   await page.setViewportSize({ width: 390, height: 900 });
   for (const r of renderers) {
     await page.goto(urls[r]);
@@ -180,7 +180,7 @@ try {
       (annotation.pele as Record<string, unknown>).targets = threads.map(t => t.anchor.visual?.targets);
       (annotation.pele as Record<string, unknown>).drawnAt390 = await block.evaluate(b => {
         const regions = [...b.querySelectorAll(".wm-visual-regions .wm-visual-region")].map(el => el.getBoundingClientRect());
-        const nodes = ["Write draft", "Comment?"].map(text => [...b.querySelectorAll("svg .pele-node")].find(n => n.textContent?.includes(text))!.getBoundingClientRect());
+        const nodes = ["Write draft", "Note?"].map(text => [...b.querySelectorAll("svg .pele-node")].find(n => n.textContent?.includes(text))!.getBoundingClientRect());
         const inside = (n: DOMRect, a: DOMRect) => n.left >= a.left - 1 && n.right <= a.right + 1 && n.top >= a.top - 1 && n.bottom <= a.bottom + 1;
         return regions.some(a => nodes.every(n => inside(n, a)));
       });

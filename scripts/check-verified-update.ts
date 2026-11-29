@@ -83,7 +83,7 @@ esac
     }
     const path = join(base, "doc.md"); await writeFile(path, "# Verified update\n\nKeep this review.\n");
     const note = join(base, "note.txt"); await writeFile(note, "Retain this thread.");
-    await cli("comment", path, "--actor", "human", "--quote", "Keep this review.", "--body-file", note, "--operation-id", "verified-package-comment");
+    await cli("comment", path, "--actor", "human", "--quote", "Keep this review.", "--body-file", note, "--operation-id", "verified-package-note");
     const exchange = async ({ url }: { url: string }) => {
       const response = await fetch(url, { redirect: "manual" });
       if (response.ok) return { cookie: "", url: new URL(url) };

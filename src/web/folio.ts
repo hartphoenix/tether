@@ -34,7 +34,7 @@ type Preferences = ReturnType<typeof folioTheme> & {
   uiScale?: number;
   committedUiScale?: number;
   defaultDocumentZoom?: number;
-  commentTextSize?: number;
+  noteTextSize?: number;
 };
 type Snapshot = FolioSnapshot & {
   listenerCollision?: string;
@@ -172,11 +172,11 @@ export function mountFolio(
     previewTimer: ReturnType<typeof setInterval> | undefined,
     previewQueue = Promise.resolve();
   const previewOwner = crypto.randomUUID();
-  let commentTextSize = options.commentTextSize ?? 16;
-  const commentSizeInput = $<HTMLInputElement>("#comment-text-size");
-  const showCommentSize = () =>
-    ($("#comment-text-size-value").textContent = commentSizeInput.value + "px");
-  commentSizeInput.oninput = showCommentSize;
+  let noteTextSize = options.noteTextSize ?? 16;
+  const noteSizeInput = $<HTMLInputElement>("#note-text-size");
+  const showNoteSize = () =>
+    ($("#note-text-size-value").textContent = noteSizeInput.value + "px");
+  noteSizeInput.oninput = showNoteSize;
   let defaultDocumentZoom = options.defaultDocumentZoom ?? 100;
   const zoomInput = $<HTMLInputElement>("#default-document-zoom");
   const showDefaultZoom = () => {
@@ -232,9 +232,9 @@ export function mountFolio(
       uiScale,
       committedUiScale,
       defaultDocumentZoom: nextDefaultZoom,
-      commentTextSize: nextCommentSize,
+      noteTextSize: nextNoteSize,
     } = value;
-    if (typeof nextCommentSize === "number") commentTextSize = nextCommentSize;
+    if (typeof nextNoteSize === "number") noteTextSize = nextNoteSize;
     if (typeof nextDefaultZoom === "number")
       defaultDocumentZoom = nextDefaultZoom;
     if (typeof committedUiScale === "number") committedScale = committedUiScale;
@@ -1303,8 +1303,8 @@ export function mountFolio(
     showScale();
     zoomInput.value = String(defaultDocumentZoom);
     showDefaultZoom();
-    commentSizeInput.value = String(commentTextSize);
-    showCommentSize();
+    noteSizeInput.value = String(noteTextSize);
+    showNoteSize();
     settingsDialog.classList.add("open");
     clearInterval(previewTimer);
     previewTimer = setInterval(
@@ -1422,11 +1422,11 @@ export function mountFolio(
         const value = await jsonPost("preferences", {
           uiScale: showScale(),
           defaultDocumentZoom: Number(zoomInput.value),
-          commentTextSize: Number(commentSizeInput.value),
+          noteTextSize: Number(noteSizeInput.value),
           owner: previewOwner,
         });
         defaultDocumentZoom = value.defaultDocumentZoom ?? 100;
-        commentTextSize = value.commentTextSize ?? 16;
+        noteTextSize = value.noteTextSize ?? 16;
         committedScale = value.uiScale ?? 1;
         setScale(committedScale);
         if (!caps.settingsOnly) settingsDialog.classList.remove("open");

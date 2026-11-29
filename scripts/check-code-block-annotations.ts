@@ -40,19 +40,19 @@ try {
       });
       check(visible, `${name}: code selection is hidden behind the active line`);
 
-      await page.locator(".wm-code-comment-toolbar [data-toolbar-item=comment]").dispatchEvent("pointerdown");
-      await page.locator(".wm-comment-popover textarea").fill("a note");
+      await page.locator(".wm-code-note-toolbar [data-toolbar-item=note]").dispatchEvent("pointerdown");
+      await page.locator(".wm-note-popover textarea").fill("a note");
       await page.getByRole("button", { name: "Add note", exact: true }).last().click();
       await page.waitForSelector(".cm-line .wm-annotation-highlight");
       await page.waitForSelector(".cm-line .wm-annotation-count");
-      await page.locator(".cm-selectionBackground").waitFor({ state: "detached" }).catch(() => check(false, `${name}: the commented code stayed selected after saving`));
-      check((await page.locator(".cm-line").first().boundingBox())!.height === lineHeight, `${name}: the comment badge changed the code line height`);
+      await page.locator(".cm-selectionBackground").waitFor({ state: "detached" }).catch(() => check(false, `${name}: the noted code stayed selected after saving`));
+      check((await page.locator(".cm-line").first().boundingBox())!.height === lineHeight, `${name}: the note badge changed the code line height`);
 
       for (const target of [".cm-line .wm-annotation-highlight", ".cm-line .wm-annotation-count"]) {
         await page.locator(target).first().click();
-        await page.locator(".wm-comment-popover").waitFor({ state: "visible" });
-        await page.locator(".wm-comment-popover").getByRole("button", { name: "Cancel" }).click();
-        await page.locator(".wm-comment-popover").waitFor({ state: "hidden" });
+        await page.locator(".wm-note-popover").waitFor({ state: "visible" });
+        await page.locator(".wm-note-popover").getByRole("button", { name: "Cancel" }).click();
+        await page.locator(".wm-note-popover").waitFor({ state: "hidden" });
       }
       const thread = ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[])[0]!;
       await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'human', threadId: thread.id, body: 'Received follow-up' });
@@ -70,11 +70,11 @@ try {
       const before = await caret();
       await page.keyboard.press('ArrowRight');
       const within = await caret();
-      check(within.line === 0 && within.offset === before.offset + 1, `${name}: caret did not move within the commented passage`);
+      check(within.line === 0 && within.offset === before.offset + 1, `${name}: caret did not move within the noted passage`);
       check(await page.locator('.cm-line .wm-annotation-highlight.is-selected').count() === 1, `${name}: moving within the passage deselected its thread`);
       check(await page.locator('.wm-thread-card.is-active .wm-thread-summary').getAttribute('aria-expanded') === 'true', `${name}: moving within the passage collapsed its thread`);
       await page.keyboard.press('ArrowDown');
-      check((await caret()).line === 1, `${name}: caret did not leave the commented line`);
+      check((await caret()).line === 1, `${name}: caret did not leave the noted line`);
       await page.waitForFunction(() => !document.querySelector('.wm-annotation-highlight.is-selected, .wm-thread-card.is-active'));
       check(await page.locator('.wm-thread-summary').getAttribute('aria-expanded') === 'false', `${name}: leaving the passage did not collapse its thread`);
       console.log(`${name}: code selection, highlight, badge, received drawer and nested caret deselection passed`);

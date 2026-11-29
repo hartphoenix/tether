@@ -71,7 +71,7 @@ export function imageResponse(asset: {bytes: Uint8Array;contentType: string;etag
   };
   return request.headers.get("if-none-match") === asset.etag ? new Response(null, {status:304,headers}) : new Response(Buffer.from(asset.bytes), {headers});
 }
-/** The image revision each document's reader last loaded, so a visual comment can show it was made on what the reader saw. */
+/** The image revision each document's reader last loaded, so a visual note can show it was made on what the reader saw. */
 export class ImageAssets {
   private readonly loaded = new Map<string, Map<string, string>>();
   loadedRevision(documentId: string, source: string): string | undefined { return this.loaded.get(documentId)?.get(source); }

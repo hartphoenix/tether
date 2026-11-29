@@ -36,8 +36,8 @@ try {
       await cli(['add', path, '--name', `Builder ${engineName}`]);
       const grant = await daemon.service.open(path);
       const body = await daemon.service.read(grant.documentId);
-      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
-        anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 12, projectionEnd: 35, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: 'comment' });
+      await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: `paseo:${engineName}`, body: 'The agent menu is available from every signature.',
+        anchor: { exact: 'A paragraph for review.', prefix: '', suffix: '', projectionStart: 12, projectionEnd: 35, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: 'note' });
       await page.goto((await daemon.launchView(grant.documentId, { host: 'paseo', hostId: 'host', workspaceId: 'workspace' })).url);
       await page.locator('.ProseMirror').waitFor();
       const inventoryLease = daemon.hostTurns.lease('local', 'host', 'fixture');
@@ -45,7 +45,7 @@ try {
         { id: `paseo:${engineName}`, name: 'Registered', workspaceId: 'workspace', projectId: 'project' },
         { id: 'paseo:unregistered', name: 'Available builder', workspaceId: 'workspace', projectId: 'project' },
       ] });
-      await page.locator('#comment').click();
+      await page.locator('#note').click();
       await page.locator('.wm-thread-summary').click();
       const signature = page.locator(`.wm-message-author[data-author-id="paseo:${engineName}"]`).first();
       await signature.filter({ hasText: `Builder ${engineName}` }).waitFor();
@@ -143,7 +143,7 @@ try {
       }
       // Real modal image viewer and its real drawer, including an agent reply.
       await page.locator('.milkdown-image-block').hover();
-      await page.locator('.milkdown-image-block .wm-visual-comment').click();
+      await page.locator('.milkdown-image-block .wm-visual-note').click();
       const dialog = page.locator('dialog.wm-diagram-viewer');
       await page.waitForFunction(() => document.querySelector('.wm-region-overlay')?.getAttribute('style')?.includes('pointer-events: auto'));
       const box = (await dialog.locator('.wm-region-overlay').boundingBox())!;

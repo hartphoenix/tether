@@ -102,9 +102,9 @@ try {
   }
   const text = await readFile(setup.path, "utf8");
   await command("note", setup.path, "--name", "human", "--quote", "Your Markdown stays in its original file.", "--body-file", setup.path, "--json");
-  if (await readFile(setup.path, "utf8") !== text) throw new Error("A comment changed Markdown.");
+  if (await readFile(setup.path, "utf8") !== text) throw new Error("A note changed Markdown.");
   const review = await command("review", setup.path, "--json");
-  if (!review.threads.length) throw new Error("The agent cannot see the welcome comment.");
+  if (!review.threads.length) throw new Error("The agent cannot see the welcome note.");
   await command("daemon", "stop");
   await waitForDaemonStop([join(root, "tether")], { env, cwd: scratch });
   await command("backup", "--output", join(scratch, "backup"));

@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 // reply, a body edited in two distant places, and one agent reply. The turn starts with a Go press;
 // the Go message counts as received, in both encodings, since a host delivers it. Tool bytes are the
 // JSON-RPC `result` as delivered; CLI bytes are what the command prints. A second case presses Go on
-// a document with one comment and counts the calls the agent makes before its reply.
+// a document with one note and counts the calls the agent makes before its reply.
 const root = resolve(process.argv[2] ?? ".");
 const { runCli } = await import(join(root, "src/cli/main.ts"));
 const { createDaemon } = await import(join(root, "src/server/server.ts"));
@@ -56,7 +56,7 @@ async function fixture() {
 async function run(encoding: "mcp" | "cli") {
   const { daemon, path, cli, close } = await fixture();
   try {
-    // Before the turn: four threads, each a comment, the agent's answer and a follow-up; then acknowledged.
+    // Before the turn: four threads, each a note, the agent's answer and a follow-up; then acknowledged.
     const threads: string[] = [];
     for (const index of [5, 10, 15, 20]) {
       const id = (await cli(["note", path, "--quote", `Passage ${index} is quoted here.`, "--body", `Question about paragraph ${index}: ${"why this way? ".repeat(12)}`, "--json"])).response.data.thread;
@@ -108,8 +108,8 @@ async function run(encoding: "mcp" | "cli") {
   } finally { await close(); }
 }
 
-/** A Go on a document with one comment: the calls the agent makes before it can reply, and whether the reply leaves the thread new. */
-async function oneComment() {
+/** A Go on a document with one note: the calls the agent makes before it can reply, and whether the reply leaves the thread new. */
+async function oneNote() {
   const { daemon, path, cli, close } = await fixture();
   try {
     const thread = (await cli(["note", path, "--quote", "Passage 7 is quoted here.", "--body", "Is paragraph 7 still right?", "--json"])).response.data.thread;
@@ -136,4 +136,4 @@ function checks(results: unknown[], resolved: string[]) {
   };
 }
 
-console.log(JSON.stringify({ root, turns: [await run("mcp"), await run("cli")], oneCommentGo: await oneComment() }, null, 2));
+console.log(JSON.stringify({ root, turns: [await run("mcp"), await run("cli")], oneNoteGo: await oneNote() }, null, 2));

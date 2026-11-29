@@ -158,9 +158,9 @@ test("a rename reaches an open reader's socket without a request from the reader
 
 test("agents sign with their IDs; review and acknowledgement key on the ID; a human rename outranks name", async () => {
   const { path, api, cli } = await fixture();
-  const comment = await cli(["note", path, "--name", "Reviewer", "--quote", "unique passage", "--body", "A note."], agentA);
-  expect(comment.ok).toBe(true);
-  expect(comment.data).not.toHaveProperty("agent");
+  const note = await cli(["note", path, "--name", "Reviewer", "--quote", "unique passage", "--body", "A note."], agentA);
+  expect(note.ok).toBe(true);
+  expect(note.data).not.toHaveProperty("agent");
   // Another active agent can't take the name.
   const clash = await cli(["review", path, "--name", "reviewer"], agentB);
   expect(clash.error).toMatchObject({ code: "agent_name_taken" });
@@ -173,10 +173,10 @@ test("agents sign with their IDs; review and acknowledgement key on the ID; a hu
   // Hart renames agent A; A's own name no longer changes it, and every message shows the new name.
   const renamed = await (await api("api/identities/rename", { method: "POST", body: JSON.stringify({ id: "claude:session-a", name: "Security sweep" }) })).json() as { identity: { name: string } };
   expect(renamed.identity.name).toBe("Security sweep");
-  const reply = await cli(["reply", path, comment.data.thread, "--name", "Reviewer", "--body", "More."], agentA);
+  const reply = await cli(["reply", path, note.data.thread, "--name", "Reviewer", "--body", "More."], agentA);
   expect(reply.data.news).toBe('The human named you "Security sweep"; Tether shows that name instead of yours.');
   expect((await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Array<{ name: string }> }).identities[0]!.name).toBe("Security sweep");
-  // The human's own CLI comments stay the human's.
+  // The human's own CLI notes stay the human's.
   expect((await cli(["note", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA)).ok).toBe(true);
   const threads = (await cli(["review", path], agentB)).data.threads as Array<{ messages: Array<{ author: string }> }>;
   expect(threads.map(thread => thread.messages.at(-1)!.author)).toEqual(["Security sweep", "you"]);
@@ -225,8 +225,8 @@ test("waits are keyed by agent ID and the reader presses one agent by ID", async
 
 test("a reply without a name lands under a placeholder, and the agent's first name replaces it on that message", async () => {
   const { path, api, cli } = await fixture();
-  const comment = await cli(["note", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA);
-  const reply = await cli(["reply", path, comment.data.thread, "--body", "Unnamed reply."], agentA);
+  const note = await cli(["note", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA);
+  const reply = await cli(["reply", path, note.data.thread, "--body", "Unnamed reply."], agentA);
   expect(reply.ok).toBe(true);
   const shown = async () => (await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Identity[] }).identities[0]!;
   const placeholder = (await shown()).name;
@@ -242,7 +242,7 @@ test("a reply without a name lands under a placeholder, and the agent's first na
   const named = await cli(["review", path, "--name", "Naming research"], agentA);
   expect(named.data).not.toHaveProperty("news");
   expect(await shown()).toEqual({ id: "claude:session-a", name: "Naming research", icon: expect.any(String), colorSlot: expect.any(Number), kind: "agent" });
-  const thread = (await cli(["thread", path, comment.data.thread], agentA)).data;
+  const thread = (await cli(["thread", path, note.data.thread], agentA)).data;
   expect(thread.messages.at(-1).author).toBe("Naming research");
   // Later names are ignored without an error, and a longer name is kept whole.
   expect((await cli(["review", path, "--name", "Something else"], agentA)).data).not.toHaveProperty("news");

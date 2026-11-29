@@ -52,11 +52,32 @@ export type PendingRead = {
 export type ThreadRead = { path: string; thread: DerivedThread; sequence: number };
 export type MutationDocumentSnapshot = DocumentSnapshot & { mutation: MutationReceipt };
 export type PortableThread = {
-  comment: { actor: string; createdAt: string; anchor: AnnotationAnchor; body: string };
+  note: { actor: string; createdAt: string; anchor: AnnotationAnchor; body: string };
   replies: Array<{ actor: string; createdAt: string; body: string }>;
   status: "open";
 };
-export type ReviewPackage = { format: "tether-review"; version: 1 | 2; documents: Array<{ name: string; body: string; threads: PortableThread[]; events?: AnnotationEvent[]; evidence?: Record<string, string> }> };
+export type ReviewPackage = { format: "tether-review"; version: 3; documents: Array<{ name: string; body: string; threads: PortableThread[]; events?: AnnotationEvent[]; evidence?: Record<string, string> }> };
+/**
+ * A package as this version reads it. Versions 1 and 2 came from Tether before notes were called
+ * notes: a thread's first message was `comment` and its event type "comment". They are mapped to
+ * version 3's names here, the one place the old names are read; anything else passes unchanged.
+ */
+function currentPackage(value: unknown): ReviewPackage {
+  const old = value as { format?: unknown; version?: unknown; documents?: unknown } | null;
+  if (!old || typeof old !== "object" || old.format !== "tether-review" || (old.version !== 1 && old.version !== 2) || !Array.isArray(old.documents)) return value as ReviewPackage;
+  const event = (item: unknown) => item && typeof item === "object" && (item as { type?: unknown }).type === "comment" ? { ...item, type: "note" } : item;
+  const thread = (item: unknown) => item && typeof item === "object" && "comment" in item ? (({ comment, ...rest }) => ({ ...rest, note: comment }))(item as { comment: unknown }) : item;
+  const documents = old.documents.map(item => {
+    if (!item || typeof item !== "object") return item;
+    const document = item as { threads?: unknown; events?: unknown };
+    return {
+      ...document,
+      ...(Array.isArray(document.threads) ? { threads: document.threads.map(thread) } : {}),
+      ...(old.version === 2 && Array.isArray(document.events) ? { events: document.events.map(event) } : { events: undefined }),
+    };
+  });
+  return { ...old, version: 3, documents } as unknown as ReviewPackage;
+}
 
 export class DocumentConflictError extends Error { readonly code = "conflict"; readonly status = 409; constructor(message = "The document changed before this mutation was applied.", readonly details?: unknown) { super(message); this.name = "DocumentConflictError"; } }
 export class DocumentReadOnlyError extends Error { readonly code = "ledger_invalid"; readonly status = 422; readonly ledgerError?: string; constructor(message = "This Markdown document is read-only.", ledgerError?: string) { super(message); this.name = "DocumentReadOnlyError"; this.ledgerError = ledgerError; } }
@@ -65,7 +86,7 @@ export class DocumentNotFoundError extends Error { readonly code = "document_not
 function isMarkdown(path: string): boolean { return [".md", ".markdown"].includes(extname(path).toLowerCase()); }
 function sourceEvent(input: AppendEventInput): AnnotationEventInput {
   const candidate = input.event ?? input;
-  if (typeof candidate.type !== "string" || !["comment", "reply", "resolve", "reopen", "edit", "delete", "reanchor", "ack"].includes(candidate.type)) throw invalidRequest("Invalid annotation event type.");
+  if (typeof candidate.type !== "string" || !["note", "reply", "resolve", "reopen", "edit", "delete", "reanchor", "ack"].includes(candidate.type)) throw invalidRequest("Invalid annotation event type.");
   if (typeof candidate.actor !== "string" || !candidate.actor.trim()) throw invalidRequest("An asserted actor is required.");
   const event = { ...candidate, type: candidate.type as AnnotationEvent["type"], actor: candidate.actor } as AnnotationEventInput;
   if (event.body === undefined && typeof event.text === "string") event.body = event.text;
@@ -373,7 +394,7 @@ export class DocumentService {
         if (replay) return { ...this.snapshot(path, source), mutation: replay };
       } catch (error) { if (error instanceof PrivateStoreConflictError) throw new DocumentConflictError(error.message); throw error; }
       if (eventInput.type === "reanchor" && input.expectedThreadSequence === undefined) throw new DocumentConflictError("Reanchoring requires the current thread sequence.");
-      if (eventInput.type === "comment" || eventInput.type === "reanchor") {
+      if (eventInput.type === "note" || eventInput.type === "reanchor") {
         if (!expectedBody) throw new DocumentConflictError("A note requires the body revision returned by its completed save.");
         if (!eventInput.anchor || eventInput.anchor.bodyRevision !== revision) throw new DocumentConflictError("The note's anchor does not match the current body revision.");
       }
@@ -387,7 +408,7 @@ export class DocumentService {
           return { ...this.snapshot(path, source), mutation };
         } catch (error) { if (error instanceof PrivateStoreConflictError) throw new DocumentConflictError(error.message); throw error; }
       }
-      if ((eventInput.type === "comment" || eventInput.type === "reanchor") && eventInput.anchor?.visual) {
+      if ((eventInput.type === "note" || eventInput.type === "reanchor") && eventInput.anchor?.visual) {
         const visual = eventInput.anchor.visual;
         if (visual.kind === "image") {
           const current = await this.imageRevision(documentId, visual.source);
@@ -432,7 +453,7 @@ export class DocumentService {
     const watermark = (acknowledgement as { throughSeq?: number } | null)?.throughSeq ?? 0;
     const acknowledgedBodyRevision = (acknowledgement as { bodyRevision?: string } | null)?.bodyRevision;
     const pending = events.filter((event): event is ReviewEvent => event.type !== "ack" && event.seq > watermark && event.actor !== actor).flatMap((event) => {
-      const threadId = event.type === "comment" ? event.id : event.threadId;
+      const threadId = event.type === "note" ? event.id : event.threadId;
       const thread = state.byThread.get(threadId);
       return thread ? [{ event, thread }] : [];
     });
@@ -471,7 +492,7 @@ export class DocumentService {
     const document = this.store.document(reference);
     if (!document) return false;
     return this.run(document.id, async () => {
-      if (onlyWithoutConversation && this.store.db.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('comment','reply') LIMIT 1").get(document.id)) throw Object.assign(new Error("This entry has conversation history. Archive it to keep the conversation."), {code:"conversation_present",status:409});
+      if (onlyWithoutConversation && this.store.db.query("SELECT 1 FROM annotation_events WHERE document_id=? AND type IN ('note','reply') LIMIT 1").get(document.id)) throw Object.assign(new Error("This entry has conversation history. Archive it to keep the conversation."), {code:"conversation_present",status:409});
       return this.store.deleteConversation({documentId:document.id});
     });
   }
@@ -486,16 +507,16 @@ export class DocumentService {
       for (let suffix = 2; names.has(name.toLocaleLowerCase()); suffix++) name = `${stem} (${suffix})${extension}`;
       names.add(name.toLocaleLowerCase());
       const retained = new Set(threads.map(t => t.id));
-      const events = this.store.events(reference).filter(e => e.type !== "ack" && retained.has(e.type === "comment" ? e.id : e.threadId));
+      const events = this.store.events(reference).filter(e => e.type !== "ack" && retained.has(e.type === "note" ? e.id : e.threadId));
       const modern = events.some(e => e.type === "reanchor" || ("anchor" in e && e.anchor.visual));
       const evidence: Record<string, string> = {};
       if(modern) for(const event of events) if("anchor" in event && event.anchor.visual) evidence[event.anchor.visual.evidence] = readEvidence(this.store,reference,event.anchor.visual.evidence).toString('base64');
       documents.push({ name, body: source, ...(modern ? { events, evidence } : {}), threads: threads.map((thread) => ({
-        comment: { actor: thread.comment.actor, createdAt: thread.comment.createdAt, anchor: thread.comment.anchor, body: thread.comment.body },
+        note: { actor: thread.note.actor, createdAt: thread.note.createdAt, anchor: thread.note.anchor, body: thread.note.body },
         replies: thread.replies.map((reply) => ({ actor: reply.actor, createdAt: reply.createdAt, body: reply.body })), status: "open",
       })) });
     }
-    return { format: "tether-review", version: documents.some(d => d.events) ? 2 : 1, documents };
+    return { format: "tether-review", version: 3, documents };
   }
   async importReviews(value: unknown, directory: string): Promise<string[]> {
     const result = await this.importReviewsResult(value, directory);
@@ -507,14 +528,14 @@ export class DocumentService {
   }
   async importReviewsResult(value: unknown, directory: string): Promise<PackageImportResult> {
     if (Buffer.byteLength(JSON.stringify(value) ?? "") > INPUT_LIMITS.package) throw invalidRequest("Package exceeds its aggregate byte limit.");
-    const packageValue = value as ReviewPackage;
-    if (!value || typeof value !== "object" || packageValue.format !== "tether-review" || ![1, 2].includes(packageValue.version) || !Array.isArray(packageValue.documents) || packageValue.documents.length > 1_000) throw invalidRequest("Invalid Tether review package.");
+    const packageValue = currentPackage(value);
+    if (!value || typeof value !== "object" || packageValue.format !== "tether-review" || packageValue.version !== 3 || !Array.isArray(packageValue.documents) || packageValue.documents.length > 1_000) throw invalidRequest("Invalid Tether review package.");
     const names = new Set<string>();
     const validated = packageValue.documents.map((item) => {
       const nameKey = typeof item?.name === "string" ? item.name.toLocaleLowerCase() : "";
       if (!item || typeof item.name !== "string" || basename(item.name) !== item.name || !isMarkdown(item.name) || names.has(nameKey) || typeof item.body !== "string" || Buffer.byteLength(item.body) > INPUT_LIMITS.markdown || !Array.isArray(item.threads) || item.threads.length > 10_000) throw invalidRequest("Invalid Tether review package document.");
       names.add(nameKey);
-      if (packageValue.version === 2 && item.events) {
+      if (item.events) {
         if (!Array.isArray(item.events) || item.events.length > 100_000) throw invalidRequest("Invalid package event count.");
         for (const event of item.events) if (!event || typeof event.actor !== "string" || event.actor.length > 1_000 || ("body" in event && (typeof event.body !== "string" || Buffer.byteLength(event.body) > INPUT_LIMITS.review))) throw invalidRequest("Invalid package review event.");
         const ledger = validateAnnotationLedger({ header: { type: "ledger", documentId: "import", createdAt: new Date(this.now()).toISOString(), baseBodyRevision: bodyRevision(item.body) }, events: item.events });
@@ -524,12 +545,12 @@ export class DocumentService {
       }
       const events: AnnotationEvent[] = [];
       for (const thread of item.threads) {
-        if (!thread || thread.status !== "open" || !thread.comment || !Array.isArray(thread.replies) || thread.replies.length > 10_000) throw invalidRequest("Invalid Tether review package thread.");
-        if (typeof thread.comment.body !== "string" || Buffer.byteLength(thread.comment.body) > INPUT_LIMITS.review || typeof thread.comment.actor !== "string" || thread.comment.actor.length > 1_000 || typeof thread.comment.createdAt !== "string" || thread.comment.createdAt.length > 1_000) throw invalidRequest("Invalid Tether review package note.");
+        if (!thread || thread.status !== "open" || !thread.note || !Array.isArray(thread.replies) || thread.replies.length > 10_000) throw invalidRequest("Invalid Tether review package thread.");
+        if (typeof thread.note.body !== "string" || Buffer.byteLength(thread.note.body) > INPUT_LIMITS.review || typeof thread.note.actor !== "string" || thread.note.actor.length > 1_000 || typeof thread.note.createdAt !== "string" || thread.note.createdAt.length > 1_000) throw invalidRequest("Invalid Tether review package note.");
         const id = `a-${crypto.randomUUID()}`;
         events.push(validateAnnotationEvent({
-          type: "comment", id, seq: events.length + 1, actor: thread.comment.actor,
-          createdAt: thread.comment.createdAt, anchor: thread.comment.anchor, body: thread.comment.body,
+          type: "note", id, seq: events.length + 1, actor: thread.note.actor,
+          createdAt: thread.note.createdAt, anchor: thread.note.anchor, body: thread.note.body,
         }));
         for (const reply of thread.replies) {
           if (!reply || typeof reply.body !== "string" || Buffer.byteLength(reply.body) > INPUT_LIMITS.review || typeof reply.actor !== "string" || reply.actor.length > 1_000 || typeof reply.createdAt !== "string" || reply.createdAt.length > 1_000) throw invalidRequest("Invalid Tether review package reply.");

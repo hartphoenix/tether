@@ -306,7 +306,7 @@ test("thread filters search replies, authors and anchors, reset on close, and co
   click('[data-filter="resolved"]'); expect(ids()).toEqual(['resolved']);
   expect(canvas.some(thread => thread.resolved)).toBe(true);
   query('no matches'); expect(ids()).toEqual([]);
-  expect(root.querySelector('.wm-empty-comments')!.textContent).toBe('No threads match.');
+  expect(root.querySelector('.wm-empty-notes')!.textContent).toBe('No threads match.');
   click('.wm-thread-filter'); expect(ids()).toEqual(['new', 'own']);
   expect(canvas.some(thread => thread.resolved)).toBe(false);
   click('.wm-thread-filter'); expect(search.value).toBe(''); expect(ids()).toEqual(['new', 'own']);
@@ -387,16 +387,16 @@ test("opening a thread expands the drawer without scrolling or selecting documen
   ui.destroy();
 });
 
-test("comment composer validates and submits a supplied anchor", async () => {
+test("note composer validates and submits a supplied anchor", async () => {
   installDom();
   const root = document.createElement("div");
   document.body.append(root);
   let draft: { body: string; exact: string } | null = null;
   const ui = createAnnotationUi({
     root,
-    onCreateComment: ({ body, anchor }) => { draft = { body, exact: anchor.exact }; },
+    onCreateNote: ({ body, anchor }) => { draft = { body, exact: anchor.exact }; },
   });
-  ui.openCommentComposer(anchor("selected", { projectionStart: 1, projectionEnd: 9 }));
+  ui.openNoteComposer(anchor("selected", { projectionStart: 1, projectionEnd: 9 }));
   const form = document.querySelector<HTMLFormElement>(".wm-annotation-form")!;
   form.querySelector<HTMLTextAreaElement>("textarea")!.value = "Please revise.";
   form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -424,7 +424,7 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   const { schema, doc } = documentWith('alpha beta');
   let failSave = true;
   let finishSave: (() => void) | undefined;
-  const ui = createAnnotationUi({ root, editorRoot, onCreateComment: async ({ body, anchor }) => {
+  const ui = createAnnotationUi({ root, editorRoot, onCreateNote: async ({ body, anchor }) => {
     if (failSave) throw new Error('Try again');
     await new Promise<void>(resolve => { finishSave = resolve; });
     ui.setState({ threads: [{ ...thread(), body, anchor }] });
@@ -446,7 +446,7 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-  ui.openCommentComposer();
+  ui.openNoteComposer();
   expect(drafts().map(({ from, to }) => [from, to])).toEqual([[1, 6]]);
   expect(decorations()).toHaveLength(1); // No count badge or persisted thread.
   expect(annotationUiPluginKey.getState(state)!.threads).toHaveLength(0);
@@ -460,7 +460,7 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   expect(decorations()).toHaveLength(0);
 
   const selected = anchor('alpha', { projectionStart: 7, projectionEnd: 12 });
-  ui.openCommentComposer(selected);
+  ui.openNoteComposer(selected);
   submit();
   await settle();
   expect(form().textContent).toContain('Try again');
@@ -474,21 +474,21 @@ test('composer highlights immediately, survives edits and failed saves, and hand
   expect(drafts()).toHaveLength(0);
   expect(decorations()).toHaveLength(2); // Saved highlight and count badge.
 
-  // Starting another comment cannot replace a dirty field, including during save.
-  ui.openCommentComposer(selected);
+  // Starting another note cannot replace a dirty field, including during save.
+  ui.openNoteComposer(selected);
   submit();
   const saving = form();
-  ui.openCommentComposer(anchor('beta', { projectionStart: 13, projectionEnd: 17 }));
+  ui.openNoteComposer(anchor('beta', { projectionStart: 13, projectionEnd: 17 }));
   expect(form()).toBe(saving);
   finishSave!();
   await settle();
   expect(form()).toBeNull();
-  ui.openCommentComposer(anchor('beta', { projectionStart: 13, projectionEnd: 17 }));
+  ui.openNoteComposer(anchor('beta', { projectionStart: 13, projectionEnd: 17 }));
   expect(form()).not.toBeNull();
   expect(drafts().map(({ from, to }) => [from, to])).toEqual([[14, 18]]);
   cancel();
   expect(decorations()).toHaveLength(2);
-  ui.openCommentComposer(selected);
+  ui.openNoteComposer(selected);
   ui.destroy();
   expect(drafts()).toHaveLength(0);
   expect(decorations()).toHaveLength(2);
@@ -577,7 +577,7 @@ test('duplicate draft stays on the selected occurrence through edits and submits
   let submitted: AnnotationAnchor | undefined;
   let notice = '';
   const ui = createAnnotationUi({ root, editorRoot,
-    onCreateComment: draft => { submitted = draft.anchor; }, onNotice: message => { notice = message; } });
+    onCreateNote: draft => { submitted = draft.anchor; }, onNotice: message => { notice = message; } });
   const from = passage.length + 83;
   let state = EditorState.create({ doc, selection: TextSelection.create(doc, from, from + 6), plugins: [ui.plugin] });
   const view = { get state() { return state; }, dom: editorRoot,
@@ -590,7 +590,7 @@ test('duplicate draft stays on the selected occurrence through edits and submits
   expect(resolveAnchor(doc, stored)).toBeNull();
   registerDocumentRevision(doc, bodyRevision);
   expect(resolveAnchor(doc, stored)?.ranges).toEqual([{ from, to: from + 6 }]);
-  ui.openCommentComposer(original);
+  ui.openNoteComposer(original);
   const drafts = () => annotationUiPluginKey.getState(state)!.decorations.find().filter(d => d.spec.draft);
   expect(drafts().map(d => d.from)).toEqual([from]);
   expect(document.querySelector<HTMLElement>('.wm-annotation-composer')!.style.top).toBe('328px');
@@ -599,16 +599,16 @@ test('duplicate draft stays on the selected occurrence through edits and submits
   ui.setState({ threads: [] }); // A review refresh must preserve mapped positions.
   expect(drafts().map(d => d.from)).toEqual([from + 7]);
   const form = document.querySelector<HTMLFormElement>('.wm-annotation-form')!;
-  form.querySelector('textarea')!.value = 'Comment';
+  form.querySelector('textarea')!.value = 'Note';
   form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
   expect(submitted?.projectionStart).toBe(original.projectionStart + 7);
   expect(submitted?.exact).toBe('target');
   await new Promise(resolve => setTimeout(resolve, 0));
-  ui.openCommentComposer(stored);
+  ui.openNoteComposer(stored);
   expect(notice).toContain('Couldn’t locate');
   expect(document.querySelector('.wm-annotation-composer')).toBeNull();
   view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from + 7, from + 13)));
-  ui.openCommentComposer();
+  ui.openNoteComposer();
   view.dispatch(state.tr.delete(from + 7, from + 13));
   expect(drafts()).toHaveLength(0);
   const deletedForm = document.querySelector<HTMLFormElement>('.wm-annotation-form')!;
@@ -654,7 +654,7 @@ test('fresh selections spanning repeated blocks paint every selected block', () 
   }
 });
 
-test('collapsed earlier-wording comments preview the earlier quote', () => {
+test('collapsed earlier-wording notes preview the earlier quote', () => {
   installDom();
   const root = document.createElement('div'); document.body.append(root);
   const earlier = 'The earlier plan used the orchard entrance. '.repeat(6);
@@ -728,7 +728,7 @@ test('unreceived canvas editing preserves drafts on failure and retires on recei
     onDelete: ({ targetId }) => { deletes.push(targetId); ui.setState({ threads: [] }); },
   });
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-  const composer = () => document.querySelector<HTMLElement>('.wm-comment-popover');
+  const composer = () => document.querySelector<HTMLElement>('.wm-note-popover');
   const click = (label: string) => [...composer()!.querySelectorAll('button')].find(button => button.textContent === label)!.click();
   const submit = () => composer()!.querySelector('form')!.dispatchEvent(new win.Event('submit', { cancelable: true }));
   ui.setState({ threads: [current] });
@@ -757,7 +757,7 @@ test('unreceived canvas editing preserves drafts on failure and retires on recei
   ui.destroy();
 });
 
-test('dirty comments survive repeat passage clicks, Escape, click-away, receipt and reply', () => {
+test('dirty notes survive repeat passage clicks, Escape, click-away, receipt and reply', () => {
   const win = installDom();
   for (const drawer of [false, true]) for (const reply of [false, true]) {
     const root = document.createElement('div'), highlight = document.createElement('span'), badge = document.createElement('button');
@@ -768,11 +768,11 @@ test('dirty comments survive repeat passage clicks, Escape, click-away, receipt 
     ui.setState({ threads: [current] });
     ui.setRailOpen(drawer);
     ui.openThread(current.id, highlight);
-    const field = document.querySelector<HTMLTextAreaElement>('.wm-comment-popover textarea')!;
+    const field = document.querySelector<HTMLTextAreaElement>('.wm-note-popover textarea')!;
     field.value = 'Unsaved revised draft'; field.setSelectionRange(3, 7);
     for (const trigger of [highlight, badge]) {
       ui.openThread(current.id, trigger);
-      expect(document.querySelector('.wm-comment-popover textarea')).toBe(field);
+      expect(document.querySelector('.wm-note-popover textarea')).toBe(field);
       expect(field.value).toBe('Unsaved revised draft');
     }
     field.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -788,14 +788,14 @@ test('dirty comments survive repeat passage clicks, Escape, click-away, receipt 
     const beforeNavigation = [...selected];
     ui.openThread(other.id, badge);
     ui.openThread(receivedOther.id, highlight);
-    ui.openCommentComposer(other.anchor);
+    ui.openNoteComposer(other.anchor);
     expect(selected).toEqual(beforeNavigation);
     expect(root.querySelector('.wm-thread-card.is-active')?.getAttribute('data-thread-id')).toBe(current.id);
     expect(field.isConnected).toBe(true); expect(field.value).toBe('Unsaved revised draft');
     const received = reply ? { ...current, replies: [{ id: 'r-1', actor: 'human', body: 'Follow-up', createdAt: current.createdAt }] }
       : { ...current, unreceived: false };
     ui.setState({ threads: [received] });
-    expect(document.querySelector('.wm-comment-popover')).toBeNull();
+    expect(document.querySelector('.wm-note-popover')).toBeNull();
     expect(ui.isRailOpen()).toBe(true);
     const surface = root;
     const editor = surface.querySelector<HTMLTextAreaElement>('[data-message-id="c-1"] textarea')!;
@@ -813,17 +813,17 @@ test('dirty comments survive repeat passage clicks, Escape, click-away, receipt 
     ui.destroy(); root.remove(); highlight.remove(); badge.remove();
   }
   const root = document.createElement('div'); document.body.append(root);
-  const ui = createAnnotationUi({ root }); ui.openCommentComposer(thread().anchor);
-  const field = document.querySelector<HTMLTextAreaElement>('.wm-comment-popover textarea')!;
-  field.value = 'An unsaved new comment';
+  const ui = createAnnotationUi({ root }); ui.openNoteComposer(thread().anchor);
+  const field = document.querySelector<HTMLTextAreaElement>('.wm-note-popover textarea')!;
+  field.value = 'An unsaved new note';
   field.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   document.body.dispatchEvent(new win.MouseEvent('pointerdown', { bubbles: true })); document.body.click();
   const unreceived = thread({ actor: 'human', unreceived: true });
   const received = thread({ id: 'c-2', actor: 'agent' });
   ui.setState({ threads: [unreceived, received] });
   for (const candidate of [unreceived, received]) for (const trigger of [undefined, root]) ui.openThread(candidate.id, trigger);
-  ui.openCommentComposer(received.anchor);
-  expect(field.isConnected).toBe(true); expect(field.value).toBe('An unsaved new comment');
+  ui.openNoteComposer(received.anchor);
+  expect(field.isConnected).toBe(true); expect(field.value).toBe('An unsaved new note');
   ui.destroy();
 });
 
@@ -923,7 +923,7 @@ test('only own unreceived root messages offer Edit, and receipt retires cached a
 });
 
 
-test('visual comment editors share redraw in both drawers and retain drafts across anchor updates', () => {
+test('visual note editors share redraw in both drawers and retain drafts across anchor updates', () => {
   installDom();
   for (const visualDrawer of [false, true]) for (const kind of ['image', 'mermaid', undefined] as const) {
     const root = document.createElement('div'); document.body.append(root);

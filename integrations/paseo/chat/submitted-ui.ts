@@ -18,7 +18,7 @@ const css = `
 [data-tether-submitted] .tether-submitted-markdown :is(p,li) { white-space:pre-wrap; }
 [data-tether-submitted] .tether-submitted-markdown a { color:inherit; text-decoration:underline; }
 [data-tether-submitted] .tether-submitted-markdown code { font-family:ui-monospace,monospace; }
-[data-tether-submitted] .wm-comment-table { overflow-x:auto; white-space:normal; }
+[data-tether-submitted] .wm-note-table { overflow-x:auto; white-space:normal; }
 [data-tether-submitted] .tether-submitted-speaker { color:var(--colors-foreground-muted); font-size:.8em; margin-bottom:3px; }
 [data-tether-submitted] .tether-submitted-feedback { margin-top:6px; }
 [data-tether-submitted] pre { margin:0; font:inherit; font-family:ui-monospace,monospace; white-space:pre-wrap; }

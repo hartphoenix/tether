@@ -25,7 +25,7 @@ type Message = { id: string; seq: number; actor: string; body: string; edit?: { 
 const MESSAGE_BYTES = 4096;
 /** A quoted passage is cut here. */
 const QUOTE_BYTES = 240;
-/** A repeat of an agent's reply or comment this soon after it, with the same text, is not applied again. */
+/** A repeat of an agent's reply or note this soon after it, with the same text, is not applied again. */
 export const REPEAT_WINDOW_MS = 10 * 60 * 1000;
 /**
  * How far the agent has handled a thread: each of its replies as far as it had been shown the
@@ -131,7 +131,7 @@ export class AgentReads {
     private messages(documentId: string, threadId: string, snapshot: number): Message[] {
         const rows = this.store.db.query(`SELECT m.id,m.seq,m.actor,m.body,
       (SELECT e.id FROM annotation_events e WHERE e.document_id=m.document_id AND e.target_id=m.id AND e.type='edit' AND e.seq<=? ORDER BY e.seq DESC LIMIT 1) AS editId
-      FROM annotation_events m WHERE m.document_id=? AND (m.id=? OR m.thread_id=?) AND m.type IN ('comment','reply') AND m.seq<=?
+      FROM annotation_events m WHERE m.document_id=? AND (m.id=? OR m.thread_id=?) AND m.type IN ('note','reply') AND m.seq<=?
       AND NOT EXISTS(SELECT 1 FROM annotation_events d WHERE d.document_id=m.document_id AND d.target_id=m.id AND d.type='delete' AND d.seq<=?) ORDER BY m.seq`)
             .all(snapshot, documentId, threadId, threadId, snapshot, snapshot) as Array<{ id: string; seq: number; actor: string; body: string; editId: string | null }>;
         return rows.map(({ editId, ...row }) => {
@@ -170,8 +170,8 @@ export class AgentReads {
         const state = this.state(path, body, "review", JSON.stringify([actor, all]), options, acknowledgement?.throughSeq ?? 0);
         const changes = options.continuation || !acknowledgement ? undefined : this.changes(doc.id, acknowledgement.bodyRevision, body, actor);
         const starts = (all
-            ? this.store.db.query("SELECT id AS thread, seq FROM annotation_events WHERE document_id=? AND type='comment' AND seq<=? ORDER BY seq").all(doc.id, state.snapshot)
-            : this.store.db.query(`SELECT thread, MIN(seq) AS seq FROM (SELECT CASE WHEN e.type='comment' THEN e.id ELSE e.thread_id END AS thread, e.seq
+            ? this.store.db.query("SELECT id AS thread, seq FROM annotation_events WHERE document_id=? AND type='note' AND seq<=? ORDER BY seq").all(doc.id, state.snapshot)
+            : this.store.db.query(`SELECT thread, MIN(seq) AS seq FROM (SELECT CASE WHEN e.type='note' THEN e.id ELSE e.thread_id END AS thread, e.seq
       FROM annotation_events e WHERE e.document_id=? AND e.seq>? AND e.seq<=? AND e.type!='ack' AND e.actor!=?) n
       WHERE n.seq > ${handled("n.thread")} GROUP BY thread ORDER BY seq`).all(doc.id, state.after, state.snapshot, actor, doc.id, actor, state.snapshot, doc.id, actor)) as Array<{ thread: string; seq: number }>;
         const threads: unknown[] = [];
@@ -218,8 +218,8 @@ export class AgentReads {
             .get(this.document(path).id, actor, threadId, text, new Date(since).toISOString());
     }
     /** The thread `actor` started on the same passage with this text since `since`, if any: a repeat of it isn't applied. */
-    repeatedComment(path: DocumentReference, actor: string, anchor: AnnotationAnchor, text: string, body: string, since: number): string | undefined {
-        const rows = this.store.db.query("SELECT id, anchor_json FROM annotation_events WHERE document_id=? AND actor=? AND type='comment' AND body=? AND created_at>=?")
+    repeatedNote(path: DocumentReference, actor: string, anchor: AnnotationAnchor, text: string, body: string, since: number): string | undefined {
+        const rows = this.store.db.query("SELECT id, anchor_json FROM annotation_events WHERE document_id=? AND actor=? AND type='note' AND body=? AND created_at>=?")
             .all(this.document(path).id, actor, text, new Date(since).toISOString()) as Array<{ id: string; anchor_json: string }>;
         const projection = markdownProjection(body), revision = bodyRevision(body);
         return rows.find(row => {
@@ -275,8 +275,8 @@ export class AgentReads {
         const result = this.store.db.query(`SELECT
       CASE WHEN EXISTS(SELECT 1 FROM annotation_events d WHERE d.document_id=c.document_id AND d.target_id=c.id AND d.type='delete' AND d.seq<=?1) THEN 'deleted'
         WHEN COALESCE((SELECT s.type FROM annotation_events s WHERE s.document_id=c.document_id AND s.thread_id=c.id AND s.type IN ('resolve','reopen') AND s.seq<=?1 ORDER BY s.seq DESC LIMIT 1),'reopen')='resolve' THEN 'resolved' ELSE 'open' END AS status,
-      (SELECT a.anchor_json FROM annotation_events a WHERE a.document_id=c.document_id AND (a.id=c.id OR a.thread_id=c.id) AND a.type IN ('comment','reanchor') AND a.seq<=?1 ORDER BY a.seq DESC LIMIT 1) AS anchor
-      FROM annotation_events c WHERE c.document_id=?2 AND c.id=?3 AND c.type='comment'`).get(snapshot, documentId, id) as { status: string; anchor: string | null } | null;
+      (SELECT a.anchor_json FROM annotation_events a WHERE a.document_id=c.document_id AND (a.id=c.id OR a.thread_id=c.id) AND a.type IN ('note','reanchor') AND a.seq<=?1 ORDER BY a.seq DESC LIMIT 1) AS anchor
+      FROM annotation_events c WHERE c.document_id=?2 AND c.id=?3 AND c.type='note'`).get(snapshot, documentId, id) as { status: string; anchor: string | null } | null;
         return result && { status: result.status, anchor: result.anchor ? JSON.parse(result.anchor) as AnnotationAnchor : undefined };
     }
     /**

@@ -45,8 +45,8 @@ function assertUnique(assignments: Map<string, Set<string>>) {
     assert(allowed && [...labels].every(label => allowed.has(label)),
       `${icon} carries different operations: ${[...labels].join(', ')}`);
   }
-  const commentIcons = [...assignments].filter(([, labels]) => labels.has('Add note')).map(([icon]) => icon);
-  if (commentIcons.length) assert.deepEqual(commentIcons, ['comment'], 'Add note must use the shared lined bubble everywhere');
+  const noteIcons = [...assignments].filter(([, labels]) => labels.has('Add note')).map(([icon]) => icon);
+  if (noteIcons.length) assert.deepEqual(noteIcons, ['note'], 'Add note must use the shared lined bubble everywhere');
 }
 // Prove the guard rejects the original collisions, even across separate pages.
 for (const [icon, labels] of [
@@ -57,7 +57,7 @@ for (const [icon, labels] of [
   ['message-square', ['Add note', 'Reselect']],
 ] as const) assert.throws(() => assertUnique(new Map([[icon, new Set(labels)]])));
 assert.throws(() => assertUnique(new Map([['message-square', new Set(['Add note'])]])));
-assert.throws(() => assertUnique(new Map([['comment', new Set(['Add note'])], ['message-square', new Set(['Add note'])]])));
+assert.throws(() => assertUnique(new Map([['note', new Set(['Add note'])], ['message-square', new Set(['Add note'])]])));
 
 async function collect(page: Page, assignments: Map<string, Set<string>>) {
   // Include hidden menus: their icons still carry an operation when opened.
@@ -176,9 +176,9 @@ try {
       await expectIcon(folio.getByLabel('View options', { exact: true }), 'arrow-down-wide-narrow');
       await expectIcon(folio.locator('#select'), 'square-check');
       await expectIcon(folio.locator('[data-app-action="restart"]'), 'rotate-cw');
-      await reader.locator('#comment').click();
+      await reader.locator('#note').click();
       await collect(reader, assignments);
-      await reader.locator('#comment').click();
+      await reader.locator('#note').click();
       await collect(folio, assignments);
       await writeFile(path, '# Icon assignments\n\nFirst incoming paragraph.\n\nUnchanged separator.\n\nSecond incoming paragraph.\n');
       await reader.evaluate(() => dispatchEvent(new Event('online')));
@@ -236,7 +236,7 @@ try {
         await folio.reload(); await folio.locator('#freshness').waitFor({ state: 'hidden' });
         assert.equal(await folio.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), design.colors.background);
         await openChangeMenu();
-        assert.equal(await reader.getByRole('menuitem', { name: 'Add note', exact: true }).locator('svg[data-tether-icon="comment"]').count(), 1);
+        assert.equal(await reader.getByRole('menuitem', { name: 'Add note', exact: true }).locator('svg[data-tether-icon="note"]').count(), 1);
         await expectIcon(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }), 'circle-chevrons-left');
         await expectMenuStroke(reader.getByRole('menuitem', { name: 'Show earlier wording', exact: true }));
         await expectIcon(reader.getByRole('menuitem', { name: 'Mark seen', exact: true }), 'check-check');
@@ -272,7 +272,7 @@ try {
       await run(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'icon-host']);
       await reader.goto((await daemon.launchView((await daemon.service.open(path)).documentId, { host: 'paseo', hostId: 'icon-host', workspaceId: 'workspace' })).url);
       await reader.locator('.ProseMirror').waitFor();
-      await reader.locator('#comment').click();
+      await reader.locator('#note').click();
       // The wait above connects the Paseo host, so the agent is ready for Go; its menu adds chat navigation.
       const agentGo = reader.locator('.wm-turn-agent[data-state="ready"] .wm-turn-button');
       await agentGo.waitFor();

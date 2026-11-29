@@ -7,10 +7,10 @@ export function installReviewEditingGuard(root: HTMLElement, options: {
   const doc = root.ownerDocument;
   const editControls = [
     '.top-bar-item', '.top-bar-heading-option', '[data-insert-code]', '[data-decrease-quote]',
-    '.toolbar-item:not([data-toolbar-item="comment"])',
+    '.toolbar-item:not([data-toolbar-item="note"])',
     '.label-wrapper:has(.checked, .unchecked)', 'input[type="checkbox"]',
     '.milkdown-code-block .language-button', '.milkdown-code-block .language-list-item',
-    '.milkdown-image-block .operation-item:not(.wm-visual-comment)', '.image-resize-handle',
+    '.milkdown-image-block .operation-item:not(.wm-visual-note)', '.image-resize-handle',
     '.milkdown-link-preview .link-edit-button', '.milkdown-link-preview .link-remove-button',
     '.milkdown-link-edit .confirm',
     '.milkdown-table-block .add-button', '.milkdown-table-block .button-group button',
@@ -19,8 +19,8 @@ export function installReviewEditingGuard(root: HTMLElement, options: {
   const onEvent = (event: Event) => {
     if (!options.reviewing() || !(event.target instanceof Element)) return;
     const target = event.target;
-    // Comment composers can be portaled into the editor's visual viewers.
-    if (target.closest('.wm-comment-popover, .wm-annotation-rail, .wm-thread, .wm-comment-composer')) return;
+    // Note composers can be portaled into the editor's visual viewers.
+    if (target.closest('.wm-note-popover, .wm-annotation-rail, .wm-thread, .wm-note-composer')) return;
     // Searching and go-to-line remain reading actions; replacement changes the body.
     if (target.closest('.cm-gotoLine')) return;
     if (target.closest('.cm-search') && !target.closest('button[name="replace"], button[name="replaceAll"]')

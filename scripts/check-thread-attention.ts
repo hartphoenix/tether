@@ -32,7 +32,7 @@ try {
   const grant = await daemon.service.open(path), initial = await daemon.service.read(grant.documentId);
   for (const exact of ['Alpha passage.', 'Beta passage.', 'Gamma passage.']) {
     const start = markdownProjection(initial.body).indexOf(exact);
-    await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: 'assistant', body: `Review ${exact}`, expectedBodyRevision: initial.bodyRevision,
+    await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: 'assistant', body: `Review ${exact}`, expectedBodyRevision: initial.bodyRevision,
       anchor: { exact, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact.length, bodyRevision: initial.bodyRevision } });
   }
   const before = await daemon.service.read(grant.documentId);
@@ -44,7 +44,7 @@ try {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator('.ProseMirror').waitFor();
-  await page.locator('#comment').click();
+  await page.locator('#note').click();
   const rail = page.locator('.wm-annotation-rail');
   const card = (id: string) => rail.locator(`.wm-thread-card[data-thread-id="${id}"]`);
   const attention = async (id: string, expected: boolean) => {

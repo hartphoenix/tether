@@ -18,7 +18,7 @@ test("identical paths on different machines have separate reviews and ID-scoped 
   const {root,path} = await fixture(), service = new DocumentService({fileAccess:new Map([["remote",new LocalFileAccess()]])});
   const local = await service.open(path), remote = await service.openLocation("remote",path);
   expect(remote.documentId).not.toBe(local.documentId);
-  await service.appendEvent({ type: "comment", documentId: remote.documentId,actor:"human",body:"Remote review",anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
+  await service.appendEvent({ type: "note", documentId: remote.documentId,actor:"human",body:"Remote review",anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
   expect((await service.read(local.documentId)).annotations.events).toHaveLength(0);
   expect((await service.read(remote.documentId)).annotations.events).toHaveLength(1);
   const registry = new RecentsRegistry({path:join(root,"recents.json"),database:service.store.db});
@@ -36,7 +36,7 @@ test("identical paths on different machines have separate reviews and ID-scoped 
 test("relink refuses a save aimed at the old file and preserves central reviews when the original file is missing", async () => {
   const {root,path} = await fixture(), service = new DocumentService();
   const session = await service.open(path), target = join(root,"replacement.md");
-  await service.appendEvent({ type: "comment", documentId: session.documentId,actor:"human",body:"Keep",anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
+  await service.appendEvent({ type: "note", documentId: session.documentId,actor:"human",body:"Keep",anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
   await writeFile(target,"Replacement\n"); await unlink(path);
   const linked = await service.relink(session.documentId,service.store.localMachineId,target);
   expect(linked.documentId).toBe(session.documentId);
@@ -72,7 +72,7 @@ test("failed remote registration does not leave an unverified catalog record", a
 
 test("relinking an archived document preserves archive state for unchanged and changed locations", async () => {
   const {root,path} = await fixture(), service = new DocumentService(), session = await service.open(path);
-  await service.appendEvent({ type: "comment", documentId: session.documentId,actor:"human",body:"Preserve archived review",anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
+  await service.appendEvent({ type: "note", documentId: session.documentId,actor:"human",body:"Preserve archived review",anchor:anchor(),expectedBodyRevision:bodyRevision("Body\n")});
   const registry = new RecentsRegistry({path:join(root,"recents.json"),database:service.store.db});
   await registry.archive([{documentId:session.documentId}]);
   const archived = service.store.documentById(session.documentId)!;

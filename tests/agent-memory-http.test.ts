@@ -51,7 +51,7 @@ async function fixture(text: string) {
     const receipt = (action: string) => control({ action, hostId: "host", token: lease.token, signalId });
     return { signalId, review: carriedReview(daemon.hostTurns.signal(signalId)!.text) as any, receipt };
   };
-  const comment = async (quote: string, text: string) =>
+  const note = async (quote: string, text: string) =>
     (await cli(["note", path, "--name", "human", "--quote", quote, "--body", text], "human")).thread as string;
   const reply = (session: string, name: string, thread: string, text: string) =>
     cli(["reply", path, thread, "--name", name, "--body-file", "-"], session, text);
@@ -59,7 +59,7 @@ async function fixture(text: string) {
   /** An agent session adds the document, which gives it a Go button; its role is its session. */
   const register = async (session: string, name: string) => { await cli(["add", path, "--name", name], session); return `paseo:${session}`; };
   const close = async () => { await daemon.stop(); await rm(directory, { recursive: true, force: true }); };
-  return { get daemon() { return daemon; }, path, cli, run, control, lease, api, go, comment, reply, pending, register, restart, close };
+  return { get daemon() { return daemon; }, path, cli, run, control, lease, api, go, note, reply, pending, register, restart, close };
 }
 const changed = (changes: string | undefined) => (changes ?? "").split("\n").filter(line => /^[-+]/.test(line));
 const ids = (review: { threads: Array<{ id: string }> }) => review.threads.map(thread => thread.id);
@@ -68,7 +68,7 @@ test("a Go carries the user's edit and not the agent's own; its turn's end ackno
   const f = await fixture("# Plan\n\nFirst line.\n\nSecond line.\n");
   try {
     const identity = { id: await f.register("alice", "Alice") };
-    const first = await f.comment("First line", "Please expand.");
+    const first = await f.note("First line", "Please expand.");
     // A registered document counts as reviewed by its agent: the first Go has no changes.
     const press = await f.go(identity.id);
     expect(press.review).not.toHaveProperty("changes");
@@ -76,11 +76,11 @@ test("a Go carries the user's edit and not the agent's own; its turn's end ackno
     expect(JSON.stringify(press.review)).not.toMatch(/bodyRevision|reviewState|sequence|cursor|sha256/);
     await press.receipt("claim");
     await press.receipt("accepted");
-    const later = await f.comment("Second line", "Arrived after the Go.");
+    const later = await f.note("Second line", "Arrived after the Go.");
     // The agent's own write during its turn.
     await writeFile(f.path, (await readFile(f.path, "utf8")) + "\nThe agent's paragraph.\n");
     await press.receipt("completed");
-    // The turn's end acknowledged the Go: only the comment that arrived after it is new, and the
+    // The turn's end acknowledged the Go: only the note that arrived after it is new, and the
     // agent's own write is no change.
     const review = await f.pending("alice", "Alice");
     expect(ids(review)).toEqual([later]);
@@ -99,7 +99,7 @@ test("a failed Go acknowledges nothing; acknowledge takes the last review shown"
   const f = await fixture("# Plan\n\nA line.\n");
   try {
     const identity = { id: await f.register("alice", "Alice") };
-    const first = await f.comment("A line", "One.");
+    const first = await f.note("A line", "One.");
     const press = await f.go(identity.id);
     await press.receipt("claim");
     await press.receipt("accepted");
@@ -107,8 +107,8 @@ test("a failed Go acknowledges nothing; acknowledge takes the last review shown"
     await f.control({ action: "availability", hostId: "host", token: f.lease.token, agentId: "paseo:alice", running: false, error: "The model request failed." });
     expect(f.daemon.hostTurns.signal(press.signalId)?.state).toBe("failed");
     expect(ids(await f.pending("alice", "Alice"))).toEqual([first]);
-    // A comment after the last review stays new when the agent acknowledges.
-    const after = await f.comment("A line", "Two.");
+    // A note after the last review stays new when the agent acknowledges.
+    const after = await f.note("A line", "Two.");
     await f.cli(["acknowledge", f.path], "alice");
     expect(ids(await f.pending("alice", "Alice"))).toEqual([after]);
     // The old spellings are refused like any unknown argument.
@@ -123,7 +123,7 @@ test("a message that lands between the Go and the reply stays new and comes back
   const f = await fixture("# Plan\n\nA line.\n");
   try {
     const identity = { id: await f.register("alice", "Alice") };
-    const thread = await f.comment("A line", "Question.");
+    const thread = await f.note("A line", "Question.");
     const press = await f.go(identity.id);
     await press.receipt("claim");
     // Sent, not yet seen to arrive: the agent's reply is what proves it did.

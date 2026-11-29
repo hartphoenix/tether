@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { editorViewCtx } from "@milkdown/kit/core";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { JSDOM } from "jsdom";
-import { validateAnnotationEvent, type CommentEvent } from "../src/core/annotation-ledger";
+import { validateAnnotationEvent, type NoteEvent } from "../src/core/annotation-ledger";
 import { PrivateStore } from "../src/storage/private-store";
 import { createChangeReviewMenu } from "../src/web/change-review-menu";
 import { reviewNoteIconSvg } from "../src/web/icons";
@@ -61,14 +61,14 @@ test("stored revision chains paint each agent's surviving text with its resolved
   const painted = [...view.dom.querySelectorAll<HTMLElement>(".tether-review-inserted")];
   expect(painted.some(node => node.textContent?.includes("Alice") && node.getAttribute("style")?.includes("#ff0000"))).toBe(true);
   expect(painted.some(node => node.textContent?.includes("Bob") && node.getAttribute("style")?.includes("#0000ff"))).toBe(true);
-  const menu = createChangeReviewMenu({ getView: () => view, closeMenus: () => {}, onComment: () => {}, identity: id => store.identities.resolve([id])[0] });
+  const menu = createChangeReviewMenu({ getView: () => view, closeMenus: () => {}, onNote: () => {}, identity: id => store.identities.resolve([id])[0] });
   const headings = () => {
     const target = document.createElement("span");
     target.className = "tether-review-before";
     target.dataset.hunk = String(review.reviewState(view)!.hunks[0]!.fromB);
     const items = menu.items(view, { target, clientX: 0, clientY: 0 } as unknown as MouseEvent)!;
-    const comment = items.find(item => item.label === 'Add note');
-    expect(comment && 'icon' in comment ? comment.icon : undefined).toBe(reviewNoteIconSvg);
+    const note = items.find(item => item.label === 'Add note');
+    expect(note && 'icon' in note ? note.icon : undefined).toBe(reviewNoteIconSvg);
     return items.filter(item => "kind" in item);
   };
   expect(headings().map(item => item.label)).toEqual(["alice"]);
@@ -186,12 +186,12 @@ test("separate paragraphs make separate hunks, and changes arriving mid-review k
   review.endIncomingDiff(view);
 });
 
-test("a new paragraph is a block hunk whose comment range is its own text", () => {
+test("a new paragraph is a block hunk whose note range is its own text", () => {
   load("Kept.\n");
   review.startIncomingDiff(crepe.editor, "Kept.\n\nA brand new paragraph.\n");
   const hunk = review.reviewState(view)!.hunks[0]!;
   expect(hunk.inline).toBe(false);
-  const range = review.hunkCommentRange(view, hunk);
+  const range = review.hunkNoteRange(view, hunk);
   expect(view.state.doc.textBetween(range.from, range.to)).toBe("A brand new paragraph.");
   review.endIncomingDiff(view);
 });
@@ -218,11 +218,11 @@ test("double secondary taps pair only when close in time and space", () => {
   expect(pair(200, 12, 1000)).toBe(false);
 });
 
-test("comment anchors accept earlier wording", () => {
+test("note anchors accept earlier wording", () => {
   const anchor = { exact: "Two", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 3, bodyRevision: "sha256:" + "2".repeat(64), before: { exact: "The", bodyRevision: "sha256:" + "1".repeat(64) } };
-  const comment = (value: unknown) => ({ type: "comment", id: "a-1", seq: 1, actor: "human", createdAt: "2026-10-20T00:00:00.000Z", body: "Why?", anchor: value });
-  expect((validateAnnotationEvent(comment(anchor)) as CommentEvent).anchor.before).toEqual(anchor.before);
-  expect(() => validateAnnotationEvent(comment({ ...anchor, before: { exact: "The" } }))).toThrow();
+  const note = (value: unknown) => ({ type: "note", id: "a-1", seq: 1, actor: "human", createdAt: "2026-10-20T00:00:00.000Z", body: "Why?", anchor: value });
+  expect((validateAnnotationEvent(note(anchor)) as NoteEvent).anchor.before).toEqual(anchor.before);
+  expect(() => validateAnnotationEvent(note({ ...anchor, before: { exact: "The" } }))).toThrow();
 });
 
 const table = '| Name | Value |\n| --- | --- |\n| Alpha | one |\n| Beta | two |\n| Gamma | three |\n';

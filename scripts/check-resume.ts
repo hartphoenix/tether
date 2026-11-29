@@ -60,8 +60,8 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     // Pause/resume through BFCache signals without destroying the mounted UI.
     await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
     await wake(page);
-    await page.locator("#comment").click();
-    check(await page.locator("#comment").getAttribute("aria-pressed") === "true", "UI destroyed during cached-page suspension");
+    await page.locator("#note").click();
+    check(await page.locator("#note").getAttribute("aria-pressed") === "true", "UI destroyed during cached-page suspension");
     const folio = await context.newPage();
     await folio.goto((await controlRecentsLaunch(config)).url);
     await folio.waitForFunction(() => document.querySelector("#list")?.getAttribute("aria-busy") === "false");

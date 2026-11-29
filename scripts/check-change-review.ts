@@ -25,7 +25,7 @@ async function deadline<T>(work: Promise<T>, ms: number, description: () => stri
   finally { clearTimeout(timer!); }
 }
 
-// Incoming-change review in a real browser: hunks, margin lines, the earlier-wording toggle, review comments and Done.
+// Incoming-change review in a real browser: hunks, margin lines, the earlier-wording toggle, review notes and Done.
 const scratch = await mkdtemp(join(tmpdir(), 'tether-review-'));
 const config = resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') });
 const daemon = createDaemon({ config, web: await createWebBundleResponder(), opener: async () => {} });
@@ -74,7 +74,7 @@ try {
         const box = (await reader.locator(selector, { hasText: text }).first().boundingBox())!;
         await reader.mouse.click(box.x + 4, box.y + box.height / 2, { button: 'right' });
       };
-      for (const mode of ['blocked-edit', 'blocked-controls', 'open-link-review', 'revert-each', 'seen-each', 'margin-revert', 'revert-all', 'seen-then-revert-all', 'mixed-done', 'toggle-comment', 'changed-again']) {
+      for (const mode of ['blocked-edit', 'blocked-controls', 'open-link-review', 'revert-each', 'seen-each', 'margin-revert', 'revert-all', 'seen-then-revert-all', 'mixed-done', 'toggle-note', 'changed-again']) {
         if (process.env.TETHER_CHECK_MODE && process.env.TETHER_CHECK_MODE !== mode) continue;
         phase = `review ${mode}`;
         console.log(`${name}: ${phase}`);
@@ -112,7 +112,7 @@ try {
           });
           // The review overlay keeps its glass; the makeover toolbar uses an opaque page ground.
           check(glass[0] === 'blur(12px)' && glass[1] === 'none', 'review overlay or toolbar backdrop differs from its contract: ' + JSON.stringify(glass));
-          await reader.locator('#comment').click();
+          await reader.locator('#note').click();
           await reader.waitForTimeout(250);
           const drawerLayout = await reader.evaluate(() => {
             const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -120,7 +120,7 @@ try {
             return { top: rail.top, barTop: bar.top, edge: bar.right - rail.left, editorTop: editor.top - bar.bottom };
           });
           check(Object.values(drawerLayout).every(value => Math.abs(value) < 1), 'review bar overlaps full-height drawer: ' + JSON.stringify(drawerLayout));
-          await reader.locator('#comment').click();
+          await reader.locator('#note').click();
           await reader.waitForTimeout(250);
           check(await reader.locator('#conflict').evaluate(el => Math.abs(el.getBoundingClientRect().right - innerWidth) < 1), 'review bar does not expand after closing drawer');
           const scales = [interfaceScale.min, 1, 1.25, interfaceScale.max, 1 / interfaceScale.base];
@@ -165,12 +165,12 @@ try {
           await reader.keyboard.press('Control+ArrowLeft');
           check(!await instruction.isVisible(), 'CodeMirror reading shortcuts raised editing feedback');
           await reader.waitForFunction(() => !!document.querySelector<HTMLImageElement>('.image-wrapper > img')?.naturalWidth);
-          await reader.locator('.milkdown-image-block .wm-visual-comment').click({force:true});
+          await reader.locator('.milkdown-image-block .wm-visual-note').click({force:true});
           const viewer = reader.getByRole('dialog', {name:'Image viewer',exact:true});
           await viewer.waitFor({state:'visible'});
-          check(!await instruction.isVisible(), 'image Comment raised editing feedback');
+          check(!await instruction.isVisible(), 'image Note raised editing feedback');
           await viewer.getByRole('button', {name:'Close',exact:true}).click();
-          check(await readFile(path, 'utf8') === modeIncoming, 'image comment entry changed Markdown');
+          check(await readFile(path, 'utf8') === modeIncoming, 'image note entry changed Markdown');
           const snapshot = () => reader.evaluate(() => {
             const selection = getSelection();
             return {body:document.querySelector('.ProseMirror')!.textContent,
@@ -342,18 +342,18 @@ try {
           await reader.getByRole('menuitem', { name: 'Revert this change' }).click();
           await reader.waitForFunction(() => document.querySelector('#conflict-message')?.textContent === '2 changes to review');
           await reader.locator('#save-review').click();
-        } else if (mode === 'toggle-comment') {
+        } else if (mode === 'toggle-note') {
           await rightClick('.tether-review-inserted', 'incoming');
           check(await reader.locator('.tether-menu-attribution').textContent() === 'Author unknown', 'neutral attribution heading missing');
           check(await reader.locator('.wm-context-menu [role="menuitem"]').count() === 4, 'heading entered action list');
           check(await reader.locator('.wm-context-menu').getAttribute('aria-description') === 'Edited by Author unknown', 'menu attribution description missing');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Add note', 'header stole initial focus');
-          check(await reader.getByRole('menuitem', { name: 'Add note', exact: true }).locator('svg[data-tether-icon="comment"]').count() === 1, 'change Add note must use the shared lined bubble');
+          check(await reader.getByRole('menuitem', { name: 'Add note', exact: true }).locator('svg[data-tether-icon="note"]').count() === 1, 'change Add note must use the shared lined bubble');
           await reader.keyboard.press('ArrowUp');
           check(await reader.evaluate(() => document.activeElement?.textContent) === 'Revert this change', 'keyboard navigation did not skip heading');
           await reader.getByRole('menuitem', { name: 'Add note', exact: true }).click();
-          await reader.locator('.wm-comment-popover textarea').fill('Keep the incoming wording.');
-          await reader.locator('.wm-comment-popover button[type="submit"]').click();
+          await reader.locator('.wm-note-popover textarea').fill('Keep the incoming wording.');
+          await reader.locator('.wm-note-popover button[type="submit"]').click();
           await reader.locator('.wm-annotation-count').first().waitFor();
           // Let the preceding context-menu tap expire before starting a new pair.
           await reader.waitForTimeout(500);
@@ -368,13 +368,13 @@ try {
           await reader.screenshot({ path: join(tmpdir(), `tether-${name}-review-before.png`) });
           await rightClick('.tether-review-before', 'original');
           await reader.getByRole('menuitem', { name: 'Add note' }).click();
-          const composer = reader.locator('.wm-comment-popover textarea');
+          const composer = reader.locator('.wm-note-popover textarea');
           await composer.fill('Why drop the original?');
-          await reader.locator('.wm-comment-popover button[type="submit"]').click();
-          await reader.locator('#comment').click();
+          await reader.locator('.wm-note-popover button[type="submit"]').click();
+          await reader.locator('#note').click();
           await reader.waitForFunction(() => {
             const w = window as any;
-            if (!w.__reviewThread) w.__reviewThread = fetch('api/annotations?actor=human').then(r => r.json()).then(state => { w.__reviewThreadDone = state.annotations?.threads?.some((thread: any) => thread.comment.anchor?.before?.exact === 'original' && thread.comment.anchor.exact.includes('incoming')); w.__reviewThread = null; });
+            if (!w.__reviewThread) w.__reviewThread = fetch('api/annotations?actor=human').then(r => r.json()).then(state => { w.__reviewThreadDone = state.annotations?.threads?.some((thread: any) => thread.note.anchor?.before?.exact === 'original' && thread.note.anchor.exact.includes('incoming')); w.__reviewThread = null; });
             return w.__reviewThreadDone === true;
           });
           await reader.locator('.wm-thread-summary').last().click();
@@ -400,7 +400,7 @@ try {
           check(await reader.locator('.wm-thread-popover').count() === 0, 'badge reopened the retired popover');
           check(await selected.count() === 2, 'same-passage previews must share selection');
           check(await drawer.locator('.wm-thread-card.is-active').count() === 1, 'only one conversation expands');
-          check(await badge.textContent() === '2', 'badge must count both original comments');
+          check(await badge.textContent() === '2', 'badge must count both original notes');
           const firstId = await selected.first().getAttribute('data-thread-id');
           const secondId = await selected.last().getAttribute('data-thread-id');
           const firstCard = drawer.locator(`[data-thread-id="${firstId}"]`);
@@ -416,7 +416,7 @@ try {
           check(await secondCard.locator('.wm-thread-context summary').textContent() === 'Earlier wording', 'earlier-wording label missing');
           if (!await secondCard.locator('.wm-thread-context').evaluate(el => (el as HTMLDetailsElement).open)) await secondCard.locator('.wm-thread-context summary').click();
           await secondCard.locator('.wm-thread-before').waitFor({ state: 'visible' });
-          check(await secondCard.locator('.wm-thread-before').textContent() === 'original', 'earlier comment quotes current wording');
+          check(await secondCard.locator('.wm-thread-before').textContent() === 'original', 'earlier note quotes current wording');
           await firstCard.locator('.wm-thread-summary').click();
           const forms = firstCard.locator('.wm-annotation-reply-form');
           check(await forms.count() === 1, 'expanded thread must have one reply form');
@@ -428,7 +428,7 @@ try {
           check(await firstCard.evaluate((card, id) => card.nextElementSibling?.getAttribute('data-thread-id') === id, secondId), 'reply reordered passage cards');
           await firstCard.locator('.wm-thread-summary').click();
           await firstCard.locator('.wm-thread-replies').getByText('Reply to the first conversation', { exact: true }).waitFor({ state: 'visible' });
-          check(await firstCard.locator('.wm-thread-body').allTextContents().then(text => text.join('|') === 'Keep the incoming wording.|Reply to the first conversation'), 'reply must follow its original comment');
+          check(await firstCard.locator('.wm-thread-body').allTextContents().then(text => text.join('|') === 'Keep the incoming wording.|Reply to the first conversation'), 'reply must follow its original note');
           check(await secondCard.locator('.wm-thread-replies').textContent() === '', 'reply leaked into the neighboring conversation');
           const form = firstCard.locator('.wm-annotation-reply-form');
           await form.locator('textarea').fill('Keep this draft');
@@ -447,7 +447,7 @@ try {
           await firstCard.locator('.wm-thread-summary').click();
           check(await form.locator('textarea').inputValue() === 'Keep this draft', 'replying to another thread lost the draft');
           await reader.locator('.wm-hide-threads').click();
-          check(await readFile(path, 'utf8') === incoming, 'commenting during review wrote the file');
+          check(await readFile(path, 'utf8') === incoming, 'adding notes during review wrote the file');
           await reader.locator('#save-review').click();
         } else {
           await writeFile(path, '# Changed again\n');
@@ -464,7 +464,7 @@ try {
         if (mode === 'revert-all') check(saved.includes('First original') && saved.includes('Second original') && saved.includes('Third original') && !saved.includes('incoming'), 'Revert all did not restore the baseline');
         if (mode === 'seen-then-revert-all') check(saved.includes('First incoming') && saved.includes('Second original') && saved.includes('Third original'), 'Revert all did not preserve the seen hunk');
         if (mode === 'mixed-done' || mode === 'margin-revert') check(saved.includes('First original') && saved.includes('Second incoming') && saved.includes('Third incoming'), 'Done lost a revert');
-        if (mode === 'toggle-comment') check(saved === incoming, 'Done wrote the file');
+        if (mode === 'toggle-note') check(saved === incoming, 'Done wrote the file');
         if (mode === 'changed-again') check(saved === '# Changed again\n', 'a later disk change was overwritten');
       }
       if (process.env.TETHER_CHECK_MODE) {
@@ -675,7 +675,7 @@ try {
       }
       console.log(`PASS ${name}: latest changes show complete blocks without empty pairs or duplicate summaries`);
       check(errors.length === 0, errors.join('\n'));
-      console.log(`PASS ${name}: hunk reverts, seen lines, Done, earlier wording, review comments, mid-review changes`);
+      console.log(`PASS ${name}: hunk reverts, seen lines, Done, earlier wording, review notes, mid-review changes`);
       await context.tracing.stop();
       await context.close();
       })(), 120000, () => `${name} stalled during ${phase}`);

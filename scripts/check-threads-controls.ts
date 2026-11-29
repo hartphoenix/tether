@@ -43,7 +43,7 @@ try {
       const snapshot = await daemon.service.read(grant.documentId);
       for (const [exact, actor, body] of [['Alpha passage.', 'assistant', 'A question about zebras.'], ['Beta passage.', 'human', 'My own note.'], ['Gamma passage.', 'assistant', 'Completed work.']]) {
         const start = markdownProjection(snapshot.body).indexOf(exact!);
-        await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: actor!, body: body!, expectedBodyRevision: snapshot.bodyRevision,
+        await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: actor!, body: body!, expectedBodyRevision: snapshot.bodyRevision,
           anchor: { exact: exact!, prefix: '', suffix: '', projectionStart: start, projectionEnd: start + exact!.length, bodyRevision: snapshot.bodyRevision } });
       }
       const threads = async () => (await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[];
@@ -55,7 +55,7 @@ try {
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
       await page.goto((await daemon.launchView(grant.documentId)).url);
       await page.locator('.ProseMirror').waitFor();
-      await page.locator('#comment').click();
+      await page.locator('#note').click();
       const rail = page.locator('.wm-annotation-rail');
       const cards = rail.locator('.wm-thread-card');
       const filter = rail.getByRole('button', { name: 'Filter threads', exact: true });
@@ -155,7 +155,7 @@ try {
       assert.equal(await rail.locator('.wm-thread-card.is-active').count(), 1);
       await chip('Resolved').click();
       await search.fill('nothing matches'); await count(0);
-      assert.equal(await rail.locator('.wm-empty-comments').textContent(), 'No threads match.');
+      assert.equal(await rail.locator('.wm-empty-notes').textContent(), 'No threads match.');
       await filter.click(); await count(2);
       assert.equal(await resolvedHighlights.count(), 0);
       await filter.click(); await count(2);
@@ -244,7 +244,7 @@ try {
       // Closing either the filter or drawer resets all ephemeral filtering.
       await search.fill('zebra'); await chip('All').click();
       await rail.getByRole('button', { name: 'Hide threads', exact: true }).click();
-      await page.locator('#comment').click();
+      await page.locator('#note').click();
       assert.equal(await filter.getAttribute('aria-expanded'), 'false');
       await filter.click(); assert.equal(await search.inputValue(), '');
       assert.equal(await chip('Open').getAttribute('aria-pressed'), 'true');
@@ -258,7 +258,7 @@ try {
       const visualDocument = await daemon.service.read(visualGrant.documentId);
       const { projection, blocks } = markdownProjectionDetails(visualDocument.body);
       const block = blocks[0]!;
-      const created = await daemon.service.appendEvent({ type: "comment",  documentId: visualGrant.documentId, actor: 'assistant', body: 'Resolved region',
+      const created = await daemon.service.appendEvent({ type: "note",  documentId: visualGrant.documentId, actor: 'assistant', body: 'Resolved region',
         expectedBodyRevision: visualDocument.bodyRevision, currentVisualRevision: hash, evidenceData: pixels.toString('base64'),
         anchor: { ...createAnchor(projection, block.start, block.end, visualDocument.bodyRevision),
           visual: { version: 1, kind: 'image', source: 'region.png', occurrences: 1, sourceRevision: hash, layoutRevision: hash,
@@ -267,7 +267,7 @@ try {
       await daemon.service.appendEvent({ type: "resolve",  documentId: visualGrant.documentId, actor: 'human', threadId: visualThread.id });
       await page.goto((await daemon.launchView(visualGrant.documentId)).url);
       await page.locator('.milkdown-image-block img').waitFor();
-      await page.locator('#comment').click();
+      await page.locator('#note').click();
       const regions = page.locator('.milkdown-image-block .wm-visual-region');
       assert.equal(await regions.count(), 0);
       await filter.click(); await regions.waitFor({ state: 'detached' });

@@ -53,9 +53,9 @@ function ledgerFor(body: string, events: AnnotationEvent[] = []): AnnotationLedg
   };
 }
 
-function comment(body: string, seq = 1, actor = "hart", exact = "target"): AnnotationEvent {
+function note(body: string, seq = 1, actor = "hart", exact = "target"): AnnotationEvent {
   return {
-    type: "comment",
+    type: "note",
     id: `c-${seq}`,
     seq,
     actor,
@@ -91,7 +91,7 @@ describe("annotation ledger envelope", () => {
 
   test("splits and rejoins a valid terminal JSONL envelope", () => {
     const body = "---\ntitle: Example\n---\n\n# Body\n";
-    const ledger = ledgerFor(body, [comment("Please clarify.")]);
+    const ledger = ledgerFor(body, [note("Please clarify.")]);
     const envelope = serializeAnnotationLedger(ledger);
     const source = body + envelope;
     const split = splitAnnotationLedger(source);
@@ -107,17 +107,17 @@ describe("annotation ledger envelope", () => {
     const body = "Body\n";
     const ledger = ledgerFor(body);
     const envelope = serializeAnnotationLedger(ledger).replaceAll("\n", "\r\n") + "\r\n";
-    const event = comment("preserved", 1);
+    const event = note("preserved", 1);
     const appended = appendAnnotationEventToEnvelope(envelope, event);
     expect(appended.replace(serializeAnnotationEvent(event) + "\r\n", "")).toBe(envelope);
     expect(parseAnnotationLedger(appended).events).toEqual([event]);
   });
 
   test("rejects acknowledgements beyond or below the actor watermark", () => {
-    const first = comment("first", 1);
+    const first = note("first", 1);
     const tooFar = { type: "ack", id: "ack-gap", seq: 100, actor: "assistant", throughSeq: 99, bodyRevision: bodyRevision("body"), createdAt: "now" } as const;
     expect(() => serializeAnnotationLedger(ledgerFor("", [first, tooFar]))).toThrow(/preceding ledger sequence/);
-    const second = { ...comment("second", 2), id: "c-2" };
+    const second = { ...note("second", 2), id: "c-2" };
     const ack = { ...tooFar, id: "ack-1", seq: 3, throughSeq: 2 };
     const lower = { ...tooFar, id: "ack-2", seq: 4, throughSeq: 1 };
     expect(() => serializeAnnotationLedger(ledgerFor("", [first, second, ack, lower]))).toThrow(/lower an actor's watermark/);
@@ -139,7 +139,7 @@ describe("annotation ledger envelope", () => {
   });
 
   test("escapes every double hyphen before placing JSON inside HTML comments", () => {
-    const event = comment("The marker --> and a range -- must survive.");
+    const event = note("The marker --> and a range -- must survive.");
     const serialized = serializeAnnotationEvent(event);
     expect(serialized).not.toContain("--");
     expect(JSON.parse(serialized)).toEqual(event);
@@ -154,19 +154,19 @@ describe("annotation ledger envelope", () => {
 
   test("rejects an unescaped raw HTML-comment terminator and duplicate event ids", () => {
     const header = JSON.stringify(ledgerFor("", []).header);
-    const unsafe = `${ANNOTATION_START}\n${header}\n{"type":"comment","id":"c-1","seq":1,"actor":"hart","createdAt":"now","anchor":{"exact":"x --> y","prefix":"","suffix":"","projectionStart":0,"projectionEnd":1,"bodyRevision":"${bodyRevision("body")}"},"body":"x"}\n${ANNOTATION_END}`;
+    const unsafe = `${ANNOTATION_START}\n${header}\n{"type":"note","id":"c-1","seq":1,"actor":"hart","createdAt":"now","anchor":{"exact":"x --> y","prefix":"","suffix":"","projectionStart":0,"projectionEnd":1,"bodyRevision":"${bodyRevision("body")}"},"body":"x"}\n${ANNOTATION_END}`;
     expect(() => splitAnnotationLedger(unsafe)).toThrow(/unescaped HTML-comment terminator/);
 
-    const first = comment("first");
-    const duplicate = { ...comment("second", 2), id: first.id };
+    const first = note("first");
+    const duplicate = { ...note("second", 2), id: first.id };
     expect(() => serializeAnnotationLedger(ledgerFor("", [first, duplicate]))).toThrow(/Duplicate annotation event id/);
-    expect(appendAnnotationEvent(ledgerFor("", [first]), { ...comment("second", 2), id: "c-2" }).events).toHaveLength(2);
+    expect(appendAnnotationEvent(ledgerFor("", [first]), { ...note("second", 2), id: "c-2" }).events).toHaveLength(2);
   });
 });
 
 describe("annotation event state", () => {
   test("derives immutable edits and deletes without losing event history", () => {
-    const first = comment("Original", 1);
+    const first = note("Original", 1);
     const events: AnnotationEvent[] = [
       first,
       { type: "reply", id: "r-2", seq: 2, threadId: first.id, actor: "assistant", createdAt: "now", body: "Reply" },
@@ -176,15 +176,15 @@ describe("annotation event state", () => {
     ];
     const state = deriveAnnotationState(ledgerFor("body", events));
     expect(state.events).toHaveLength(5);
-    expect(state.threads[0].comment.body).toBe("Revised");
+    expect(state.threads[0].note.body).toBe("Revised");
     expect(state.threads[0].replies).toHaveLength(0);
-    expect(state.pending("codex").map((item) => item.event.type)).toEqual(["comment", "reply", "edit", "edit", "delete"]);
+    expect(state.pending("codex").map((item) => item.event.type)).toEqual(["note", "reply", "edit", "edit", "delete"]);
   });
 
   test("derives threads, resolution, acknowledgements, and actor-specific pending events", () => {
     const body = "body";
     const events: AnnotationEvent[] = [
-      comment("Please clarify.", 1, "hart"),
+      note("Please clarify.", 1, "hart"),
       { type: "reply", id: "r-2", seq: 2, threadId: "c-1", actor: "codex", createdAt: "2026-08-28T00:00:02.000Z", body: "Done." },
       { type: "resolve", id: "x-3", seq: 3, threadId: "c-1", actor: "codex", createdAt: "2026-08-28T00:00:03.000Z" },
       { type: "reopen", id: "x-4", seq: 4, threadId: "c-1", actor: "hart", createdAt: "2026-08-28T00:00:04.000Z" },

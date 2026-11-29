@@ -16,7 +16,7 @@ export function createChangeReviewMenu(options: {
   onAgentMenu?: (id: string, x: number, y: number) => void;
   getView: () => EditorView | null;
   closeMenus: () => void;
-  onComment: (view: EditorView, hunk: Hunk) => void;
+  onNote: (view: EditorView, hunk: Hunk) => void;
 }) {
   const paired = createDoubleSecondaryTap();
   let lastHunk: Hunk | undefined;
@@ -72,7 +72,7 @@ export function createChangeReviewMenu(options: {
       });
       return [
         ...headings,
-        { label: "Add note", icon: reviewNoteIconSvg, run: () => options.onComment(view, hunk) },
+        { label: "Add note", icon: reviewNoteIconSvg, run: () => options.onNote(view, hunk) },
         { label: before ? "Show current wording" : "Show earlier wording", icon: iconSvg(before ? "circle-chevrons-right" : "circle-chevrons-left"), run: () => toggleHunks(view, [hunk]) },
         { label: "Mark seen", icon: iconSvg("check-check"), run: () => markHunkSeen(view, hunk) },
         { label: "Revert this change", icon: iconSvg("undo-2"), run: () => revertHunk(view, hunk) },

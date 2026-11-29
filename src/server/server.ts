@@ -285,7 +285,7 @@ function textBody(body: Record<string, unknown>): string | undefined {
 }
 
 function eventType(value: unknown): value is AnnotationEventInput["type"] {
-  return value === "comment" || value === "reply" || value === "resolve" || value === "reopen" || value === "edit" || value === "delete" || value === "reanchor" || value === "ack";
+  return value === "note" || value === "reply" || value === "resolve" || value === "reopen" || value === "edit" || value === "delete" || value === "reanchor" || value === "ack";
 }
 
 function selectEvent(body: Record<string, unknown>, forcedType?: string): AnnotationEventInput {
@@ -455,7 +455,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return operation;
   };
   function validateAppearance(base: AppPreferences, body: Record<string, unknown>) {
-    try { return updatePreferences(base, { uiScale: body.uiScale, railWidth: body.railWidth, folioWidth: body.folioWidth, commentTextSize: body.commentTextSize, defaultDocumentZoom: body.defaultDocumentZoom }); }
+    try { return updatePreferences(base, { uiScale: body.uiScale, railWidth: body.railWidth, folioWidth: body.folioWidth, noteTextSize: body.noteTextSize, defaultDocumentZoom: body.defaultDocumentZoom }); }
     catch (cause) { throw invalidRequest((cause as Error).message); }
   }
   function previewScale(body: Record<string, unknown>) {
@@ -744,7 +744,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return { ...snapshot, instanceId, ...listenerNotice() };
   }
   function folioPreferences(value: ReturnType<typeof displayPreferences>) {
-    return { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, commentTextSize: value.commentTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 };
+    return { ...folioTheme({ theme: value.theme, design: value.customThemes?.find(theme => theme.id === value.theme) }), uiScale: value.uiScale ?? 1, committedUiScale: value.committedUiScale, noteTextSize: value.noteTextSize ?? 16, defaultDocumentZoom: value.defaultDocumentZoom ?? 100 };
   }
 
   let releaseNotesOpening = false;
@@ -891,7 +891,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return { agentId: receiver.slice(6), hostId: subscription.hostId };
   };
   /**
-   * A press, carrying the agent's review: every new comment with its passage, as `review`
+   * A press, carrying the agent's review: every new note with its passage, as `review`
    * returns it, with no size limit. A document that can't be read is no reason to refuse the press;
    * the Go then carries no review and the agent reads it itself. The review counts as shown once
    * the Go arrives (`goProgress`), in the order it was taken. The human's `request`, a note on the
@@ -1180,7 +1180,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    */
 
   /**
-   * A review event: comment, reply, resolve, reopen, edit, delete, reanchor or acknowledge.
+   * A review event: note, reply, resolve, reopen, edit, delete, reanchor or acknowledge.
    * `acknowledgesThrough`, for an agent's reply, is how far it acknowledges its thread.
    */
   async function appendReview(documentId: string, body: Record<string, unknown>, action: string, acknowledgesThrough?: number): Promise<MutationDocumentSnapshot> {
@@ -1220,7 +1220,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return { signalId: signal.signalId, agentId, ...hostTurns.agents(documentId).find(s => s.agentId === agentId) };
   }
 
-  /** A Go's request is held to a comment's limit; a blank one is none. */
+  /** A Go's request is held to a note's limit; a blank one is none. */
   function turnRequest(value: unknown): string | undefined {
     if (value === undefined || value === null) return undefined;
     if (typeof value !== "string" || Buffer.byteLength(value) > INPUT_LIMITS.review) throw invalidRequest("A Go's request must be text within a note's byte limit.");
@@ -1244,7 +1244,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     thread: body => withControlDocument(body, async ({ documentId }) => {
       const thread = agentReads.thread({ documentId }, await service.source(documentId), body.thread, { actor: body.actor, continuation: body.continuation, limit: body.limit, maxBytes: body.maxBytes, beforeSequence: body.beforeSequence });
       if (!thread.visual) return thread;
-      // A comment on an image or diagram: the picture with its region marked, a PNG in the private store.
+      // A note on an image or diagram: the picture with its region marked, a PNG in the private store.
       const image = await service.visual(documentId, body.thread).then(result => result.artifact, () => undefined);
       return image ? { ...thread, image } : thread;
     }),
@@ -1265,9 +1265,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     note: body => withControlDocument(body, async ({ documentId }) => {
       const doc = await service.read(documentId), actor = body.actor as string;
       const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix });
-      const repeat = !isHumanId(actor) && agentReads.repeatedComment({ documentId }, actor, anchor, body.body, doc.body, now() - REPEAT_WINDOW_MS);
+      const repeat = !isHumanId(actor) && agentReads.repeatedNote({ documentId }, actor, anchor, body.body, doc.body, now() - REPEAT_WINDOW_MS);
       if (repeat) return { news: REPEATED.note, thread: repeat };
-      const saved = await appendReview(documentId, { actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision }, "comment");
+      const saved = await appendReview(documentId, { actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision }, "note");
       return { thread: saved.mutation.appliedEventId };
     }),
     acknowledge: async body => {
@@ -1533,7 +1533,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (action && request.method === "POST") return json(await appendReview(documentId, await requestJson(request), action));
       if (apiPath === "/annotations" && request.method === "POST") {
         const body = await requestJson(request);
-        if (body.type !== "comment" && body.type !== "reanchor") throw invalidRequest("Post a note or a reanchor here.");
+        if (body.type !== "note" && body.type !== "reanchor") throw invalidRequest("Post a note or a reanchor here.");
         return json(await appendReview(documentId, body, body.type));
       }
       if (apiPath === "/events" && request.method === "GET") {

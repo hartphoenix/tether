@@ -101,7 +101,7 @@ A new change outside Tether's folders goes to the maintainer first, because the 
 
 **Applying this page needs no approval.** A new route that changes state gets the Origin check. A new way of displaying document content keeps script from running. This is ordinary work.
 
-**Write the reason beside the check.** When you add or change a security check, say in a comment which caller above it defends against, what action it stops, and which ordinary use it could also refuse. An existing check with no stated reason is not wrong for that. Find its reason in the Git history, the tests and this page before you judge it. A test that asserts a check shows what the code does, not that the check is needed.
+**Write the reason beside the check.** When you add or change a security check, say in a note which caller above it defends against, what action it stops, and which ordinary use it could also refuse. An existing check with no stated reason is not wrong for that. Find its reason in the Git history, the tests and this page before you judge it. A test that asserts a check shows what the code does, not that the check is needed.
 
 **If you believe an attack gets past the checks on this page,** do not add a new kind of check on your own. Describe the attack: which caller in the table carries it out, the steps, what the caller reads or changes, the smallest change that would stop it, and what ordinary use that change would cost. Give that to the maintainer, who decides. The reason: checks added against attacks that nobody had described have refused users their own documents after a reboot or a checkout, and stopped no one.
 

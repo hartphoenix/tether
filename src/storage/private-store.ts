@@ -216,7 +216,7 @@ export class PrivateStore {
         throw new PrivateStoreConflictError("The conversation changed before this mutation was applied.");
       }
       if (input.expectedThreadSequence !== undefined) {
-        const threadId = input.event.type === "comment" || input.event.type === "ack" ? null : input.event.threadId;
+        const threadId = input.event.type === "note" || input.event.type === "ack" ? null : input.event.threadId;
         const latest = threadId ? deriveAnnotationState(events).byThread.get(threadId)?.latestEvent.seq : undefined;
         if (latest !== input.expectedThreadSequence) throw new PrivateStoreConflictError("The thread changed before this mutation was applied.");
       }

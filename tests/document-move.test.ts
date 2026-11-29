@@ -14,7 +14,7 @@ async function fixture() {
   const store = new PrivateStore(join(root, "private.sqlite"));
   const service = new DocumentService({ store }); const session = await service.open(path);
   const doc = await service.read(session.documentId);
-  await service.appendEvent({ type: "comment",  documentId: session.documentId, actor: "hart", body: "Keep me", operationId: "seed", expectedBodyRevision: doc.bodyRevision, anchor: { exact: "Title", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: doc.bodyRevision } });
+  await service.appendEvent({ type: "note",  documentId: session.documentId, actor: "hart", body: "Keep me", operationId: "seed", expectedBodyRevision: doc.bodyRevision, anchor: { exact: "Title", prefix: "", suffix: "", projectionStart: 0, projectionEnd: 5, bodyRevision: doc.bodyRevision } });
   return { root, path, target: join(root, "moved.md"), store, service, session };
 }
 

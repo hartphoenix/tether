@@ -88,7 +88,7 @@ try {
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(() => (window as any).sent.at(-1).text), 'plain before restoration');
   for (const mode of ['Enter', 'button', 'alternate-queue']) {
-    await page.evaluate(mode => { const w = window as any; w.stop(); w.seed(`comment ${mode}`); w.stop = w.start(); }, mode);
+    await page.evaluate(mode => { const w = window as any; w.stop(); w.seed(`note ${mode}`); w.stop = w.start(); }, mode);
     await page.waitForTimeout(100);
     await input.fill(`message ${mode}`);
     if (mode === 'Enter') await input.press('Enter');
@@ -97,7 +97,7 @@ try {
     if (mode === 'alternate-queue') {
       await page.waitForFunction(() => (window as any).q.read((window as any).agent).length === 1);
       const row = await page.evaluate(() => (window as any).q.read((window as any).agent)[0]);
-      assert.match(row.text, /comment alternate-queue/);
+      assert.match(row.text, /note alternate-queue/);
       await page.evaluate(async actions => {
         const w = window as any, native = w.__r(actions), row = w.q.read(w.agent)[0];
         await native.sendQueuedComposerMessageNow({ agentId: w.agent, messageId: row.id, queue: w.q,
@@ -108,7 +108,7 @@ try {
       assert.equal(sent.text, row.text); assert.equal(sent.options.activeTurnBehavior, 'interrupt');
       assert.equal(sent.options.attachments.length, 1); assert.ok(!JSON.stringify(sent).includes('tether-annotation-batch'));
     } else {
-      await page.waitForFunction(mode => (window as any).sent.at(-1).text.includes(`comment ${mode}`), mode);
+      await page.waitForFunction(mode => (window as any).sent.at(-1).text.includes(`note ${mode}`), mode);
       const pair = await page.evaluate(() => { const w = window as any; return [w.optimistic.at(-1), w.sent.at(-1)]; });
       assert.equal(pair[0].text, pair[1].text); assert.equal(pair[1].options.attachments[0].id, 'fixture');
       assert.equal(pair[1].options.activeTurnBehavior, 'steer');

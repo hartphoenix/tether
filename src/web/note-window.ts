@@ -1,12 +1,12 @@
 import { bindSubmitShortcut } from './submit-shortcut';
 import { pasteTextInput } from './text-paste';
 
-/** Shared reader/chat comment form. Owners supply persistence and placement. */
-export function createCommentWindow(options: {
+/** Shared reader/chat note form. Owners supply persistence and placement. */
+export function createNoteWindow(options: {
   body?: string;
   editing?: boolean;
   allowEmpty?: boolean;
-  /** The submit button's label, when it does more than save a comment. */
+  /** The submit button's label, when it does more than save a note. */
   submitLabel?: string;
   /** Save edits typed during an in-flight save before considering it complete. */
   drainChanges?: boolean;
@@ -16,7 +16,7 @@ export function createCommentWindow(options: {
   onSaved?: (body: string) => void;
 }) {
   const node = document.createElement('section');
-  node.className = 'tether-comment-surface';
+  node.className = 'tether-note-surface';
   node.setAttribute('role', 'dialog');
   node.setAttribute('aria-label', options.editing ? 'Edit note' : 'Note');
   const form = document.createElement('form');
@@ -25,8 +25,8 @@ export function createCommentWindow(options: {
   field.setAttribute('aria-label', 'Note');
   field.addEventListener('paste', pasteTextInput);
   const error = document.createElement('p');
-  error.className = 'tether-comment-error'; error.setAttribute('role', 'status'); error.hidden = true;
-  const actions = document.createElement('div'); actions.className = 'tether-comment-actions';
+  error.className = 'tether-note-error'; error.setAttribute('role', 'status'); error.hidden = true;
+  const actions = document.createElement('div'); actions.className = 'tether-note-actions';
   const button = (label: string, classes = '') => {
     const value = document.createElement('button'); value.type = 'button';
     value.className = `tether-button ${classes}`.trim(); value.textContent = label;

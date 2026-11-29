@@ -49,7 +49,7 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       const connected = async (step: () => Promise<unknown>) => { const { token } = daemon.hostTurns.lease('local', host, 'chat-fixture'); try { await step(); } finally { daemon.hostTurns.release('local', host, token); } };
       await connected(() => cli(['add', path, '--name', `Builder ${name}`], name, host));
       const grant = await daemon.service.open(path), body = await daemon.service.read(grant.documentId);
-      await daemon.service.appendEvent({ type: "comment",  documentId: grant.documentId, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
+      await daemon.service.appendEvent({ type: "note",  documentId: grant.documentId, actor: roleId, body: 'Open my current chat from this signature.', anchor: { exact: 'A passage for review.', prefix: '', suffix: '', projectionStart: 11, projectionEnd: 32, bodyRevision: body.bodyRevision }, expectedBodyRevision: body.bodyRevision, operationId: name });
       let page = await context.newPage();
       page.setDefaultTimeout(12000);
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -63,7 +63,7 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
         await page.locator('.ProseMirror').waitFor();
         // A view restores its drawer once it's interactive; open it only if it came back closed.
         await page.waitForFunction(() => !document.querySelector<HTMLElement>('#editor')?.inert);
-        if (await page.locator('.wm-annotation-rail[data-open="true"]').count() === 0) await page.locator('#comment').click();
+        if (await page.locator('.wm-annotation-rail[data-open="true"]').count() === 0) await page.locator('#note').click();
       };
       let go = page.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button');
       let chat = page.getByRole('menuitem', { name: 'Go to agent chat', exact: true });

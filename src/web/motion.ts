@@ -64,7 +64,7 @@ export function smoothScroll(node: HTMLElement, top: number, left = node.scrollL
 /** Observe only the mounting surface when a page contains several modules. */
 export function installMenuMotion(doc: Document, root: HTMLElement = doc.body): () => void {
   const win = doc.defaultView!;
-  const selector = '.wm-theme-menu,.wm-zoom-menu,.wm-file-menu,.wm-comment-popover,.wm-tool-overflow-menu,.top-bar-heading-dropdown,.language-picker,.organization-panel,[data-folio-id="row-menu"],[data-folio-id="app-menu"]';
+  const selector = '.wm-theme-menu,.wm-zoom-menu,.wm-file-menu,.wm-note-popover,.wm-tool-overflow-menu,.top-bar-heading-dropdown,.language-picker,.organization-panel,[data-folio-id="row-menu"],[data-folio-id="app-menu"]';
   const visible = new WeakSet<Element>();
   const animations = new Map<Element, Animation>();
   const scan = () => {

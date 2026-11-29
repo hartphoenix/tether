@@ -40,4 +40,4 @@
   height: calc(20px * var(--wm-thread-ui-scale));
 }
 
-.wm-comment-popover { --wm-thread-ui-scale: var(--wm-ui-scale, 1); }
+.wm-note-popover { --wm-thread-ui-scale: var(--wm-ui-scale, 1); }

@@ -19,7 +19,7 @@ export async function rememberUploadedImage(source: string, file: File): Promise
 export function uploadedImageRevision(source: string): string | undefined {
   return uploadedImages.get(source)?.revision;
 }
-// CORS is attempted during the initial display load, never when commenting.
+// CORS is attempted during the initial display load, never when adding notes.
 // Failed CORS loads retain the ordinary image URL and normal browser viewing.
 const remoteImages = new Map<string, Promise<string>>();
 let remoteBytes = 0, generation = 0;

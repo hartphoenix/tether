@@ -31,7 +31,7 @@
   align-items: center;
 }
 
-.wm-empty-comments { margin: 8px 2px; color: var(--wm-annotation-muted); font-size: calc(12px * var(--wm-thread-ui-scale, 1)); }
+.wm-empty-notes { margin: 8px 2px; color: var(--wm-annotation-muted); font-size: calc(12px * var(--wm-thread-ui-scale, 1)); }
 
 .wm-orphan-group h3 {
   margin: 0;
@@ -88,7 +88,7 @@
 /* Code lines are shorter than prose; raise the badge without growing the line. */
 .cm-line .wm-annotation-count { vertical-align: baseline; }
 
-.wm-comment-popover {
+.wm-note-popover {
   position: fixed;
   z-index: 31;
   max-height: min(560px, calc(100vh - 24px));
@@ -135,7 +135,7 @@
 :root[data-wm-theme$="-dark"] .wm-annotation-textarea:where(:not(.tether-reply textarea)),
 :root[data-wm-theme$="-dark"] .wm-button:where(:not(.tether-button)) { color: #eee8df; background: #302a24; border-color: #64584d; }
 :root[data-wm-theme$="-dark"] .wm-footnote-popover { color: #eee8df; }
-/* The new comment window can be dragged; the selection tooltip steps aside while it's open. */
-.wm-comment-popover.wm-draggable { cursor: move; }
-.wm-comment-popover.wm-draggable textarea { cursor: auto; }
+/* The new note window can be dragged; the selection tooltip steps aside while it's open. */
+.wm-note-popover.wm-draggable { cursor: move; }
+.wm-note-popover.wm-draggable textarea { cursor: auto; }
 body:has(> .wm-annotation-composer) .milkdown .milkdown-toolbar { display: none; }

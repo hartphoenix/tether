@@ -59,14 +59,14 @@ test('shared review-note and footnote composers validate and submit with the key
     const notices: string[] = [];
     const ui = createSelectionUi({ onNotice: message => notices.push(message) });
     if (kind === 'review') ui.openReviewNote(view); else ui.openFootnote(view);
-    const surface = win.document.querySelector('.tether-comment-surface')!;
+    const surface = win.document.querySelector('.tether-note-surface')!;
     const field = surface.querySelector('textarea')!;
     const submit = () => field.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
     submit();
-    expect(win.document.querySelector('.tether-comment-surface')).not.toBeNull();
+    expect(win.document.querySelector('.tether-note-surface')).not.toBeNull();
     expect(state.doc.eq(doc)).toBe(true);
     field.value = 'A useful note.'; submit();
-    expect(win.document.querySelector('.tether-comment-surface')).toBeNull();
+    expect(win.document.querySelector('.tether-note-surface')).toBeNull();
     expect(state.doc.firstChild!.textContent).toBe('Selected words remain.');
     expect(state.doc.lastChild!.type.name).toBe('footnote_definition');
     expect(state.doc.lastChild!.textContent).toBe('A useful note.');

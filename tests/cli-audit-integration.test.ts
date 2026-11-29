@@ -13,7 +13,7 @@ async function fixture() {
   const path = join(root, "source.md"); await writeFile(path, "# Title\n\nFirst repeated phrase.\n\nSecond repeated phrase.\n");
   const config = resolveConfig({ profile: "test", runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
   const daemon = createDaemon({ config, startupGraceMs: 600000 }); daemons.push(daemon); await daemon.ready;
-  const cli = async (args: string[], body = "Comment body") => {
+  const cli = async (args: string[], body = "Note body") => {
     const result = await runCli(args, { config, readBody: async () => body });
     if (!result.response.ok) throw new Error(JSON.stringify(result.response));
     return result.response.data as any;
@@ -21,13 +21,13 @@ async function fixture() {
   return { root, path, config, daemon, cli };
 }
 
-test("a comment picks a repeated passage by its words around it, and the conversation follows a recorded move", async () => {
+test("a note picks a repeated passage by its words around it, and the conversation follows a recorded move", async () => {
   const f = await fixture();
   const ambiguous = await runCli(["note", f.path, "--quote", "repeated phrase", "--body", "Which?"], { config: f.config });
   expect(ambiguous.exitCode).toBe(1);
   expect((ambiguous.response as any).error).toMatchObject({ code: "quote_ambiguous", details: { candidates: [expect.objectContaining({ prefix: expect.any(String) }), expect.objectContaining({ prefix: expect.any(String) })] } });
-  const comment = await f.cli(["note", f.path, "--quote", "repeated phrase", "--prefix", "Second ", "--body", "This one."]);
-  const thread = comment.thread as string;
+  const note = await f.cli(["note", f.path, "--quote", "repeated phrase", "--prefix", "Second ", "--body", "This one."]);
+  const thread = note.thread as string;
   expect((await f.cli(["thread", f.path, thread])).quote).toBe("repeated phrase");
   await f.cli(["reply", f.path, thread, "--body", "A reply."]);
   expect((await f.cli(["review", f.path, "--all"])).threads.map((item: any) => item.id)).toEqual([thread]);

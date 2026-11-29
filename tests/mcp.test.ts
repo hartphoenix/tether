@@ -166,7 +166,7 @@ test("an issued agent's name cannot be reclaimed by a new MCP conversation", asy
   expect((await call("review", { doc, agent: first.agent })).isError).toBeUndefined();
 });
 
-test("a comment on a diagram reads whole, with its image", async () => {
+test("a note on a diagram reads whole, with its image", async () => {
   const { daemon, doc, call, config } = await fixture();
   const source = "flowchart LR\n A --> B", body = "Before\n\n```mermaid\n" + source + "\n```\n\nAfter\n";
   await writeFile(doc, body);
@@ -179,7 +179,7 @@ test("a comment on a diagram reads whole, with its image", async () => {
     evidence: hash, width: 30, height: 20, region, targets,
   } };
   const grant = await daemon.service.open(doc);
-  const created = await daemon.service.appendEvent({ documentId: grant.documentId, type: "comment", actor: "human", body: "Check node ".repeat(2000), anchor, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString("base64") });
+  const created = await daemon.service.appendEvent({ documentId: grant.documentId, type: "note", actor: "human", body: "Check node ".repeat(2000), anchor, expectedBodyRevision: revision, currentVisualRevision: hash, evidenceData: png.toString("base64") });
   const id = (created.annotations.threads[0] as import("../src/core/annotation-ledger").DerivedThread).id;
   const thread = (await call("thread", { doc, thread: id })).data;
   expect(thread).toMatchObject({ id, visual: "mermaid", quote: source, messages: [{ author: "you", body: "Check node ".repeat(2000) }] });

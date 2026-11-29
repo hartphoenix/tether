@@ -104,7 +104,7 @@ try {
   assert.equal(await page.evaluate(() => document.querySelector(".ProseMirror") === (window as any).__liveEditor), true);
   assert.deepEqual(await page.evaluate(() => ({ text: window.getSelection()?.anchorNode?.textContent, offset: window.getSelection()?.anchorOffset })), selection);
   assert.equal(requests.filter(p => p.endsWith("/bootstrap")).length, 0, "mounted editor never bootstraps again");
-  assert(!requests.some(p => /\/api\/(save|comment|reply)$/.test(p)), "reconnect replays no mutation");
+  assert(!requests.some(p => /\/api\/(save|note|reply)$/.test(p)), "reconnect replays no mutation");
   assert.deepEqual(await page.evaluate(() => ({ scroll: document.querySelector(".wm-document-scroll")!.scrollTop, zoom: document.querySelector("#zoom-label")!.textContent })), position);
   const reconnectMs = Math.round(recoveredAt - availableAt);
   // A renderer reconstruction recovers the draft through its scoped persisted view.
