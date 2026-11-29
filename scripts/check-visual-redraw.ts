@@ -31,13 +31,12 @@ try {
   const body = '# Offscreen redraw\n\n' + 'Context paragraph.\n\n'.repeat(100) + '```mermaid\nflowchart LR\n A[Repeated first diagram node with long wording] --> B[Repeated second diagram node with long wording]\n B --> C[Repeated third diagram node with long wording]\n```\n';
   await writeFile(path, body);
   const grant = await daemon.service.open(path), snapshot = await daemon.service.read(grant.documentId);
-  // The reader's Content-Security-Policy (19da6e2) refuses inline scripts; this test injects its capture helper.
-  const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, bypassCSP: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 700 } });
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator('.milkdown-code-block').scrollIntoViewIfNeeded();
   await page.locator('#editor .wm-mermaid > svg').waitFor();
-  await page.addScriptTag({ content: captureScript });
+  await page.evaluate(captureScript); // The reader's CSP (19da6e2) refuses an inline script tag.
   const capture: Awaited<ReturnType<typeof captureVisual>> = await page.evaluate(() => (window as any).captureVisual(document.querySelector('#editor .wm-mermaid > svg')));
   const originalBox = await page.locator('#editor .wm-mermaid > svg').getAttribute('viewBox');
   const wideRendering = await page.locator('#editor .wm-mermaid > svg').evaluate(svg => svg.outerHTML);

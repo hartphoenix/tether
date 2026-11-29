@@ -49,14 +49,13 @@ try {
       const grant = await daemon.service.open(path);
       const snapshot = await daemon.service.read(grant.documentId);
       const { projection, blocks } = markdownProjectionDetails(snapshot.body);
-      // The reader's Content-Security-Policy (19da6e2) refuses inline scripts; this test injects its capture helper.
-      const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, bypassCSP: true });
+      const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
       page.setDefaultTimeout(15000);
       page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
       await page.goto((await daemon.launchView(grant.documentId)).url);
       await page.locator('.wm-mermaid svg').waitFor();
-      await page.addScriptTag({ content: captureScript });
+      await page.evaluate(captureScript); // The reader's CSP (19da6e2) refuses an inline script tag.
       await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
       const ids: Record<string, string[]> = {};
       for (const kind of ['image', 'mermaid'] as const) {
