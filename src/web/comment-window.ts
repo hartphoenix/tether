@@ -18,11 +18,11 @@ export function createCommentWindow(options: {
   const node = document.createElement('section');
   node.className = 'tether-comment-surface';
   node.setAttribute('role', 'dialog');
-  node.setAttribute('aria-label', options.editing ? 'Edit comment' : 'Comment');
+  node.setAttribute('aria-label', options.editing ? 'Edit note' : 'Note');
   const form = document.createElement('form');
   const field = document.createElement('textarea');
-  field.rows = 3; field.defaultValue = options.body ?? ''; field.placeholder = 'Comment...';
-  field.setAttribute('aria-label', 'Comment');
+  field.rows = 3; field.defaultValue = options.body ?? ''; field.placeholder = 'Note...';
+  field.setAttribute('aria-label', 'Note');
   field.addEventListener('paste', pasteTextInput);
   const error = document.createElement('p');
   error.className = 'tether-comment-error'; error.setAttribute('role', 'status'); error.hidden = true;
@@ -32,7 +32,7 @@ export function createCommentWindow(options: {
     value.className = `tether-button ${classes}`.trim(); value.textContent = label;
     return value;
   };
-  const cancel = button('Cancel'), submit = button(options.submitLabel ?? (options.editing ? 'Save' : 'Comment'), 'primary');
+  const cancel = button('Cancel'), submit = button(options.submitLabel ?? (options.editing ? 'Save' : 'Add note'), 'primary');
   submit.type = 'submit'; actions.append(cancel, submit);
   const remove = options.editing && options.onDelete ? button('Delete', 'danger') : undefined;
   if (remove) actions.prepend(remove);
@@ -46,7 +46,7 @@ export function createCommentWindow(options: {
     for (const value of actions.querySelectorAll('button')) value.setAttribute('aria-busy', String(!!pending));
   };
   const showError = (reason: unknown) => {
-    error.textContent = reason instanceof Error ? reason.message : 'Comment could not be saved.';
+    error.textContent = reason instanceof Error ? reason.message : 'Note could not be saved.';
     error.hidden = false;
   };
   const run = (operation: () => void | Promise<void>, committed: () => void): Promise<void> => {
@@ -62,7 +62,7 @@ export function createCommentWindow(options: {
     return run(async () => {
       do {
         body = field.value;
-        if (!options.allowEmpty && !body.trim()) throw new Error('A comment cannot be empty.');
+        if (!options.allowEmpty && !body.trim()) throw new Error('A note cannot be empty.');
         await options.onSave(body);
       } while (options.drainChanges && node.isConnected && !locked && field.value !== body);
     }, () => options.onSaved ? options.onSaved(body) : options.onClose());

@@ -85,7 +85,7 @@ try {
   await page.locator('[data-toolbar-item="comment"]').click();
   const composer = page.locator(".wm-comment-popover");
   await composer.locator("textarea").fill("A thread for the drawer");
-  await composer.getByRole("button", { name: "Comment", exact: true }).click();
+  await composer.getByRole("button", { name: "Add note", exact: true }).click();
   await composer.waitFor({ state: "hidden" });
 
   // An outside change the review draws nothing for is read where it's shown.

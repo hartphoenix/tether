@@ -43,7 +43,7 @@ export function createTurnControls(options: {
   compact?: boolean;
   /** A press; `request` is the human's note on the whole document for this turn. */
   request: (agentId: string, request?: string) => Promise<TurnPress>;
-  /** Give each agent's button a «+» («Add note») that opens the comment window, whose «Comment + Go» presses with the text as the request. Only the reader's threads drawer sets it. */
+  /** Give each agent's button a «+» («Add note») that opens the comment window, whose «Note + Go» presses with the text as the request. Only the reader's threads drawer sets it. */
   requests?: boolean;
   notice: (message: string) => void;
   identity?: IdentityLookup;
@@ -66,7 +66,7 @@ export function createTurnControls(options: {
     composer?.close();
     const close = () => { if (composer?.node === node) composer = undefined; node.remove(); trigger.focus({ preventScroll: true }); };
     const dialog = createCommentWindow({
-      submitLabel: 'Comment + Go', onClose: close,
+      submitLabel: 'Note + Go', onClose: close,
       onSave: async text => {
         if (!entry.agent || entry.agent.agentId !== agentId) throw new Error('This agent is no longer on the document.');
         if (entry.pending) throw new Error('A Go to this agent is still being sent. Try again in a moment.');
@@ -75,7 +75,7 @@ export function createTurnControls(options: {
     });
     const node = dialog.node;
     node.classList.add('wm-comment-popover', 'wm-turn-request');
-    node.setAttribute('aria-label', `Comment + Go: ${spokenName(entry.agent!)}`);
+    node.setAttribute('aria-label', `Note + Go: ${spokenName(entry.agent!)}`);
     node.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
     trigger.ownerDocument.body.append(node);
     // Placed once above the Go button, then it floats in place.

@@ -3,7 +3,7 @@
 
 # Tether
 
-Tether is a local Markdown editor that works with your coding agent. It's crafted to improve your focus even when agentic work gets complex. Highlight a passage, leave a comment, and get a reply beside the text.
+Tether is a local Markdown editor that works with your coding agent. It's crafted to improve your focus even when agentic work gets complex. Highlight a passage, leave a note, and get a reply beside the text.
 
 ## Install
 
@@ -28,7 +28,7 @@ Start a new Claude Code or Codex session to use Tether's tools. A session that w
 
 An agent can run the same line for you. Its own session started before the plugin existed, so you'll still need a new session. Its harness may also ask before the installer changes the agent's settings, or refuse. If any part fails, run `tether setup` in a terminal; it repairs whatever `tether doctor` reports missing.
 
-**To uninstall**, quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the `tether` command, Tether's plugin from Claude Code and Codex and the permission rule it added, Tether's plugin registration in Paseo and the login item. Your documents and comments stay, and so do Tether's own folders with its private data.
+**To uninstall**, quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the `tether` command, Tether's plugin from Claude Code and Codex and the permission rule it added, Tether's plugin registration in Paseo and the login item. Your documents and notes stay, and so do Tether's own folders with its private data.
 
 ### Opening documents
 
@@ -48,7 +48,7 @@ You might start a list of changes in the chat, losing your flow as you bounce be
 
 ### Threads that don't unravel
 
-**Tether** solves this with a workflow like Google Docs: highlight some text, write a question or todo, and keep going. Your comments collect in the sidebar, easy to find and edit. When you're ready, ask your agent to work through them. Its replies appear in those same threads, where you can keep discussing a point until you're satisfied.
+**Tether** solves this with a workflow like Google Docs: highlight some text, write a question or todo, and keep going. Your notes collect in the sidebar, easy to find and edit. When you're ready, ask your agent to work through them. Its replies appear in those same threads, where you can keep discussing a point until you're satisfied.
 
 Click **Resolve** on any thread you're done with to hide it. Quit the session and resume later with a different agent; anything unfinished will be there when you come back. A file organizer with custom filters keeps multi-draft projects moving.
 
@@ -74,7 +74,7 @@ The reader includes Tether Light, Tether Dark, Light Treason, and Dark Academia,
 
 ### Your files and conversations
 
-Tether includes a WYSIWYG Markdown editor; any change to the document body saves automatically in that file. The app stores comments separately on your machine; opening or commenting on a file doesn't change its Markdown. Sharing the file alone doesn't share its comments. A `.tether` export lets you share the document with its open threads.
+Tether includes a WYSIWYG Markdown editor; any change to the document body saves automatically in that file. The app stores notes separately on your machine; opening a file or adding notes to it doesn't change its Markdown. Sharing the file alone doesn't share its notes. A `.tether` export lets you share the document with its open threads.
 
 ## Your agent and Tether
 

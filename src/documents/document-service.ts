@@ -374,8 +374,8 @@ export class DocumentService {
       } catch (error) { if (error instanceof PrivateStoreConflictError) throw new DocumentConflictError(error.message); throw error; }
       if (eventInput.type === "reanchor" && input.expectedThreadSequence === undefined) throw new DocumentConflictError("Reanchoring requires the current thread sequence.");
       if (eventInput.type === "comment" || eventInput.type === "reanchor") {
-        if (!expectedBody) throw new DocumentConflictError("A comment requires the body revision returned by its completed save.");
-        if (!eventInput.anchor || eventInput.anchor.bodyRevision !== revision) throw new DocumentConflictError("The comment anchor does not match the current body revision.");
+        if (!expectedBody) throw new DocumentConflictError("A note requires the body revision returned by its completed save.");
+        if (!eventInput.anchor || eventInput.anchor.bodyRevision !== revision) throw new DocumentConflictError("The note's anchor does not match the current body revision.");
       }
       if (expectedBody !== undefined && expectedBody !== revision) throw new DocumentConflictError("The document body changed before this annotation was appended.", { currentBodyRevision: revision });
       if (eventInput.type === "reanchor" && !eventInput.anchor?.visual && resolveAnchor(eventInput.anchor!, markdownProjection(source), revision).status !== "resolved") throw new DocumentConflictError("The replacement quote is missing or ambiguous.");

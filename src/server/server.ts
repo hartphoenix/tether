@@ -1223,7 +1223,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   /** A Go's request is held to a comment's limit; a blank one is none. */
   function turnRequest(value: unknown): string | undefined {
     if (value === undefined || value === null) return undefined;
-    if (typeof value !== "string" || Buffer.byteLength(value) > INPUT_LIMITS.review) throw invalidRequest("A Go's request must be text within a comment's byte limit.");
+    if (typeof value !== "string" || Buffer.byteLength(value) > INPUT_LIMITS.review) throw invalidRequest("A Go's request must be text within a note's byte limit.");
     return value.trim() ? value : undefined;
   }
 

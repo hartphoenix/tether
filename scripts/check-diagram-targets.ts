@@ -44,8 +44,8 @@ try {
   assert(b.x > a.x + a.width, 'Wide copied fixture must lay out left to right');
   await page.mouse.move(a.x - 6, Math.min(a.y, b.y) - 6); await page.mouse.down();
   await page.mouse.move(b.x + b.width + 6, Math.max(a.y + a.height, b.y + b.height) + 6, { steps: 5 }); await page.mouse.up();
-  await viewer.getByRole('textbox', { name: 'Comment', exact: true }).fill('Two nodes drawn in the viewer');
-  await viewer.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
+  await viewer.getByRole('textbox', { name: 'Note', exact: true }).fill('Two nodes drawn in the viewer');
+  await viewer.locator('.wm-region-composer').getByRole('button', { name: 'Add note', exact: true }).click();
   await viewer.getByText('Saved', { exact: true }).waitFor();
   const created = ((await daemon.service.read(grant.documentId)).annotations.threads as DerivedThread[])[0]!;
   const visual = created.anchor.visual;

@@ -1,6 +1,6 @@
 # Tether documentation
 
-Try your first comment exchange with the [getting-started guide](getting-started.md).
+Try your first exchange of notes with the [getting-started guide](getting-started.md).
 
 ## Using Tether
 
@@ -16,7 +16,7 @@ Try your first comment exchange with the [getting-started guide](getting-started
 
 ## Using the CLI and API
 
-The [CLI reference](reference/cli.md) covers reviewing comments and working with files. [Protocol details](reference/protocol.md) cover pagination, diagnostics, limits and write guarantees. Run `tether <command> --help` for exact arguments. The [HTTP API](reference/http-api.md) describes the daemon's routes, its MCP tools for agents and its compatibility policy.
+The [CLI reference](reference/cli.md) covers reviewing notes and working with files. [Protocol details](reference/protocol.md) cover pagination, diagnostics, limits and write guarantees. Run `tether <command> --help` for exact arguments. The [HTTP API](reference/http-api.md) describes the daemon's routes, its MCP tools for agents and its compatibility policy.
 
 ## Release notes
 

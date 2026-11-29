@@ -245,7 +245,7 @@ async function topology(page: Page, scale: number) {
   check(await composer.locator('textarea').inputValue() === 'Keep this draft', 'comment lost input while repositioning');
   const formBox = await composer.boundingBox();
   check(formBox && formBox.x >= 0 && formBox.y >= 36 && formBox.x + formBox.width <= 1200 && formBox.y + formBox.height <= 800, 'comment outside canvas');
-  await composer.getByRole('button', { name: 'Comment', exact: true }).click();
+  await composer.getByRole('button', { name: 'Add note', exact: true }).click();
   check(await page.locator('.wm-annotation-highlight').count() > 0, 'comment highlight missing');
   await page.locator('.ProseMirror p').nth(25).scrollIntoViewIfNeeded();
   const readAnchor = await captureReadingAnchor(page);

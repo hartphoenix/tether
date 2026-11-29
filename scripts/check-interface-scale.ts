@@ -56,7 +56,7 @@ try {
       assert.equal(await scale.inputValue(), String(Math.round(expected * 100)));
       assert.equal(await scale.getAttribute('min'), '80'); assert.equal(await scale.getAttribute('max'), '180');
       assert.equal(await reader.locator('#zoom-slider').inputValue(), '100');
-      assert.equal(await reader.locator('#zoom-menu').getByRole('slider', { name: 'Comment text', exact: true }).inputValue(), '16');
+      assert.equal(await reader.locator('#zoom-menu').getByRole('slider', { name: 'Note text', exact: true }).inputValue(), '16');
       const settings = await context.newPage();
       await settings.goto((await controlRecentsLaunch(config)).url);
       await settings.goto(new URL('settings', settings.url()).href);

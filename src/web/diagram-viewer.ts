@@ -237,7 +237,7 @@ export const diagramViewer = $prose(() => new Plugin({
         block.addEventListener("gesturestart", pinch, { passive: false });
         const comment = document.createElement('button');
         comment.type = 'button'; comment.className = 'wm-visual-comment';
-        comment.innerHTML = reviewNoteIconSvg + 'Comment';
+        comment.innerHTML = reviewNoteIconSvg + 'Add note';
         comment.onclick = () => {
           const svg = block.querySelector<SVGSVGElement>('.wm-mermaid svg');
           if (!svg) return;
@@ -259,7 +259,7 @@ export const diagramViewer = $prose(() => new Plugin({
         if (!operations) continue;
         const comment = document.createElement('button');
         comment.type = 'button'; comment.className = 'operation-item wm-visual-comment';
-        comment.innerHTML = reviewNoteIconSvg + 'Comment';
+        comment.innerHTML = reviewNoteIconSvg + 'Add note';
         comment.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
         comment.onclick = event => {
           event.preventDefault(); event.stopPropagation();

@@ -606,7 +606,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       const view = currentView();
       const nextAnchor = anchor ?? (view ? captureAnchor(view) : null) ?? undefined;
       if (view && (!nextAnchor || !resolveAnchor(view.state.doc, nextAnchor))) {
-        onNotice("Couldn’t locate the selected passage. Select it again before commenting.");
+        onNotice("Couldn’t locate the selected passage. Select it again before adding a note.");
         return;
       }
       // Supplied quote anchors also become a live range while composing.
@@ -850,14 +850,14 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       },
       ...(thread && options.onDelete ? { onDelete: async () => {
         const latest = currentThread();
-        if (!latest) throw new Error("This comment has been received. Open its thread to edit it.");
+        if (!latest) throw new Error("This note has been received. Open its thread to edit it.");
         await options.onDelete!({ thread: latest, targetId: latest.id });
         if (composer === section) controller.clearThreadSelection();
       } } : {}),
       onSave: async body => {
         if (thread) {
           const latest = currentThread();
-          if (!latest || !options.onEdit) throw new Error("This comment has been received. Open its thread to edit it.");
+          if (!latest || !options.onEdit) throw new Error("This note has been received. Open its thread to edit it.");
           await options.onEdit({ thread: latest, targetId: latest.id, body });
           return;
         }
@@ -865,7 +865,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         const located = anchor ? (view ? currentAnchor(view.state.doc, anchor) : anchor) : (view ? captureAnchor(view) : null);
         // Re-locating the passage keeps the earlier wording a review comment was made on.
         const resolvedAnchor = located && anchor?.before ? { ...located, before: anchor.before } : located;
-        if (!resolvedAnchor) throw new Error("Couldn’t locate the selected passage. Close this comment and select it again.");
+        if (!resolvedAnchor) throw new Error("Couldn’t locate the selected passage. Close this note and select it again.");
 
         const submittedSelection = view?.state.selection;
         await onCreateComment({ body, anchor: resolvedAnchor });
@@ -957,14 +957,14 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const edit = createElement("button", "wm-inline-edit");
     edit.type = "button";
     edit.textContent = "Edit";
-    edit.setAttribute("aria-label", targetId === thread.id ? "Edit comment" : "Edit reply");
+    edit.setAttribute("aria-label", targetId === thread.id ? "Edit note" : "Edit reply");
     const canEdit = () => targetId === thread.id && canEditUnreceived(state.threads.find(candidate => candidate.id === thread.id) ?? thread);
     if (canEdit()) header.append(edit);
     // Receipt may carry an already-started edit here without offering a new Edit action.
     const beginEdit = () => {
       const textarea = createElement("textarea", "tether-comment-field");
       textarea.value = value;
-      textarea.setAttribute("aria-label", targetId === thread.id ? "Edit comment text" : "Edit reply text");
+      textarea.setAttribute("aria-label", targetId === thread.id ? "Edit note text" : "Edit reply text");
       textarea.rows = 3;
       const actions = createElement("div", "wm-annotation-actions");
       const remove = createElement("button", "wm-button wm-button-danger tether-button danger");
@@ -996,7 +996,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
         }).catch((reason: unknown) => {
           submittingMessages.delete(container);
           setBusy(save, false);
-          onNotice(reason instanceof Error ? reason.message : "Comment could not be edited.");
+          onNotice(reason instanceof Error ? reason.message : "Note could not be edited.");
         });
       });
       remove.addEventListener("click", () => {
@@ -1008,7 +1008,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
           })
           .catch((reason: unknown) => {
             setBusy(remove, false);
-            onNotice(reason instanceof Error ? reason.message : "Comment could not be deleted.");
+            onNotice(reason instanceof Error ? reason.message : "Note could not be deleted.");
           });
       });
     };
@@ -1054,7 +1054,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
     const quotedText = earlier?.exact ?? thread.anchor.exact;
     const quote = createElement(orphaned ? "blockquote" : "p", (orphaned ? "wm-thread-quote" : "wm-thread-wording") + (earlier ? " wm-thread-before" : ""));
     quote.textContent = thread.anchor.visual ? `${thread.anchor.visual.kind} region` : quotedText || "(No quoted passage)";
-    if (earlier) quote.title = "Earlier wording this comment was made on";
+    if (earlier) quote.title = "Earlier wording this note was made on";
     if (!thread.anchor.visual && (orphaned || earlier || quotedText.length > 180)) {
       const context = createElement("details", "wm-thread-context");
       const summary = createElement("summary");
@@ -1084,7 +1084,7 @@ export function createAnnotationUi(options: AnnotationUiOptions): AnnotationUiCo
       try {
         await (thread.resolved ? onReopen(thread) : onResolve(thread));
       } catch (reason) {
-        onNotice(reason instanceof Error ? reason.message : "Comment state could not be changed.");
+        onNotice(reason instanceof Error ? reason.message : "Thread state could not be changed.");
       }
     });
     form.querySelector(".wm-annotation-actions")!.prepend(stateButton);

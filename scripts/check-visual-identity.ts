@@ -55,9 +55,9 @@ try {
       await page.mouse.move(box.x + box.width * .6, box.y + box.height * .7, { steps: 5 });
       await page.mouse.up();
       const message = `${kind} occurrence ${index + 1}`;
-      await dialog.getByRole('textbox', { name: 'Comment', exact: true }).fill(message);
+      await dialog.getByRole('textbox', { name: 'Note', exact: true }).fill(message);
       const saved = page.waitForResponse(response => response.url().endsWith('/api/annotations') && response.request().method() === 'POST');
-      await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Comment', exact: true }).click();
+      await dialog.locator('.wm-region-composer').getByRole('button', { name: 'Add note', exact: true }).click();
       const response = await saved;
       assert.equal(response.status(), 200, `${message}: ${await response.text()}`);
       await dialog.getByText('Saved', { exact: true }).waitFor();

@@ -42,7 +42,7 @@ const annotations = createAnnotationUi({
 });
 const selection = createSelectionUi({onNotice: message => console.info(message)});
 const crepe = new Crepe({root, defaultValue: markdown, features: {[Crepe.Feature.TopBar]: true, [Crepe.Feature.BlockEdit]: false}, featureConfigs: {[Crepe.Feature.Placeholder]: {text: "..."}, [Crepe.Feature.Toolbar]: {
-  buildToolbar: builder => { builder.getGroup('function').addItem('comment', { icon: reviewNoteIconSvg, label: 'Comment', active: () => false,
+  buildToolbar: builder => { builder.getGroup('function').addItem('comment', { icon: reviewNoteIconSvg, label: 'Add note', active: () => false,
     onRun: ctx => annotations.openCommentComposer(captureAnchor(ctx.get(editorViewCtx)) ?? undefined) }); },
 }}});
 crepe.editor.config(ctx => ctx.update(editorStateOptionsCtx, previous => options => initialReaderSelection(previous(options))));

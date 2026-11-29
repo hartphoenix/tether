@@ -6,28 +6,28 @@
 
 Tether turns Markdown files into a conversation surface, keeping your attention clear and focused in long AI-driven projects. Here's how to use it:
 
-1. **Leave a comment.** Highlight any sentence of this document, choose **Comment** (the rightmost button in the tooltip menu), and ask your agent a question or give an instruction.
+1. **Leave a note.** Highlight any sentence of this document, choose **Add note** (the rightmost button in the tooltip menu), and ask your agent a question or give an instruction.
 
-   * You can leave dozens of comments on the same doc before the next turn. Your agent gets them all, each with context, through Tether's tools.
-   * Each comment starts a **thread**, helping you keep track of the many subtasks a single doc can produce.
+   * You can leave dozens of notes on the same doc before the next turn. Your agent gets them all, each with context, through Tether's tools.
+   * Each note starts a **thread**, helping you keep track of the many subtasks a single doc can produce.
    * The **Threads drawer**, opened with the top-right button in this window, shows all the open threads on a doc.
 
-2. **Prompt your agent.** Tether collects your comments without activating an agent turn on every one. Use a Claude Code or Codex session started after you installed Tether; one that was already open doesn't have Tether's tools. Once you want your agent to respond, say something like:
+2. **Prompt your agent.** Tether collects your notes without activating an agent turn on every one. Use a Claude Code or Codex session started after you installed Tether; one that was already open doesn't have Tether's tools. Once you want your agent to respond, say something like:
 
-   > see comments
+   > see notes
 
    If the agent hasn't seen the doc yet, give it the path:
 
-   > review tether comments on `{{DOCUMENT_PATH}}`
+   > review tether notes on `{{DOCUMENT_PATH}}`
 
    To copy a doc's path, open the Threads drawer and click **Copy file path**.
 
 3. **Continue the thread(s).** Your agent decides where each answer belongs:
-   * It replies to a single comment in that comment's thread, and a notification badge appears on the threads button.
-   * When a comment asks for a revision, it edits the document text. If the highlighted text changes, the comment becomes "orphaned," but you can still find it in the threads drawer.
+   * It replies to a single note in that note's thread, and a notification badge appears on the threads button.
+   * When a note asks for a revision, it edits the document text. If the highlighted text changes, the note becomes "orphaned," but you can still find it in the threads drawer.
    * It answers broader questions in the chat.
 
-Your Markdown stays in its original file. Comments are kept separate as private local data, so they aren't included when you share the file. Use **Export with annotations** to include open threads in a `.tether` package, and **Import annotations** (found in the folio) to add a `.tether` package from elsewhere.
+Your Markdown stays in its original file. Notes are kept separate as private local data, so they aren't included when you share the file. Use **Export with annotations** to include open threads in a `.tether` package, and **Import annotations** (found in the folio) to add a `.tether` package from elsewhere.
 
 # using the **folio**
 
@@ -57,7 +57,7 @@ To get even more out of Tether:
 
 1. **Use Tether's skills**
 
-   Claude Code and Codex already have them, in Tether's plugin. **tether-review** works in the background to help your agent handle documents and comments. Ask for **/tetherball** when you want to work through research, learning, or planning together in a shared document.
+   Claude Code and Codex already have them, in Tether's plugin. **tether-review** works in the background to help your agent handle documents and their notes. Ask for **/tetherball** when you want to work through research, learning, or planning together in a shared document.
 
    For another agent, copy or link the skills from `~/.local/share/tether/current/integrations/agents/` into its skills directory.
 
@@ -65,7 +65,7 @@ To get even more out of Tether:
 
    To keep your attention focused:
 
-   * use the **Resolve** button to hide finished comment threads.
+   * use the **Resolve** button to hide finished threads.
    * once you're done with a document, right-click it in the folio and choose **Archive**.
 
 3. Add a **filter** for each project:

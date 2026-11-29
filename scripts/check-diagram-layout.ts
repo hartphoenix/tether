@@ -39,7 +39,7 @@ async function checkSelectionMask(page: Page, screenshot: (name: string) => Prom
   const viewer = page.locator('dialog.wm-diagram-viewer');
   const source = viewer.locator('.wm-diagram-stage > svg:not(.wm-region-overlay), .wm-diagram-stage > img');
   const before = await source.evaluate(node => (window as any).captureVisual(node));
-  await viewer.getByRole('button', { name: 'Comment', exact: true }).click();
+  await viewer.getByRole('button', { name: 'Add note', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('.wm-diagram-viewer')?.classList.contains('is-selecting-region'));
   const assertMask = async () => {
     await page.waitForFunction(() => {

@@ -106,8 +106,8 @@ try {
   await verifyField('.wm-annotation-reply-form textarea');
   check(await page.locator('.wm-inline-edit').count() === 0, 'Received comments and replies must not offer Edit');
   await page.evaluate(() => (window as any).testOwnUnreceived());
-  await page.getByRole('button', { name: 'Edit comment', exact: true }).click();
-  await verifyField('textarea[aria-label="Edit comment text"]');
+  await page.getByRole('button', { name: 'Edit note', exact: true }).click();
+  await verifyField('textarea[aria-label="Edit note text"]');
   await page.evaluate(() => (window as any).testRename());
   await verifyField('.wm-agent-rename input');
   for (const type of ['text', 'search', 'url', 'tel', 'password']) {
