@@ -95,13 +95,15 @@ try {
   };
   await watch('reviewer');
   // The watcher's wait has ended, so its button says it isn't listening; a press is still accepted.
-  await rail.getByRole('button', { name: /reviewer/ }).click();
+  await rail.getByRole('button', { name: /^reviewer/ }).click(); // the Go button, not its «+» (Add note: reviewer)
   await attention(alpha!.id, false); await attention(gamma!.id, false);
   await daemon.service.appendEvent({ type: "reply",  documentId: grant.documentId, actor: 'assistant', threadId: alpha!.id, body: 'Activity after Go' });
   await attention(alpha!.id, true);
   const afterGo = (await daemon.service.read(grant.documentId)).annotations.maxSequence;
   await page.waitForFunction(async seq => (await (await fetch('api/file')).json()).seenThreadSequence >= seq, afterGo);
-  await page.reload(); await page.locator('.ProseMirror').waitFor(); await page.locator('#comment').click();
+  await page.reload(); await page.locator('.ProseMirror').waitFor();
+  // The view restores its open drawer after the reload (spec, Stop 2, November 27); a click would close it.
+  await page.waitForFunction(() => document.querySelector('.wm-annotation-rail')?.getAttribute('data-open') === 'true');
   await attention(alpha!.id, false); await attention(beta!.id, false);
   await rail.getByRole('button', { name: 'Filter threads', exact: true }).click(); await rail.locator('[data-filter="all"]').click();
   await attention(gamma!.id, false);

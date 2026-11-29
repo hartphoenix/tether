@@ -15,6 +15,15 @@ import { markdownProjection, markdownProjectionDetails } from '../src/server/quo
 import { createAnchor, type DerivedThread } from '../src/core/annotation-ledger';
 import { encodePng } from '../src/documents/visual-png';
 
+// Bun can stall WebKit after Chromium closes in the same process on macOS; run each engine in its own.
+if (!process.env.ENGINE) {
+  for (const engine of ['chromium', 'webkit']) {
+    const child = Bun.spawn([process.execPath, import.meta.path], { env: { ...process.env, ENGINE: engine }, stdout: 'inherit', stderr: 'inherit' });
+    if (await child.exited !== 0) throw new Error(`${engine} thread-control checks failed`);
+  }
+  process.exit(0);
+}
+
 const scratch = await mkdtemp(join(tmpdir(), 'tether-thread-controls-'));
 let moves = 0;
 const daemon = createDaemon({ pickMoveDirectory: async () => { moves++; return null; }, config: resolveConfig({ profile: 'test', configDir: join(scratch, 'config'), runtimeDir: join(scratch, 'runtime') }), web: await createWebBundleResponder() });

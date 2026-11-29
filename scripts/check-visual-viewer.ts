@@ -49,7 +49,8 @@ try {
       const grant = await daemon.service.open(path);
       const snapshot = await daemon.service.read(grant.documentId);
       const { projection, blocks } = markdownProjectionDetails(snapshot.body);
-      const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+      // The reader's Content-Security-Policy (19da6e2) refuses inline scripts; this test injects its capture helper.
+      const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, bypassCSP: true });
       page.setDefaultTimeout(15000);
       page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
@@ -265,7 +266,8 @@ try {
       await page.locator('.ProseMirror').waitFor();
       assert.equal(await page.locator('#editor .wm-mermaid > svg').count(), 0, 'Fixture must start with an unmounted diagram');
       const documentRail = page.locator('#annotations .wm-annotation-rail');
-      if (await documentRail.getAttribute('data-open') !== 'true') await page.locator('#comment').click();
+      // The view restores its open drawer after the reload (spec, Stop 2, November 27); a click before then would close it.
+      await page.waitForFunction(() => document.querySelector('#annotations .wm-annotation-rail')?.getAttribute('data-open') === 'true');
       const earlierId = ids.mermaid![0]!;
       const documentCard = documentRail.locator(`.wm-thread-card[data-thread-id="${earlierId}"]`);
       await documentCard.locator('.wm-thread-summary').click();

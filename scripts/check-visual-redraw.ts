@@ -31,7 +31,8 @@ try {
   const body = '# Offscreen redraw\n\n' + 'Context paragraph.\n\n'.repeat(100) + '```mermaid\nflowchart LR\n A[Repeated first diagram node with long wording] --> B[Repeated second diagram node with long wording]\n B --> C[Repeated third diagram node with long wording]\n```\n';
   await writeFile(path, body);
   const grant = await daemon.service.open(path), snapshot = await daemon.service.read(grant.documentId);
-  const page = await browser.newPage({ viewport: { width: 1280, height: 700 } });
+  // The reader's Content-Security-Policy (19da6e2) refuses inline scripts; this test injects its capture helper.
+  const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, bypassCSP: true });
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto((await daemon.launchView(grant.documentId)).url);
   await page.locator('.milkdown-code-block').scrollIntoViewIfNeeded();
