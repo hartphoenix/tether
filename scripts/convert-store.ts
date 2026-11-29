@@ -1059,19 +1059,16 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
   const leftovers: string[] = [], notes: string[] = [];
   // The renamed preferences go in place too, when the live file is still the one converted.
   const preferences = join(directory, "preferences.json"), convertedPreferences = join(partial, "preferences.json");
-  const temp = `${preferences}.${process.pid}.tmp`;
   try {
     const wanted = fileInfo(convertedPreferences) && readFileSync(convertedPreferences);
     const live = wanted && fileInfo(preferences) && readFileSync(preferences);
     if (wanted && live && !live.equals(wanted)) {
-      if (renamePreference(live).bytes.equals(wanted)) {
-        writeFileSync(temp, wanted, { mode: 0o600 });
-        renameSync(temp, preferences);
-      } else notes.push(`The data is converted, but preferences.json changed during the conversion and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
+      // The staged copy is in the same folder: renaming it over the live file is atomic.
+      if (renamePreference(live).bytes.equals(wanted)) renameSync(convertedPreferences, preferences);
+      else notes.push(`The data is converted, but preferences.json changed during the conversion and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
     }
   } catch {
     // The database is already converted: never fail the run here. The original file stays readable.
-    try { rmSync(temp, { force: true }); } catch { leftovers.push(basename(temp)); }
     notes.push(`The data is converted, but preferences.json could not be updated and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
   }
   for (const path of [walAside, database + "-shm", before, ...discardedFiles.map(name => join(directory, name)), partial]) {

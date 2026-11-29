@@ -1162,19 +1162,26 @@ Database.prototype.query = function (sql, ...rest) {
   expect(await readFile(join(source, "preferences.json"), "utf8")).toBe('{"commentTextSize":18}');
 });
 
-test("a preference write that fails after the swap leaves the conversion committed, the old preferences readable, and says what remains", async () => {
+test("a preference update that fails after the swap leaves the conversion committed and says what remains", async () => {
   const { root, source } = await formatFour();
   const preferences = join(source, "preferences.json"), original = await readFile(preferences, "utf8");
-  // A folder where the conversion writes its temporary preferences file.
-  const preload = await inject(root, `import { mkdirSync } from "node:fs";
-mkdirSync(${JSON.stringify(preferences)} + "." + process.pid + ".tmp");`);
+  // While the converted copy is written, a folder takes the live preferences' place, so updating it fails.
+  const preload = await inject(root, `import { Database } from "bun:sqlite";
+import { mkdirSync, renameSync } from "node:fs";
+const query = Database.prototype.query;
+let vacuums = 0;
+Database.prototype.query = function (sql, ...rest) {
+  if (typeof sql === "string" && sql.startsWith("VACUUM INTO") && ++vacuums === 2) { renameSync(${JSON.stringify(preferences)}, ${JSON.stringify(preferences)} + ".aside"); mkdirSync(${JSON.stringify(preferences)}); }
+  return query.call(this, sql, ...rest);
+};`);
   const result = conversionProcess(root, ["--config", source], { preload });
   expect(result.stderr.toString()).toBe("");
   const report = JSON.parse(result.stdout.toString());
   expect(result.exitCode).toBe(0);
   expect(report.ok).toBe(true);
   expect(report.notes).toContain(`The data is converted, but preferences.json could not be updated and was left as it was. To keep the note text size, rename "commentTextSize" to "noteTextSize" in ${preferences}.`);
-  expect(await readFile(preferences, "utf8")).toBe(original);
+  expect(await readFile(preferences + ".aside", "utf8")).toBe(original);
+  expect((await lstat(preferences)).isDirectory()).toBe(true);
   const store = new PrivateStore(join(source, "tether.sqlite"));
   try { expect(store.db.query("PRAGMA user_version").get()).toEqual({ user_version: STORE_FORMAT }); }
   finally { store.close(); }
