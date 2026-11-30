@@ -47,8 +47,13 @@ export async function loadHostModules(runtimePath: string) {
   const runtime = createRequire(runtimePath);
   const sdk = await load(runtime, "@getpaseo/client");
   need(sdk, "createPaseoApi", "@getpaseo/client");
-  const node = await load(runtime, "@getpaseo/client/node").catch(() => undefined);
-  if (typeof node?.createHostClient === "function") {
+  let nodeClient: string | undefined;
+  try { nodeClient = runtime.resolve("@getpaseo/client/node"); } catch (error) {
+    if (!["MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"].includes((error as { code?: string })?.code ?? "")) throw error;
+  }
+  if (nodeClient) {
+    const node = await import(pathToFileURL(nodeClient).href);
+    need(node, "createHostClient", "@getpaseo/client/node");
     const control = await load(runtime, "@getpaseo/server/daemon-control");
     for (const name of ["waitForDaemonReady", "readLocalCredentialForTarget"]) need(control, name, "@getpaseo/server/daemon-control");
     return { sdk, node, control };

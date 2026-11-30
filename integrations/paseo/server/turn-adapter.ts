@@ -25,7 +25,7 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
         const transport = await connectTurnTransport(run, signal);
         stage = "lease";
         let lease = await transport.command({ action: "lease", hostId: host.hostId, instance });
-        connections++;
+        connections++; reported = undefined;
         connected = { hostId: host.hostId, transport, token: () => lease.token };
         release = async () => { await transport.command({ action: "release", hostId: host!.hostId, token: lease.token }, AbortSignal.timeout(1500)).catch(() => {}); };
         dispatcher = new TurnDispatcher(host, transport, () => lease.token, signal, undefined, () => controller.abort());
