@@ -6,7 +6,7 @@ import { TurnDispatcher, waitForTurnConnection } from "./turn-dispatcher";
 /** One host-owned connection, restarted automatically without agent turns. */
 export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
   const instance = crypto.randomUUID();
-  let stage = "host", connections = 0;
+  let stage = "host", connections = 0, reported: string | undefined;
   let connected: { hostId: string; transport: Awaited<ReturnType<typeof connectTurnTransport>>; token: () => string } | undefined;
   let dispatcher: TurnDispatcher | undefined;
   const done = (async () => {
@@ -44,7 +44,10 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal) {
         signal.addEventListener("abort", () => clearInterval(inventoryTimer), { once: true });
         backoff = 500; stage = "events";
         await transport.events(host.hostId, snapshot => dispatcher?.update(snapshot));
-      } catch { /* Fixed diagnostics elsewhere; never log credentials or raw errors. */ }
+      } catch {
+        // One fixed line per change of failing stage; never a raw error, which may carry credentials.
+        if (!lifetime.aborted && stage !== reported) { reported = stage; console.error(`[tether] Go adapter cannot connect (stage: ${stage}).`); }
+      }
       finally {
         connected = undefined; controller.abort(); clearInterval(timer); off(); dispatcher?.stop(); dispatcher = undefined;
         await release();
