@@ -32,19 +32,58 @@ export async function readPaseoHostId(home = paseoHome()): Promise<string> {
   return hostId;
 }
 
+const processClientId = `cid_tether_${crypto.randomUUID().replace(/-/g, "")}`;
+const load = async (runtime: NodeJS.Require, specifier: string) => import(pathToFileURL(runtime.resolve(specifier)).href);
+const need = (module: Record<string, unknown>, name: string, specifier: string) => {
+  if (typeof module[name] !== "function") throw new Error(`Paseo's ${specifier} has no ${name}.`);
+};
+
 /**
- * Paseo 0.11.2 compatibility seam: its plugin context has no startup API.
- * Resolve the installed CLI's authenticated local connector and public SDK
- * from the daemon's runtime, never from PATH or a second SDK installation.
+ * Paseo's own modules, resolved from `runtimePath` (a file inside the daemon's
+ * runtime), never from PATH or a second SDK installation. Paseo 0.14 and later
+ * provide a public Node host client; earlier hosts provide their CLI's connector.
  */
+export async function loadHostModules(runtimePath: string) {
+  const runtime = createRequire(runtimePath);
+  const sdk = await load(runtime, "@getpaseo/client");
+  need(sdk, "createPaseoApi", "@getpaseo/client");
+  let nodeClient: string | undefined;
+  try { nodeClient = runtime.resolve("@getpaseo/client/node"); } catch (error) {
+    if (!["MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"].includes((error as { code?: string })?.code ?? "")) throw error;
+  }
+  if (nodeClient) {
+    const node = await import(pathToFileURL(nodeClient).href);
+    need(node, "createHostClient", "@getpaseo/client/node");
+    const control = await load(runtime, "@getpaseo/server/daemon-control");
+    for (const name of ["waitForDaemonReady", "readLocalCredentialForTarget"]) need(control, name, "@getpaseo/server/daemon-control");
+    return { sdk, node, control };
+  }
+  const connector = await load(runtime, "@getpaseo/cli/dist/utils/client.js");
+  need(connector, "connectToDaemon", "CLI connector");
+  return { sdk, connector };
+}
+
+/** An authenticated connection to the local daemon at `home`. */
+export async function connectHostClient(modules: Awaited<ReturnType<typeof loadHostModules>>, home: string, timeout = 10_000) {
+  if (modules.connector) return modules.connector.connectToDaemon({ target: { kind: "instance", home }, timeout });
+  const { node, control } = modules;
+  const { listen } = await control.waitForDaemonReady(home, { timeoutMs: timeout });
+  // A client ID of our own: sharing the CLI's would let a `paseo` command take over this session.
+  const client = node.createHostClient(listen, {
+    clientId: processClientId, clientType: "cli", connectTimeoutMs: timeout, reconnect: { enabled: false },
+    localCredential: () => control.readLocalCredentialForTarget(home, listen) ?? undefined,
+  });
+  try { await client.connect(); } catch (error) { await client.close().catch(() => {}); throw error; }
+  return client;
+}
+
+/** Paseo's plugin context has no startup API, so the adapter opens its own connection. */
 export async function connectTurnHost(): Promise<TurnHost> {
-  const runtime = createRequire(process.argv[1]!);
-  const connector = await import(pathToFileURL(runtime.resolve("@getpaseo/cli/dist/utils/client.js")).href);
-  const sdk = await import(pathToFileURL(runtime.resolve("@getpaseo/client")).href);
+  const modules = await loadHostModules(process.argv[1]!);
   const home = paseoHome();
   const hostId = await readPaseoHostId(home);
-  const client = await connector.connectToDaemon({ target: { kind: "instance", home }, timeout: 10_000 });
-  const api: PaseoApi = sdk.createPaseoApi(client);
+  const client = await connectHostClient(modules, home);
+  const api: PaseoApi = modules.sdk.createPaseoApi(client);
   return {
     hostId, home,
     agent: id => api.agents.ref(id) as unknown as TurnAgentHandle,

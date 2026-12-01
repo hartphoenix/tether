@@ -72,4 +72,4 @@ Open **Settings → Plugins → Tether → ⋯ → Settings**. The screen shows 
 
 ## Compatibility
 
-The plugin requires Paseo 0.11.2 or later and has package coverage on 0.11.2 and Go adapter runtime coverage on 0.11.4. Tether doesn't block later Paseo releases. Its embedded Folio, reader panels and chat annotations rely on parts of Paseo's desktop app outside the supported plugin API, so a later Paseo release can break them. If that happens, the basic document list still works, and turning off custom panels opens readers as browser tabs.
+The plugin requires Paseo 0.11.2 or later and has package coverage on 0.11.2 and Go adapter runtime coverage on 0.11.4 and 0.18.2. Tether doesn't block later Paseo releases. Its embedded Folio, reader panels and chat annotations rely on parts of Paseo's desktop app outside the supported plugin API, so a later Paseo release can break them. If that happens, the basic document list still works, and turning off custom panels opens readers as browser tabs.

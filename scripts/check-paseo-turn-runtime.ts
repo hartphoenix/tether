@@ -1,5 +1,6 @@
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { controlRequest, discoverDaemon, ensureDaemon } from "../src/server/lifecycle";
 import { readDiscovery, resolveConfig } from "../src/server/config";
@@ -27,13 +28,14 @@ async function run(executable: string, args: string[], extra = {}) {
 }
 const host = (...args: string[]) => run(cli, [...args, "--home", home]);
 const probe = join(scratch, "probe.cjs");
-// The real plugin uses process.argv[1] to resolve these same host-installed modules.
+// Connects as the plugin's adapter does, resolving the same host-installed modules.
 const resources = resolve(cli, "../..");
 const probeSource = `
 const { pathToFileURL } = require("node:url");
 (async () => {
-  const { connectToDaemon } = await import(pathToFileURL(${JSON.stringify(join(resources, "app.asar/node_modules/@getpaseo/cli/dist/utils/client.js"))}).href);
-  const client = await connectToDaemon({target:{kind:"instance",home:${JSON.stringify(home)}},timeout:10000});
+  const sdk = await import(${JSON.stringify(pathToFileURL(resolve("integrations/paseo/server/turn-sdk.ts")).href)});
+  const modules = await sdk.loadHostModules(${JSON.stringify(join(resources, "app.asar/node_modules/@getpaseo/server/package.json"))});
+  const client = await sdk.connectHostClient(modules, ${JSON.stringify(home)});
   try {
     if (process.argv[3] === "create") {
       const agents = [];
