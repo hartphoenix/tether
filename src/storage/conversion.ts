@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { profileCommandPrefix, type TetherConfig } from "../server/config";
 import { runtimeRoot } from "../runtime-paths";
@@ -55,4 +56,24 @@ export function olderStoreFormat(config: TetherConfig): number | null {
 
 export function needsConversion(config: TetherConfig): boolean {
   return olderStoreFormat(config) !== null;
+}
+
+/** What a start did with an older store. `converted` waits for the setup that follows; `done` holds the report. */
+export type StoreUpgrade =
+  | { state: "converted"; at: string; backup: string; setup: boolean }
+  | { state: "failed"; at: string } & ConversionFailure
+  | { state: "done"; at: string; backup: string; report: string[] };
+
+const upgradePath = (config: TetherConfig) => join(config.configDir, "conversion.json");
+
+export async function readStoreUpgrade(config: TetherConfig): Promise<StoreUpgrade | null> {
+  try { return JSON.parse(await readFile(upgradePath(config), "utf8")); }
+  catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return null; throw cause; }
+}
+
+export async function writeStoreUpgrade(config: TetherConfig, record: StoreUpgrade | null): Promise<void> {
+  if (!record) return rm(upgradePath(config), { force: true });
+  const temporary = `${upgradePath(config)}.${process.pid}.tmp`;
+  await writeFile(temporary, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
+  await rename(temporary, upgradePath(config));
 }

@@ -1,33 +1,12 @@
 // The first start on a store from an earlier version converts it, with the standalone conversion's safety. After
 // converting a store from a published 0.1 release in a packaged install, the service sets up Claude Code and Codex
 // once, as a fresh install does, and reloads Tether's plugin in Paseo.
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { convertStore, failureReason, failureReport, type Progress } from "../../scripts/convert-store";
-import { olderStoreFormat, StoreNeedsConversionError, type ConversionFailure } from "../storage/conversion";
+import { olderStoreFormat, readStoreUpgrade, StoreNeedsConversionError, writeStoreUpgrade, type ConversionFailure } from "../storage/conversion";
 import { bundleReport, reconcileBundle, reloadLine, type BundleOptions } from "../cli/bundle";
 import { discoverHosts, type HostInventory } from "../cli/host-discovery";
 import { reloadManagedPaseo } from "../cli/paseo-setup";
 import type { TetherConfig } from "./config";
-
-/** What the start did with an older store. `converted` waits for the setup that follows; `done` holds the report. */
-export type StoreUpgrade =
-  | { state: "converted"; at: string; backup: string; setup: boolean }
-  | { state: "failed"; at: string } & ConversionFailure
-  | { state: "done"; at: string; backup: string; report: string[] };
-
-const recordPath = (config: TetherConfig) => join(config.configDir, "conversion.json");
-
-export async function readStoreUpgrade(config: TetherConfig): Promise<StoreUpgrade | null> {
-  try { return JSON.parse(await readFile(recordPath(config), "utf8")); }
-  catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return null; throw cause; }
-}
-
-async function writeStoreUpgrade(config: TetherConfig, record: StoreUpgrade): Promise<void> {
-  const temporary = `${recordPath(config)}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
-  await rename(temporary, recordPath(config));
-}
 
 /**
  * Runs before the service opens its store. Every start runs under its launcher's startup lock (`ensureDaemon`,
@@ -39,7 +18,7 @@ export async function convertAtStart(config: TetherConfig): Promise<void> {
   const record = await readStoreUpgrade(config);
   if (format === null) {
     // Converted by hand since the failure.
-    if (record?.state === "failed") await rm(recordPath(config), { force: true });
+    if (record?.state === "failed") await writeStoreUpgrade(config, null);
     return;
   }
   if (record?.state === "failed") throw new StoreNeedsConversionError({ config, failure: record });
@@ -59,7 +38,7 @@ export async function convertAtStart(config: TetherConfig): Promise<void> {
 
 export type FinishOptions = BundleOptions & { paseo?: () => Promise<HostInventory | undefined>; paseoHome?: string };
 
-/** Runs once the service is ready, so its port can go into the plugins. Records what it did, for `tether doctor`. */
+/** Runs after every start, once the service is ready, so its port can go into the plugins. Records what it did, for `tether doctor`. */
 export async function finishStoreUpgrade(config: TetherConfig, port: number, options: FinishOptions = {}): Promise<void> {
   const record = await readStoreUpgrade(config);
   if (record?.state !== "converted") return;

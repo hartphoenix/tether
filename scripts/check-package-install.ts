@@ -222,7 +222,11 @@ async function checkUpdate(baseline: Package, update: Install) {
     const hosts = await json<HostState>(hostStateFile(update.env.HOME));
     assert(hosts.claude.installed && hosts.codex.installed, "The plugin is in Claude Code and Codex");
     assert.deepEqual(await json(settings), { permissions: { allow: [...initialSettings.permissions.allow, "mcp__plugin_tether_tether__*"] } });
-    assert.deepEqual((await update.cli<Doctor>("doctor")).bundle.differences.filter(part => !["login_item", "paseo_plugin"].includes(part.part)), []);
+    const doctor = await update.cli<Doctor & { storeUpgrade: Upgrade; report: string[] }>("doctor");
+    assert.deepEqual(doctor.storeUpgrade, upgrade);
+    assert.deepEqual(doctor.report.slice(0, upgrade.report.length), upgrade.report);
+    // The setup after a conversion covers the agent hosts only; doctor finds nothing missing there.
+    assert.deepEqual(doctor.bundle.differences.filter(part => /^(claude|codex)_/.test(part.part)), []);
     const agent = async <T>(...args: string[]): Promise<T> =>
       JSON.parse(await run([update.executable, ...args], {
         cwd: update.base, env: { ...update.env, CLAUDE_CODE_SESSION_ID: "h3-conversion-observer" },

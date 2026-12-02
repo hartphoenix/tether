@@ -4,8 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { join } from "node:path";
 import { resolveConfig, type TetherConfig } from "../src/server/config";
 import { controlRequest, ensureDaemon, statusDaemon, stopDaemon, waitUntilStopped } from "../src/server/lifecycle";
-import { conversionCommand, olderStoreFormat } from "../src/storage/conversion";
-import { readStoreUpgrade } from "../src/server/store-upgrade";
+import { conversionCommand, olderStoreFormat, readStoreUpgrade } from "../src/storage/conversion";
 
 const checkout = join(import.meta.dir, "..");
 const daemonEntry = join(checkout, "src/server/daemon.ts");
