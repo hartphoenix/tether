@@ -14,7 +14,9 @@ import type { TetherConfig } from "./config";
  * A failed conversion leaves the old store as it was and isn't retried: each attempt writes a full backup.
  */
 export async function convertAtStart(config: TetherConfig): Promise<void> {
-  const format = olderStoreFormat(config);
+  let format: number | null;
+  // A store that can't be opened read-only (a WAL store without its sidecars) is left to the store's own open, which refuses it.
+  try { format = olderStoreFormat(config); } catch { return; }
   const record = await readStoreUpgrade(config);
   if (format === null) {
     // Converted by hand since the failure.
