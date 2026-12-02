@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig, type TetherConfig } from "../src/server/config";
+import { setDeliberateStop } from "../src/server/start-policy";
+import { setupNotice } from "../src/server/setup-notice";
 import { controlRequest, ensureDaemon, statusDaemon, stopDaemon, waitUntilStopped } from "../src/server/lifecycle";
 import { conversionCommand, olderStoreFormat, readStoreUpgrade } from "../src/storage/conversion";
 
@@ -91,4 +93,58 @@ Database.prototype.exec = function (sql, ...rest) {
   await ensureDaemon({ config, env });
   // Converted by hand: the failure is forgotten, and no setup follows.
   expect(await readStoreUpgrade(config)).toBeNull();
+});
+
+test("an automatic start (Paseo's plugin, the cmux hook) on an older store that was quit converts nothing", async () => {
+  const { root, config, env } = await oldStore();
+  const before = await storeBytes(config);
+  await setDeliberateStop(config);
+  await expect(ensureDaemon({ config, env, automatic: true })).rejects.toMatchObject({ code: "daemon_stopped" });
+  expect(await storeBytes(config)).toEqual(before);
+  expect(await backups(root)).toEqual([]);
+  expect(await readStoreUpgrade(config)).toBeNull();
+});
+
+test("after converting in a packaged install, a host whose plugin can't be added is a failure for the notice; one that isn't installed is not", async () => {
+  const { root, config, env } = await oldStore();
+  // Codex is on PATH and refuses the plugin; Claude Code isn't installed. Paseo is skipped: it lives outside this home.
+  const tools = join(root, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "codex"), `#!/bin/sh
+case "$*" in
+  "plugin list --marketplace tether --json") echo '{"installed":[]}' ;;
+  "plugin add tether@tether --json") echo "simulated refusal" >&2; exit 1 ;;
+  *) ;;
+esac
+`);
+  await chmod(join(tools, "codex"), 0o700);
+  // A packaged release as the installer lays it out, its files taken from this checkout.
+  const release = join(root, "install/releases/one");
+  await mkdir(release, { recursive: true });
+  await writeFile(join(release, "release.json"), JSON.stringify({ version: "0.2.0" }));
+  for (const name of ["integrations", "docs"]) await symlink(join(checkout, name), join(release, name));
+  // The reader's built assets; nothing here opens a reader.
+  await mkdir(join(release, "dist"));
+  await symlink(release, join(root, "install/current"));
+  started.push(config);
+  await ensureDaemon({ config, env: { ...env, PATH: `${tools}:/usr/bin:/bin`, TETHER_INSTALL_ROOT: release, TETHER_SETUP_SKIP: "login_item,paseo_plugin" },
+    command: [process.execPath, "--no-env-file", daemonEntry, "serve"] });
+  let record = await readStoreUpgrade(config);
+  for (let attempt = 0; record?.state !== "done" && attempt < 100; attempt++) { await Bun.sleep(100); record = await readStoreUpgrade(config); }
+  expect(record).toMatchObject({ state: "done", failures: [{ host: "codex", message: "Codex: codex plugin add tether@tether failed: simulated refusal" }] });
+  expect((record as { report: string[] }).report).toContain("  Claude Code wasn't found on PATH, so it was skipped.");
+  // As the service composes it, in the packaged release.
+  process.env.TETHER_INSTALL_ROOT = release;
+  const notice = (() => { try { return setupNotice(record, "0.2.0")!; } finally { delete process.env.TETHER_INSTALL_ROOT; } })();
+  expect(notice.summary).toBe("Tether updated, but couldn't add its plugin to Codex.");
+  expect(notice.prompt).toBe(`Tether updated to 0.2.0 and converted its data from the earlier version. It then tried to add its plugin to Codex, which failed:
+
+Codex: codex plugin add tether@tether failed: simulated refusal
+
+Tether and my documents work. The conversion's backup is in ${notice.backup}; don't delete it, and don't run the conversion again.
+
+Read ${join(root, "install/current/docs/guide/agent-setup.md")}, then run \`tether setup\`.
+
+You're done when \`tether doctor\` reports no problems.`);
+  expect(setupNotice({ ...record!, dismissed: true } as never, "0.2.0")).toBeNull();
 });

@@ -40,7 +40,7 @@ This version stores its private data in a new form. The first start after the up
 
 If the conversion fails, your data stays as it was and Tether doesn't start. The message says what failed, where the backup is, and the one command that converts the data by hand; later starts give the same message until you run it. See [Converting data after an upgrade](convert-store.md).
 
-After converting, a packaged installation runs setup once, for this update only: it puts Tether's plugin, skills and permission rule into Claude Code and Codex where they are installed, as a first installation does. It then reloads Tether's plugin in Paseo if Paseo is running, and says so if it isn't. `tether doctor` reports what it did. Start new Claude Code and Codex sessions to use Tether's tools; a session that was already open doesn't have them.
+After converting, a packaged installation runs setup once, for this update only: it puts Tether's plugin, skills and permission rule into Claude Code and Codex where they are installed, as a first installation does. It then reloads Tether's plugin in Paseo if Paseo is running, and says so if it isn't. `tether doctor` reports what it did. If adding the plugin to Claude Code or Codex fails, or reloading it in a running Paseo fails, the reader and the Folio show a notice at the top right: what failed, where the backup is, and a prompt to copy to your coding agent. Close it with ×; it doesn't come back. Start new Claude Code and Codex sessions to use Tether's tools; a session that was already open doesn't have them.
 
 ## Uninstall
 

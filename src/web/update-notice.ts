@@ -1,3 +1,5 @@
+import { createSetupNotice } from "./setup-notice";
+
 export type UpdateNotice = {
   /** Show the update status the service sent over the view's socket. */
   receive(state: unknown): void;
@@ -10,6 +12,7 @@ export type UpdateNotice = {
  */
 export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement): UpdateNotice {
   const lifecycle = new AbortController();
+  const setup = createSetupNotice(api);
   const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
   let popupOpen = false;
   const closePopup = () => {
@@ -121,6 +124,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   const accept = (state: any, force: boolean) => {
     if (lifecycle.signal.aborted || !state) return;
     last = state;
+    setup.render(state.setupNotice);
     // After an update, the first view to notice opens the new release notes in a new tab.
     if (state.releaseNotesPending && !notesRequested) {
       notesRequested = true;
@@ -161,6 +165,6 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   if (menuCheck) menuCheck.onclick = () => void check();
   return {
     receive: state => accept(state, false),
-    dispose: () => { lifecycle.abort(); clearTimeout(installTimer); clearTimeout(hideTimer); },
+    dispose: () => { lifecycle.abort(); clearTimeout(installTimer); clearTimeout(hideTimer); setup.dispose(); },
   };
 }

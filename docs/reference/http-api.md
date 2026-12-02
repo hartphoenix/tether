@@ -127,7 +127,7 @@ Nothing is replayed. A socket that closes reconnects, and the service compares t
 
 A Folio's `api/events` (under `/r/VIEW_ID/` or a reader's `/s/VIEW_ID/folio/`) works the same way and carries `folio`, `preferences` and `updates`. `folio` holds `snapshot`, the body `GET api/snapshot` returns without `options` and `preferences`. Each time a Folio connects, the service scans its files afresh, so a Folio that opens or returns to view shows a file moved meanwhile; while it stays open, the service sends each change Tether makes. Reading the Folio or Recents expires archived documents past their retention.
 
-`POST api/updates/install`, `api/updates/dismiss` and `api/updates/check` act on updates and send the new status to every open view; `check` also returns it.
+`POST api/updates/install`, `api/updates/dismiss` and `api/updates/check` act on updates and send the new status to every open view; `check` also returns it. After a start converted an older store, the status's `setupNotice` holds the notice for a setup step that failed: `summary`, `backup` and `prompt`. `POST api/updates/setup-notice/dismiss` dismisses it for good and sends the new status.
 
 ### Body history
 

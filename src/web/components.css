@@ -763,3 +763,33 @@ button.tether-badge { cursor: pointer; }
 :is(.tether-badge, .tether-go, .tether-go-docs-badge, .tether-annotations-count) > svg {
   display: block; flex-shrink: 0; margin: 0;
 }
+
+/* After an update whose setup failed: top right in the reader and the Folio, until dismissed. */
+.tether-setup-notice {
+  position: fixed; z-index: 40;
+  top: calc(var(--wm-topbar-height, calc(44px * var(--wm-ui-scale, 1))) + calc(8px * var(--wm-ui-scale, 1)));
+  right: calc(10px * var(--wm-ui-scale, 1));
+  display: grid; gap: calc(10px * var(--wm-ui-scale, 1));
+  width: calc(420px * var(--wm-ui-scale, 1)); max-inline-size: calc(100vw - 20px);
+}
+.tether-setup-notice p { margin: 0; }
+.tether-setup-notice-head, .tether-setup-notice-safe { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; }
+.tether-setup-notice-safe { grid-template-columns: auto 1fr; color: var(--tether-muted); }
+.tether-setup-notice-icon svg { display: block; width: 16px; height: 16px; margin-top: 1px; }
+.tether-setup-notice-head .tether-setup-notice-icon { color: var(--tether-annotation); }
+.tether-setup-notice-safe .tether-setup-notice-icon { color: var(--tether-primary); }
+.tether-setup-notice-safe code { font: 11px/1.4 var(--wm-font-code, ui-monospace, SFMono-Regular, Menlo, monospace); overflow-wrap: anywhere; }
+.tether-setup-notice .tether-setup-notice-close { width: 22px; height: 22px; margin: -3px -6px 0 0; border: 0; padding: 0; }
+.tether-setup-notice-close svg { width: 14px; height: 14px; }
+.tether-setup-notice-instruction { margin: 0 0 -4px; font-size: 12px; color: var(--tether-muted); }
+.tether-setup-notice-prompt {
+  position: relative; display: grid; grid-template-columns: auto 1fr; gap: 8px;
+  padding: 8px 34px 8px 8px; border: 1px solid var(--tether-card-line); border-radius: 7px; background: var(--tether-bg);
+}
+.tether-setup-notice-prompt > .tether-setup-notice-icon { color: var(--tether-muted); margin-top: 0; }
+.tether-setup-notice-prompt pre {
+  margin: 0; max-height: 132px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 11px/1.5 var(--wm-font-code, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--tether-text);
+  mask-image: linear-gradient(to bottom, #000 80%, transparent);
+}
+.tether-setup-notice .tether-setup-notice-copy { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 0; padding: 0; }

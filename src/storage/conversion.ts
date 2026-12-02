@@ -58,11 +58,15 @@ export function needsConversion(config: TetherConfig): boolean {
   return olderStoreFormat(config) !== null;
 }
 
-/** What a start did with an older store. `converted` waits for the setup that follows; `done` holds the report. */
+/** A step of the setup after a conversion that failed: adding the plugin to an agent host, or reloading it in a running Paseo. */
+export type SetupFailure = { host: "claude" | "codex" | "paseo"; message: string };
+
+/** What a start did with an older store. `converted` waits for the setup that follows; `done` holds the report, and
+ * the failures the reader shows until the user dismisses them. */
 export type StoreUpgrade =
   | { state: "converted"; at: string; backup: string; setup: boolean }
   | { state: "failed"; at: string } & ConversionFailure
-  | { state: "done"; at: string; backup: string; report: string[] };
+  | { state: "done"; at: string; backup: string; report: string[]; failures?: SetupFailure[]; dismissed?: boolean };
 
 const upgradePath = (config: TetherConfig) => join(config.configDir, "conversion.json");
 

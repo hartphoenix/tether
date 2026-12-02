@@ -2,7 +2,7 @@
 // converting a store from a published 0.1 release in a packaged install, the service sets up Claude Code and Codex
 // once, as a fresh install does, and reloads Tether's plugin in Paseo.
 import { convertStore, failureReason, failureReport, type Progress } from "../../scripts/convert-store";
-import { olderStoreFormat, readStoreUpgrade, StoreNeedsConversionError, writeStoreUpgrade, type ConversionFailure } from "../storage/conversion";
+import { olderStoreFormat, readStoreUpgrade, StoreNeedsConversionError, writeStoreUpgrade, type ConversionFailure, type SetupFailure } from "../storage/conversion";
 import { bundleReport, reconcileBundle, reloadLine } from "../cli/bundle";
 import { discoverHosts } from "../cli/host-discovery";
 import { reloadManagedPaseo } from "../cli/paseo-setup";
@@ -43,16 +43,30 @@ export async function finishStoreUpgrade(config: TetherConfig, port: number): Pr
   const record = await readStoreUpgrade(config);
   if (record?.state !== "converted") return;
   const report = [`Converted Tether's data from an earlier version. The backup made before converting is in ${record.backup}.`];
+  const failures: SetupFailure[] = [];
   // A source checkout never sets up hosts by itself: that would change a developer's own agent configuration.
   if (record.setup && process.env.TETHER_INSTALL_ROOT) {
     const skip = process.env.TETHER_SETUP_SKIP?.split(",").filter(Boolean);
     const outcomes = [];
-    for (const agentHost of ["claude", "codex"] as const) outcomes.push(...(await reconcileBundle(config, "setup", { skip, port, agentHost })).outcomes);
+    for (const host of ["claude", "codex"] as const) {
+      const own = (await reconcileBundle(config, "setup", { skip, port, agentHost: host })).outcomes;
+      outcomes.push(...own);
+      // A host that isn't installed is reported, not failed.
+      const failed = own.filter(outcome => !["ok", "changed", "not_found"].includes(outcome.state));
+      if (failed.length) failures.push({ host, message: failed.map(outcome => outcome.message).join(" ") });
+    }
     report.push(...bundleReport(outcomes));
-    report.push(skip?.includes("paseo_plugin") ? "Paseo: skipped, as TETHER_SETUP_SKIP asks."
-      : await reloadManagedPaseo((await discoverHosts()).find(host => host.id === "paseo"))
-        .catch(cause => `Paseo: couldn't reload Tether's plugin (${(cause as Error).message}). Reload it in Paseo's Settings → Plugins.`));
+    // Paseo not installed, not running, or without Tether's plugin is reported; only a reload that fails is a failure.
+    if (skip?.includes("paseo_plugin")) report.push("Paseo: skipped, as TETHER_SETUP_SKIP asks.");
+    else {
+      try { report.push(await reloadManagedPaseo((await discoverHosts()).find(host => host.id === "paseo"))); }
+      catch (cause) {
+        const message = `Paseo: couldn't reload Tether's plugin. ${(cause as Error).message}`;
+        report.push(`${message} Reload it in Paseo's Settings → Plugins.`);
+        failures.push({ host: "paseo", message });
+      }
+    }
     report.push(reloadLine);
   }
-  await writeStoreUpgrade(config, { state: "done", at: new Date().toISOString(), backup: record.backup, report });
+  await writeStoreUpgrade(config, { state: "done", at: new Date().toISOString(), backup: record.backup, report, ...(failures.length ? { failures } : {}) });
 }

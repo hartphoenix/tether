@@ -38,10 +38,13 @@ await mkdir(join(destination, "docs/releases"));
 await copyFile(`docs/releases/${version}.md`, join(destination, `docs/releases/${version}.md`));
 // The release notes link to the Paseo guide; setup copies it beside them.
 await mkdir(join(destination, "docs/guide"));
-const paseoGuide = (await readFile("docs/guide/paseo.md", "utf8")).split("\n");
-if (!paseoGuide[2]?.startsWith("[Documentation](../README.md)")) throw new Error("Expected the Paseo guide's navigation on line 3.");
-paseoGuide.splice(2, 1);
-await writeFile(join(destination, "docs/guide/paseo.md"), paseoGuide.join("\n"));
+// The agent setup guide is what the notice after a failed setup step points an agent to.
+for (const name of ["paseo.md", "agent-setup.md"]) {
+  const guide = (await readFile(`docs/guide/${name}`, "utf8")).split("\n");
+  if (!guide[2]?.startsWith("[Documentation](../README.md)")) throw new Error(`Expected ${name}'s navigation on line 3.`);
+  guide.splice(2, 1);
+  await writeFile(join(destination, "docs/guide", name), guide.join("\n"));
+}
 await copyFile("docs/guide/convert-store.md", join(destination, "docs/guide/convert-store.md"));
 // Brand source files (docs/assets/brand) are for design work, not the runtime.
 await cp("docs/assets", join(destination, "docs/assets"), { recursive: true, filter: source => basename(source) !== "brand" });
