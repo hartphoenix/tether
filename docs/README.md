@@ -6,7 +6,7 @@ Try your first exchange of notes with the [getting-started guide](getting-starte
 
 - [Host setup](guide/hosts.md): use Tether in Paseo, cmux or a separate browser.
 - [Tether in Paseo](guide/paseo.md): install the Paseo plugin, use Folio and panels, and annotate agent chats.
-- [Converting data after an upgrade](guide/convert-store.md): what to do when Tether asks for its one-time data conversion.
+- [Converting data after an upgrade](guide/convert-store.md): how Tether converts its data once after an upgrade, and what to do if that fails.
 - [Folio and sharing](guide/folio.md): organize documents, keep conversations and share reviews.
 - [Writing and formatting](guide/markdown-support.md): editing tools, supported Markdown, links, images and diagrams.
 - [Visual annotations](guide/visual-annotations.md): select regions, reattach threads and retrieve visual evidence.

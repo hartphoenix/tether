@@ -3,8 +3,8 @@
 // once, as a fresh install does, and reloads Tether's plugin in Paseo.
 import { convertStore, failureReason, failureReport, type Progress } from "../../scripts/convert-store";
 import { olderStoreFormat, readStoreUpgrade, StoreNeedsConversionError, writeStoreUpgrade, type ConversionFailure } from "../storage/conversion";
-import { bundleReport, reconcileBundle, reloadLine, type BundleOptions } from "../cli/bundle";
-import { discoverHosts, type HostInventory } from "../cli/host-discovery";
+import { bundleReport, reconcileBundle, reloadLine } from "../cli/bundle";
+import { discoverHosts } from "../cli/host-discovery";
 import { reloadManagedPaseo } from "../cli/paseo-setup";
 import type { TetherConfig } from "./config";
 
@@ -36,21 +36,19 @@ export async function convertAtStart(config: TetherConfig): Promise<void> {
   }
 }
 
-export type FinishOptions = BundleOptions & { paseo?: () => Promise<HostInventory | undefined>; paseoHome?: string };
-
 /** Runs after every start, once the service is ready, so its port can go into the plugins. Records what it did, for `tether doctor`. */
-export async function finishStoreUpgrade(config: TetherConfig, port: number, options: FinishOptions = {}): Promise<void> {
+export async function finishStoreUpgrade(config: TetherConfig, port: number): Promise<void> {
   const record = await readStoreUpgrade(config);
   if (record?.state !== "converted") return;
   const report = [`Converted Tether's data from an earlier version. The backup made before converting is in ${record.backup}.`];
   // A source checkout never sets up hosts by itself: that would change a developer's own agent configuration.
   if (record.setup && process.env.TETHER_INSTALL_ROOT) {
-    const skip = options.skip ?? process.env.TETHER_SETUP_SKIP?.split(",").filter(Boolean);
+    const skip = process.env.TETHER_SETUP_SKIP?.split(",").filter(Boolean);
     const outcomes = [];
-    for (const agentHost of ["claude", "codex"] as const) outcomes.push(...(await reconcileBundle(config, "setup", { ...options, skip, port, agentHost })).outcomes);
+    for (const agentHost of ["claude", "codex"] as const) outcomes.push(...(await reconcileBundle(config, "setup", { skip, port, agentHost })).outcomes);
     report.push(...bundleReport(outcomes));
     report.push(skip?.includes("paseo_plugin") ? "Paseo: skipped, as TETHER_SETUP_SKIP asks."
-      : await reloadManagedPaseo(await (options.paseo ?? (async () => (await discoverHosts()).find(host => host.id === "paseo")))(), { home: options.paseoHome })
+      : await reloadManagedPaseo((await discoverHosts()).find(host => host.id === "paseo"))
         .catch(cause => `Paseo: couldn't reload Tether's plugin (${(cause as Error).message}). Reload it in Paseo's Settings → Plugins.`));
     report.push(reloadLine);
   }

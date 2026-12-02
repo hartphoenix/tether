@@ -136,7 +136,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   };
   await validate();
   const reuse = async (record: DiscoveryRecord) => { await validate(); return record; };
-  // A start refused until the store is converted leaves a quit in place, so automatic starts don't race the conversion.
+  // A start refused because the store's conversion failed leaves a quit in place, so automatic starts don't repeat the refusal.
   const quit = !options.automatic && await deliberatelyStopped(config);
   if (!options.automatic) await clearDeliberateStop(config);
   const existing = await discoverDaemon(config);
