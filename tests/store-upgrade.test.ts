@@ -105,7 +105,7 @@ test("an automatic start (Paseo's plugin, the cmux hook) on an older store that 
   expect(await readStoreUpgrade(config)).toBeNull();
 });
 
-test("after converting in a packaged install, a host whose plugin can't be added is a failure for the notice; one that isn't installed is not; a background start without both hosts leaves the setup to a later start", async () => {
+test("after converting in a packaged install, a host whose plugin can't be added is a failure for the notice; one that isn't installed is not; a background start that finds neither host leaves the setup to a later start", async () => {
   const { root, config, env } = await oldStore();
   // Codex is on PATH and refuses the plugin; Claude Code isn't installed. Paseo is skipped: it lives outside this home.
   const tools = join(root, "tools");
@@ -129,8 +129,8 @@ esac
   started.push(config);
   const packaged = { config, env: { ...env, PATH: `${tools}:/usr/bin:/bin`, TETHER_INSTALL_ROOT: release, TETHER_SETUP_SKIP: "login_item,paseo_plugin" },
     command: [process.execPath, "--no-env-file", daemonEntry, "serve"] };
-  // A background start that can't find both hosts (a login item with launchd's PATH) converts, and leaves the setup.
-  await ensureDaemon({ ...packaged, automatic: true, background: true });
+  // A background start that finds neither host (a login item with launchd's PATH) converts, and leaves the setup.
+  await ensureDaemon({ ...packaged, env: { ...packaged.env, PATH: "/usr/bin:/bin" }, automatic: true, background: true });
   await Bun.sleep(1000);
   expect(await readStoreUpgrade(config)).toMatchObject({ state: "converted", setup: true });
   await stopDaemon(config);

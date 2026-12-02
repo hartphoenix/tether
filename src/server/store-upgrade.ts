@@ -42,9 +42,9 @@ export async function convertAtStart(config: TetherConfig): Promise<void> {
 export async function finishStoreUpgrade(config: TetherConfig, port: number, options: { background?: boolean } = {}): Promise<void> {
   const record = await readStoreUpgrade(config);
   if (record?.state !== "converted") return;
-  // A background start (the login item, or a host's automatic start) may not have the user's PATH: one that can't
-  // find both agent hosts leaves the setup to the next start from a terminal or an update.
-  if (options.background && record.setup && process.env.TETHER_INSTALL_ROOT && !(Bun.which("claude") && Bun.which("codex"))) return;
+  // A background start (the login item, or a host's automatic start) may not have the user's PATH: one that finds
+  // neither agent host leaves the setup to a later start that finds one.
+  if (options.background && record.setup && process.env.TETHER_INSTALL_ROOT && !Bun.which("claude") && !Bun.which("codex")) return;
   const report = [`Converted Tether's data from an earlier version. The backup made before converting is in ${record.backup}.`];
   const failures: SetupFailure[] = [];
   // A source checkout never sets up hosts by itself: that would change a developer's own agent configuration.
