@@ -47,8 +47,6 @@ A page from any website, open in the user's browser, can send requests to `127.0
 * **Origin.** The daemon refuses a request that changes state unless it comes from the daemon's own origin. This stops a page on another site from submitting changes. It applies the same check to the reader's event socket, `api/events`, which only reads: a WebSocket is not bound by the same-origin policy, so without it a page on another site could read the stream.
 * **Content security policy.** The reader's pages carry a policy that lets only Tether's scripts run, and forbids other sites from framing them.
 
-One state-changing route matters beyond the user's documents: the reader's connection panel installs Tether's plugin in an agent host on one click, which edits that host's configuration. The Host and Origin checks are what keep a page on another site from doing it. It is not an agent tool, for the reason under "Agents are the one exception".
-
 The cmux bridge, a helper Tether starts to type into cmux, runs a second `127.0.0.1` listener. No browser ever calls it. On macOS it applies the account check and the Host check, and refuses any request that carries an `Origin`, which every web page's request does. On other platforms it requires the control token. Text it types into a terminal is one line built from IDs, checked before typing: a typed newline would submit and a control character would act on the terminal. A message cmux or `codex queue` delivers without typing carries the Go's text as data, so it has no such check.
 
 ### Document content
@@ -92,7 +90,7 @@ Four limits keep this within what the user agreed to:
 
 * **Tether records a change before making it.** Uninstall removes what the record lists, including after an install that stopped halfway.
 * **An update or an automatic repair restores only Tether's own files:** the plugin's files, the port written in them, and a guide the user has not edited. It never puts back a permission rule the user removed, and never re-enables a plugin the user disabled. Only `tether setup`, run by the user, does that.
-* **An update connects no agent host Tether was not installed into:** neither one from an install made before the bundle, whose user agreed to less, nor one installed later. The reader offers the connection in one click, for that host alone, and never repairs a host Tether was installed into.
+* **An update connects no agent host Tether was not installed into:** neither one from an install made before the bundle, whose user agreed to less, nor one installed later. Only `tether setup`, run by the user, connects it.
 * **Tether edits no shell profile as part of the bundle.** The cmux hook is a separate step that the user asks for.
 
 A new change outside Tether's folders goes to the maintainer first, because the README's list is what the user agreed to. Say what it changes and how uninstall reverses it.

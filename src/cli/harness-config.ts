@@ -6,7 +6,7 @@ import { tetherUserPaths, type TetherConfig } from "../server/config";
 type Run = (executable: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
 export type HarnessSetupOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; which?: (name: string) => string | null; run?: Run };
 /** The environment that says where the agent hosts and Tether's plugin folder are: `locations` reads it, and `which` reads
- * PATH. The service receives it from whatever starts it, so the reader's connection panel compares what doctor compares. */
+ * PATH. The service receives it from whatever starts it, so it finds and runs a host where doctor, run from that shell, finds it. */
 const hostEnvironment = ["HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME"] as const;
 export const pickHostEnvironment = (env: NodeJS.ProcessEnv) =>
   Object.fromEntries(hostEnvironment.flatMap(name => env[name] === undefined ? [] : [[name, env[name]]]));

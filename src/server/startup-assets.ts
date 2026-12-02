@@ -15,7 +15,7 @@ export const startupLogPath = (config: TetherConfig) => join(config.configDir, "
 /** Runs the installation's `current` release once per login. launchd provides
  * the bound: no KeepAlive, so a failed start waits for the next login. The job carries where the shell that ran setup
  * finds the agent hosts: launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin) misses where Claude Code and Codex usually
- * live, and the service looks them up to show and connect them, as doctor does from that shell. */
+ * live, and the service runs them from there, as doctor finds them from that shell. */
 export function startupPlist(config: TetherConfig, installBase: string, env: NodeJS.ProcessEnv = process.env): string {
   const current = join(installBase, "current");
   const environment = { TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, ...pickHostEnvironment(env) };

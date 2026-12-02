@@ -22,7 +22,6 @@ import { configureEditorKeymaps } from './editor-keymaps';
 import { configureMarkdownSerialization } from "./markdown-serialization";
 import { createAppearanceSizing } from './thread-sizing';
 import { createFileActions } from './file-actions';
-import { createAgentHosts } from './agent-hosts';
 import { scrollToDocumentAnchor } from './anchor-navigation';
 import { linkFragment } from '../shared/link-fragment';
 import { headingAnchors } from './heading-anchors';
@@ -326,11 +325,6 @@ const fileActions = createFileActions({
     chrome.setNotice('File moved.');
   },
   export: exportReview,
-});
-const agentHosts = createAgentHosts({
-  // Each host's plugin list, and setup's host commands, can take longer than an ordinary request.
-  status: fresh => api(`api/agent-hosts${fresh ? '?fresh' : ''}`, {}, 60_000),
-  connect: host => api('api/agent-hosts', { method: 'POST', body: JSON.stringify({ host }) }, 180_000),
 });
 let appearance: { uiScale?: number; railWidth?: number; folioWidth?: number; noteTextSize?: number } = {};
 function applyAppearance(value: typeof appearance) {
@@ -844,7 +838,6 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     });
     nextAnnotationUi = createAnnotationUi({
       root: annotationsRoot,
-      hostControl: agentHosts.root,
       fileControl: fileActions.root,
       turnControl: turnControls.root,
       editorRoot,
