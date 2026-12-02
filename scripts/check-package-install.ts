@@ -194,7 +194,8 @@ async function checkUpdate(baseline: Package, update: Install) {
     await update.stop();
     const { available } = await update.cli<{ available: { version: string } }>("update", "--check");
     assert.equal(available.version, candidateVersion);
-    await update.cli("update", "--version", `v${candidateVersion}`);
+    const updated = await update.cli<{ message: string }>("update", "--version", `v${candidateVersion}`);
+    assert.match(updated.message, /Tether converts its data from the earlier version when it next starts, then sets up Claude Code and Codex .*start a new one\./);
     const installed = await realpath(join(update.env.TETHER_INSTALL_DIR, "current"));
     assert.equal((await json<{ version: string }>(join(installed, "release.json"))).version, candidateVersion);
 
