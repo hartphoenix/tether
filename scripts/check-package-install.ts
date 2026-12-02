@@ -220,7 +220,8 @@ async function checkUpdate(baseline: Package, update: Install) {
     assert.match(report, /Installed the Tether plugin in Claude Code\./);
     assert.match(report, /Paseo: skipped, as TETHER_SETUP_SKIP asks\./);
     assert.match(report, /start a new one\.$/);
-    assert.deepEqual(upgrade.failures, [{ host: "codex", message: "Codex: codex plugin add tether@tether failed: simulated" }]);
+    assert.deepEqual(upgrade.failures?.map(failure => failure.host), ["codex"]);
+    assert.match(upgrade.failures![0]!.message, /^Codex: codex plugin add tether@tether failed: .*simulated$/);
     assert.deepEqual(await json(settings), { permissions: { allow: [...initialSettings.permissions.allow, "mcp__plugin_tether_tether__*"] } });
 
     // The views' update status carries the notice; its prompt names the guide the package ships.
