@@ -228,8 +228,9 @@ async function checkUpdate(baseline: Package, update: Install) {
     type Status = { setupNotice: { summary: string; backup: string; prompt: string } | null };
     const { setupNotice } = await update.cli<Status>("update", "--check");
     assert.equal(setupNotice?.summary, "Tether updated, but couldn't add its plugin to Codex.");
-    const guide = join(update.env.TETHER_INSTALL_DIR, "current/docs/guide/agent-setup.md");
-    assert(setupNotice.prompt.includes(`Read ${guide.replace(update.env.HOME + "/", "~/")}, then run \`tether setup\`.`), setupNotice.prompt);
+    // The release's own path, through `current`, so it stays valid after later updates.
+    const guide = join(await realpath(update.env.TETHER_INSTALL_DIR), "current/docs/guide/agent-setup.md");
+    assert(setupNotice.prompt.includes(`Read ${guide}, then run \`tether setup\`.`), setupNotice.prompt);
     assert.match(await readFile(guide, "utf8"), /^# Agent setup/);
 
     // Codex accepts the plugin now. After `tether setup`, doctor finds nothing missing; the update's report follows
