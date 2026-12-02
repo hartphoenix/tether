@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Drawer/focus/expand/Go mockup scenarios against the reader's shared components. */
 import assert from 'node:assert/strict';
 import { checkBatchLayout } from '../tests/browser/batch-layout';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 // The reader's connection panel, in real Chromium against a throwaway service in a fake home.
 // Default: stand-in agent hosts (tests/fake-agent-hosts.ts). `--real`: the claude and codex on PATH, in the fake home.
 // `--screenshots <dir>`: each panel state in Tether Light and Tether Dark.

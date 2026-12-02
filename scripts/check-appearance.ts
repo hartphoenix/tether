@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { chromium, webkit } from 'playwright';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';

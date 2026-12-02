@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Explicit document-card redraw survives lazy teardown and a layout becoming current again. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Region identity belongs to a visual occurrence, even when its source is repeated. */
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';

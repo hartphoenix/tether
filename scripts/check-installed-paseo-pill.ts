@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { installedPaseo } from './fixtures/installed-paseo';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Desktop code blocks: compact controls, individual hover/focus labels, real actions. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';

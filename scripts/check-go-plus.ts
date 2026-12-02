@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Real browser check: the Go button's «+» is drawn centered in its circle, at rest, hovered, focused and pressed, light and dark, 1x and 2x. */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

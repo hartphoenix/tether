@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 function profileEnv(root: string, configDir = join(root, "config")) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PASEO_|CMUX_|WAVETERM|TETHER_)/.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PASEO_|CMUX_|WAVETERM|TETHER_(?!SUPPRESS_BROWSER$))/.test(key)));
   return { ...env, HOME: join(root, "home"), TETHER_PROFILE: "convert-test", TETHER_CONFIG_DIR: configDir,
     TETHER_RUNTIME_DIR: join(root, "runtime") };
 }

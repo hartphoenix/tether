@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { turnIcons } from '../src/web/turn-icons';
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import { createWebBundleResponder } from "../src/web/bundle";

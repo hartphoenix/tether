@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { createWebBundleResponder } from "../src/web/bundle";
 import { chromium, webkit } from 'playwright';
 import assert from 'node:assert/strict';

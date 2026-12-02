@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 /** Desktop thread filter, batch mutation and header menu checks against a disposable daemon. */
 import assert from 'node:assert/strict';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 // Runs the daemon in Linux mode (no account check), where reader views need a cookie.
 import { chromium, webkit, type BrowserContext, type Page } from "playwright";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";

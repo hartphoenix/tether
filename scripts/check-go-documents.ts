@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { installedPaseo } from './fixtures/installed-paseo';
 /** Desktop composer host boundary: real pill, row renderer, menus and live invalidations. */
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';

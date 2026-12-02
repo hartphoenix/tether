@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Real browser check: a reader opened at a heading's link fragment, or following one inside the document, reaches that heading. */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

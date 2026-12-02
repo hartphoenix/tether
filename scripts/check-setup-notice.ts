@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -15,7 +16,7 @@ import { macAccountCheck } from "../tests/mac-account";
 // After an update whose setup failed, the reader and the Folio show the notice, top right: it appears when the setup
 // finishes, without a reload; Copy copies the prompt; × dismisses it everywhere, for good. After a clean update there
 // is none. Set TETHER_SETUP_NOTICE_SCREENSHOTS to a folder to keep light and dark screenshots.
-for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_)/.test(key) && key !== "TETHER_SETUP_NOTICE_SCREENSHOTS") delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_(?!SUPPRESS_BROWSER$))/.test(key) && key !== "TETHER_SETUP_NOTICE_SCREENSHOTS") delete process.env[key];
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "ms-playwright");
 const screenshots = process.env.TETHER_SETUP_NOTICE_SCREENSHOTS;
 

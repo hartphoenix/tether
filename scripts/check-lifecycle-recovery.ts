@@ -1,3 +1,4 @@
+import "./no-system-browser";
 // Runs the daemon in Linux mode (no account check), where reader views need a cookie.
 /** Desktop-only recovery against generated state and disposable listeners. */
 import assert from "node:assert/strict";

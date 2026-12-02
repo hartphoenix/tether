@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /**
  * Real browser check of phase E: readers are told of changes; nothing polls.
  * Each of the four conditions is checked and reported separately, so a run against an older build shows which fail.

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Real browser check: the reader says what happened, and «Reconnecting» only when Tether can't be reached. */
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";

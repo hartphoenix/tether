@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { createWebBundleResponder } from "../src/web/bundle";
 import { chromium } from 'playwright';
 import { basename } from 'node:path';

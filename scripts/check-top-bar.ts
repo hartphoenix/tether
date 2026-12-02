@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { mkdir, readFile, readdir, realpath, writeFile, copyFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { publisherFixture } from "../tests/fixtures/publisher";

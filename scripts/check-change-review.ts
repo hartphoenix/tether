@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';
 import type { DerivedThread } from "../src/core/annotation-ledger";
 import { chromium, webkit } from 'playwright';

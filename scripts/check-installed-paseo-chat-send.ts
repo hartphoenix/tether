@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Installed editor and native dispatch/queue functions, isolated from app/profile state. */
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';

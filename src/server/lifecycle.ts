@@ -179,6 +179,8 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
       TETHER_INSTALL_ROOT: inherited.TETHER_INSTALL_ROOT,
       // The setup that follows converting an older store honors it, as `tether setup` does.
       TETHER_SETUP_SKIP: inherited.TETHER_SETUP_SKIP,
+      // Checks and tests keep the service from opening the user's browser, as they keep the CLI from it.
+      TETHER_SUPPRESS_BROWSER: inherited.TETHER_SUPPRESS_BROWSER,
       ...(options.background ? { TETHER_BACKGROUND: "1" } : {}),
     };
     const reportDirectory = await mkdtemp(join(config.runtimeDir, "startup-report-"));

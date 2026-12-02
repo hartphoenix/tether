@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { cp, mkdir, mkdtemp, readFile, symlink, writeFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Real React reconciliation and Paseo 0.11.2's unmodified UserMessage body.
  * Host widgets are small DOM stand-ins; desktop appearance remains a human check. */
 import assert from "node:assert/strict";

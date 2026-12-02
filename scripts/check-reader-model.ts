@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><div id="editor"></div>', {url:'http://localhost',pretendToBeVisual:true});
 const w = dom.window;
