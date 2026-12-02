@@ -1,6 +1,7 @@
 import { buildMacServiceApp } from "./macos-service-app";
 import { chmod, copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, normalize, resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { buildWeb } from "../src/web/build";
 import { buildPaseoPlugin } from "./build-paseo-plugin";
 import { BOOTSTRAP_ASSET, buildBootstrap } from "./build-bootstrap";
@@ -38,14 +39,18 @@ await mkdir(join(destination, "docs/releases"));
 await copyFile(`docs/releases/${version}.md`, join(destination, `docs/releases/${version}.md`));
 // The release notes link to the Paseo guide; setup copies it beside them.
 await mkdir(join(destination, "docs/guide"));
-// The agent setup guide is what the notice after a failed setup step points an agent to.
+await copyFile("docs/guide/convert-store.md", join(destination, "docs/guide/convert-store.md"));
+// The agent setup guide is what the notice after a failed setup step points an agent to. A link to a file the
+// package doesn't ship points to that file in this release on GitHub.
 for (const name of ["paseo.md", "agent-setup.md"]) {
   const guide = (await readFile(`docs/guide/${name}`, "utf8")).split("\n");
   if (!guide[2]?.startsWith("[Documentation](../README.md)")) throw new Error(`Expected ${name}'s navigation on line 3.`);
   guide.splice(2, 1);
-  await writeFile(join(destination, "docs/guide", name), guide.join("\n"));
+  const shipped = (target: string) => existsSync(join(destination, "docs/guide", target));
+  const body = guide.join("\n").replace(/\]\((?!https?:|#)([^)\s#]+)(#[^)\s]*)?\)/g, (link, target: string, fragment = "") =>
+    shipped(target) ? link : `](https://github.com/hartphoenix/tether/blob/v${version}/${normalize(join("docs/guide", target))}${fragment})`);
+  await writeFile(join(destination, "docs/guide", name), body);
 }
-await copyFile("docs/guide/convert-store.md", join(destination, "docs/guide/convert-store.md"));
 // Brand source files (docs/assets/brand) are for design work, not the runtime.
 await cp("docs/assets", join(destination, "docs/assets"), { recursive: true, filter: source => basename(source) !== "brand" });
 await cp("integrations/plugins", join(destination, "integrations/plugins"), { recursive: true });
