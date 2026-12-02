@@ -86,7 +86,7 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
     startupReport = undefined;
     await options.ready?.();
     // Setup after a conversion can take a while; the service is already serving.
-    void finishStoreUpgrade(config, daemon.port).then(() => daemon!.updatesChanged()).catch(cause => console.warn(`Tether's setup after converting its data did not finish: ${(cause as Error).message}`));
+    void finishStoreUpgrade(config, daemon.port, { background }).then(() => daemon!.updatesChanged()).catch(cause => console.warn(`Tether's setup after converting its data did not finish: ${(cause as Error).message}`));
     if (terminating) await daemon.stop();
     await daemon.closed;
     clearTimeout(deadline); deadline = undefined;

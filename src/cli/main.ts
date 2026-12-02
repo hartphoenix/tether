@@ -361,10 +361,11 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         ...(conversion ? { storeNeedsConversion: true } : {}), ...(upgrade ? { storeUpgrade: upgrade } : {}),
         report: [
           ...(conversion ? [conversion.message] : []),
-          ...(upgrade?.state === "done" ? upgrade.report : []),
           ...(bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."]),
           ...bundle.notFound,
           ...bundle.hosts.filter(item => item.state !== "not_found").map(item => item.message),
+          // Last, and dated: what the update did then. A step that failed then is current only if a difference above says so.
+          ...(upgrade?.state === "done" ? [`On ${upgrade.at.slice(0, 10)}, the update from the earlier version did this (history, not the current state):`, ...upgrade.report.map(line => `  ${line}`)] : []),
         ],
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };

@@ -91,8 +91,9 @@ Installing Tether is the user's consent to every change below. The README lists 
 Four limits keep this within what the user agreed to:
 
 * **Tether records a change before making it.** Uninstall removes what the record lists, including after an install that stopped halfway.
-* **An update or an automatic repair restores only Tether's own files:** the plugin's files, the port written in them, and a guide the user has not edited. It never puts back a permission rule the user removed, and never re-enables a plugin the user disabled. Only `tether setup`, run by the user, does that.
+* **An update or an automatic repair restores only Tether's own files:** the plugin's files, the port written in them, and a guide the user has not edited. It never puts back a permission rule the user removed, and never re-enables a plugin the user disabled. Only `tether setup`, run by the user, does that, with one exception, below.
 * **An update connects no agent host Tether was not installed into:** neither one from an install made before the bundle, whose user agreed to less, nor one installed later. The reader offers the connection in one click, for that host alone, and never repairs a host Tether was installed into.
+* **The one exception is the update from a 0.1 release** (Hart, December 2). In a packaged installation, after the service's first start converts a store from a 0.1 release, it runs setup once, limited to Claude Code and Codex: their plugin and Claude Code's permission rule, as a first installation adds them. That setup may install the plugin in a host Tether never connected and turn a disabled Claude Code plugin back on; 0.1 releases installed neither the plugin nor the rule, so nothing the user removed or turned off is restored. It runs once per converted store, and never from a source checkout.
 * **Tether edits no shell profile as part of the bundle.** The cmux hook is a separate step that the user asks for.
 
 A new change outside Tether's folders goes to the maintainer first, because the README's list is what the user agreed to. Say what it changes and how uninstall reverses it.

@@ -105,7 +105,7 @@ test("an automatic start (Paseo's plugin, the cmux hook) on an older store that 
   expect(await readStoreUpgrade(config)).toBeNull();
 });
 
-test("after converting in a packaged install, a host whose plugin can't be added is a failure for the notice; one that isn't installed is not", async () => {
+test("after converting in a packaged install, a host whose plugin can't be added is a failure for the notice; one that isn't installed is not; a background start without both hosts leaves the setup to a later start", async () => {
   const { root, config, env } = await oldStore();
   // Codex is on PATH and refuses the plugin; Claude Code isn't installed. Paseo is skipped: it lives outside this home.
   const tools = join(root, "tools");
@@ -127,8 +127,16 @@ esac
   await mkdir(join(release, "dist"));
   await symlink(release, join(root, "install/current"));
   started.push(config);
-  await ensureDaemon({ config, env: { ...env, PATH: `${tools}:/usr/bin:/bin`, TETHER_INSTALL_ROOT: release, TETHER_SETUP_SKIP: "login_item,paseo_plugin" },
-    command: [process.execPath, "--no-env-file", daemonEntry, "serve"] });
+  const packaged = { config, env: { ...env, PATH: `${tools}:/usr/bin:/bin`, TETHER_INSTALL_ROOT: release, TETHER_SETUP_SKIP: "login_item,paseo_plugin" },
+    command: [process.execPath, "--no-env-file", daemonEntry, "serve"] };
+  // A background start that can't find both hosts (a login item with launchd's PATH) converts, and leaves the setup.
+  await ensureDaemon({ ...packaged, automatic: true, background: true });
+  await Bun.sleep(1000);
+  expect(await readStoreUpgrade(config)).toMatchObject({ state: "converted", setup: true });
+  await stopDaemon(config);
+  expect(await waitUntilStopped(config)).toBe(true);
+  // The next start from a terminal sets up.
+  await ensureDaemon(packaged);
   let record = await readStoreUpgrade(config);
   for (let attempt = 0; record?.state !== "done" && attempt < 100; attempt++) { await Bun.sleep(100); record = await readStoreUpgrade(config); }
   expect(record).toMatchObject({ state: "done", failures: [{ host: "codex", message: "Codex: codex plugin add tether@tether failed: simulated refusal" }] });
@@ -145,6 +153,6 @@ Tether and my documents work. The conversion's backup is in ${notice.backup}; do
 
 Read ${join(root, "install/current/docs/guide/agent-setup.md")}, then run \`tether setup\`.
 
-You're done when \`tether doctor\` reports no problems.`);
+You're done when \`tether doctor\` says everything Tether installs is in place.`);
   expect(setupNotice({ ...record!, dismissed: true } as never, "0.2.0")).toBeNull();
 });

@@ -32,7 +32,7 @@ tether
 
 The update saves its backup beside the configuration directory, verifies the signed metadata and the archive, and then runs the installer. If the download or verification is interrupted, your current installation stays in place. If an upgrade fails, keep the backup and the old release files. Don't run an older `tether` against a database that a newer version has upgraded unless you have a tested way to restore it.
 
-An update rewrites only Tether's own files: the plugin's files and skills, the port and an unedited guide. It never connects an agent host you didn't set up, turns on a plugin you turned off, puts back a permission rule you removed, or adds a login item. Run `tether setup` to do those. After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** when you're ready.
+An update rewrites only Tether's own files: the plugin's files and skills, the port and an unedited guide. It never connects an agent host you didn't set up, turns on a plugin you turned off, puts back a permission rule you removed, or adds a login item, except once when updating from Tether 0.1.5 or earlier ([below](#updating-from-tether-015-or-earlier)). Run `tether setup` to do those. After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** when you're ready.
 
 ### Updating from Tether 0.1.5 or earlier
 
@@ -40,7 +40,7 @@ This version stores its private data in a new form. The first start after the up
 
 If the conversion fails, your data stays as it was and Tether doesn't start. The message says what failed, where the backup is, and the one command that converts the data by hand; later starts give the same message until you run it. See [Converting data after an upgrade](convert-store.md).
 
-After converting, a packaged installation runs setup once, for this update only: it puts Tether's plugin, skills and permission rule into Claude Code and Codex where they are installed, as a first installation does. It then reloads Tether's plugin in Paseo if Paseo is running, and says so if it isn't. `tether doctor` reports what it did. If adding the plugin to Claude Code or Codex fails, or reloading it in a running Paseo fails, the reader and the Folio show a notice at the top right: what failed, where the backup is, and a prompt to copy to your coding agent. Close it with ×; it doesn't come back. Start new Claude Code and Codex sessions to use Tether's tools; a session that was already open doesn't have them.
+After converting, a packaged installation runs setup once, for this update only: it puts Tether's plugin, skills and permission rule into Claude Code and Codex where they are installed, as a first installation does. It then reloads Tether's plugin in Paseo if Paseo is running, and says so if it isn't. `tether doctor` reports what it did. If that first start happens in the background, from the login item or Paseo, and can't find both Claude Code and Codex, setup waits until Tether is next started from a terminal. If adding the plugin to Claude Code or Codex fails, or reloading it in a running Paseo fails, the reader and the Folio show a notice at the top right: what failed, where the backup is, and a prompt to copy to your coding agent. Close it with ×; it doesn't come back. Start new Claude Code and Codex sessions to use Tether's tools; a session that was already open doesn't have them.
 
 ## Uninstall
 

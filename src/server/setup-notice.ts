@@ -30,7 +30,7 @@ Tether and my documents work. The conversion's backup is in ${tilde(backup)}; do
 
 Read ${and(read)}, then ${fix}.
 
-You're done when \`tether doctor\` reports no problems.`;
+You're done when \`tether doctor\` says everything Tether installs is in place.`;
   return { summary: `Tether updated, but couldn't ${action}.`, backup: tilde(backup), prompt };
 }
 
