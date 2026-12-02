@@ -54,6 +54,24 @@ export async function paseoPluginStatus(host: HostInventory, options: PaseoSetup
   return plugins.some(plugin => plugin.id === "tether" && plugin.path === path);
 }
 
+/** Reloads this installation's plugin in a running Paseo, so it runs the updated code. Never adds it or turns it on. */
+export async function reloadManagedPaseo(host: HostInventory | undefined, options: PaseoSetupOptions = {}): Promise<string> {
+  if (!host?.cli) return "Paseo: not installed, so there was no plugin to reload.";
+  const path = await managedPath(options.root ?? runtimeRoot());
+  const home = resolve(options.home ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo"));
+  const run = options.run ?? hostCommand;
+  const command = (...args: string[]) => run(host.cli!, ["plugin", ...args, "--home", home, "--json"]);
+  // The plugin list comes from Paseo's daemon: it fails when Paseo isn't running.
+  let plugins: Plugin[];
+  try { plugins = JSON.parse(await command("ls")); }
+  catch { return "Paseo: not running, so Tether's plugin wasn't reloaded. Reload it in Paseo's Settings → Plugins when you next open Paseo."; }
+  const current = Array.isArray(plugins) ? plugins.find(plugin => plugin.id === "tether" && plugin.path === path) : undefined;
+  if (!current) return "Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.";
+  if (!current.enabled || current.status === "disabled") return "Paseo: Tether's plugin is turned off; left as it is.";
+  await command("reload", "tether");
+  return "Paseo: reloaded Tether's plugin.";
+}
+
 /** Remove only the exact managed registration; never remove another installation. */
 export async function removeManagedPaseo(host: HostInventory, options: PaseoSetupOptions = {}): Promise<boolean> {
   const receipt = resolve(dirname(dirname(options.root ?? runtimeRoot())), "paseo-installation.json");

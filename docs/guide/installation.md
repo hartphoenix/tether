@@ -34,6 +34,14 @@ The update saves its backup beside the configuration directory, verifies the sig
 
 An update rewrites only Tether's own files: the plugin's files and skills, the port and an unedited guide. It never connects an agent host you didn't set up, turns on a plugin you turned off, puts back a permission rule you removed, or adds a login item. Run `tether setup` to do those. After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** when you're ready.
 
+### Updating from Tether 0.1.5 or earlier
+
+This version stores its private data in a new form. The first start after the update converts the data once, whatever starts Tether: the update itself, a `tether` command or the login item. It saves a backup first, beside the configuration directory, in a folder whose name begins with `backup-before-conversion-`, and checks the converted data against it before replacing anything.
+
+If the conversion fails, your data stays as it was and Tether doesn't start. The message says what failed, where the backup is, and the one command that converts the data by hand; later starts give the same message until you run it. See [Converting data after an upgrade](convert-store.md).
+
+After converting, a packaged installation runs setup once, for this update only: it puts Tether's plugin, skills and permission rule into Claude Code and Codex where they are installed, as a first installation does. It then reloads Tether's plugin in Paseo if Paseo is running, and says so if it isn't. `tether doctor` reports what it did. Start new Claude Code and Codex sessions to use Tether's tools; a session that was already open doesn't have them.
+
 ## Uninstall
 
 Quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the login item, the `tether` command links, the Claude Code and Codex plugins and the Claude Code permission rule that setup recorded, the packaged Paseo plugin registration that Tether manages and any legacy Wave widgets, and moves the current-release pointer aside. Setup records each change before making it, so uninstall also removes what an interrupted installation left. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, skills copied into a skills directory, Markdown files and private data stay in place, and reinstalling restores the command launchers.

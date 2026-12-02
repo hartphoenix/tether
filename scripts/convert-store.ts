@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { resolveConfig, acquireStartupLock } from "../src/server/config";
+import { resolveConfig, acquireStartupLock, type TetherConfig } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
 import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
 import { BodyRevisions, REVIEW_CURSOR_LIFETIME_MS } from "../src/storage/body-revisions";
@@ -86,7 +86,7 @@ type Counts = Record<string, number | string>;
 type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
 type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed" | "leftover_conversion";
 type Step = "backup" | "check" | "convert" | "counts" | "retention" | "copy" | "replace" | "cleanup";
-type Progress = { step: Step };
+export type Progress = { step: Step };
 type Failure =
   | { ok: false; error: "unknown_schema"; unknown: string[] }
   | { ok: false; error: "counts_differ"; message: string; counts: Pairs }
@@ -1111,6 +1111,15 @@ async function convertLive(directory: string, progress: Progress) {
   if (process.env.TETHER_RUNTIME_DIR === undefined && config.configDir !== resolveConfig().configDir) {
     refuse("runtime_unknown", originalCommand);
   }
+  return convertStore(config, progress);
+}
+
+/**
+ * Converts a profile's store in place: a backup first, then the conversion, checked before it replaces anything.
+ * The service's first start on an old store calls this while the launcher that started it holds the startup lock
+ * (`startupLocked`); the command takes the lock itself. An error thrown after the backup carries its path as `backup`.
+ */
+export async function convertStore(config: TetherConfig, progress: Progress, options: { startupLocked?: boolean } = {}) {
   const database = join(config.configDir, databaseName);
   const directoryInfo = fileInfo(config.configDir);
   const realConfig = directoryInfo && realpathSync(config.configDir);
@@ -1121,22 +1130,26 @@ async function convertLive(directory: string, progress: Progress) {
     refuse("runtime_unknown", originalCommand);
   }
 
-  const lock = await acquireStartupLock(config, { runtimeOnly: true }).catch(error => {
+  const lock = options.startupLocked ? null : await acquireStartupLock(config, { runtimeOnly: true }).catch(error => {
     if (error.code === "writer_busy") refuse("service_running", quit);
     throw error;
   });
+  let backup: string | undefined;
   try {
     if ((await statusDaemon(config)).running) refuse("service_running", quit);
     clearEarlierLink(config.configDir);
     if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
-    const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
+    const target = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
     const sizeBefore = sqliteParts.reduce((total, name) => total + (fileInfo(join(config.configDir, name))?.size ?? 0), 0);
-    const fingerprints = liveBackup(config.configDir, backup, progress);
+    const fingerprints = liveBackup(config.configDir, target, progress);
+    backup = target;
     const partial = join(config.configDir, `convert-${process.pid}`);
     const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress), sizeBefore);
-    return { ok: true, source: config.configDir, output: config.configDir, backup, ...result };
+    return { ok: true as const, source: config.configDir, output: config.configDir, backup, ...result };
+  } catch (error) {
+    throw backup && error && typeof error === "object" ? Object.assign(error, { backup }) : error;
   } finally {
-    await lock.release();
+    await lock?.release();
   }
 }
 
@@ -1194,13 +1207,24 @@ async function main(args: string[]): Promise<void> {
       console.log(JSON.stringify({ ok: true, source, output, backup: null, ...result }));
     }
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | null)?.code;
-    const report = error instanceof Refusal ? error.report :
-      { ok: false, error: "unexpected", step: progress.step,
-        code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
-    console.log(JSON.stringify(report));
+    console.log(JSON.stringify(failureReport(error, progress)));
     process.exitCode = 1;
   }
+}
+
+/** What a failed conversion reports: the refusal, or the step an unexpected error stopped at. */
+export function failureReport(error: unknown, progress: Progress) {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return error instanceof Refusal ? error.report :
+    { ok: false as const, error: "unexpected" as const, step: progress.step,
+      code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
+}
+
+/** One sentence on why a conversion failed, for a person. */
+export function failureReason(report: ReturnType<typeof failureReport>): string {
+  if ("message" in report) return report.message.endsWith(".") ? report.message : `${report.message}.`;
+  if (report.error === "unknown_schema") return `The data holds tables or columns this version doesn't know: ${report.unknown.join(", ")}.`;
+  return `The conversion stopped unexpectedly at its ${report.step} step${report.code ? ` (${report.code})` : ""}.`;
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

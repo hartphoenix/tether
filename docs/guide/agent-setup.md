@@ -23,7 +23,7 @@ Start a new Claude Code or Codex session after setup. A session that was already
 
 Setup reports what it changed and what failed. A part that fails doesn't stop the others, and running `tether setup` again retries it. When an agent runs setup, its harness may ask you before the agent's own settings change, or refuse; run `tether setup` yourself in a terminal to finish.
 
-Updates rewrite only Tether's own files: the plugin's files, its skills and the port. They never add a plugin to an agent host you didn't set up, turn on a plugin you turned off, or put back a permission rule you removed. Only `tether setup`, run on purpose, does those.
+Updates rewrite only Tether's own files: the plugin's files, its skills and the port. They never add a plugin to an agent host you didn't set up, turn on a plugin you turned off, or put back a permission rule you removed. Only `tether setup`, run on purpose, does those. The one exception is the update from Tether 0.1.5 or earlier: once it has converted your data, it runs setup once for Claude Code and Codex, as a first installation does ([details](installation.md#updating-from-tether-015-or-earlier)).
 
 If you installed Tether before it set up agent hosts, or installed Claude Code or Codex later, the reader offers the connection: the plug in the Threads panel's header carries a dot, and its panel has a **Connect** button for that host. Connect does what `tether setup` does for that one host and nothing else. It never repairs a host Tether was already installed into; `tether setup` does that.
 

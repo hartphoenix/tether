@@ -71,10 +71,10 @@ test("a store from before the rebuild is refused with the one command that conve
   oldStore(join(config.configDir, "tether.sqlite"));
   const prefix = profileCommandPrefix(config);
   expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(
-    `This Tether data comes from an earlier version and needs a one-time conversion. Run:\n${prefix}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir.replace("'", "'\\''")}'`);
+    `This Tether data comes from an earlier version and needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${prefix}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir.replace("'", "'\\''")}'`);
   process.env.TETHER_INSTALL_ROOT = "/Applications/Tether/0.2.0";
   expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(
-    `Run:\n${prefix}'/Applications/Tether/0.2.0/runtime/bun' '/Applications/Tether/0.2.0/lib/convert-store.js' --config '${config.configDir.replace("'", "'\\''")}'`);
+    `run:\n${prefix}'/Applications/Tether/0.2.0/runtime/bun' '/Applications/Tether/0.2.0/lib/convert-store.js' --config '${config.configDir.replace("'", "'\\''")}'`);
 });
 
 test("a store from the first rebuild is refused with the same command", async () => {
@@ -82,7 +82,7 @@ test("a store from the first rebuild is refused with the same command", async ()
   await mkdir(config.configDir);
   formatTwoStore(join(config.configDir, "tether.sqlite"));
   expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(
-    `This Tether data comes from an earlier version and needs a one-time conversion. Run:\n${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
+    `This Tether data comes from an earlier version and needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
 });
 
 test("a store and a backup from the second rebuild are refused with the command that converts them", async () => {
@@ -91,8 +91,8 @@ test("a store and a backup from the second rebuild are refused with the command 
   await mkdir(config.configDir, { recursive: true });
   formatThreeStore(join(config.configDir, "tether.sqlite"));
   const command = `${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`;
-  expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(`needs a one-time conversion. Run:\n${command}`);
-  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Run:\n${command}`);
+  expect(() => new PrivateStore(join(config.configDir, "tether.sqlite"), config)).toThrow(`needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${command}`);
+  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${command}`);
   const backup = join(directory, "second-rebuild-backup");
   await mkdir(backup);
   const bytes = await Bun.file(join(config.configDir, "tether.sqlite")).bytes();
@@ -127,7 +127,7 @@ test("the service includes its non-default profile and actual runtime in the com
   oldStore(join(config.configDir, "tether.sqlite"));
   const prefix = `env TETHER_PROFILE='custom-runtime' TETHER_CONFIG_DIR='${config.configDir}' TETHER_RUNTIME_DIR='${config.runtimeDir}' `;
   await expect(startDaemon({ config, web: () => new Response("reader") })).rejects.toThrow(
-    `Run:\n${prefix}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
+    `run:\n${prefix}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
 });
 
 test("backup refuses an old store; restore refuses an old backup and round-trips a new one", async () => {
@@ -135,7 +135,7 @@ test("backup refuses an old store; restore refuses an old backup and round-trips
   const config = resolveConfig({ profile: "store-format", configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });
   await mkdir(config.configDir, { recursive: true });
   oldStore(join(config.configDir, "tether.sqlite"));
-  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Run:\n${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
+  await expect(backupState(config, join(directory, "refused"))).rejects.toThrow(`needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${profileCommandPrefix(config)}bun '${checkout}/scripts/convert-store.ts' --config '${config.configDir}'`);
 
   const old = join(directory, "old-backup");
   await mkdir(old);

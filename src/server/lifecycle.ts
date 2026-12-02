@@ -177,6 +177,8 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
       TETHER_RUNTIME_DIR: config.runtimeDir,
       TETHER_CONFIG_DIR: config.configDir,
       TETHER_INSTALL_ROOT: inherited.TETHER_INSTALL_ROOT,
+      // The setup that follows converting an older store honors it, as `tether setup` does.
+      TETHER_SETUP_SKIP: inherited.TETHER_SETUP_SKIP,
       ...(options.background ? { TETHER_BACKGROUND: "1" } : {}),
     };
     const reportDirectory = await mkdtemp(join(config.runtimeDir, "startup-report-"));

@@ -60,14 +60,14 @@ test("an automatic start never recreates a missing profile; an explicit start cr
   } finally { await daemon?.stop(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("a start refused until the store is converted leaves a quit in place; other failed starts still clear it", async () => {
+test("a start refused because its store's conversion failed leaves a quit in place; other failed starts still clear it", async () => {
   const root = await mkdtemp("/tmp/tether-conversion-quit-");
   const config = resolveConfig({ profile: "conversion", configDir: join(root, "config"), runtimeDir: join(root, "runtime") });
   try {
     await prepareConfig(config);
-    // A store as every release before the rebuild left it.
+    // A store from before the rebuild, with a table no release made: its conversion at the start fails.
     const db = new Database(join(config.configDir, "tether.sqlite"), { create: true });
-    db.exec("CREATE TABLE documents (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE)"); db.close();
+    db.exec("CREATE TABLE documents (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE); CREATE TABLE mystery (x)"); db.close();
     await setDeliberateStop(config);
     await expect(ensureDaemon({ config })).rejects.toMatchObject({ code: "store_needs_conversion" });
     expect(await deliberatelyStopped(config)).toBe(true);

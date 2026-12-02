@@ -18,15 +18,21 @@ export function conversionCommand(target: { config: TetherConfig } | { backup: s
     : `${runner} --backup ${quote(target.backup)} --output ${quote(`${target.backup}-converted`)}`;
 }
 
-/** Data in an earlier format is refused; the new code reads only the current one. */
+/** Why the conversion at a start failed, and the backup it made first, if it got that far. */
+export type ConversionFailure = { reason: string; backup: string | null };
+
+/** Data in an earlier format is refused; the new code reads only the current one. Starting the service converts it. */
 export class StoreNeedsConversionError extends Error {
   readonly code = "store_needs_conversion";
   readonly status = 409;
   readonly details = { outcome: "not_applied" as const };
-  constructor(target: { config: TetherConfig } | { backup: string }) {
-    super("config" in target
-      ? `This Tether data comes from an earlier version and needs a one-time conversion. Run:\n${conversionCommand(target)}`
-      : `This backup comes from an earlier version of Tether. Convert it, then restore the converted copy:\n${conversionCommand(target)}`);
+  constructor(target: { config: TetherConfig; failure?: ConversionFailure } | { backup: string }) {
+    const failure = "config" in target ? target.failure : undefined;
+    super(!("config" in target)
+      ? `This backup comes from an earlier version of Tether. Convert it, then restore the converted copy:\n${conversionCommand(target)}`
+      : failure
+        ? `This Tether data comes from an earlier version, and converting it failed, so Tether didn't start. ${failure.reason} Nothing was replaced.${failure.backup ? ` The backup made before converting is in ${failure.backup}.` : ""} To convert it by hand, run:\n${conversionCommand(target)}`
+        : `This Tether data comes from an earlier version and needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${conversionCommand(target)}`);
     this.name = "StoreNeedsConversionError";
   }
 }
@@ -38,10 +44,15 @@ export function isOlderStore(db: Database): boolean {
   return db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() !== null;
 }
 
-export function needsConversion(config: TetherConfig): boolean {
+/** The format of a store that needs conversion (0: from before the rebuild, a published 0.1 release), or null. */
+export function olderStoreFormat(config: TetherConfig): number | null {
   const path = join(config.configDir, "tether.sqlite");
-  if (!statSync(path, { throwIfNoEntry: false })) return false;
+  if (!statSync(path, { throwIfNoEntry: false })) return null;
   const db = new Database(path, { readonly: true });
-  try { return isOlderStore(db); }
+  try { return isOlderStore(db) ? db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version : null; }
   finally { db.close(); }
+}
+
+export function needsConversion(config: TetherConfig): boolean {
+  return olderStoreFormat(config) !== null;
 }

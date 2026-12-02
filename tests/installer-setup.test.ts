@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readdir, writeFile, symlink, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { discoverHosts, type HostInventory } from "../src/cli/host-discovery";
-import { setupPaseo, removeManagedPaseo } from "../src/cli/paseo-setup";
+import { setupPaseo, reloadManagedPaseo, removeManagedPaseo } from "../src/cli/paseo-setup";
 import { resolveConfig } from "../src/server/config";
 
 const directories: string[] = [];
@@ -49,6 +49,34 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   }
   plugins = [];
   await expect(setupPaseo({ ...host, version: "0.11.1" }, options)).rejects.toThrow("0.11.2 or later");
+});
+
+test("after converting an older store, Paseo's copy of this installation's plugin is reloaded only when Paseo runs and the plugin is on", async () => {
+  const base = await temporary(), root = join(base, "releases/one"), path = join(base, "current/integrations/paseo");
+  await mkdir(join(root, "integrations/paseo"), { recursive: true }); await symlink(root, join(base, "current"));
+  const host: HostInventory = { id: "paseo", cli: "/fake/paseo", version: "0.11.2", installed: true, active: false, connected: false };
+  let plugins: Array<{ id: string; path: string; enabled: boolean; status: string }> | null = null;
+  const calls: string[][] = [];
+  const options = { root, home: join(base, "paseo"), run: async (_exe: string, args: string[]) => {
+    calls.push(args);
+    if (args[1] === "ls") { if (!plugins) throw new Error("Host command failed"); return JSON.stringify(plugins); }
+    if (args[1] === "reload") return JSON.stringify(plugins![0]);
+    throw new Error("Unexpected mutation");
+  } };
+  expect(await reloadManagedPaseo(undefined, options)).toBe("Paseo: not installed, so there was no plugin to reload.");
+  expect(await reloadManagedPaseo({ ...host, cli: null }, options)).toBe("Paseo: not installed, so there was no plugin to reload.");
+  // Paseo's daemon isn't running: its plugin list fails.
+  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: not running, so Tether's plugin wasn't reloaded. Reload it in Paseo's Settings → Plugins when you next open Paseo.");
+  plugins = [];
+  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.");
+  plugins = [{ id: "tether", path: "/personal/plugin", enabled: true, status: "running" }];
+  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.");
+  plugins = [{ id: "tether", path, enabled: false, status: "disabled" }];
+  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin is turned off; left as it is.");
+  expect(calls.some(args => args[1] === "reload")).toBe(false);
+  plugins = [{ id: "tether", path, enabled: true, status: "running" }];
+  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: reloaded Tether's plugin.");
+  expect(calls.at(-1)).toEqual(["plugin", "reload", "tether", "--home", options.home, "--json"]);
 });
 
 test("bare CLI reads the saved default profile, with explicit and environment overrides", async () => {
