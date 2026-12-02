@@ -11,6 +11,7 @@ import { installPageFind } from "./page-find";
 import { createHeightDisclosure, installMenuMotion } from "./motion";
 import { iconSvg } from "./icons";
 import { mountUpdateNotice, type UpdateNotice } from "./update-notice";
+import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
 import { renderRelaunchNotice } from "./relaunch-notice";
@@ -391,7 +392,10 @@ export function mountFolio(
     if (errorFocus?.isConnected) errorFocus.focus({ preventScroll: true });
   });
   let updates: UpdateNotice | undefined;
+  let setupNotice: ReturnType<typeof createSetupNotice> | undefined;
   if (caps.serviceControls) {
+    const setup = setupNotice = createSetupNotice(api);
+    disposers.push(() => setup.dispose());
     const notice = updates = mountUpdateNotice(
       $("#update-notice"),
       api,
@@ -1514,7 +1518,7 @@ export function mountFolio(
   const receive = (event: ReaderEvent) => {
     if (event.type === "folio") accept(event.snapshot);
     else if (event.type === "preferences") applyTheme(event.preferences as Preferences);
-    else if (event.type === "updates") updates?.receive(event.status);
+    else if (event.type === "updates") { updates?.receive(event.status); setupNotice?.render((event.status as { setupNotice?: SetupNotice | null } | undefined)?.setupNotice); }
     else if (event.type === "error") throw Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
   };
   const recoveryRetry = document.createElement("button");
