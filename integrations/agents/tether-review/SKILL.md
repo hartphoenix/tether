@@ -7,13 +7,15 @@ Tether's tools (`review`, `thread`, `reply`, `note`, `acknowledge`, `add`, `move
 
 On your first call, pass `name`: one or two words tied to your task, such as `"Go button design"`. That stays your name. If Tether refuses it as taken, choose one that's easy to tell apart.
 
+When Tether can't tell which agent you are, its first answer gives you an ID in `agent`; pass it as `agent` on every later call. `add` issues no ID, and an `add` without one counts as the human's, so call `review` before your first `add`.
+
 ## Documents and attention
 
 Use Tether for work the human may discuss, decide or track in separate parts; use chat for brief answers and status. Reuse the relevant document and its threads. Start a linked companion only when the material has a separate purpose. Keep proposals visibly distinct from accepted decisions.
 
 After substantive revisions to a private working document, replace the short "Current review" section near the top: the changed sections, linked, and the decisions that remain. Never add review status to public or shipped documentation. Preserve unresolved content.
 
-To make a document for the human, write the file with your own tools, then `add` it: that puts it in the human's Folio and gives you its Go button. Don't add files written for other agents; they read them directly. Never steal focus. In chat, give the document link and where to look; don't restate the document.
+To make a document for the human, write the file with your own tools, then `add` it: that puts it in the human's Folio and gives you its Go button, or names the wait that does. Don't add files written for other agents; they read them directly. Never steal focus. In chat, give the document link and where to look; don't restate the document.
 
 Tether keeps nothing inside a document's file; edit it with your own file tools. Review data is private: never edit it or add annotation footers. If you move an active document's file, record it with `moved` so its conversation follows.
 
@@ -42,6 +44,6 @@ How Go reaches you depends on your host; `add` and `join` say when you must wait
 
 A `request` in the review is the human's note on the whole document for this turn; a list holds notes from Gos that didn't reach you, earliest first.
 
-Adding a document gives you its Go button there; a copied prompt from the human gives you one with `join`. Use `leave` when you're finished with the document.
+Adding a document gives you its Go button there, or names the wait that does; a copied prompt from the human gives you one with `join`. Use `leave` when you're finished with the document.
 
 Read this skill once per session. Reread it only when it has left your context, such as after compaction.

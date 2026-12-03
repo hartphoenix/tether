@@ -318,18 +318,27 @@ export async function bundleDoctor(config: TetherConfig, options: BundleOptions 
   return { differences, hosts, notFound: outcomes.filter(outcome => outcome.state === "not_found").map(outcome => outcome.message) };
 }
 
-/** Removes what the receipt names. Each removal checks first, so a run that stopped halfway uninstalls cleanly. */
-export async function removeBundle(config: TetherConfig, options: HarnessSetupOptions = {}): Promise<string[]> {
+/** The commands that remove Tether's plugin from a host, for a person to run where that host is installed. */
+const handRemoval = {
+  claude: "claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether",
+  codex: "codex plugin remove tether@tether; codex plugin marketplace remove tether",
+} as const;
+
+/**
+ * Removes what the receipt names. Each removal checks first, so a run that stopped halfway uninstalls cleanly.
+ * `kept` names each plugin left in a host that isn't on PATH, with the commands that remove it.
+ */
+export async function removeBundle(config: TetherConfig, options: HarnessSetupOptions = {}): Promise<{ removed: string[]; kept: string[] }> {
   const receipt = await readReceipt(config), path = receiptPath(config);
   const paths = locations(options), command = options.run ?? run, which = options.which ?? Bun.which;
-  const removed: string[] = [], unreachable: string[] = [];
+  const removed: string[] = [], kept: string[] = [];
   for (const host of ["claude", "codex"] as const) {
     const kind = receipt[host];
     if (!kind) continue;
     // A host that can't be reached keeps its receipt entry; everything else is still removed.
     const executable = which(host);
     const reachable = kind !== "plugin" || !await exists(host === "claude" ? paths.claude : paths.codex) || executable !== null;
-    if (!reachable) unreachable.push(hostName[host]);
+    if (!reachable) kept.push(`${hostName[host]} wasn't found on PATH, so its Tether plugin wasn't removed. Where ${hostName[host]} is installed, run: ${handRemoval[host]}`);
     if (kind === "plugin" && executable && await exists(host === "claude" ? paths.claude : paths.codex)) {
       const listed = JSON.parse(await command(executable, host === "claude" ? ["plugin", "list", "--json"] : CODEX_LIST, paths.env));
       const installed = host === "claude" ? listed.some?.((entry: any) => entry?.id === "tether@tether") : listed.installed?.some((entry: any) => entry?.pluginId === "tether@tether");
@@ -349,9 +358,8 @@ export async function removeBundle(config: TetherConfig, options: HarnessSetupOp
     }
     if (reachable) { delete receipt[host]; await atomicWrite(path, JSON.stringify(receipt) + "\n"); }
   }
-  if (unreachable.length) throw new Error(`${unreachable.join(" and ")} wasn't found on PATH. Remove its Tether plugin, then uninstall Tether again.`);
-  await rm(path, { force: true });
-  return removed;
+  if (!kept.length) await rm(path, { force: true });
+  return { removed, kept };
 }
 
 

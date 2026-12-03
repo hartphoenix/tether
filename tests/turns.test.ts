@@ -95,10 +95,15 @@ test("tether wait parses, returns its own press, and exits on a deliberate stop"
   // A wait without the turn's cursor (its answer was lost) returns the same turn again.
   expect((await runCli(["wait", path, "--after", "pull:earlier"], { config, env })).response).toMatchObject({ data: { turn: { cursor: `pull:${signalId}` } } });
   const stopping = runCli(["wait", path, "--after", `pull:${signalId}`], { config, env });
+  // A process with no session is issued an ID by its first wait; a stop still returns it.
+  const sessionless = runCli(["wait", path], { config, env: {} });
   await Bun.sleep(300);
   const token = await readControlToken(config);
   expect((await fetch(`${daemon.origin}/control/stop`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ deliberate: true }) })).status).toBe(200);
   expect((await stopping).response).toMatchObject({ ok: true, data: { turn: null, stopped: true } });
+  const issued = JSON.parse((await sessionless).output!);
+  expect(issued).toMatchObject({ turn: null, stopped: true, agent: expect.stringMatching(/^tether:/) });
+  expect(issued.news).toContain("issued you the ID in `agent`");
 });
 
 test("a takeover stop releases waits without telling agents to stay stopped", async () => {

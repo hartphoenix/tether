@@ -9,9 +9,9 @@ Folio is Tether's document organizer. It keeps active projects together and show
 * **Active** lists ongoing work, and **Archive** holds documents you've finished with. Clicking an archived document restores it to Active.
 * **Filter** (funnel icon) saves searches that match file paths, file names and each document's first H1 heading. A project folder's name makes a useful filter.
 * **View options** (arrow with lines icon) orders documents by when they were opened, modified, added to Folio or created, by recent conversation activity, or by name. It can also group them by directory or Git repository.
-* **Folio menu** (three lines icon) has **Select documents**, **Import annotations**, **Settings** and **Check for updates**, along with **Restart service** and **Quit Tether**.
+* **Folio menu** (three lines icon) has **Select documents**, **Add new markdown**, **Import annotations**, **Settings** and **Check for updates**, along with **Restart service** and **Quit Tether**.
 
-**Select documents** lets you pin, archive, restore or export several documents at once.
+**Select documents** lets you pin, archive, restore or export several documents at once. **Add new markdown** picks existing Markdown files to add to Folio; it creates no file. It appears where the host can show a file picker.
 
 ## Settings
 

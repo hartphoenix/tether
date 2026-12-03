@@ -44,7 +44,7 @@ After converting, a packaged installation runs setup once, for this update only:
 
 ## Uninstall
 
-Quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the login item, the `tether` command links, the Claude Code and Codex plugins and the Claude Code permission rule that setup recorded, the packaged Paseo plugin registration that Tether manages and any legacy Wave widgets, and moves the current-release pointer aside. Setup records each change before making it, so uninstall also removes what an interrupted installation left. If a command link now points somewhere else, uninstall leaves it alone. Your versioned releases, skills copied into a skills directory, Markdown files and private data stay in place, and reinstalling restores the command launchers.
+Quit Tether with `tether daemon stop`, then run `tether uninstall --confirm`. It removes the login item, the `tether` command links, the Claude Code and Codex plugins and the Claude Code permission rule that setup recorded, the packaged Paseo plugin registration that Tether manages and any legacy Wave widgets, and moves the current-release pointer aside. Setup records each change before making it, so uninstall also removes what an interrupted installation left. If a command link now points somewhere else, uninstall leaves it alone. If Claude Code or Codex is no longer on PATH, uninstall removes everything else and names the commands that remove Tether's plugin from that host. Your versioned releases, skills copied into a skills directory, Markdown files and private data stay in place, and reinstalling restores the command launchers.
 
 ## Verify an archive independently
 

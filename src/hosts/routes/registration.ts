@@ -10,7 +10,6 @@ import { waitInstruction } from "./pull";
 
 /** Eligibility errors precede route selection; they are not delivery instructions. */
 export const sessionRequirements = {
-  registration: "A Go button needs an agent session that Tether can reach: Paseo, Claude Code or Codex.",
   assignment: "Run join from your own agent session: Paseo, Claude Code or Codex.",
 };
 

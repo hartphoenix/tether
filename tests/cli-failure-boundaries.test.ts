@@ -63,6 +63,30 @@ test("uninstall reports the first removed launcher if removing the second fails"
   expect(result.result).toMatchObject({ exitCode: 1, response: { command: "uninstall", error: { code: "EACCES", details: { outcome: "partially_applied", completed: [{ step: "command_removed" }] } } } });
 });
 
+test("uninstall finishes when an agent host it set up is gone from PATH, naming how to remove that plugin", async () => {
+  const result = await isolated(`
+    const release = join(root,"releases","v1"), bin=join(root,"bin");
+    await fs.mkdir(release,{recursive:true}); await fs.mkdir(bin); await fs.mkdir(join(root,".claude"));
+    await fs.symlink(release,join(root,"current"));
+    await fs.writeFile(join(root,"install.json"),JSON.stringify({binDirectory:bin}));
+    for(const name of ["tether","mdreview"]) {await fs.writeFile(join(release,name),"fixture");await fs.symlink(join(root,"current",name),join(bin,name));}
+    process.env.TETHER_INSTALL_ROOT=release;
+    mock.module(modulePath("src/hosts/wave-cleanup.ts"),()=>({uninstallWave:async()=>{throw new Error("Must not uninstall legacy widgets");},removeWaveWidgets:async()=>[]}));
+    const startup = await import(modulePath("src/cli/startup.ts"));
+    mock.module(modulePath("src/cli/startup.ts"), () => ({ ...startup, disableStartup: async () => ({ enabled: false, unloaded: true }) }));
+    const {runCli}=await import(modulePath("src/cli/main.ts"));
+    const {resolveConfig}=await import(modulePath("src/server/config.ts"));
+    const config=resolveConfig({runtimeDir:join(root,"runtime"),configDir:join(root,"config")});
+    await fs.mkdir(config.configDir,{recursive:true});
+    await fs.writeFile(join(config.configDir,"harness-plugins.json"),JSON.stringify({claude:"plugin"}));
+    const result=await runCli(["uninstall","--confirm"],{config,harnessSetup:{home:root,which:()=>null,run:async()=>{throw new Error("Must not run a host");}}});
+    console.log(JSON.stringify({result,commandExists:await fs.lstat(join(bin,"tether")).then(()=>true,()=>false)}));
+  `);
+  expect(result.commandExists).toBe(false);
+  expect(result.result.exitCode).toBe(0);
+  expect(result.result.response.data.message).toStartWith("Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run: claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether ");
+});
+
 test("a managed installation without update trust refuses before creating a backup", async () => {
   const result = await isolated(`
     const release = join(root, "releases", "local");

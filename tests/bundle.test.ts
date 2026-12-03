@@ -131,7 +131,7 @@ test("doctor and uninstall read a signed-in Codex's plugin without waiting on it
   expect((await f.doctor()).differences).toEqual([]);
   f.hosts.state.codex.enabled = false;
   expect((await f.doctor()).differences.map(item => [item.part, item.state])).toEqual([["codex_plugin", "disabled"]]);
-  expect(await removeBundle(f.config, f.options)).toContain("The Tether plugin in Codex");
+  expect((await removeBundle(f.config, f.options)).removed).toContain("The Tether plugin in Codex");
   expect(f.hosts.state.codex).toMatchObject({ marketplace: null, installed: false });
 });
 
@@ -194,7 +194,7 @@ test("uninstall after an install that stopped halfway removes what was installed
   await reconcileBundle(f.config, "setup", f.options);
   expect(f.hosts.state.codex).toMatchObject({ marketplace: expect.any(String), installed: false });
   f.hosts.state.failOn = null;
-  const removed = await removeBundle(f.config, f.options);
+  const { removed } = await removeBundle(f.config, f.options);
   expect(removed).toEqual(["The Tether plugin in Claude Code", "Claude Code's permission rule for Tether", "The Tether plugin in Codex"]);
   expect(f.hosts.state.claude).toMatchObject({ marketplace: null, installed: false });
   expect(f.hosts.state.codex).toMatchObject({ marketplace: null, installed: false });
@@ -202,7 +202,7 @@ test("uninstall after an install that stopped halfway removes what was installed
   expect(await Bun.file(join(f.config.configDir, "harness-plugins.json")).exists()).toBe(false);
   // A second uninstall has nothing to do.
   const count = f.hosts.state.calls.length;
-  expect(await removeBundle(f.config, f.options)).toEqual([]);
+  expect(await removeBundle(f.config, f.options)).toEqual({ removed: [], kept: [] });
   expect(f.hosts.state.calls).toHaveLength(count);
 });
 
@@ -373,16 +373,31 @@ test("doctor reports a missing host without reporting its last contact", async (
   expect(report).not.toContain("Claude Code hasn't reached Tether yet.");
 });
 
-test("uninstall removes what it can reach when one host is missing from PATH, and keeps that host's receipt", async () => {
+test("uninstall removes what it can reach when one host is missing from PATH, and names how to remove that host's plugin", async () => {
   const f = await fakeHome();
   await reconcileBundle(f.config, "setup", f.options);
   const withoutClaude = { ...f.options, which: (name: string) => name === "claude" ? null : name };
-  await expect(removeBundle(f.config, withoutClaude)).rejects.toThrow("Claude Code wasn't found on PATH. Remove its Tether plugin, then uninstall Tether again.");
+  expect(await removeBundle(f.config, withoutClaude)).toEqual({
+    removed: ["Claude Code's permission rule for Tether", "The Tether plugin in Codex"],
+    kept: ["Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run: claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether"],
+  });
   expect((await Bun.file(f.settings).json()).permissions.allow).toEqual([]);
   expect(f.hosts.state.codex).toMatchObject({ installed: false, marketplace: null });
   expect(await Bun.file(join(f.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin" });
-  expect(await removeBundle(f.config, f.options)).toEqual(["The Tether plugin in Claude Code"]);
+  expect(await removeBundle(f.config, f.options)).toEqual({ removed: ["The Tether plugin in Claude Code"], kept: [] });
   expect(f.hosts.state.claude.installed).toBe(false);
+});
+
+test("uninstall with both hosts missing from PATH names each plugin it left", async () => {
+  const f = await fakeHome();
+  await reconcileBundle(f.config, "setup", f.options);
+  const { removed, kept } = await removeBundle(f.config, { ...f.options, which: () => null });
+  expect(removed).toEqual(["Claude Code's permission rule for Tether"]);
+  expect(kept).toEqual([
+    "Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run: claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether",
+    "Codex wasn't found on PATH, so its Tether plugin wasn't removed. Where Codex is installed, run: codex plugin remove tether@tether; codex plugin marketplace remove tether",
+  ]);
+  expect(await Bun.file(join(f.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin", codex: "plugin" });
 });
 
 test("a guide seeded by the reader's help is recorded as Tether's, so later runs can refresh it", async () => {

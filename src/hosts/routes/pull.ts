@@ -12,8 +12,9 @@ export class PullRoute implements TurnRoute {
   deliver(signal: HostSignal): Promise<Receipt> { return this.delivery.deliverPull(signal); }
 }
 
-/** What a session that pulls its Go is told once: the command that waits. */
-export function waitInstruction(doc: string): string {
-  const reference = /^[\w:./-]+$/.test(doc) ? doc : `'${doc.replaceAll("'", "'\\''")}'`;
-  return `Go reaches you through \`tether wait ${reference}\`: keep it running in the background. When it returns a turn, take it, then run it again with --after and the returned cursor.`;
+const shellWord = (value: string) => /^[\w:./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+/** What an agent that pulls its Go is told once: the command that waits, with the ID Tether issued it when it has no session. */
+export function waitInstruction(doc: string, issuedAgent?: string): string {
+  const command = `tether wait ${shellWord(doc)}${issuedAgent ? ` --agent ${shellWord(issuedAgent)}` : ""}`;
+  return `Go reaches you through \`${command}\`: keep it running in the background. When it returns a turn, take it, then run it again with --after and the returned cursor.`;
 }

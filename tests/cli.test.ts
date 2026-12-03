@@ -482,6 +482,11 @@ test("runs the private review workflow with retry-safe mutations", async () => {
   expect(missing.exitCode).toBe(1);
   const invalidThread = await runCli(["thread", path, "missing-thread"], { config, env });
   expect(invalidThread).toMatchObject({ exitCode: 1, response: { error: { code: "thread_not_found", message: "This document has no such thread. `review` with `all` lists its threads." } } });
+  // A reply to a missing thread is refused in the same words, not the ledger's.
+  for (const flags of [["--body", "A reply."], ["--resolve"]]) {
+    const invalidReply = await runCli(["reply", path, "missing-thread", ...flags], { config, env });
+    expect(invalidReply).toMatchObject({ exitCode: 1, response: { error: { code: "thread_not_found", message: "This document has no such thread. `review` with `all` lists its threads." } } });
+  }
 });
 
 test("literal help is a pathname and unsupported mutation consumers fail before input reads", async () => {
