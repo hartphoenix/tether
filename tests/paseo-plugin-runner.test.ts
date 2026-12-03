@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createTetherRunner, childEnvironment, TetherError } from "../integrations/paseo/server/tether-cli";
 import { ProcessPool } from "../integrations/paseo/server/process-pool";
+import { PASEO_PLUGIN_RELOAD } from "../integrations/paseo/shared/plugin-version";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -87,6 +88,12 @@ test("errors never forward raw stderr, arbitrary codes, structured messages or i
     expect(`${error.code} ${error.message}`).not.toContain(canary);
     if (mode === "known") expect(error.code).toBe("usage");
   }
+});
+
+test("the CLI's refusal of an older plugin reaches the user as the CLI words it", async () => {
+  const { binary } = await fixture(`console.log(JSON.stringify({protocol:1,ok:false,error:{code:'usage',message:${JSON.stringify(PASEO_PLUGIN_RELOAD)}}}));`);
+  const error = await createTetherRunner({ binary: () => binary, profile: () => "test" })([]).catch(error => error);
+  expect(error).toMatchObject({ code: "usage", message: "Reload the Tether plugin in Paseo; it is older than this Tether." });
 });
 
 test("environment keeps supported paths and explicit routing, without ambient credentials or routing", async () => {

@@ -14,7 +14,7 @@ Setup chooses the host. `tether setup --host auto` uses the supported terminal y
 
 ## Paseo
 
-[Paseo](https://paseo.sh) is a desktop app for coding agents. Tether's Paseo plugin puts Folio in each workspace's sidebar, opens documents in Tether panels, lets you annotate agent chats, and shares themes with Paseo. The installer adds it when it finds Paseo; if you install Paseo later, run `tether setup`. [Tether in Paseo](paseo.md) covers setup and use.
+[Paseo](https://paseo.sh) is a desktop app for coding agents. Tether's Paseo plugin puts Folio in each workspace's sidebar, opens documents in Tether panels, lets you annotate agent chats, and shares themes with Paseo. The installer adds it when it finds Paseo running; if Paseo wasn't running, or you install it later, open Paseo and run `tether setup`. [Tether in Paseo](paseo.md) covers setup and use.
 
 ## cmux
 
@@ -42,11 +42,11 @@ tether open /absolute/path/to/document.md --host browser
 tether folio --host browser
 ```
 
-Tether starts its local service if it isn't running and opens your default browser. You can bookmark the pages once they load; they survive service restarts. If a bookmark stops working, Tether has probably moved to a new port. Run the commands again, adding `--resume` to keep a reader's saved state; see [saved views](recovery.md#saved-views). A browser can't place panes or manage focus the way the terminal hosts do.
+Tether starts its local service if it isn't running and opens your default browser. You can bookmark the pages once they load; they survive service restarts. If a bookmark stops working, Tether has probably moved to a new port. Run the commands again. To keep a reader's saved state, add `--resume VIEW_ID` to the `open` command, with `VIEW_ID` from the old tab's `/s/<view-id>/` URL; see [saved views](recovery.md#saved-views). A browser can't place panes or manage focus the way the terminal hosts do.
 
 ## Go delivery
 
-Each agent working on a document gets a **Go** button. How a press reaches the agent depends on where the agent runs:
+Each agent working on a document gets a **Go** button at the bottom of the threads drawer. How a press reaches the agent depends on where the agent runs:
 
 | Agent runs in | Delivery |
 | --- | --- |
@@ -58,7 +58,7 @@ Any press cmux can't deliver waits for `tether wait`. The [CLI reference](../ref
 
 Right-click a Go button or its role label for **Go** (or **Cancel queued turn** while a press is held), **Add another agent**, **Rename agent…**, **Remove agent** and **Copy role takeover prompt**; Paseo adds **Go to agent chat**. **Add another agent** copies a prompt that gives the agent you paste it into its own Go button on the document; in Paseo it can also deliver the prompt to an agent you choose. **Remove agent** removes the agent's Go button from this document. [Tether in Paseo](paseo.md#go) describes each item.
 
-A press is always accepted. If the agent is in the middle of a turn, Paseo steers the turn. For an agent in cmux, Tether holds the press until cmux reports the agent idle; a later press replaces one still held. A Go carries every note the agent hasn't handled, with its passage, so the agent can answer without reading the document first; a press typed into a cmux terminal carries only the document's ID.
+A press is always accepted. If the agent is in the middle of a turn, Paseo steers the turn. For an agent in cmux, Tether holds the press until cmux reports the agent idle; a later press replaces one still held. A Go carries every note the agent hasn't handled, with its passage, and the lines others changed in the document since the agent last acknowledged it (see [Changes](../reference/protocol.md#changes)), so the agent can answer without reading the document first; a press typed into a cmux terminal carries only the document's ID.
 
 To tell the agent something about the whole document for this turn, use the small «+» (**Add note**) at the bottom right of the Go button in the threads drawer. It opens the note window; **Note + Go**, or ⌘↩, presses Go with your text, which reaches the agent at the top of the Go. Tether keeps the text with that Go only; it doesn't become a thread. If that Go fails before the agent receives it, or a later press replaces it, your next press carries the note too, so nothing you wrote is lost.
 

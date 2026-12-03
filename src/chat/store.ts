@@ -80,7 +80,7 @@ export class ChatStore {
         }
         case "dispatch": {
           const p = requirePending(op.id);
-          if (p.state !== "prepared") throw new ChatStateError("Delivery uncertain. Check acceptance before retrying.");
+          if (p.state !== "prepared") throw new ChatStateError("Delivery uncertain. Tether keeps checking whether the message arrived and won't resend until it knows.");
           if (p.text !== op.text) throw new ChatStateError("Queued annotation text changed; saved work retained.");
           p.state = "dispatching"; p.messageId = op.messageId; p.wire = JSON.stringify({ text: op.text, options: op.options });
           this.db.query("UPDATE chat_submissions SET payload=? WHERE scope=? AND id=?").run(JSON.stringify(p), scope, p.id);

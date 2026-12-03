@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { TetherError } from "./errors";
-import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../shared/plugin-version";
+import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_RELOAD, PASEO_PLUGIN_VERSION } from "../shared/plugin-version";
 export { TetherError } from "./errors";
 
 /** Runs one Tether command and returns its protocol-v1 `data`, or throws a coded error. */
@@ -158,7 +158,7 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
             if (envelope.ok && status === 0) settle(undefined, envelope.data);
             else {
               const code = typeof envelope.error?.code === "string" && Object.hasOwn(messages, envelope.error.code) ? envelope.error.code : "tether_failed";
-              settle(new TetherError(code, messages[code]!));
+              settle(new TetherError(code, code === "usage" && envelope.error.message === PASEO_PLUGIN_RELOAD ? PASEO_PLUGIN_RELOAD : messages[code]!));
             }
           } catch { settle(new TetherError("tether_output_invalid", "Tether returned an invalid response. Check the configured command and version.")); }
         });

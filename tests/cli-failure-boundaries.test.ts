@@ -84,7 +84,7 @@ test("uninstall finishes when an agent host it set up is gone from PATH, naming 
   `);
   expect(result.commandExists).toBe(false);
   expect(result.result.exitCode).toBe(0);
-  expect(result.result.response.data.message).toStartWith("Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run: claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether ");
+  expect(result.result.response.data.message).toStartWith("Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run `claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether`. ");
 });
 
 test("a managed installation without update trust refuses before creating a backup", async () => {

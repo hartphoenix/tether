@@ -27,6 +27,7 @@ describe("Paseo chat annotations", () => {
       expect(() => run({ kind: "remove", id: "1" })).toThrow("awaiting delivery");
       run({ kind: "dispatch", id: pending.id, messageId: "native", text: pending.text, options: { messageId: "native" } });
       expect(() => run({ kind: "cancelPrepared", id: pending.id })).toThrow("uncertain");
+      expect(() => run({ kind: "dispatch", id: pending.id, messageId: "again", text: pending.text, options: { messageId: "again" } })).toThrow("Tether keeps checking whether the message arrived and won't resend until it knows.");
       run({ kind: "save", draft: draft("later") });
       run({ kind: "accepted", id: pending.id, messageId: "native" });
       expect(store.read(scope)).toEqual({ drafts: [draft("later")], submission: null });
@@ -99,7 +100,7 @@ describe("Paseo chat annotations", () => {
       await c.save(draft("1")); await c.capture("", []); const p = c.state.submission!;
       const send = async () => { sends++; throw Error("lost response"); };
       await expect(c.send(send, "agent", p.text, { messageId: "native" }, p.id)).rejects.toThrow("lost response");
-      await expect(c.send(send, "agent", p.text, { messageId: "new" }, p.id)).rejects.toThrow("uncertain");
+      await expect(c.send(send, "agent", p.text, { messageId: "new" }, p.id)).rejects.toThrow("Tether keeps checking whether the message arrived and won't resend until it knows.");
       expect(sends).toBe(1); expect(c.state.submission?.messageId).toBe("native");
     } finally { owner.close(); }
   });

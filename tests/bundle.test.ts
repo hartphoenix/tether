@@ -73,6 +73,29 @@ test("setup limited to one agent host touches only that host's parts: no other h
   expect(discovered).toBe(true);
 });
 
+test("setup adds Paseo's plugin only while Paseo runs, names the fix when it doesn't, and notes an untested version", async () => {
+  const f = await fakeHome();
+  const base = join(f.home, "install"), installRoot = join(base, "releases/one"), bin = join(f.home, "paseo-bin");
+  await mkdir(join(installRoot, "integrations/paseo"), { recursive: true }); await symlink(installRoot, join(base, "current"));
+  // A stand-in Paseo CLI whose plugin commands work only while `running` exists, as the real one needs its daemon.
+  await mkdir(bin);
+  const cli = join(bin, "paseo");
+  await writeFile(cli, `#!/bin/sh\ndir="$(dirname "$0")"\n[ -f "$dir/running" ] || exit 1\ncase "$2" in\n  ls) cat "$dir/plugins.json" 2>/dev/null || echo '[]';;\n  install) entry="{\\"id\\":\\"tether\\",\\"path\\":\\"$3\\",\\"enabled\\":true,\\"status\\":\\"running\\"}"; echo "[$entry]" > "$dir/plugins.json"; echo "$entry";;\n  *) exit 1;;\nesac\n`);
+  await chmod(cli, 0o755);
+  const paseoHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = join(f.home, ".paseo");
+  try {
+    const options: BundleOptions = { ...f.options, installRoot, skip: ["login_item"], hosts: async () => [{ id: "paseo", cli, version: "0.19.0", installed: true, active: false, connected: false }] };
+    const paseo = async () => (await reconcileBundle(f.config, "setup", options)).outcomes.find(outcome => outcome.part === "paseo_plugin");
+    expect(await paseo()).toEqual({ part: "paseo_plugin", state: "failed", message: "Paseo: Couldn't reach Paseo; it may not be running. Open Paseo, then run tether setup again." });
+    await writeFile(join(bin, "running"), "");
+    expect(await paseo()).toMatchObject({ state: "changed", message: "Added the Tether plugin to Paseo. Tested with Paseo 0.18.2; detected 0.19.0. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether." });
+    expect(await paseo()).toMatchObject({ state: "ok" });
+  } finally {
+    if (paseoHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = paseoHome;
+  }
+});
+
 test("setup repairs each thing doctor names", async () => {
   const f = await fakeHome();
   await reconcileBundle(f.config, "setup", f.options);
@@ -223,11 +246,18 @@ test("a Codex connected the older way moves to the plugin, and one without plugi
   expect((await Bun.file(join(f.config.configDir, "harness-plugins.json")).json()).codex).toBe("plugin");
 
   const g = await fakeHome();
-  g.hosts.state.codex.plugins = false;
+  g.hosts.state.codex.plugins = false; g.hosts.state.codex.cliVersion = "0.150.0";
   const { outcomes } = await reconcileBundle(g.config, "setup", g.options);
   expect(outcomes.find(outcome => outcome.part === "codex_plugin")).toMatchObject({ state: "failed", message: `Codex: This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.` });
   expect(g.hosts.state.claude.installed).toBe(true);
   expect(await Bun.file(join(g.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin" });
+
+  // Only an older Codex is called too old: a Codex that can't run, or a current one whose command fails, gives the real cause.
+  const h = await fakeHome();
+  h.hosts.state.failOn = "codex";
+  expect((await reconcileBundle(h.config, "setup", h.options)).outcomes.find(outcome => outcome.part === "codex_plugin")).toMatchObject({ state: "failed", message: "Codex: codex plugin add --help failed: simulated" });
+  h.hosts.state.failOn = "codex plugin add --help";
+  expect((await reconcileBundle(h.config, "setup", h.options)).outcomes.find(outcome => outcome.part === "codex_plugin")).toMatchObject({ state: "failed", message: "Codex: codex plugin add --help failed: simulated" });
 });
 
 test("uninstall removes a recorded older Codex entry only when the receipt names it", async () => {
@@ -379,7 +409,7 @@ test("uninstall removes what it can reach when one host is missing from PATH, an
   const withoutClaude = { ...f.options, which: (name: string) => name === "claude" ? null : name };
   expect(await removeBundle(f.config, withoutClaude)).toEqual({
     removed: ["Claude Code's permission rule for Tether", "The Tether plugin in Codex"],
-    kept: ["Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run: claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether"],
+    kept: ["Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run `claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether`."],
   });
   expect((await Bun.file(f.settings).json()).permissions.allow).toEqual([]);
   expect(f.hosts.state.codex).toMatchObject({ installed: false, marketplace: null });
@@ -394,8 +424,8 @@ test("uninstall with both hosts missing from PATH names each plugin it left", as
   const { removed, kept } = await removeBundle(f.config, { ...f.options, which: () => null });
   expect(removed).toEqual(["Claude Code's permission rule for Tether"]);
   expect(kept).toEqual([
-    "Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run: claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether",
-    "Codex wasn't found on PATH, so its Tether plugin wasn't removed. Where Codex is installed, run: codex plugin remove tether@tether; codex plugin marketplace remove tether",
+    "Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run `claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether`.",
+    "Codex wasn't found on PATH, so its Tether plugin wasn't removed. Where Codex is installed, run `codex plugin remove tether@tether; codex plugin marketplace remove tether`.",
   ]);
   expect(await Bun.file(join(f.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin", codex: "plugin" });
 });

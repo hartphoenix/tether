@@ -32,7 +32,7 @@ export class ChatController {
     if (!batchId) return original(agent, text, options);
     const pending = this.state.submission;
     if (!pending || pending.id !== batchId) throw new Error("Annotation batch identity unavailable. Refresh before retrying.");
-    if (pending.state !== "prepared") throw new Error("Delivery uncertain. Check acceptance before another send.");
+    if (pending.state !== "prepared") throw new Error("Delivery uncertain. Tether keeps checking whether the message arrived and won't resend until it knows.");
     if (pending.text !== text) throw new Error("Queued annotation text changed; recover the batch for editing.");
     await this.run({ kind: "dispatch", id: pending.id, messageId: options.messageId, text, options });
     await original(agent, text, options);

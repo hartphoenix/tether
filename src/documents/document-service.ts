@@ -81,7 +81,7 @@ function currentPackage(value: unknown): ReviewPackage {
 
 export class DocumentConflictError extends Error { readonly code = "conflict"; readonly status = 409; constructor(message = "The document changed before this mutation was applied.", readonly details?: unknown) { super(message); this.name = "DocumentConflictError"; } }
 export class DocumentReadOnlyError extends Error { readonly code = "ledger_invalid"; readonly status = 422; readonly ledgerError?: string; constructor(message = "This Markdown document is read-only.", ledgerError?: string) { super(message); this.name = "DocumentReadOnlyError"; this.ledgerError = ledgerError; } }
-export class DocumentNotFoundError extends Error { readonly code = "document_not_found"; readonly status = 404; constructor(message = "The Markdown document does not exist.") { super(message); this.name = "DocumentNotFoundError"; } }
+export class DocumentNotFoundError extends Error { readonly code = "document_not_found"; readonly status = 404; constructor(message = "The Markdown document does not exist. Pass the path of a file that exists; for a new document, write the file first, then add it.") { super(message); this.name = "DocumentNotFoundError"; } }
 
 function isMarkdown(path: string): boolean { return [".md", ".markdown"].includes(extname(path).toLowerCase()); }
 function sourceEvent(input: AppendEventInput): AnnotationEventInput {

@@ -19,6 +19,8 @@ async function managedPath(root: string): Promise<string> {
   return path;
 }
 
+/** Paseo's plugin list fails, among other causes, while Paseo isn't running. */
+export const PASEO_UNREACHABLE = "Couldn't reach Paseo; it may not be running. Open Paseo, then run tether setup again.";
 /** Paseo's Tether plugin, whatever its path; this installation's path; and a runner for Paseo's plugin commands. The
  * list comes from Paseo's daemon, so it fails when Paseo isn't running. */
 async function pluginInventory(host: HostInventory & { cli: string }, options: PaseoSetupOptions) {
@@ -26,7 +28,7 @@ async function pluginInventory(host: HostInventory & { cli: string }, options: P
   const home = resolve(options.home ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo"));
   const run = options.run ?? hostCommand;
   const command = (...args: string[]) => run(host.cli, ["plugin", ...args, "--home", home, "--json"]);
-  const plugins: Plugin[] = JSON.parse(await command("ls"));
+  const plugins: Plugin[] = JSON.parse(await command("ls").catch(() => { throw new Error(PASEO_UNREACHABLE); }));
   if (!Array.isArray(plugins)) throw new Error("Invalid Paseo plugin inventory.");
   const tether = plugins.find(plugin => plugin.id === "tether");
   return { path, home, command, tether, managed: tether?.path === path ? tether : undefined };
