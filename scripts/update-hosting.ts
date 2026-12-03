@@ -3,7 +3,9 @@ import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Metadata, MetadataKind } from '@tufjs/models';
-import { Updater } from 'tuf-js';
+import { BaseFetcher, Updater } from 'tuf-js';
+// tuf-js ends its root rotation on this class's 403 or 404, so the fetcher must throw it.
+import { DownloadHTTPError } from 'tuf-js/dist/error';
 import { refreshPublisher } from './releases/publisher';
 
 async function bootstrap(directory: string, expected: string) {
@@ -66,65 +68,101 @@ export async function checkHostedTargets(publicDirectory: string, expectedRoot: 
   return { available: entries.length };
 }
 
-/** A failed live check whose message names the failing stage and holds no credential contents. */
-export class LiveCheckError extends Error {}
-
-/**
- * Name the failing stage of a TUF refresh. Its errors come from public metadata and the host's answer only.
- * tuf-js rethrows snapshot and targets failures as a RuntimeError holding the cause as text, so those are read by message.
- */
-async function describeFailure(error: unknown, metadataUrl: string): Promise<LiveCheckError> {
-  const name = error instanceof Error ? error.constructor.name : '';
-  const message = error instanceof Error ? error.message : '';
-  const wrapped = name === 'RuntimeError' ? message.replace(/^Unable to load (\w+)(?: metadata)? error (?:\w*Error: )?/, '$1: ') : '';
-  if (name === 'ExpiredMetadataError' || / is expired$/.test(wrapped)) {
-    // The updater keeps no expired metadata; read the served timestamp, unverified, to say which it was.
-    const served = await fetch(new URL('timestamp.json', metadataUrl), { signal: AbortSignal.timeout(15000) }).then(response => response.json()).then(value => value?.signed, () => undefined);
-    const which = served ? ` The host serves timestamp version ${served.version} (unverified), expiring ${served.expires}.` : '';
-    return new LiveCheckError(`Expiry: ${wrapped || message}.${which}`);
-  }
-  if (name === 'DownloadHTTPError') return new LiveCheckError(`Fetch failed: the host answered HTTP ${(error as { statusCode?: number }).statusCode}.`);
-  if (/^(Repository|Unsigned|LengthOrHashMismatch|BadVersion|EqualVersion)/.test(name)) return new LiveCheckError(`Signature chain failed: ${name}: ${message}.`);
-  if (wrapped && !/Failed to download|fetch|connect|timed? ?out|abort/i.test(wrapped)) return new LiveCheckError(`Signature chain failed: ${wrapped}.`);
-  if (wrapped) return new LiveCheckError(`Fetch failed: ${wrapped}.`);
-  const code = (error as { code?: unknown })?.code;
-  return new LiveCheckError(`Fetch failed: the metadata host could not be reached${typeof code === 'string' ? ` (${code})` : ''}.`);
+/** A failed live check. Its message is built from fixed text and validated metadata fields only. */
+export class LiveCheckError extends Error {
+  constructor(message: string, readonly outOfTime = false) { super(message); }
 }
 
-async function checkLiveOnce(publicDirectory: string, trust: { metadataUrl: string; targetsUrl: string }, minimumHours: number, minimumVersion: number) {
+const singleShotMs = 60000, requestMs = 15000;
+
+/** Every request stops at the check's deadline, so no attempt outlives it. Failures carry a fixed marker that survives tuf-js rethrowing them as text. */
+class DeadlineFetcher extends BaseFetcher {
+  constructor(private readonly deadline: number) { super(); }
+  async fetch(url: string) {
+    const role = /(root|timestamp|snapshot|targets)\.json$/.exec(url)?.[1] ?? 'metadata';
+    const remaining = this.deadline - Date.now();
+    if (remaining <= 0) throw new Error(`tether-fetch:deadline:${role}`);
+    let response: Response;
+    try { response = await fetch(url, { signal: AbortSignal.timeout(Math.min(requestMs, remaining)) }); }
+    catch { throw new Error(`tether-fetch:${Date.now() >= this.deadline ? 'deadline' : 'unreachable'}:${role}`); }
+    if (!response.ok || !response.body) throw new DownloadHTTPError(`tether-fetch:http-${response.status}:${role}`, response.status);
+    return response.body as ReadableStream<Uint8Array<ArrayBuffer>>;
+  }
+}
+
+/** The timestamp's version and expiry, only when both are well formed. */
+function describeTimestamp(signed: { version?: unknown; expires?: unknown } | undefined) {
+  const version = signed?.version, expires = typeof signed?.expires === 'string' ? Date.parse(signed.expires) : NaN;
+  if (!Number.isSafeInteger(version) || (version as number) < 1 || !Number.isFinite(expires)) return undefined;
+  return { version: version as number, expires: new Date(expires).toISOString() };
+}
+
+function timestampText(timestamp: ReturnType<typeof describeTimestamp>) {
+  return timestamp ? `Timestamp version ${timestamp.version}, expiring ${timestamp.expires}.` : 'Timestamp version and expiry unavailable.';
+}
+
+/**
+ * Name the failing stage of a TUF refresh in fixed words. The timestamp described is the one this
+ * attempt verified against the pinned root, if it got that far; tuf-js holds it before checking expiry.
+ */
+function describeFailure(error: unknown, updater: Updater, deadline: number) {
+  const text = error instanceof Error ? `${error.constructor.name} ${error.message}` : '';
+  const role = (/tether-fetch:[\w-]+:(\w+)/.exec(text) ?? /\b(root|timestamp|snapshot|targets)\b/.exec(text))?.[1] ?? 'metadata';
+  const verified = describeTimestamp((updater as unknown as { trustedSet?: { timestamp?: { signed?: object } } }).trustedSet?.timestamp?.signed);
+  // A body read the deadline or request timeout cuts off surfaces from tuf-js as an abort.
+  const fetchFailure = /tether-fetch:(deadline|unreachable|http-(\d{3}))/.exec(text) ?? (/TimeoutError|AbortError|operation (was )?(aborted|timed out)/i.test(text) ? [, 'unreachable'] as const : null);
+  const stage = fetchFailure
+    ? `Fetch failed for ${role}: ${fetchFailure[2] ? `the host answered HTTP ${fetchFailure[2]}` : fetchFailure[1] === 'deadline' ? 'the time allowed ran out' : 'the host could not be reached in time'}.`
+    : /ExpiredMetadataError| is expired/.test(text) ? `Expiry: the served ${role} metadata has expired.`
+    : `Signature chain failed for ${role}: the served metadata is malformed, unsigned or does not match.`;
+  return new LiveCheckError(`${stage} ${timestampText(verified)}`, Boolean(fetchFailure) && Date.now() >= deadline);
+}
+
+async function checkLiveOnce(publicDirectory: string, trust: { metadataUrl: string; targetsUrl: string }, minimumHours: number, minimumVersion: number, deadline: number) {
   const cache = await mkdtemp(join(tmpdir(), 'tether-hosting-check-'));
   try {
     await copyFile(join(publicDirectory, 'bootstrap/update-root.json'), join(cache, 'root.json'));
-    const updater = new Updater({ metadataDir: cache, metadataBaseUrl: trust.metadataUrl, targetBaseUrl: trust.targetsUrl, config: { fetchTimeout: 15000, fetchRetries: 1 } });
-    try { await updater.refresh(); } catch (error) { throw await describeFailure(error, trust.metadataUrl); }
-    const timestamp = JSON.parse(await readFile(join(cache, 'timestamp.json'), 'utf8'));
-    const { version, expires } = timestamp.signed;
-    if (version < minimumVersion) throw new LiveCheckError(`Not yet deployed: the host serves timestamp version ${version}, expiring ${expires}; expected version ${minimumVersion}.`);
-    const remaining = Date.parse(expires) - Date.now();
-    if (!Number.isFinite(remaining) || remaining < minimumHours * 3600000) throw new LiveCheckError(`Expiry margin: timestamp version ${version} expires ${expires}, under ${minimumHours} hours away. Refresh and deploy update metadata.`);
-    return { verified: true, timestampVersion: version, expires };
+    const updater = new Updater({ metadataDir: cache, metadataBaseUrl: trust.metadataUrl, targetBaseUrl: trust.targetsUrl, fetcher: new DeadlineFetcher(deadline) });
+    try { await updater.refresh(); } catch (error) { throw describeFailure(error, updater, deadline); }
+    const timestamp = describeTimestamp(JSON.parse(await readFile(join(cache, 'timestamp.json'), 'utf8')).signed);
+    if (!timestamp) throw new LiveCheckError('Signature chain failed for timestamp: its version or expiry is malformed.');
+    if (timestamp.version < minimumVersion) throw new LiveCheckError(`Not yet deployed: expected timestamp version ${minimumVersion}. ${timestampText(timestamp)}`);
+    if (Date.parse(timestamp.expires) - Date.now() < minimumHours * 3600000) throw new LiveCheckError(`Expiry margin: under ${minimumHours} hours remain. ${timestampText(timestamp)} Refresh and deploy update metadata.`);
+    return { verified: true, timestampVersion: timestamp.version, expires: timestamp.expires };
   } finally { await rm(cache, { recursive: true, force: true }); }
 }
 
 /**
  * An independent, read-only check of the deployed signature chain and expiry margin.
- * With `waitMs`, it is the check after a deployment: it requires the timestamp just
- * deployed from `publicDirectory` and retries until the host serves it or time runs out.
+ * With `waitMs`, it is the check after a deployment: it requires the timestamp just deployed
+ * from `publicDirectory` and retries until the host serves it. Requests, retries and waits
+ * all end within `waitMs`; a single check ends within a minute.
  */
 export async function checkLiveMetadata(publicDirectory: string, expectedRoot: string, options: { minimumHours?: number; waitMs?: number; intervalMs?: number } = {}) {
   const { minimumHours = 24, waitMs = 0, intervalMs = 30000 } = options;
   if (!Number.isFinite(minimumHours) || minimumHours < 0) throw new LiveCheckError('Invalid expiry margin.');
+  const deadline = Date.now() + (waitMs > 0 ? waitMs : singleShotMs);
   let trust;
   try { ({ trust } = await bootstrap(publicDirectory, expectedRoot)); }
-  catch (error) { throw new LiveCheckError(`Pinned root failed: ${error instanceof Error ? error.message : 'invalid trust files.'}`); }
-  const minimumVersion = waitMs > 0 ? JSON.parse(await readFile(join(publicDirectory, 'metadata/timestamp.json'), 'utf8')).signed.version : 0;
-  const deadline = Date.now() + waitMs;
+  catch { throw new LiveCheckError('Pinned root failed: the bootstrap root does not match the pinned hash, has expired, or names invalid hosting URLs. Timestamp version and expiry unavailable.'); }
+  let minimumVersion = 0;
+  if (waitMs > 0) {
+    const deployed = await readFile(join(publicDirectory, 'metadata/timestamp.json'), 'utf8').then(text => describeTimestamp(JSON.parse(text).signed), () => undefined);
+    if (!deployed) throw new LiveCheckError('Deployed timestamp unreadable: the local timestamp has no valid version to wait for.');
+    minimumVersion = deployed.version;
+  }
+  let last: LiveCheckError | undefined;
   for (;;) {
-    try { return await checkLiveOnce(publicDirectory, trust, minimumHours, minimumVersion); }
-    catch (error) {
-      if (Date.now() + intervalMs > deadline) throw error;
-      console.error(`${(error as Error).message} Retrying in ${Math.round(intervalMs / 1000)} s.`);
-      await Bun.sleep(intervalMs);
+    try { return await checkLiveOnce(publicDirectory, trust, minimumHours, minimumVersion, deadline); }
+    catch (caught) {
+      const error = caught instanceof LiveCheckError ? caught : new LiveCheckError('Live check failed for an unexpected reason. Timestamp version and expiry unavailable.');
+      // An attempt the deadline cut short says less than the one before it.
+      if (error.outOfTime) throw last ?? error;
+      last = error;
+      const remaining = deadline - Date.now();
+      if (waitMs <= 0 || remaining <= 0) throw error;
+      console.error(`${error.message} Retrying.`);
+      await Bun.sleep(Math.min(intervalMs, remaining));
     }
   }
 }

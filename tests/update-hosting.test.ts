@@ -33,8 +33,8 @@ test('hosted refresh preserves approved targets without publisher access and rem
     expect((await checkHostedTargets(join(directory, 'public'), hash)).available).toBe(1);
     await rm(join(f.state, 'public/targets'), { recursive: true });
     await expect(checkHostedTargets(join(directory, 'public'), hash)).rejects.toThrow('unavailable');
-    await expect(checkLiveMetadata(join(directory, 'public'), hash, { minimumHours: 73 })).rejects.toThrow(/Expiry margin: timestamp version 3 expires .*, under 73 hours away/);
-    await expect(checkLiveMetadata(join(directory, 'public'), '0'.repeat(64))).rejects.toThrow('Pinned root failed: Bootstrap trust hash mismatch.');
+    await expect(checkLiveMetadata(join(directory, 'public'), hash, { minimumHours: 73 })).rejects.toThrow(/^Expiry margin: under 73 hours remain\. Timestamp version 3, expiring /);
+    await expect(checkLiveMetadata(join(directory, 'public'), '0'.repeat(64))).rejects.toThrow('Pinned root failed: the bootstrap root does not match the pinned hash');
     await expect(refreshHostedMetadata(directory, '0'.repeat(64), keys)).rejects.toThrow('trust hash');
     await expect(refreshHostedMetadata(directory, hash, JSON.stringify({ ...JSON.parse(keys), privateKey: 'forbidden' }))).rejects.toThrow('service key');
   } finally { await f.close(); }
@@ -54,30 +54,66 @@ test('hosted refresh rejects tampered approvals and cleans its service state on 
   } finally { await f.close(); }
 });
 
-test('the check after a deployment waits while the host still serves the previous timestamp', async () => {
+/** A host for the deployed copy whose timestamp answers come from `timestamp(count)`, the count of timestamp requests so far. */
+async function liveHost(deployed: string, timestamp: (count: number) => Promise<Response>) {
+  let count = 0;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const name = new URL(request.url).pathname.replace(/^\/metadata\//, '');
+    if (name === 'timestamp.json') return timestamp(++count);
+    const file = Bun.file(join(deployed, 'metadata', name));
+    return /^[\w.-]+$/.test(name) && await file.exists() ? new Response(await file.arrayBuffer()) : new Response('', { status: 404 });
+  } });
+  const base = `http://127.0.0.1:${server.port}/`;
+  await Bun.write(join(deployed, 'bootstrap/update-trust.json'), JSON.stringify({ metadataUrl: `${base}metadata/`, targetsUrl: `${base}targets/` }));
+  return { requests: () => count, stop: () => server.stop(true) };
+}
+
+async function deployment() {
   const f = await publisherFixture();
-  const report = console.error;
+  const directory = join(f.directory, 'hosted'); await mkdir(directory);
+  await cp(join(f.state, 'public'), join(directory, 'public'), { recursive: true });
+  const hash = createHash('sha256').update(await readFile(join(f.root, 'update-root.json'))).digest('hex');
+  await refreshHostedMetadata(directory, hash, await readFile(join(f.state, 'service-keys.json'), 'utf8'));
+  // The previous deployment's timestamp (version 1) and the one just deployed (version 2).
+  const previous = await readFile(join(f.state, 'public/metadata/timestamp.json'));
+  return { f, hash, deployed: join(directory, 'public'), previous };
+}
+
+test('the check after a deployment waits while the host still serves the previous timestamp', async () => {
+  const { f, hash, deployed, previous } = await deployment();
+  const current = await readFile(join(deployed, 'metadata/timestamp.json'));
+  // Pages' CDN serves the previous timestamp once, then the new one.
+  const host = await liveHost(deployed, async count => new Response(count === 1 ? previous : current));
   try {
-    // The fixture host serves f.state/public; the hosted copy is what was just deployed.
-    const directory = join(f.directory, 'hosted'); await mkdir(directory);
-    await cp(join(f.state, 'public'), join(directory, 'public'), { recursive: true });
-    const hash = createHash('sha256').update(await readFile(join(f.root, 'update-root.json'))).digest('hex');
-    await refreshHostedMetadata(directory, hash, await readFile(join(f.state, 'service-keys.json'), 'utf8'));
-    const deployed = join(directory, 'public');
-    // A single-shot check accepts whatever valid chain the host serves.
+    expect((await checkLiveMetadata(deployed, hash, { waitMs: 5000, intervalMs: 20 })).timestampVersion).toBe(2);
+    expect(host.requests()).toBe(2);
+  } finally { host.stop(); await f.close(); }
+});
+
+test('the wait ends at its deadline, even mid-request, and keeps the last complete diagnosis', async () => {
+  const { f, hash, deployed, previous } = await deployment();
+  // The previous timestamp for the single check and the first attempt, then a host that never answers.
+  const host = await liveHost(deployed, count => count <= 2 ? Promise.resolve(new Response(previous)) : new Promise<Response>(() => {}));
+  try {
+    // A single check accepts whatever valid chain the host serves.
     expect((await checkLiveMetadata(deployed, hash)).timestampVersion).toBe(1);
-    await expect(checkLiveMetadata(deployed, hash, { waitMs: 60, intervalMs: 20 })).rejects.toThrow(/Not yet deployed: the host serves timestamp version 1, expiring .*; expected version 2/);
-    const retries: string[] = [];
-    console.error = (message: string) => {
-      // The host catches up after the first failed attempt, as Pages' CDN does.
-      if (!retries.length) Bun.spawnSync(['/bin/cp', '-R', join(deployed, 'metadata/'), join(f.state, 'public/metadata')]);
-      retries.push(message);
-    };
-    const result = await checkLiveMetadata(deployed, hash, { waitMs: 5000, intervalMs: 20 });
-    expect(result.timestampVersion).toBe(2);
-    expect(retries.length).toBe(1);
-    expect(retries[0]).toContain('Not yet deployed');
-  } finally { console.error = report; await f.close(); }
+    const started = Date.now();
+    await expect(checkLiveMetadata(deployed, hash, { waitMs: 400, intervalMs: 50 })).rejects.toThrow(/^Not yet deployed: expected timestamp version 2\. Timestamp version 1, expiring \S+Z\.$/);
+    expect(Date.now() - started).toBeLessThan(1500);
+    const hung = Date.now();
+    await expect(checkLiveMetadata(deployed, hash, { waitMs: 300, intervalMs: 50 })).rejects.toThrow('Fetch failed for timestamp: the time allowed ran out. Timestamp version and expiry unavailable.');
+    expect(Date.now() - hung).toBeLessThan(1500);
+  } finally { host.stop(); await f.close(); }
+});
+
+test('the default margin warns while less than a day remains', async () => {
+  const f = await publisherFixture(Date.now() - 60 * hour);
+  try {
+    const live = join(f.state, 'public');
+    const hash = createHash('sha256').update(await readFile(join(f.root, 'update-root.json'))).digest('hex');
+    await expect(checkLiveMetadata(live, hash)).rejects.toThrow(/^Expiry margin: under 24 hours remain\. Timestamp version 1, expiring /);
+    expect((await checkLiveMetadata(live, hash, { minimumHours: 6 })).timestampVersion).toBe(1);
+  } finally { await f.close(); }
 });
 
 test('the command line names the failing check without credential contents', async () => {
@@ -85,7 +121,7 @@ test('the command line names the failing check without credential contents', asy
   try {
     const child = Bun.spawnSync([process.execPath, 'scripts/update-hosting.ts', 'check', join(f.state, 'public'), '0'.repeat(64)], { stdout: 'pipe', stderr: 'pipe' });
     expect(child.exitCode).toBe(1);
-    expect(child.stderr.toString()).toContain('Update hosting verification failed. Pinned root failed: Bootstrap trust hash mismatch.');
+    expect(child.stderr.toString()).toContain('Update hosting verification failed. Pinned root failed: the bootstrap root does not match the pinned hash');
   } finally { await f.close(); }
 });
 
@@ -95,14 +131,22 @@ test('a failed live check names the stage that failed', async () => {
     try {
       const live = join(f.state, 'public');
       const hash = createHash('sha256').update(await readFile(join(f.root, 'update-root.json'))).digest('hex');
-      if (age) { await expect(checkLiveMetadata(live, hash)).rejects.toThrow(/Expiry: Final timestamp.json is expired\. The host serves timestamp version 1 \(unverified\), expiring /); continue; }
+      const verified = /Timestamp version 1, expiring \S+Z\.$/;
+      if (age) {
+        await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Expiry: the served timestamp metadata has expired.');
+        await expect(checkLiveMetadata(live, hash)).rejects.toThrow(verified);
+        continue;
+      }
       const snapshot = await readFile(join(live, 'metadata/1.snapshot.json'));
       await rm(join(live, 'metadata/1.snapshot.json'));
-      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Fetch failed: snapshot: Failed to download.');
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Fetch failed for snapshot: the host answered HTTP 404.');
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow(verified);
       await Bun.write(join(live, 'metadata/1.snapshot.json'), Buffer.from(snapshot.toString().replace('"snapshot"', '"snapshoT"')));
-      await expect(checkLiveMetadata(live, hash)).rejects.toThrow(/^Signature chain failed: snapshot: .*hash/i);
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Signature chain failed for snapshot: the served metadata is malformed, unsigned or does not match.');
+      await Bun.write(join(live, 'metadata/timestamp.json'), '{not json');
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Signature chain failed for metadata: the served metadata is malformed, unsigned or does not match. Timestamp version and expiry unavailable.');
       await rm(join(live, 'metadata/timestamp.json'));
-      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Fetch failed: the host answered HTTP 404.');
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Fetch failed for timestamp: the host answered HTTP 404. Timestamp version and expiry unavailable.');
     } finally { await f.close(); }
   }
 });
