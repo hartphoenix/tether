@@ -481,16 +481,16 @@ function labelCrepeTools(): void {
   });
 }
 
-function request(pathname: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {
+function request(pathname: string, init: RequestInit = {}): Promise<Response> {
   return answered(apiPath(pathname), {
     ...init,
-    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
     credentials: "same-origin",
     headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...init.headers },
   });
 }
-async function fetchResponse(pathname: string, init: RequestInit = {}, timeoutMs?: number): Promise<Response> {
-  const response = await request(pathname, init, timeoutMs);
+async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<Response> {
+  const response = await request(pathname, init);
   if (!response.ok) throw await responseFailure(response);
   return response;
 }
@@ -500,8 +500,8 @@ async function loadDocument(): Promise<DocumentResponse> {
   if (response.ok || response.status === 422) return await response.json() as DocumentResponse;
   throw await responseFailure(response);
 }
-async function api<T>(pathname: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
-  return await (await fetchResponse(pathname, init, timeoutMs)).json() as T;
+async function api<T>(pathname: string, init: RequestInit = {}): Promise<T> {
+  return await (await fetchResponse(pathname, init)).json() as T;
 }
 
 function getEditorView(): EditorView | null {

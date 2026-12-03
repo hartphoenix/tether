@@ -86,7 +86,7 @@ test("doctor reports a host it could not check as its own state, never as not se
   expect((await f.doctor()).differences.map(item => [item.part, item.state])).toEqual([["claude_plugin_files", "could_not_check"], ["codex_plugin_files", "could_not_check"], ["codex_plugin", "could_not_check"]]);
 });
 
-test("doctor says where each host stands: available before setup, set up after, differs when the user turned it off or it could not be checked", async () => {
+test("doctor reports available, set up, connected and differing host states", async () => {
   const f = await fakeHome();
   const hostStates = async () => Object.fromEntries((await f.doctor()).hosts.map(item => [item.host, item.state]));
   expect(await hostStates()).toEqual({ claude: "available", codex: "available" });
@@ -97,6 +97,8 @@ test("doctor says where each host stands: available before setup, set up after, 
   f.hosts.state.codex.listFails = false;
   await reconcileBundle(f.config, "setup", f.options);
   expect(await hostStates()).toEqual({ claude: "set_up", codex: "set_up" });
+  await writeFile(join(f.config.configDir, "host-contacts.json"), JSON.stringify({ claude: "2026-11-18T12:00:00.000Z" }));
+  expect(await hostStates()).toEqual({ claude: "connected", codex: "set_up" });
   f.hosts.state.claude.enabled = false;
   expect((await f.doctor()).hosts.find(item => item.host === "claude")).toMatchObject({ state: "differs", differences: ["Claude Code: The Tether plugin is turned off. Run tether setup to fix it."] });
 });
