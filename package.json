@@ -74,6 +74,6 @@
   },
   "overrides": {
     "dompurify": "3.4.17",
-    "minimatch": "11.0.1"
+    "minimatch": "11.0.8"
   }
 }
