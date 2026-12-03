@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** A reader keeps its load-time seen snapshot until Go; reload starts from persisted seen. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';

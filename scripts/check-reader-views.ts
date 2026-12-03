@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Cookie-free desktop reader recovery against disposable daemons. */
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";

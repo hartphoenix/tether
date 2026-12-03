@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Focus/visibility reporting against a disposable daemon; desktop only. */
 import { chromium } from "playwright";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";

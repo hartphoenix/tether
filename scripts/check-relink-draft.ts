@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -13,7 +14,7 @@ import { FILE_CONFLICT_MESSAGE, RECOVERED_DRAFT_CONFLICT_MESSAGE } from "../src/
 // nothing written before it lands there: a recovered draft is held for review (also a draft with no recorded
 // generation, as the conversion carries them), and a save whose answer was lost is not confirmed by the new
 // file's matching bytes. After a move, which keeps the generation, a draft recovers and saves at the new path.
-for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_)/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_(?!SUPPRESS_BROWSER$))/.test(key)) delete process.env[key];
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "ms-playwright");
 
 const directory = await mkdtemp("/tmp/tether-relink-draft-");

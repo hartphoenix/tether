@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { _electron as electron } from 'playwright';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Viewer-drawn node targets remain current across drawer scaling and real reflow. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';

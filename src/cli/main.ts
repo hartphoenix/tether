@@ -27,7 +27,7 @@ import { UpdateService, writeUpdateState } from "../server/updates";
 import { discoverHosts } from "./host-discovery";
 import { removeManagedPaseo } from "./paseo-setup";
 import { runtimeRoot } from "../runtime-paths";
-import { needsConversion, StoreNeedsConversionError } from "../storage/conversion";
+import { needsConversion, readStoreUpgrade, StoreNeedsConversionError } from "../storage/conversion";
 import type { RecoveryView } from "../hosts/recovery";
 import { cmuxStartupStatus, setupCmux, enableStartup, disableStartup, refreshCmuxHook, startupStatus } from "./startup";
 
@@ -352,17 +352,20 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     const bundleOptions = (port?: number): BundleOptions => ({ ...dependencies.harnessSetup, ...(port ? { port } : {}),
       skip: (dependencies.env ?? process.env).TETHER_SETUP_SKIP?.split(",").filter(Boolean) ?? dependencies.harnessSetup?.skip });
     if (command === "doctor") {
-      const conversion = needsConversion(config) ? new StoreNeedsConversionError({ config }) : undefined;
+      const upgrade = await readStoreUpgrade(config).catch(() => null);
+      const conversion = needsConversion(config) ? new StoreNeedsConversionError({ config, failure: upgrade?.state === "failed" ? upgrade : undefined }) : undefined;
       const daemon = await statusDaemon(config);
       const bundle = await bundleDoctor(config, bundleOptions(daemon.origin ? Number(new URL(daemon.origin).port) : undefined));
       return { response: success(command, { platform: process.platform, architecture: process.arch, runtime: Bun.version,
         configDirectory: config.configDir, hostPreference: await readHostPreference(config).catch(cause => ({ error: errorDetails(cause) })), daemon, bundle,
-        ...(conversion ? { storeNeedsConversion: true } : {}),
+        ...(conversion ? { storeNeedsConversion: true } : {}), ...(upgrade ? { storeUpgrade: upgrade } : {}),
         report: [
           ...(conversion ? [conversion.message] : []),
           ...(bundle.differences.length ? bundle.differences.map(item => item.message) : ["Everything Tether installs is in place."]),
           ...bundle.notFound,
           ...bundle.hosts.filter(item => item.state !== "not_found").map(item => item.message),
+          // Last, and dated: what the update did then. A step that failed then is current only if a difference above says so.
+          ...(upgrade?.state === "done" ? [`On ${upgrade.at.slice(0, 10)}, the update from the earlier version did this (history, not the current state):`, ...upgrade.report.map(line => `  ${line}`)] : []),
         ],
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };

@@ -35,6 +35,7 @@ import { installReaderFind } from "./reader-find";
 import { installMenuMotion } from "./motion";
 import { createRailResize } from "./rail-resize";
 import { mountUpdateNotice, type UpdateNotice } from "./update-notice";
+import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { blockStyleIconSvg, iconSvg, reviewToolbarSvg } from "./icons";
 import { decreaseQuoteLevel } from "./editor-commands";
 import { INPUT_LIMITS } from "../shared/control-input";
@@ -228,6 +229,7 @@ const chrome = createChromeControls({
 let themePicker: ReturnType<typeof createThemePicker> | null = null;
 const changesInspector = createChangesInspector();
 let updates: UpdateNotice | undefined;
+let setupNotice: ReturnType<typeof createSetupNotice> | undefined;
 let stopFind: (() => void) | undefined;
 let railResize: ReturnType<typeof createRailResize> | null = null;
 const appearanceSizing = createAppearanceSizing(zoomMenu, async value => {
@@ -1156,7 +1158,7 @@ async function start(signal: AbortSignal): Promise<void> {
     width => api('api/preferences', { method: 'PUT', body: JSON.stringify({ folioWidth: width }) }),
     error => chrome.setNotice(`Could not save Folio width: ${String(error)}`));
   tableLayouts = bootstrap.tableLayouts ?? [];
-  if (bootstrap.updateControls && !updates) updates = mountUpdates();
+  if (bootstrap.updateControls && !updates) { updates = mountUpdates(); setupNotice = createSetupNotice(new URL("api", location.href).pathname); }
   pageOpensLinks = bootstrap.capabilities?.pageOpensLinks === true;
   hostOpensWebLinks = bootstrap.capabilities?.hostOpensWebLinks === true;
   revealAvailable = bootstrap.capabilities?.revealFile === true;
@@ -1387,6 +1389,7 @@ async function receive(event: ReaderEvent): Promise<void> {
     applyAppearance(preferences);
   } else if (event.type === "updates") {
     updates?.receive(event.status);
+    setupNotice?.render((event.status as { setupNotice?: SetupNotice | null } | undefined)?.setupNotice);
   } else if (event.type === "error") {
     const failure: ApiFailure = Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
     // A view without access closes its socket and waits for the reader to look again.

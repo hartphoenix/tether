@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Exercise the real registered Go timeline renderer at the React/host boundary. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';

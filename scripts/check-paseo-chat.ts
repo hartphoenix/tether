@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { builtInDesign, contrastRatio } from "../src/shared/themes";

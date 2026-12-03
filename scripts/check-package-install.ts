@@ -1,5 +1,6 @@
+import "./no-system-browser";
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { publisherFixture } from "../tests/fixtures/publisher";
@@ -189,29 +190,64 @@ async function checkUpdate(baseline: Package, update: Install) {
     const before = await folio();
     assert.deepEqual(before.map(file => [basename(file.path), file.view, file.pinned]),
       [["one.md", "active", true], ["three.md", "archive", false], ["two.md", "active", false]]);
+    // Claude Code and Codex arrive after 0.1.5 was set up, so only the update can add Tether's plugin to them. Codex
+    // refuses the plugin at first, so the update's notice appears and `tether setup` finishes the job.
+    const settings = await mockHosts(update, "codex plugin add tether@tether");
     await update.stop();
     const { available } = await update.cli<{ available: { version: string } }>("update", "--check");
     assert.equal(available.version, candidateVersion);
-    await update.cli("update", "--version", `v${candidateVersion}`);
+    const updated = await update.cli<{ message: string }>("update", "--version", `v${candidateVersion}`);
+    assert.match(updated.message, /Tether converts its data from the earlier version when it next starts, then sets up Claude Code and Codex .*start a new one\./);
     const installed = await realpath(join(update.env.TETHER_INSTALL_DIR, "current"));
     assert.equal((await json<{ version: string }>(join(installed, "release.json"))).version, candidateVersion);
 
-    const refused = JSON.parse(await update.exec(["folio", "list", "--view", "all"], 1));
-    assert.equal(refused.ok, false);
-    assert.equal(refused.error.code, "store_needs_conversion");
-    const { TETHER_PROFILE, TETHER_CONFIG_DIR, TETHER_RUNTIME_DIR } = update.env;
-    const command = `env TETHER_PROFILE=${quote(TETHER_PROFILE)} TETHER_CONFIG_DIR=${quote(TETHER_CONFIG_DIR)} TETHER_RUNTIME_DIR=${quote(TETHER_RUNTIME_DIR)} ${quote(join(installed, "runtime/bun"))} ${quote(join(installed, "lib/convert-store.js"))} --config ${quote(TETHER_CONFIG_DIR)}`;
-    assert.deepEqual(refused.error.message.split("\n").slice(1), [command]);
-    // Execute only the exact isolated command asserted above.
-    const converted = JSON.parse(await run(["/bin/sh", "-c", command], { cwd: update.base, env: update.env }));
-    assert.equal(converted.ok, true);
-    const counts = converted.counts as Record<string, { before: number | string; after: number | string }>;
-    for (const [key, { before, after }] of Object.entries(counts)) assert.equal(after, before, key);
-    for (const [key, count] of Object.entries({ "rows.documents": 3, "rows.annotation_events": 3, "folio.active": 2, "folio.archived": 1, "folio.pinned": 1 })) {
-      assert.deepEqual(counts[key], { before: count, after: count }, key);
-    }
-    assert.equal(Object.entries(counts).filter(([key, value]) => key.startsWith("threads.") && value.after === 1).length, 2);
+    // The first command on the new release starts the service, which converts the store, then sets up the agent hosts.
     assert.deepEqual(await folio(["--view", "all"]), before);
+    const { TETHER_CONFIG_DIR } = update.env;
+    const backups = (await readdir(dirname(TETHER_CONFIG_DIR))).filter(name => name.startsWith("backup-before-conversion-"));
+    assert.equal(backups.length, 1, "One conversion, with its backup");
+    const backup = join(dirname(TETHER_CONFIG_DIR), backups[0]!);
+    assert.equal((await json<{ format: string }>(join(backup, "manifest.json"))).format, "tether-backup-v1");
+    type Upgrade = { state: string; at: string; backup: string; report: string[]; failures?: { host: string; message: string }[] };
+    let upgrade = await json<Upgrade>(join(TETHER_CONFIG_DIR, "conversion.json"));
+    for (let attempt = 0; upgrade.state !== "done" && attempt < 600; attempt++) {
+      await Bun.sleep(100);
+      upgrade = await json<Upgrade>(join(TETHER_CONFIG_DIR, "conversion.json"));
+    }
+    assert.equal(upgrade.state, "done", "Setup after the conversion finished");
+    assert.equal(upgrade.backup, backup);
+    const report = upgrade.report.join("\n");
+    assert.match(report, /^Converted Tether's data from an earlier version\./);
+    assert.match(report, /Installed the Tether plugin in Claude Code\./);
+    assert.match(report, /Paseo: skipped, as TETHER_SETUP_SKIP asks\./);
+    assert.match(report, /start a new one\.$/);
+    assert.deepEqual(upgrade.failures?.map(failure => failure.host), ["codex"]);
+    assert.match(upgrade.failures![0]!.message, /^Codex: codex plugin add tether@tether failed: .*simulated$/);
+    assert.deepEqual(await json(settings), { permissions: { allow: [...initialSettings.permissions.allow, "mcp__plugin_tether_tether__*"] } });
+
+    // The views' update status carries the notice; its prompt names the guide the package ships.
+    type Status = { setupNotice: { summary: string; backup: string; prompt: string } | null };
+    const { setupNotice } = await update.cli<Status>("update", "--check");
+    assert.equal(setupNotice?.summary, "Tether updated, but couldn't add its plugin to Codex.");
+    // The release's own path, through `current`, so it stays valid after later updates.
+    const guide = join(await realpath(update.env.TETHER_INSTALL_DIR), "current/docs/guide/agent-setup.md");
+    assert(setupNotice.prompt.includes(`Read ${guide}, then run \`tether setup\`.`), setupNotice.prompt);
+    assert.match(await readFile(guide, "utf8"), /^# Agent setup/);
+
+    // Codex accepts the plugin now. After `tether setup`, doctor finds nothing missing; the update's report follows
+    // the current state, dated, as history, so the prompt's done condition holds.
+    const hostState = await json<HostState>(hostStateFile(update.env.HOME));
+    await writeFile(hostStateFile(update.env.HOME), JSON.stringify({ ...hostState, failOn: null }));
+    await update.cli("setup");
+    const hosts = await json<HostState>(hostStateFile(update.env.HOME));
+    assert(hosts.claude.installed && hosts.codex.installed, "The plugin is in Claude Code and Codex");
+    const doctor = await update.cli<Doctor & { storeUpgrade: Upgrade; report: string[] }>("doctor");
+    assert.deepEqual(doctor.storeUpgrade, upgrade);
+    assert.deepEqual(doctor.bundle.differences, []);
+    assert(setupNotice.prompt.endsWith("You're done when `tether doctor` says everything Tether installs is in place."));
+    assert(doctor.report.includes("Everything Tether installs is in place."));
+    const history = doctor.report.indexOf(`On ${upgrade.at.slice(0, 10)}, the update from the earlier version did this (history, not the current state):`);
+    assert.deepEqual(doctor.report.slice(history + 1), upgrade.report.map(line => `  ${line}`));
     const agent = async <T>(...args: string[]): Promise<T> =>
       JSON.parse(await run([update.executable, ...args], {
         cwd: update.base, env: { ...update.env, CLAUDE_CODE_SESSION_ID: "h3-conversion-observer" },
@@ -227,7 +263,7 @@ async function checkUpdate(baseline: Package, update: Install) {
       assert.equal(thread.quote, "A note on this passage.");
       assert.deepEqual(thread.messages, previous.messages.map(({ actor, body }) => ({ author: actor === "human" ? "you" : actor, body })));
     }
-    console.log(`Conversion counts: ${JSON.stringify(counts)}`);
+    console.log(upgrade.report.join("\n"));
   } finally { await update.stop(); }
 }
 

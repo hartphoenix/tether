@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { checkDrawerConsistency } from '../tests/browser/drawer-consistency';
 import { checkFolioLayout } from '../tests/browser/folio-layout';
 import { interfaceScale, interfaceScaleFactor } from '../src/shared/interface-scale';

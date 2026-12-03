@@ -33,6 +33,7 @@ import { ReaderEvents, type ReaderSocket } from "./reader-events";
 import { DocumentObserver, type ObserverOptions } from "../documents/observation";
 import { captureTurnAnnotations } from "./turn-annotations";
 import { UpdateService, writeUpdateState } from "./updates";
+import { dismissSetupNotice } from "./setup-notice";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { PrivateStore, type DocumentReference, type PrivateDocumentRow } from "../storage/private-store";
@@ -155,6 +156,8 @@ export type TetherDaemon = {
   service: DocumentService;
   hostTurns: HostTurns;
   turnOperation: (operation: string, body: Record<string, unknown>, canSend?: boolean) => Promise<unknown>;
+  /** Send every open view the update status again, after something outside a request changed it. */
+  updatesChanged: () => void;
 };
 
 function randomToken(): string {
@@ -770,6 +773,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           return json({ opened: true });
         } catch (cause) { return codedError(cause, "release_notes_failed", 409); }
         finally { releaseNotesOpening = false; }
+      }
+      if (request.method === "POST" && suffix === "/api/updates/setup-notice/dismiss") {
+        if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
+        try { await dismissSetupNotice(config); return json({ dismissed: true }); }
+        catch (cause) { return codedError(cause, "setup_notice_failed", 409); }
       }
       if (request.method === "POST" && ["/api/updates/install", "/api/updates/dismiss", "/api/updates/check"].includes(suffix)) {
         if (!sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
@@ -2101,7 +2109,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     instanceId,
     config,
     service,
-    hostTurns, turnOperation,
+    hostTurns, turnOperation, updatesChanged: broadcastUpdates,
     ready,
     closed,
     stop: () => {

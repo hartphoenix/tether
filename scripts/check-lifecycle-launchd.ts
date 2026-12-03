@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Isolated source-style supervision; never touches an installed profile/job. */
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";

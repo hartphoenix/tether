@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Shared viewer controls, filters and region selection against a disposable real reader. */
 import assert from 'node:assert/strict';
 import { checkBatchLayout } from '../tests/browser/batch-layout';

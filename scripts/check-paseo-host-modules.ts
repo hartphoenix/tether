@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";

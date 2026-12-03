@@ -37,7 +37,10 @@ export class BrowserHostAdapter implements HostAdapter {
   private readonly environment: NodeJS.ProcessEnv;
 
   constructor(options: BrowserHostOptions = {}) {
-    this.run = options.run ?? (async (command, env) => runOpenCommand(command, env));
+    // Checks and tests set TETHER_SUPPRESS_BROWSER=1, as the CLI honors it: nothing opens in the user's browser or Finder.
+    this.run = options.run ?? (async (command, env) => {
+      if (process.env.TETHER_SUPPRESS_BROWSER !== "1") await runOpenCommand(command, env);
+    });
     this.environment = options.env ?? browserEnvironment();
     if (options.open) this.run = async (command) => options.open!(command.at(-1)!);
   }

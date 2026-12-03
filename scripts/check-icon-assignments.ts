@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Compare the external-font build against the previous embedded-font build in both engines. */
 import { chromium, webkit, type Page } from 'playwright';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';

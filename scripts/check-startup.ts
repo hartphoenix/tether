@@ -1,3 +1,4 @@
+import "./no-system-browser";
 // Exercise the packaged login entry without registering a real launchd job.
 import { cp, mkdir, mkdtemp, readFile, realpath, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";

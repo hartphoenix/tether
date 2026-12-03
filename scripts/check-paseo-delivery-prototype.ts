@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { PrivateStore } from "../src/storage/private-store";

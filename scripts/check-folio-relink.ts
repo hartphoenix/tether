@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -17,7 +18,7 @@ import { macAccountCheck } from "../tests/mac-account";
 // candidates, best first; one click on a candidate relinks. Until that click nothing relinks. After it
 // the document's view, Go registration and conversation follow, and a save aimed before the relink is
 // refused. Set TETHER_RELINK_SCREENSHOTS to a folder to keep light and dark screenshots.
-for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_)/.test(key) && key !== "TETHER_RELINK_SCREENSHOTS") delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_(?!SUPPRESS_BROWSER$))/.test(key) && key !== "TETHER_RELINK_SCREENSHOTS") delete process.env[key];
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "ms-playwright");
 const screenshots = process.env.TETHER_RELINK_SCREENSHOTS;
 

@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { chromium, webkit, type Page } from "playwright";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";

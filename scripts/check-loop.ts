@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
 
 for (const key of Object.keys(process.env)) {
-  if (/^(PASEO_|CMUX_|TETHER_)/.test(key) || ["WAVETERM", "WAVETERM_JWT", "TERM_PROGRAM"].includes(key)) {
+  if (/^(PASEO_|CMUX_|TETHER_(?!SUPPRESS_BROWSER$))/.test(key) || ["WAVETERM", "WAVETERM_JWT", "TERM_PROGRAM"].includes(key)) {
     delete process.env[key];
   }
 }

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { resolveConfig, acquireStartupLock } from "../src/server/config";
+import { resolveConfig, acquireStartupLock, type TetherConfig } from "../src/server/config";
 import { statusDaemon } from "../src/server/lifecycle";
 import { addFormatFour, addFormatThree, createSchema, STORE_FORMAT } from "../src/storage/schema";
 import { BodyRevisions, REVIEW_CURSOR_LIFETIME_MS } from "../src/storage/body-revisions";
@@ -86,7 +86,7 @@ type Counts = Record<string, number | string>;
 type Pairs = Record<string, { before: Counts[string]; after: Counts[string] }>;
 type RefusalCode = "usage_output_exists" | "invalid_backup" | "service_running" | "not_old_store" | "runtime_unknown" | "source_changed" | "leftover_conversion";
 type Step = "backup" | "check" | "convert" | "counts" | "retention" | "copy" | "replace" | "cleanup";
-type Progress = { step: Step };
+export type Progress = { step: Step };
 type Failure =
   | { ok: false; error: "unknown_schema"; unknown: string[] }
   | { ok: false; error: "counts_differ"; message: string; counts: Pairs }
@@ -836,6 +836,12 @@ const sqliteSidecars = ["-wal", "-shm"];
 const observedFiles = [...discardedFiles, ...sqliteParts];
 const beforeConversion = databaseName + ".before-conversion";
 const walBeforeConversion = databaseName + "-wal.before-conversion";
+const notPutBack = "The conversion could not put the old store back, and its files are still in the data folder.";
+
+/** Files an interrupted conversion leaves beside the store: the old store's link and its WAL, moved aside. */
+export function conversionLeftovers(directory: string): string[] {
+  return (fileInfo(directory) ? readdirSync(directory) : []).filter(name => name.startsWith(beforeConversion) || name === walBeforeConversion).sort();
+}
 const liveSidecars = ["-wal", "-journal"];
 const writtenSuffix = ".written-during-conversion";
 const writtenDuringPromotion = (kept: string[]) => `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced, and the data is as it was before. What that program wrote is kept in the data folder as ${kept.join(" and ")}. Quit every program that uses Tether's data before converting again.`;
@@ -1034,7 +1040,7 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
     }
   } catch (error) {
     // Unless the old store is back at its path, its link is the only name it has: leave everything.
-    if (!oldStoreInPlace(before, database)) refuse("leftover_conversion", "The conversion could not put the old store back, and its files are still in the data folder.");
+    if (!oldStoreInPlace(before, database)) refuse("leftover_conversion", notPutBack);
     // A log written meanwhile belongs to neither the old store as it was nor the new one, once the
     // WAL moved or the rename ran: keep it under a name of its own, and put the old store's own WAL back.
     const kept: string[] = [];
@@ -1111,6 +1117,15 @@ async function convertLive(directory: string, progress: Progress) {
   if (process.env.TETHER_RUNTIME_DIR === undefined && config.configDir !== resolveConfig().configDir) {
     refuse("runtime_unknown", originalCommand);
   }
+  return convertStore(config, progress);
+}
+
+/**
+ * Converts a profile's store in place: a backup first, then the conversion, checked before it replaces anything.
+ * The service's first start on an old store calls this while the launcher that started it holds the startup lock
+ * (`startupLocked`); the command takes the lock itself. An error thrown after the backup carries its path as `backup`.
+ */
+export async function convertStore(config: TetherConfig, progress: Progress, options: { startupLocked?: boolean } = {}) {
   const database = join(config.configDir, databaseName);
   const directoryInfo = fileInfo(config.configDir);
   const realConfig = directoryInfo && realpathSync(config.configDir);
@@ -1121,22 +1136,26 @@ async function convertLive(directory: string, progress: Progress) {
     refuse("runtime_unknown", originalCommand);
   }
 
-  const lock = await acquireStartupLock(config, { runtimeOnly: true }).catch(error => {
+  const lock = options.startupLocked ? null : await acquireStartupLock(config, { runtimeOnly: true }).catch(error => {
     if (error.code === "writer_busy") refuse("service_running", quit);
     throw error;
   });
+  let backup: string | undefined;
   try {
     if ((await statusDaemon(config)).running) refuse("service_running", quit);
     clearEarlierLink(config.configDir);
     if (!fileInfo(database)?.isFile()) refuse("not_old_store", "Expected a pre-conversion tether.sqlite database.");
-    const backup = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
+    const target = join(dirname(config.configDir), `backup-before-conversion-${basename(config.configDir)}-${Date.now()}`);
     const sizeBefore = sqliteParts.reduce((total, name) => total + (fileInfo(join(config.configDir, name))?.size ?? 0), 0);
-    const fingerprints = liveBackup(config.configDir, backup, progress);
+    const fingerprints = liveBackup(config.configDir, target, progress);
+    backup = target;
     const partial = join(config.configDir, `convert-${process.pid}`);
     const result = convertBackup(backup, partial, progress, () => replaceLiveDatabase(config.configDir, partial, fingerprints, progress), sizeBefore);
-    return { ok: true, source: config.configDir, output: config.configDir, backup, ...result };
+    return { ok: true as const, source: config.configDir, output: config.configDir, backup, ...result };
+  } catch (error) {
+    throw backup && error && typeof error === "object" ? Object.assign(error, { backup }) : error;
   } finally {
-    await lock.release();
+    await lock?.release();
   }
 }
 
@@ -1194,13 +1213,29 @@ async function main(args: string[]): Promise<void> {
       console.log(JSON.stringify({ ok: true, source, output, backup: null, ...result }));
     }
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | null)?.code;
-    const report = error instanceof Refusal ? error.report :
-      { ok: false, error: "unexpected", step: progress.step,
-        code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
-    console.log(JSON.stringify(report));
+    console.log(JSON.stringify(failureReport(error, progress)));
     process.exitCode = 1;
   }
+}
+
+/** What a failed conversion reports: the refusal, or the step an unexpected error stopped at. */
+export function failureReport(error: unknown, progress: Progress) {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return error instanceof Refusal ? error.report :
+    { ok: false as const, error: "unexpected" as const, step: progress.step,
+      code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
+}
+
+/** Whether the store is as it was after this failure: every refusal but the one that couldn't put the old store back. */
+export function storeIntact(report: ReturnType<typeof failureReport>): boolean {
+  return !("message" in report && report.message === notPutBack);
+}
+
+/** One sentence on why a conversion failed, for a person. */
+export function failureReason(report: ReturnType<typeof failureReport>): string {
+  if ("message" in report) return report.message.endsWith(".") ? report.message : `${report.message}.`;
+  if (report.error === "unknown_schema") return `The data holds tables or columns this version doesn't know: ${report.unknown.join(", ")}.`;
+  return `The conversion stopped unexpectedly at its ${report.step} step${report.code ? ` (${report.code})` : ""}.`;
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

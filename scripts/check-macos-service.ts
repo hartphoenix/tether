@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Opt-in native acceptance: creates and removes one isolated login service. */
 import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";

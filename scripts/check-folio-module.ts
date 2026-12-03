@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { checkFolioLayout } from '../tests/browser/folio-layout';
 import { checkFolioHostOpen } from './fixtures/folio-host-open';
 import assert from 'node:assert/strict';

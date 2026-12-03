@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Drawer movement scales diagrams; only the drawer-closed pane width selects a layout. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';

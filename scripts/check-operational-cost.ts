@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 

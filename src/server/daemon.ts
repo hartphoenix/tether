@@ -10,6 +10,7 @@ import { writeUpdateState } from "./updates";
 import type { TetherConfig } from "./config";
 import { resolveConfig } from "./config";
 import { stopHostBridges } from "./stop-hosts";
+import { convertAtStart, finishStoreUpgrade } from "./store-upgrade";
 
 export async function completeManagedUpdate(config: TetherConfig, root: string, tag: string, dependencies: {
   run?: (command: string[]) => Promise<number>;
@@ -66,6 +67,7 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
   };
   for (const name of ["SIGTERM", "SIGINT"] as const) process.on(name, signal);
   try {
+    await convertAtStart(config);
     daemon = await startDaemon({ config, background, publishStartup: async publish => {
       if (terminating) throw new Error("Startup interrupted.");
       await publish();
@@ -83,6 +85,8 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
     } });
     startupReport = undefined;
     await options.ready?.();
+    // Setup after a conversion can take a while; the service is already serving.
+    void finishStoreUpgrade(config, daemon.port, { background }).then(() => daemon!.updatesChanged()).catch(cause => console.warn(`Tether's setup after converting its data did not finish: ${(cause as Error).message}`));
     if (terminating) await daemon.stop();
     await daemon.closed;
     clearTimeout(deadline); deadline = undefined;

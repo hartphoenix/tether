@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { interfaceScaleFactor } from '../src/shared/interface-scale';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';

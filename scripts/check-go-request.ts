@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** A Go with a request, in a real reader in Chromium and WebKit, against a disposable authority; no host agent or model runs. */
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";

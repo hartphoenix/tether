@@ -26,7 +26,7 @@ Agent runbook. Run commands under the user's macOS account. Bare `tether` reache
 ## Service lifecycle
 
 - `tether` or `tether folio` starts the service, and from a cmux terminal it also attaches cmux; only cmux terminals carry cmux's authority.
-- `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until an explicit start or document/Folio operation, or the next login. Status checks, background plugin reconnects and shell attachment leave it stopped. A start refused because your data needs [conversion](convert-store.md) leaves it stopped too.
+- `tether daemon stop` or **Quit Tether** in Folio stops the service and bridges until an explicit start or document/Folio operation, or the next login. Status checks, background plugin reconnects and shell attachment leave it stopped. A start refused because [converting your data](convert-store.md) failed leaves it stopped too.
 - Background plugin reconnects and shell attachment never recreate a profile whose folder is missing; `tether` creates it.
 - **Restart service** keeps the cmux bridge available through the service gap. Mounted readers retain their editor and unsaved work.
 - The cmux bridge exits when cmux quits or relaunches, or after five minutes of failed reconnect attempts (10–60 second backoff), and logs why in `cmux-bridge.log` in the runtime directory.
@@ -79,6 +79,6 @@ TETHER_CONFIG_DIR=/absolute/path/to/restored-config TETHER_RUNTIME_DIR=/absolute
 
 Restore never overwrites existing state. Conversations still point to their original Markdown paths; use Folio's **Locate file** for moved files. Have the user check the restored data before making it their default.
 
-Data and backups from Tether 0.1.5 and earlier are in an older form. Tether refuses them, and its message gives the one command that converts them. For a backup, run that command, then restore the converted copy.
+Data and backups from Tether 0.1.5 and earlier are in an older form. Tether converts such data the first time it starts on it. It refuses such a backup, and its message gives the one command that converts it; run that command, then restore the converted copy.
 
 A backup made before the data conversion can be restored only by the version that made it; see [Converting data after an upgrade](convert-store.md).

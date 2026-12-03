@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Execute the relevant unmodified functions from a pinned Paseo source checkout. */
 import { mkdtemp, mkdir, readFile, writeFile, cp, symlink, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";

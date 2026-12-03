@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Desktop agent surfaces against an isolated daemon, in Chromium and WebKit. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';

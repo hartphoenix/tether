@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Reader → daemon → plugin hub → mounted panel navigation, without a native host. */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';

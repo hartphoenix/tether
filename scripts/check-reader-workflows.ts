@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import { EditorView } from '@codemirror/view';
 import { JSDOM } from 'jsdom';
 import { renderNoteBody } from '../src/web/note-body';

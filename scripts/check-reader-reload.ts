@@ -1,3 +1,4 @@
+import "./no-system-browser";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -11,7 +12,7 @@ import { macAccountCheck } from "../tests/mac-account";
 // The diff review survives a reload: a reader that loads mid-review shows the same changes, the
 // same seen marks, its scroll and its drawer. "Since my last read" holds across readers, and the
 // human's own saves never show in his review.
-for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_)/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(PASEO_|CMUX_|TETHER_(?!SUPPRESS_BROWSER$))/.test(key)) delete process.env[key];
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "ms-playwright");
 
 const directory = await mkdtemp("/tmp/tether-reader-reload-");

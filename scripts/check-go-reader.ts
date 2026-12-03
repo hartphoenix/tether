@@ -1,3 +1,4 @@
+import "./no-system-browser";
 /** Real browser check against a disposable authority; no host agent or model runs. */
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
