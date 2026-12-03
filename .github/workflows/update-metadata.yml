@@ -62,4 +62,4 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
       - name: Verify live signatures and expiry
-        run: bun scripts/update-hosting.ts check publisher/public "$TETHER_ROOT_SHA256"
+        run: bun scripts/update-hosting.ts check publisher/public "$TETHER_ROOT_SHA256" --wait
