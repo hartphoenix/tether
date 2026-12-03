@@ -83,6 +83,13 @@ async function seedPaseoGuide(directory: string, version: string): Promise<void>
   catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
 }
 
+/** A release note's Markdown links to docs, pointed at those docs in that release on GitHub: a seeded copy kept from an
+ * earlier release may lack the heading a link names. The release check judges the notes' links after this too. */
+export function publishedDocLinks(notes: string, version: string): string {
+  const published = `https://github.com/hartphoenix/tether/blob/v${version}/docs/releases/`;
+  return notes.replace(/\]\((?!https?:|#)([^)\s#]+\.md)(#[^)\s]*)?\)/g, (_, target: string, fragment = "") => `](${new URL(target, published).href}${fragment})`);
+}
+
 export async function seedReleaseNotes(config: TetherConfig): Promise<string | null> {
   const notes = await releaseNotesDocument(config);
   if (!notes) return null;
@@ -95,11 +102,7 @@ export async function seedReleaseNotes(config: TetherConfig): Promise<string | n
   }
   await seedPaseoGuide(directory, notes.version);
   // The copy sits beside the welcome document and the Paseo guide, so relative links follow them there.
-  // A Markdown link to a doc points to it in this release on GitHub: a seeded copy kept from an earlier
-  // release may lack the heading it names.
-  const published = `https://github.com/hartphoenix/tether/blob/v${notes.version}/docs/releases/`;
-  const body = template.replaceAll("](../assets/", "](assets/").replaceAll("[[../getting-started.md|", "[[Getting started with Tether.md|").replaceAll("[[../guide/paseo.md|", `[[${PASEO_GUIDE}|`)
-    .replace(/\]\((?!https?:|#)([^)\s#]+\.md)(#[^)\s]*)?\)/g, (_, target: string, fragment = "") => `](${new URL(target, published).href}${fragment})`);
+  const body = publishedDocLinks(template.replaceAll("](../assets/", "](assets/").replaceAll("[[../getting-started.md|", "[[Getting started with Tether.md|").replaceAll("[[../guide/paseo.md|", `[[${PASEO_GUIDE}|`), notes.version);
   try { await writeFile(notes.path, body, { flag: "wx", mode: 0o600 }); }
   catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
   return notes.path;
