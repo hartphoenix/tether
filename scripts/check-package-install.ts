@@ -70,7 +70,7 @@ function installation(scratch: string, name: string, browserCache: string) {
 type Install = ReturnType<typeof installation>;
 type HostState = ReturnType<typeof fakeAgentHosts>["state"];
 const initialSettings = { permissions: { allow: ["Read", "mcp__other__*"] } };
-const codexCache = ".codex/plugins/cache/tether/tether/0.1.5";
+const codexCache = `.codex/plugins/cache/tether/tether/${candidateVersion}`;
 const hostStateFile = (home: string) => join(home, "fake-agent-hosts.json");
 
 async function mockHosts(install: Install, failOn: string | null = null) {
