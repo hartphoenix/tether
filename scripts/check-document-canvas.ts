@@ -30,6 +30,8 @@ const custom = { ...tetherDesign(false), id: 'custom-canvas', name: 'Canvas sage
 custom.colors.primary = '#385c40'; custom.colors.selected = '#d6e8d9'; custom.colors.annotation = '#e5ad5b';
 custom.colors.background = '#f4f7ef'; custom.colors.surface = '#e9eee4';
 async function selectPassage(page: Page) {
+  // Closing the drawer slides the document while #workspace's columns transition; start the drag once the text has stopped moving.
+  await page.waitForFunction(() => !document.querySelector('#workspace')!.getAnimations().length);
   const rect = await page.locator('.ProseMirror p').first().evaluate(node => {
     const range = document.createRange(); range.setStart(node.firstChild!, 0); range.setEnd(node.firstChild!, 18);
     const box = range.getBoundingClientRect(); return { x: box.left, y: box.top + box.height / 2, right: box.right };
