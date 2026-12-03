@@ -1,4 +1,4 @@
-/** Real React reconciliation and Paseo 0.11.2's unmodified UserMessage body.
+/** Real React reconciliation and Paseo 0.18.2's unmodified UserMessage body.
  * Host widgets are small DOM stand-ins; desktop appearance remains a human check. */
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -6,8 +6,8 @@ import { chromium, webkit } from "playwright";
 import { formatDrafts } from "../integrations/paseo/chat/model";
 import { themePresets } from "../src/shared/theme-presets";
 
-const sourceRoot = process.argv[2] ?? "/tmp/tether-paseo-v0112-probe";
-assert.equal(Bun.spawnSync(["git", "-C", sourceRoot, "rev-parse", "HEAD"]).stdout.toString().trim(), "75953250959979b8f088bbca8dbd6ee61d0151b1");
+const sourceRoot = process.argv[2] ?? "/tmp/tether-paseo-v0182-probe";
+assert.equal(Bun.spawnSync(["git", "-C", sourceRoot, "rev-parse", "HEAD"]).stdout.toString().trim(), "7762ce06398a365a31befd507da9319d0175b6b6");
 const messageSource = await Bun.file(`${sourceRoot}/packages/app/src/components/message.tsx`).text();
 const native = messageSource.slice(messageSource.indexOf("function UserMessageImagePill("), messageSource.indexOf("interface AssistantTurnFooterProps"));
 assert.ok(native.includes('dataSet={MESSAGE_TEXT_DATASET}'));
@@ -33,17 +33,24 @@ const useDisableOuterSpacing = () => true;
 const formatMessageTimestamp = () => '12:30';
 const useRewindAgentMutation = () => ({isPending:false, rewindAgent: input => {w.rewound = input.rewoundText;}});
 const userMessageStylesheet = {text:{fontSize:16,lineHeight:'24px',color:'var(--colors-foreground)'}, bubble:{padding:16,background:'var(--colors-surface1)',borderRadius:16}, trailingRow:{display:'flex',gap:8,marginTop:8}};
-const getAgentAttachmentPillContent = attachment => ({title:attachment.name});
+const getAgentAttachmentPillContent = attachment => ({title:attachment.name ?? attachment.title ?? attachment.id});
 function AttachmentFrame({onPress,accessibilityLabel,children}) { return onPress ? <button aria-label={accessibilityLabel} onClick={onPress}>{children}</button> : <div>{children}</div>; }
 const AttachmentThumbnail = ({metadata}) => <span>{metadata.name}</span>;
 const AttachmentLabel = ({title}) => <span>{title}</span>;
 const AttachmentLightbox = ({source,onClose}) => source ? <div role="dialog">{source.metadata.name}<button onClick={onClose}>Close image</button></div> : null;
 const TurnCopyButton = ({getContent}) => <button onClick={() => {w.copied = getContent();}}>Copy message</button>;
 const RewindMenu = ({onRewind,rewoundText}) => <button onClick={() => onRewind({mode:'edit',rewoundText})}>Rewind</button>;
+// Paseo 0.18.2 stand-ins: the image pill split by storage, and the collapsible preview's two wrapping views.
+const LocalUserMessageImagePill = ({image,onOpen,accessibilityLabel}) => <AttachmentFrame onPress={() => onOpen(image)} accessibilityLabel={accessibilityLabel}><AttachmentThumbnail metadata={image} /></AttachmentFrame>;
+const DaemonUserMessageImagePill = LocalUserMessageImagePill;
+const MessageSender = () => null;
+const MessagePreview = ({children}) => <div><div>{children}</div></div>;
+const isRewindableMessage = (messageId, text) => Boolean(messageId) && text.trim().length > 0;
 ${native}
-const root = createRoot(document.getElementById('root'));
+let root = createRoot(document.getElementById('root'));
 w.render = (message, extra = {}) => root.render(<div data-message-id="submitted"><UserMessage serverId="host" agentId="agent" messageId="submitted" message={message} timestamp={new Date()} capabilities={{}} client={{}} images={[{id:'image',name:'image.png'}]} attachments={[{type:'uploaded_file',name:'notes.txt'}]} {...extra}/></div>);
 w.unmount = () => root.unmount();
+w.remount = () => { root.unmount(); root = createRoot(document.getElementById('root')); };
 w.start = () => startSubmittedAnnotations();
 w.select = selector => {
   const element = document.querySelector(selector), range = document.createRange();
@@ -163,10 +170,33 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.locator('[data-message-text]').getAttribute('aria-hidden'), null);
     assert.equal(await page.locator('[data-message-text]').textContent(), wire);
     await page.evaluate(() => { const w = window as any; w.display = w.start(); }); await view.waitFor();
+    // Paseo 0.18.2 shows a sent queued batch with Tether's carrier; only that exact carrier is hidden.
+    const carrier = { type: 'text', mimeType: 'text/plain', text: '', contextKind: 'chat_history', id: 'tether-annotation-batch:shown' };
+    const others = [{ type: 'uploaded_file', name: 'notes.txt' }, { ...carrier, id: 'tether-annotation-batch:titled', title: 'Lookalike' }, { ...carrier, id: 'fork-history' }, { ...carrier, text: 'history', id: 'tether-annotation-batch:text' }];
+    const pill = (name: string) => page.getByText(name, { exact: true });
+    for (const remount of [false, true]) {
+      await page.evaluate(({ wire, attachments, remount }) => { const w = window as any; if (remount) w.remount(); w.render(wire, { attachments }); }, { wire, attachments: [others[0], carrier, ...others.slice(1)], remount });
+      await page.waitForFunction(() => document.querySelector('[data-tether-batch-carrier]'));
+      assert.equal(await pill('tether-annotation-batch:shown').isVisible(), false);
+      for (const name of ['notes.txt', 'Lookalike', 'fork-history', 'tether-annotation-batch:text']) assert.equal(await pill(name).isVisible(), true, name);
+    }
+    // A real attachment that later takes the carrier's index shows.
+    await page.evaluate(({ wire, others }) => (window as any).render(wire, { attachments: others }), { wire, others });
+    await page.waitForFunction(() => !document.querySelector('[data-tether-batch-carrier]'));
+    for (const name of ['notes.txt', 'Lookalike', 'fork-history', 'tether-annotation-batch:text']) assert.equal(await pill(name).isVisible(), true, name);
+    // A carrier alone hides its whole attachment row.
+    await page.evaluate(({ wire, carrier }) => (window as any).render(wire, { attachments: [carrier] }), { wire, carrier });
+    await page.waitForFunction(() => document.querySelectorAll('[data-tether-batch-carrier]').length === 2);
+    // Fail open: a row without React internals is left alone.
+    await page.evaluate(() => { const row = document.createElement('div'); row.dataset.testid = 'user-message'; row.id = 'plain-row'; document.querySelector('[data-testid="agent-chat-scroll"]')!.append(row); (window as any).display.refresh(); row.remove(); });
+    await page.evaluate(() => (window as any).display.dispose());
+    assert.equal(await page.locator('[data-tether-batch-carrier]').count(), 0);
+    assert.equal(await pill('tether-annotation-batch:shown').isVisible(), true);
+    await page.evaluate(() => { const w = window as any; w.display = w.start(); }); await view.waitFor();
     await page.evaluate(() => (window as any).unmount());
     await page.waitForFunction(() => !document.querySelector('[data-tether-submitted]'));
     await page.evaluate(() => (window as any).display.dispose());
     assert.deepEqual(errors, []);
-    console.log(`${engine.name()}: submitted annotations passed native UserMessage rerenders, attachment controls, whole-message copy/rewind, selection, code attribution, anchors, find, malformed fallback, theme and teardown checks.`);
+    console.log(`${engine.name()}: submitted annotations passed native UserMessage rerenders, attachment controls, whole-message copy/rewind, batch carrier hidden across remount and restored on teardown, selection, code attribution, anchors, find, malformed fallback, theme and teardown checks.`);
   } finally { await browser.close(); }
 }

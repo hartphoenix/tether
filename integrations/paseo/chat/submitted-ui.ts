@@ -3,11 +3,12 @@
 import { transcriptSelector } from "./dom";
 import { parseSubmitted, type SubmittedPart } from "./submitted";
 import { renderQuotedPassage } from "./quoted-passage";
+import { isBatchCarrier } from "./queue";
 
 const sourceSelector = `${transcriptSelector} [data-testid="user-message"] [data-message-text="true"]:not([data-tether-submitted])`;
 const sourceAttribute = "data-tether-submitted-source";
 const css = `
-[data-tether-submitted-source] { display:none !important; }
+[data-tether-submitted-source], [data-tether-batch-carrier] { display:none !important; }
 [data-tether-submitted] { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; min-width:0; }
 [data-tether-submitted] p { margin:0; }
 [data-tether-submitted] > :not(:first-child) { margin-top:12px; }
@@ -72,6 +73,42 @@ export function mountSubmittedStyles(): () => void {
   return () => { if (--mount.users === 0) { mount.element.remove(); styleMount = undefined; } };
 }
 
+type Fiber = { key?: string | null; memoizedProps?: Record<string, unknown>; stateNode?: unknown; return?: Fiber | null; child?: Fiber | null; sibling?: Fiber | null; alternate?: Fiber | null };
+const carrierAttribute = "data-tether-batch-carrier";
+/** Paseo 0.18.2 shows a sent queued batch with the attachments it queued, including
+ * Tether's carrier. Hide that one pill, found by React key `text:<index>`. Fails open:
+ * if Paseo's internals differ, the pill stays visible and nothing else changes. */
+function hideBatchCarriers(row: HTMLElement) {
+  // React reuses a keyed node for whatever attachment later takes that index.
+  for (const hidden of row.querySelectorAll(`[${carrierAttribute}]`)) hidden.removeAttribute(carrierAttribute);
+  try {
+    const key = Object.keys(row).find(key => key.startsWith("__reactFiber$"));
+    const props = Object.keys(row).find(key => key.startsWith("__reactProps$"));
+    let owner: Fiber | null | undefined = key ? Reflect.get(row, key) : undefined;
+    // The node may still point at the previous render's fiber; the current one carries the node's current props.
+    if (owner?.alternate && props && owner.alternate.memoizedProps === Reflect.get(row, props)) owner = owner.alternate;
+    for (let depth = 0; owner && depth < 10 && !(Array.isArray(owner.memoizedProps?.attachments) && typeof owner.memoizedProps?.message === "string"); depth++) owner = owner.return;
+    const attachments = owner?.memoizedProps?.attachments as unknown[] | undefined;
+    if (!owner || !attachments) return;
+    const keys = new Set(attachments.flatMap((a, index) => isBatchCarrier(a) ? [`text:${index}`] : []));
+    if (!keys.size) return;
+    const stack: Fiber[] = owner.child ? [owner.child] : [];
+    for (let visited = 0; stack.length && visited < 5000; visited++) {
+      const fiber = stack.pop()!;
+      if (fiber.sibling) stack.push(fiber.sibling);
+      if (fiber.key && keys.has(fiber.key)) {
+        let host: Fiber | null | undefined = fiber;
+        while (host && !(host.stateNode instanceof HTMLElement)) host = host.child;
+        const pill = host?.stateNode as HTMLElement | undefined;
+        if (!pill || !row.contains(pill)) continue;
+        pill.setAttribute(carrierAttribute, "");
+        const list = pill.parentElement;
+        if (list && list !== row && [...list.children].every(child => child.hasAttribute(carrierAttribute))) list.setAttribute(carrierAttribute, "");
+      } else if (fiber.child) stack.push(fiber.child);
+    }
+  } catch { /* Fail open: the native pill stays visible. */ }
+}
+
 /** Paseo 0.11.2's public renderer replaces attachments and actions too. Keep its
  * native row and React-owned text untouched; mount only a reversible text view. */
 export function startSubmittedAnnotations() {
@@ -84,6 +121,7 @@ export function startSubmittedAnnotations() {
     entries.delete(source);
   };
   function refresh() {
+    for (const row of document.querySelectorAll<HTMLElement>(`${transcriptSelector} [data-testid="user-message"]`)) hideBatchCarriers(row);
     for (const [source] of entries) if (!source.isConnected || !source.matches(sourceSelector)) restore(source);
     for (const source of document.querySelectorAll<HTMLElement>(sourceSelector)) {
       const text = source.textContent ?? "";
@@ -108,5 +146,7 @@ export function startSubmittedAnnotations() {
   });
   observer.observe(document.body, { childList: true, characterData: true, subtree: true });
   refresh();
-  return { refresh, dispose() { observer.disconnect(); cancelAnimationFrame(frame); for (const [source] of entries) restore(source); releaseStyles(); } };
+  return { refresh, dispose() { observer.disconnect(); cancelAnimationFrame(frame); for (const [source] of entries) restore(source);
+    for (const hidden of document.querySelectorAll(`[${carrierAttribute}]`)) hidden.removeAttribute(carrierAttribute);
+    releaseStyles(); } };
 }

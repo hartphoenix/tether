@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { PrivateStore } from "../src/storage/private-store";
 import { ChatStore } from "../src/chat/store";
 import { ChatController } from "../integrations/paseo/chat/controller";
 import { hasCompletedReceipt, receiptDigest, receiptRequest } from "../integrations/paseo/chat/receipts";
-import { queuedBatch, stripBatchCarrier } from "../integrations/paseo/chat/queue";
+import { isBatchCarrier, queuedBatch, stripBatchCarrier } from "../integrations/paseo/chat/queue";
 import { parseChatRequest, type Operation } from "../integrations/paseo/chat/model";
 const draft = (id: string) => ({ id, quote: `quote ${id}`, feedback: "" });
 const scope = '["host","agent"]';
@@ -116,7 +116,7 @@ describe("Paseo chat annotations", () => {
       const file = join(home, "agent-requests", `${receiptDigest(["send", "agent", "native"])}.json`);
       const fingerprint = receiptDigest({ activeTurnBehavior: "steer", prompt: [options.attachments[0], { type: "text", text: p.text }, { type: "image", data: "base64", mimeType: "image/png" }, options.attachments[1]] });
       const restored = store.read(scope).submission!;
-      expect(receiptRequest(restored.wire!)).toEqual({ activeTurnBehavior: "steer", prompt: [options.attachments[0], { type: "text", text: p.text }, { type: "image", data: "base64", mimeType: "image/png" }, options.attachments[1]] });
+      expect(await receiptRequest(restored.wire!, home)).toEqual({ activeTurnBehavior: "steer", prompt: [options.attachments[0], { type: "text", text: p.text }, { type: "image", data: "base64", mimeType: "image/png" }, options.attachments[1]] });
       await writeFile(file, JSON.stringify({ agentId: "agent", fingerprint, state: "pending" }));
       expect(await hasCompletedReceipt(home, "host", "agent", restored)).toBe(false);
       await writeFile(file, JSON.stringify({ agentId: "agent", fingerprint, state: "completed" }));
@@ -127,6 +127,24 @@ describe("Paseo chat annotations", () => {
       expect(await c.reconcile(async () => ({ accepted: await hasCompletedReceipt(home, "host", "agent", restored), state: run({ kind: "accepted", id: restored.id, messageId: restored.messageId! }) }), { sendAgentMessage: async () => {}, fetchAgentTimeline: async () => { timelineReads++; return { entries: [], hasOlder: false, startCursor: null }; } }, "agent")).toBe(true);
       expect(timelineReads).toBe(0); expect(c.state.drafts).toHaveLength(0);
     } finally { owner.close(); await rm(home, { recursive: true }); }
+  });
+  test("Paseo 0.18.2 receipts include uploaded images read back from the uploads directory", async () => {
+    const home = await realpath(await mkdtemp("/tmp/tether-chat-uploads-"));
+    try {
+      await mkdir(join(home, "uploads")); await mkdir(join(home, "agent-requests")); await writeFile(join(home, "server-id"), "host\n");
+      const path = join(home, "uploads", "picture.png"); await writeFile(path, "png bytes");
+      const image = { type: "uploaded_file", role: "image", id: "picture", fileName: "picture.png", mimeType: "image/png", size: 1, path };
+      const wire = (attachment: object) => JSON.stringify({ text: " batch ", options: { messageId: "native", activeTurnBehavior: "steer", attachments: [attachment] } });
+      // Paseo's request: the image's bytes join the prompt; its listing carries the measured size and real path.
+      const request = { activeTurnBehavior: "steer", prompt: [{ type: "text", text: "batch" }, { type: "image", data: Buffer.from("png bytes").toString("base64"), mimeType: "image/png" }],
+        uploadedImages: [{ id: "picture", fileName: "picture.png", mimeType: "image/png", size: 9, path }] };
+      expect(await receiptRequest(wire(image), home)).toEqual(request);
+      await writeFile(join(home, "agent-requests", `${receiptDigest(["send", "agent", "native"])}.json`), JSON.stringify({ agentId: "agent", fingerprint: receiptDigest(request), state: "completed" }));
+      const submission = { id: "batch", prose: "", text: "batch", attachments: [], draftIds: [], messageId: "native", state: "dispatching" as const };
+      expect(await hasCompletedReceipt(home, "host", "agent", { ...submission, wire: wire(image) })).toBe(true);
+      const outside = join(home, "picture.png"); await writeFile(outside, "png bytes");
+      expect(await hasCompletedReceipt(home, "host", "agent", { ...submission, wire: wire({ ...image, path: outside }) })).toBe(false);
+    } finally { await rm(home, { recursive: true }); }
   });
   test("a save during receipt reconciliation remains visible after the receipt returns", async () => {
     const { owner, run } = fixture();
@@ -157,6 +175,11 @@ describe("Paseo chat annotations", () => {
       const stripped = stripBatchCarrier(wire);
       expect(stripped.id).toBe(p.id); expect(stripped.options.attachments).toEqual([{ type: "uploaded_file", id: "file" }]);
       expect(stripped.options.images).toBe(wire.images); expect(JSON.stringify(stripped.options)).not.toContain("tether-annotation-batch");
+      // Only Tether's exact carrier is recognized, so no other attachment can be hidden or stripped.
+      const carrier = row.attachments.at(-1).attachment;
+      expect(isBatchCarrier(carrier)).toBe(true);
+      for (const other of [{ ...carrier, title: "extra" }, { ...carrier, text: "history" }, { ...carrier, id: "fork:batch" }, { ...carrier, contextKind: "other" }, null, "text"])
+        expect(isBatchCarrier(other)).toBe(false);
     } finally { owner.close(); }
   });
   test("service validation rejects invalid scopes and malformed anchors", () => {
