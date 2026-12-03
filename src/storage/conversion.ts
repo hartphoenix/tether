@@ -46,10 +46,10 @@ export function isOlderStore(db: Database): boolean {
 }
 
 /** The format of a store that needs conversion (0: from before the rebuild, a published 0.1 release), or null. */
-export function olderStoreFormat(config: TetherConfig): number | null {
+export function olderStoreFormat(config: TetherConfig, options: { readWrite?: boolean } = {}): number | null {
   const path = join(config.configDir, "tether.sqlite");
   if (!statSync(path, { throwIfNoEntry: false })) return null;
-  const db = new Database(path, { readonly: true });
+  const db = new Database(path, options.readWrite ? { readwrite: true } : { readonly: true });
   try { return isOlderStore(db) ? db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version : null; }
   finally { db.close(); }
 }
