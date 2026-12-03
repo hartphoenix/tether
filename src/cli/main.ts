@@ -78,6 +78,12 @@ async function paseoConnected(config: TetherConfig): Promise<boolean> {
   catch { return false; }
 }
 
+/** Checks and tests set TETHER_SUPPRESS_BROWSER=1 so nothing opens on the user's screen. A host the caller injects is
+ * its own, never the user's, so it still receives the view. */
+function showsView(dependencies: CliDependencies): boolean {
+  return process.env.TETHER_SUPPRESS_BROWSER !== "1" || dependencies.host !== undefined;
+}
+
 async function launchHost(dependencies: CliDependencies, preference: HostPreference = "auto", config?: TetherConfig): Promise<HostAdapter> {
   if (dependencies.host) return dependencies.host;
   if (preference === "browser") return createBrowserHost({ open: dependencies.open });
@@ -432,7 +438,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         catch (cause) { throw await launchFailure(config, launch.url, cause, resumeId); }
       }
       let notified = false;
-      if (process.env.TETHER_SUPPRESS_BROWSER !== "1") {
+      const show = showsView(dependencies);
+      if (show) {
         try {
           const result = await host.openView({ url: launch.url + (parsed.flags.has("--open-threads") ? "#tether-threads" : ""), path: launch.path, ...(documentId || host.id === "paseo" ? { documentId: launch.documentId } : {}), kind: "document", focus, allowFocusedFallback: focus, target });
           if (result?.launchConsumed === false) await cancelLaunch(config, launch.url, resumeId);
@@ -440,7 +447,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         }
         catch (cause) { throw await launchFailure(config, launch.url, cause, resumeId); }
       }
-      return { response: success(argv[0], { path: launch.path, ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
+      return { response: success(argv[0], { path: launch.path, ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: show && !notified, ...(notified ? { notified: true } : {}), ...(launch.go ? { go: launch.go } : {}) }), exitCode: 0 };
     }
     if (verb) {
       const input = await verbInput(verb, parsed, dependencies, env);
@@ -467,9 +474,10 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         return { response: success(command, { url: launch.url, ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }) }), exitCode: 0 };
       }
       let notified = false;
+      const show = showsView(dependencies);
       try {
         if (host.id === "cmux" && !dependencies.host) await startCmuxBridge(config, process.env, cmuxBridgeOptions(host));
-        if (process.env.TETHER_SUPPRESS_BROWSER !== "1") {
+        if (show) {
           const result = await host.openView({ url: launch.url, kind: "recents", focus, allowFocusedFallback: focus, target });
           if (result?.launchConsumed === false) await cancelLaunch(config, launch.url);
           notified = result?.notified === true;
@@ -477,7 +485,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       } catch (cause) {
         throw await launchFailure(config, launch.url, cause);
       }
-      return { response: success(command, { ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: process.env.TETHER_SUPPRESS_BROWSER !== "1" && !notified, ...(notified ? { notified: true } : {}) }), exitCode: 0 };
+      return { response: success(command, { ...(launch.expiresAt === undefined ? {} : { expiresAt: launch.expiresAt }), opened: show && !notified, ...(notified ? { notified: true } : {}) }), exitCode: 0 };
     }
     if (command === "paseo.chat") {
       const input = JSON.parse(await readBoundedInput(parsed.positionals[0]!, 32 * 1024 * 1024));

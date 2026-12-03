@@ -141,6 +141,36 @@ test("captures one host target per launch and propagates view kind and focus", a
   expect(recentsFailure).toMatchObject({ exitCode: 1, response: { command: "recents", error: { code: "dock_unavailable" } } });
 });
 
+test("browser suppression skips the system's own hosts but still opens in an injected one", async () => {
+  const directory = await mkdtemp(join("/tmp", "tether-cli-suppress-"));
+  directories.push(directory);
+  const path = join(directory, "example.md");
+  await writeFile(path, "Example\n");
+  const config = resolveConfig({ profile: "suppress", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("web") });
+  daemons.push(daemon);
+  await daemon.ready;
+  const views: string[] = [], launched: string[] = [];
+  const host: HostAdapter = {
+    id: "paseo",
+    detect: async () => true,
+    capabilities: () => ({ embeddedBrowser: true, fileNavigatorHook: false, revealFile: false }),
+    openView: async request => { views.push(request.kind); },
+    openExternal: async () => {},
+  };
+  const suppress = process.env.TETHER_SUPPRESS_BROWSER; process.env.TETHER_SUPPRESS_BROWSER = "1";
+  try {
+    // Paseo panel restoration and its checks reach the hub through an injected host.
+    expect((await runCli(["open", path], { config, host })).response).toMatchObject({ ok: true, data: { opened: true } });
+    expect((await runCli(["recents"], { config, host })).response).toMatchObject({ ok: true, data: { opened: true } });
+    expect(views).toEqual(["document", "recents"]);
+    expect((await runCli(["open", path, "--host", "browser"], { config, open: async url => { launched.push(url); } })).response).toMatchObject({ ok: true, data: { opened: false } });
+    expect(launched).toEqual([]);
+  } finally {
+    if (suppress === undefined) delete process.env.TETHER_SUPPRESS_BROWSER; else process.env.TETHER_SUPPRESS_BROWSER = suppress;
+  }
+});
+
 test("reports cmux detection, direct placement, and callback readiness independently", async () => {
   const directory = await mkdtemp("/tmp/tether-cmux-status-"); directories.push(directory);
   const config = resolveConfig({ configDir: join(directory, "config"), runtimeDir: join(directory, "runtime") });

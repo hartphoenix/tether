@@ -34,9 +34,11 @@ try {
     try {
       const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
       const page = await context.newPage(); page.setDefaultTimeout(12000);
+      let reloading = false;
       const errors: string[] = []; page.on('pageerror', error => {
-        // WebKit reports the in-flight draft request cancelled by reload this way.
-        if (name === 'webkit' && /\/api\/draft due to access control checks/.test(error.message)) return;
+        // WebKit reports each in-flight request the reload cancels this way (draft, seen, identities, annotations), even
+        // though the reader handles the rejection. Only during the reload: elsewhere the same message is a real failure.
+        if (name === 'webkit' && reloading && /\/api\/\S* due to access control checks/.test(error.message)) return;
         errors.push(error.message);
       });
       const path = join(scratch, `${name}.md`); await writeFile(path, original);
@@ -64,7 +66,7 @@ try {
           if (!response.ok) throw new Error(await response.text());
         }
       });
-      await page.reload(); await page.locator('.ProseMirror').waitFor();
+      reloading = true; await page.reload(); await page.locator('.ProseMirror').waitFor(); reloading = false;
       await page.locator('#note').click();
       await page.locator('.wm-thread-summary').nth(3).waitFor().catch(async error => { console.log(await page.evaluate(() => ({cards:document.querySelectorAll('.wm-thread-summary').length,rail:document.querySelector('.wm-annotation-rail')?.outerHTML.slice(0,400),notice:document.querySelector('#notice')?.textContent})),errors); throw error; }); await page.waitForTimeout(250);
       const summaries = page.locator('.wm-thread-summary');
