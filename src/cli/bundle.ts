@@ -21,6 +21,9 @@ export type BundleOptions = HarnessSetupOptions & {
   hosts?: () => Promise<HostInventory[]>;
   /** The port agents should reach; defaults to the running service's, then the saved one. */
   port?: number;
+  /** Limits a run to this agent host's parts: no other host, no Paseo, login item or guide, and no default profile.
+   * The setup after converting a store from a 0.1 release uses it (`src/server/store-upgrade.ts`). */
+  agentHost?: AgentHost;
 };
 
 // Claude Code namespaces plugin-bundled server names with plugin and server IDs.
@@ -256,15 +259,17 @@ const partName: Record<string, string> = {
 export async function reconcileBundle(config: TetherConfig, mode: BundleMode, options: BundleOptions = {}): Promise<{ outcomes: BundleOutcome[]; defaultProfile?: string }> {
   const paths = locations(options), which = options.which ?? Bun.which, receipt = await readReceipt(config);
   const port = options.port ?? await savedListenerPort(config).catch(cause => cause as Error);
-  const found = { claude: which("claude"), codex: which("codex") };
+  const only = options.agentHost;
+  const found = { claude: !only || only === "claude" ? which("claude") : null, codex: !only || only === "codex" ? which("codex") : null };
   // An update never adds Paseo's plugin, so it needn't look for Paseo.
-  const paseo = mode === "update" || options.skip?.includes("paseo_plugin") ? undefined : (await (options.hosts ?? (() => discoverHosts({ home: paths.home })))().catch(() => [])).find(host => host.id === "paseo");
+  const paseo = only || mode === "update" || options.skip?.includes("paseo_plugin") ? undefined : (await (options.hosts ?? (() => discoverHosts({ home: paths.home })))().catch(() => [])).find(host => host.id === "paseo");
   const outcomes: BundleOutcome[] = [];
-  for (const host of ["claude", "codex"] as const) {
+  for (const host of only ? [only] : ["claude", "codex"] as const) {
     // An update never connects a host the person did not set up.
     if (!found[host] && (mode !== "update" || receipt[host])) outcomes.push({ part: `${host}_plugin`, state: "not_found", message: `${hostName[host]} wasn't found on PATH, so it was skipped.` });
   }
-  const parts = bundleParts(config, mode, options, port, receipt, mode === "update" ? { claude: receipt.claude ? found.claude : null, codex: receipt.codex ? found.codex : null } : found, paseo);
+  const parts = bundleParts(config, mode, options, port, receipt, mode === "update" ? { claude: receipt.claude ? found.claude : null, codex: receipt.codex ? found.codex : null } : found, paseo)
+    .filter(part => !only || part.id.startsWith(`${only}_`));
   for (const part of parts) {
     let check: Check;
     try { check = await part.check(); } catch (cause) { check = { ok: false, state: "could_not_check", reason: reason(cause) }; }
@@ -274,7 +279,7 @@ export async function reconcileBundle(config: TetherConfig, mode: BundleMode, op
     try { outcomes.push({ part: part.id, state: "changed", message: await repair(), ...(part.outside ? { outside: part.outside } : {}) }); }
     catch (cause) { outcomes.push({ part: part.id, state: "failed", message: `${partName[part.id]}: ${reason(cause)}` }); }
   }
-  if (mode !== "setup") return { outcomes };
+  if (mode !== "setup" || only) return { outcomes };
   await atomicWrite(defaultProfilePath(paths.home, paths.env), JSON.stringify({ profile: config.profile }) + "\n");
   return { outcomes, defaultProfile: config.profile };
 }
