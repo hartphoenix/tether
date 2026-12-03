@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { linkSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig, type TetherConfig } from "../src/server/config";
 import { setDeliberateStop } from "../src/server/start-policy";
@@ -155,4 +156,72 @@ Read ${join(root, "install/current/docs/guide/agent-setup.md")}, then run \`teth
 
 You're done when \`tether doctor\` says everything Tether installs is in place.`);
   expect(setupNotice({ ...record!, dismissed: true } as never, "0.2.0")).toBeNull();
+});
+
+test("a start stopped mid-conversion leaves the old store; later starts refuse with its backup and the command, without converting again", async () => {
+  const { root, config, path, env } = await oldStore();
+  const before = await storeBytes(config);
+  // The conversion outlasts the launcher's deadline, and the launcher stops it, as a big store's might.
+  const preload = join(root, "slow.ts");
+  await writeFile(preload, `import { Database } from "bun:sqlite";
+const exec = Database.prototype.exec;
+Database.prototype.exec = function (sql, ...rest) {
+  if (typeof sql === "string" && sql.startsWith("UPDATE annotation_events SET type='note'")) Bun.sleepSync(10_000);
+  return exec.call(this, sql, ...rest);
+};`);
+  await expect(ensureDaemon({ config, env, waitAttempts: 15, command: [process.execPath, "--no-env-file", "--preload", preload, daemonEntry, "serve"] }))
+    .rejects.toMatchObject({ code: "daemon_start_timeout" });
+  expect(await readStoreUpgrade(config)).toMatchObject({ state: "converting", setup: true });
+  expect(await storeBytes(config)).toEqual(before);
+  const made = await backups(root);
+  expect(made).toHaveLength(1);
+
+  const refused = await ensureDaemon({ config, env }).catch(cause => cause);
+  expect(refused).toMatchObject({ code: "store_needs_conversion" });
+  expect(refused.message).toBe(`This Tether data comes from an earlier version, and converting it failed, so Tether didn't start. An earlier start stopped before the conversion finished, perhaps because it took longer than a start may. Nothing was replaced. The backup made before converting is in ${join(root, made[0]!)}. To convert it by hand, run:\n${conversionCommand({ config })}`);
+  expect(await ensureDaemon({ config, env }).catch(cause => cause.message)).toBe(refused.message);
+  expect(await backups(root)).toEqual(made);
+  expect(await storeBytes(config)).toEqual(before);
+
+  const manual = Bun.spawnSync([process.execPath, "scripts/convert-store.ts", "--config", config.configDir], { cwd: checkout,
+    env: { ...env, TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir } });
+  expect(JSON.parse(manual.stdout.toString())).toMatchObject({ ok: true });
+  started.push(config);
+  await ensureDaemon({ config, env });
+  const { files } = await controlRequest<{ files: { path: string }[] }>(config, "/control/folio/list", { view: "all" });
+  expect(files.map(file => file.path)).toEqual([path]);
+});
+
+test("a store an interrupted conversion left, its WAL moved aside, is never opened by a start; the command puts it back and converts it", async () => {
+  const { root, config, env } = await oldStore();
+  const database = join(config.configDir, "tether.sqlite");
+  // A document committed only to the WAL, as a 0.1.5 service that stopped leaves its store.
+  const writer = join(root, "wal-writer.ts");
+  await writeFile(writer, `import { Database } from "bun:sqlite";
+const db = new Database(process.argv[2]);
+db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
+db.query("INSERT INTO documents(id,path,added_at,opened_at,active,pinned,archived_at) VALUES ('b',?,2,2,1,0,NULL)").run(process.argv[3]);
+process.kill(process.pid, "SIGKILL");`);
+  const wal = join(root, "wal.md");
+  await writeFile(wal, "# Only in the WAL\n");
+  expect(Bun.spawnSync([process.execPath, writer, database, wal]).signalCode).toBe("SIGKILL");
+  // The conversion stopped after moving the WAL aside, before the rename.
+  linkSync(database, `${database}.before-conversion`);
+  await rename(`${database}-wal`, `${database}-wal.before-conversion`);
+  const listing = async () => (await readdir(config.configDir)).sort();
+  const files = await listing();
+
+  const refused = await ensureDaemon({ config, env }).catch(cause => cause);
+  expect(refused).toMatchObject({ code: "store_needs_conversion" });
+  expect(refused.message).toContain("An earlier conversion was interrupted, and its files are still in the data folder. Nothing was replaced.");
+  // Nothing opened the store: no new WAL beside it.
+  expect((await listing()).filter(name => name !== "conversion.json")).toEqual(files);
+
+  const manual = Bun.spawnSync([process.execPath, "scripts/convert-store.ts", "--config", config.configDir], { cwd: checkout,
+    env: { ...env, TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir } });
+  expect(JSON.parse(manual.stdout.toString())).toMatchObject({ ok: true });
+  started.push(config);
+  await ensureDaemon({ config, env });
+  const folio = await controlRequest<{ files: { path: string }[] }>(config, "/control/folio/list", { view: "all" });
+  expect(folio.files.map(file => file.path)).toContain(wal);
 });

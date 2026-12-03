@@ -20,7 +20,7 @@ export function conversionCommand(target: { config: TetherConfig } | { backup: s
 }
 
 /** Why the conversion at a start failed, and the backup it made first, if it got that far. */
-export type ConversionFailure = { reason: string; backup: string | null };
+export type ConversionFailure = { reason: string; backup: string | null; /** False when the store may not be as it was. */ intact?: boolean };
 
 /** Data in an earlier format is refused; the new code reads only the current one. Starting the service converts it. */
 export class StoreNeedsConversionError extends Error {
@@ -32,7 +32,7 @@ export class StoreNeedsConversionError extends Error {
     super(!("config" in target)
       ? `This backup comes from an earlier version of Tether. Convert it, then restore the converted copy:\n${conversionCommand(target)}`
       : failure
-        ? `This Tether data comes from an earlier version, and converting it failed, so Tether didn't start. ${failure.reason} Nothing was replaced.${failure.backup ? ` The backup made before converting is in ${failure.backup}.` : ""} To convert it by hand, run:\n${conversionCommand(target)}`
+        ? `This Tether data comes from an earlier version, and converting it failed, so Tether didn't start. ${failure.reason}${failure.intact === false || failure.reason.includes("Nothing was replaced") ? "" : " Nothing was replaced."}${failure.backup ? ` The backup made before converting is in ${failure.backup}.` : ""} To convert it by hand, run:\n${conversionCommand(target)}`
         : `This Tether data comes from an earlier version and needs a one-time conversion. Starting Tether converts it; to convert it by hand, run:\n${conversionCommand(target)}`);
     this.name = "StoreNeedsConversionError";
   }
@@ -64,7 +64,9 @@ export type SetupFailure = { host: "claude" | "codex" | "paseo"; message: string
 /** What a start did with an older store. `converted` waits for the setup that follows; `done` holds the report, and
  * the failures the reader shows until the user dismisses them. */
 export type StoreUpgrade =
-  | { state: "converted"; at: string; backup: string; setup: boolean }
+  /** Written before the backup: a start that finds it was stopped while converting. */
+  | { state: "converting"; at: string; setup: boolean }
+  | { state: "converted"; at: string; backup: string; setup: boolean; notes?: string[] }
   | { state: "failed"; at: string } & ConversionFailure
   | { state: "done"; at: string; backup: string; report: string[]; failures?: SetupFailure[]; dismissed?: boolean };
 

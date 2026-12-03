@@ -836,6 +836,12 @@ const sqliteSidecars = ["-wal", "-shm"];
 const observedFiles = [...discardedFiles, ...sqliteParts];
 const beforeConversion = databaseName + ".before-conversion";
 const walBeforeConversion = databaseName + "-wal.before-conversion";
+const notPutBack = "The conversion could not put the old store back, and its files are still in the data folder.";
+
+/** Files an interrupted conversion leaves beside the store: the old store's link and its WAL, moved aside. */
+export function conversionLeftovers(directory: string): string[] {
+  return (fileInfo(directory) ? readdirSync(directory) : []).filter(name => name.startsWith(beforeConversion) || name === walBeforeConversion).sort();
+}
 const liveSidecars = ["-wal", "-journal"];
 const writtenSuffix = ".written-during-conversion";
 const writtenDuringPromotion = (kept: string[]) => `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced, and the data is as it was before. What that program wrote is kept in the data folder as ${kept.join(" and ")}. Quit every program that uses Tether's data before converting again.`;
@@ -1034,7 +1040,7 @@ function replaceLiveDatabase(directory: string, partial: string, fingerprints: M
     }
   } catch (error) {
     // Unless the old store is back at its path, its link is the only name it has: leave everything.
-    if (!oldStoreInPlace(before, database)) refuse("leftover_conversion", "The conversion could not put the old store back, and its files are still in the data folder.");
+    if (!oldStoreInPlace(before, database)) refuse("leftover_conversion", notPutBack);
     // A log written meanwhile belongs to neither the old store as it was nor the new one, once the
     // WAL moved or the rename ran: keep it under a name of its own, and put the old store's own WAL back.
     const kept: string[] = [];
@@ -1218,6 +1224,11 @@ export function failureReport(error: unknown, progress: Progress) {
   return error instanceof Refusal ? error.report :
     { ok: false as const, error: "unexpected" as const, step: progress.step,
       code: typeof code === "string" && /^(?:E[A-Z0-9]+|SQLITE_[A-Z0-9_]+)$/.test(code) ? code : null };
+}
+
+/** Whether the store is as it was after this failure: every refusal but the one that couldn't put the old store back. */
+export function storeIntact(report: ReturnType<typeof failureReport>): boolean {
+  return !("message" in report && report.message === notPutBack);
 }
 
 /** One sentence on why a conversion failed, for a person. */

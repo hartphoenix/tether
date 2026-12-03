@@ -2,7 +2,7 @@
 
 This page is for an agent helping someone upgrade Tether, and for the person.
 
-This version of Tether stores its private data in a new form. The first time it starts on data from an earlier version, it converts the data once, then starts as usual; nobody needs to run anything. If that conversion fails, Tether leaves the data as it was, doesn't start, and prints what failed, where the backup is, and one command that converts the data by hand. Later starts print the same until the data is converted. The steps below are for that command, and for a backup from an earlier version, which Tether refuses with a command of its own.
+This version of Tether stores its private data in a new form. The first time it starts on data from an earlier version, it converts the data once, then starts as usual; nobody needs to run anything. If that conversion fails or is stopped before it finishes, Tether leaves the data as it was, doesn't start, and prints what failed, where the backup is, and one command that converts the data by hand. Later starts print the same until the data is converted. The steps below are for that command, and for a backup from an earlier version, which Tether refuses with a command of its own.
 
 The conversion handles data from Tether 0.1.5 and earlier, and from the earlier rebuilt versions. It also renames what earlier versions stored as comments to notes, and checks every renamed note against the backup before replacing anything. Your Markdown files are not read or changed by it.
 
