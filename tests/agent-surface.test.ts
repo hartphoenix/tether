@@ -75,7 +75,7 @@ test("every removed command, tool and argument is refused with what fixes it", a
     const result = await f.run(args);
     expect(result.exitCode).toBe(2);
     expect((result.response as any).error.code).toBe("usage");
-    expect((result.response as any).error.message).toContain("tether --help");
+    expect((result.response as any).error.message).toMatch(/^tether [a-z -]+ was removed\. /);
   }
   const removedFlags: Array<[string[], string]> = [
     [["review", f.path, "--actor", "A"], "--actor"], [["review", f.path, "--agent-id", "x"], "--agent-id"], [["review", f.path, "--consumer", "c"], "--consumer"],
@@ -89,10 +89,13 @@ test("every removed command, tool and argument is refused with what fixes it", a
     expect((result.response as any).error.message).toMatch(/^[a-z]+ takes only doc, /);
     expect((result.response as any).error.message).not.toContain(flag);
   }
-  for (const name of ["review_start", "set_status", "read", "folio_add", "join", "wait", "comment"]) {
+  for (const name of ["review_start", "set_status", "read", "folio_add", "comment"]) {
     const result = await f.tool(name, { doc: f.path });
     expect(result.isError).toBe(true);
-    expect(f.data(result.text).error.message).toContain("Its tools are review, thread, reply, note, acknowledge, add, moved, leave.");
+    expect(f.data(result.text).error.message).toStartWith(`${name} was removed. `);
+  }
+  for (const name of ["join", "wait"]) {
+    expect(f.data((await f.tool(name, { doc: f.path })).text).error.message).toContain("Its tools are review, thread, reply, note, acknowledge, add, moved, leave.");
   }
   for (const [name, args] of [["review", { doc: f.path, actor: "A" }], ["review", { doc: f.path, agent_id: "x" }], ["reply", { doc: f.path, id: "t", text: "x" }],
     ["reply", { doc: f.path, thread: "t", body: "x", operation_id: "o" }], ["reply", { doc: f.path, thread: "t", body: "x", expected_sequence: 1 }],
@@ -236,6 +239,19 @@ test("moved follows a file with the same text, refuses a different one, and neve
   expect(f.store().documentById(record.id)!.location_version).toBe(record.location_version);
   expect(await readFile(different, "utf8")).toBe("# Something else\n");
   expect(await readFile(to, "utf8")).toContain("A unique passage.");
+});
+
+test("an agent with an issued ID hears once, on its first add, that Tether keeps nothing inside the file", async () => {
+  const f = await fixture();
+  const agent = f.data((await f.tool("review", { doc: f.path }, null)).text).agent as string;
+  expect(agent).toBeString();
+  const first = await f.tool("add", { doc: f.path, agent }, null);
+  expect(first.text).toStartWith("Tether keeps nothing inside the file; edit it with your own tools. No Go button on");
+  const other = join(f.root, "other.md");
+  await writeFile(other, "# Other\n");
+  const second = await f.tool("add", { doc: other, agent }, null);
+  expect(second.text).not.toContain("keeps nothing inside the file");
+  expect(second.text).toContain("No Go button on");
 });
 
 test("add through the agent tools registers the caller's Go, says once to edit the file directly, and restores an archived document", async () => {

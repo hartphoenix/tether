@@ -503,6 +503,8 @@ describe("browser launch authorization", () => {
     expect((await fetch(recentsUrl(daemon, session.location, "api/events"), { headers: { cookie: session.cookie } })).status).toBe(426);
     const snapshot = await (await fetch(recentsUrl(daemon, session.location, "api/snapshot"), { headers: { cookie: session.cookie } })).json() as RecentsSnapshot;
     expect(snapshot).toMatchObject({ sequence: expect.any(Number), files: [], retention: { mode: "forever" } });
+    // The Folio offers Reveal in Finder only where the browser host can reveal: macOS.
+    expect((snapshot as RecentsSnapshot & { options: { revealFiles: boolean } }).options.revealFiles).toBe(process.platform === "darwin");
   });
 
   test("publishes a control add before reporting host synchronization failure", async () => {

@@ -68,6 +68,7 @@ function folioCapabilities(options: FolioPageOptions) {
     embedded: options.embedded === true,
     pickFiles: options.pickFiles ?? options.pickerAvailable ?? true,
     locateFiles: options.locateFiles ?? true,
+    revealFiles: options.revealFiles ?? true,
     importPackages: options.importPackages ?? true,
     exportPackages: options.exportPackages ?? true,
     serviceControls: options.serviceControls ?? true,

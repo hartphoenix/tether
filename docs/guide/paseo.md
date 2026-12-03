@@ -26,6 +26,8 @@ Paseo plugins run trusted, unsandboxed code, so setup leaves Paseo's global plug
 
 After a Tether update, reload the plugin in **Settings → Plugins** to load the new code. An update never turns on a disabled plugin. `tether paseo status` reports whether the plugin is connected.
 
+An agent that was open before setup doesn't have Tether's tools. Right-click its tab and choose **Reload agent** (in Paseo 0.18.2), or start a new agent.
+
 ## Folio and documents
 
 - **Folio.** Click the Tether button in a workspace header to open Folio in that workspace's sidebar. Each Paseo workspace has its own sidebar, so you add Folio once per workspace; after that, `⌘-E` shows and hides it. On desktop, Folio has its usual filters, sorting, menus, Active and Archive views, settings and theme, and it stays in sync across workspaces. If it can't load, Paseo shows a basic document list with **Retry full Folio**.
@@ -38,7 +40,16 @@ After a Tether update, reload the plugin in **Settings → Plugins** to load the
 
 An agent gets a Go button on a document by adding it, with `tether add FILE` or its `add` tool. Press its Go button to start its next turn on that document. If a press fails, the button turns red and its label says why until you press again. The Paseo daemon delivers the invitation even with the app closed; no agent watcher needs to stay running. Staged chat annotations go with the invitation, which appears as a Tether document chip in chat. A Go pressed with **Note + Go** shows your text in the chip, along with any note it carried from a Go that didn't arrive.
 
-Right-click a Go button or its role label to choose **Rename agent…** or **Copy role takeover prompt**. Paste the prompt into the replacement agent's chat; it runs `tether join`. Takeover transfers that identity on every document, preserving its name, icon, color and attribution. It redirects future presses and retires outstanding invitations, which aren't replayed; a note one carried rides on your next press. It does not stop work already running in the old session.
+Right-click a Go button or its role label for its menu:
+
+- **Go** presses it; while a press waits to be delivered, **Cancel queued turn** takes it back.
+- **Go to agent chat** opens the agent's Paseo chat, when this workspace can reach it.
+- **Add another agent** gives the document another Go button. Choose an agent from those on this document, elsewhere in your profile, or in this workspace, project or host, or **New agent in this workspace**; Paseo delivers the handoff and the agent runs `tether join`. **Copy prompt** copies the handoff for you to paste instead.
+- **Rename agent…** changes the name Tether shows for the agent.
+- **Remove agent** removes its Go button from this document.
+- **Copy role takeover prompt** copies a prompt for a replacement agent.
+
+Paste the takeover prompt into the replacement agent's chat; it runs `tether join`. Takeover transfers that identity on every document, preserving its name, icon, color and attribution. It redirects future presses and retires outstanding invitations, which aren't replayed; a note one carried rides on your next press. It does not stop work already running in the old session.
 
 When a document has no assigned agent, click its empty Go placeholder to copy a prompt. The agent you paste it into runs `tether join` and names itself; Tether assigns its icon and color. The prompt refuses to fill a slot another agent has since occupied. Adding an additional role to an occupied document is separate from takeover.
 

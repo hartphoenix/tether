@@ -1349,8 +1349,8 @@ const errorActions: Record<ErrorAction, NoticeAction> = {
 };
 function showFailure(failure: ApiFailure): ReturnType<typeof describeError> {
   const shown = describeError(failure);
-  // Before the first load the host's abilities are unknown; the service refuses a reveal it can't do.
-  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized).map(action => errorActions[action]);
+  // Before the first load the host's abilities are unknown; only macOS can reveal, and the reader runs on the service's machine.
+  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized && navigator.platform.startsWith("Mac")).map(action => errorActions[action]);
   errorNotice = chrome.setNotice(shown.detail ? `${shown.message} ${shown.detail}` : shown.message, 0, actions);
   return shown;
 }

@@ -93,13 +93,77 @@ export function verbFlags(item: Verb): { positionals: string[]; variadic: boolea
 
 /** The arguments a verb takes, as its refusals name them. */
 export const verbArguments = (item: Verb) => item.arguments.join(", ");
+
+/**
+ * Commands and tools the 0.2.0 surface removed, with what replaces each: a verb, or a sentence when
+ * no verb does. A verb may name the switches to set and a step to take first. Keys are tool names
+ * and CLI commands, a two-word command joined by a dot. Both surfaces refuse them with the
+ * replacement, so an agent following an older skill copy recovers.
+ */
+type Replacement = string | { verb: string; switches?: readonly string[]; first?: string };
+/** A name both surfaces used for different things gets a replacement per surface. */
+type PerSurface = { cli: Replacement; tool: Replacement };
+const noReads = "Tether no longer reads files for agents: read the file with your own tools. For a thread's passage and messages, or an event in it, use thread; for what changed, use review.";
+const noOperation = "Tether takes no operation ID. An agent retrying a reply or note resends it unchanged within ten minutes: Tether applies the same agent's identical reply in the same thread, or note on the same passage, once. A human's repeats are each applied.";
+const noSkills = "Tether no longer manages skills: its agent plugin carries them.";
+const editFile = "Tether no longer edits files: edit the file with your own tools.";
+const correctMessage: Replacement = { verb: "reply", first: "Tether no longer edits or deletes notes and replies. To correct one," };
+export const removedCommands: Record<string, Replacement | PerSurface> = {
+  review_start: { verb: "review" }, pending: { verb: "review" }, threads: { verb: "review" },
+  event: { verb: "thread" }, visual: { verb: "thread" },
+  set_status: { verb: "reply", switches: ["resolve", "reopen"] }, resolve: { verb: "reply", switches: ["resolve"] }, reopen: { verb: "reply", switches: ["reopen"] },
+  comment: { verb: "note" }, "quote-candidates": { verb: "note" },
+  folio_add: { verb: "add" }, "recents.add": { verb: "add" }, "folio.add": { verb: "add" }, "folio.restore": { verb: "add" },
+  "document.create": { verb: "add", first: "Tether no longer creates files: write the file with your own tools, then" },
+  "turn.register": { verb: "add" },
+  "document.move": { verb: "moved" }, "turn.unregister": { verb: "leave" },
+  "turn.assign": { verb: "join" }, "turn.takeover": { verb: "join" }, "turn.resume": { verb: "join" },
+  "turn.wait": { verb: "wait" },
+  "document.save": { verb: "add", first: "Tether no longer writes files: edit the file with your own tools. If the Folio doesn't have it yet, or you need its Go button," },
+  "document.read": noReads, "document.outline": noReads,
+  "document.context": { verb: "thread" },
+  "document.diff": { verb: "review" },
+  read: noReads,
+  // 0.1.5's CLI edit and delete changed notes and replies; the interim edit tool changed the file.
+  edit: { cli: correctMessage, tool: editFile }, delete: correctMessage, "document.edit": editFile,
+  operation: noOperation,
+  skills: noSkills, "skills.list": noSkills, "skills.read": noSkills, "skills.merge": noSkills,
+};
+
+/** The refusal of a removed command or tool, naming its replacement on the caller's surface; undefined when the name was never removed. */
+export function removedCommand(name: string, surface: "cli" | "tool"): string | undefined {
+  const listed = Object.hasOwn(removedCommands, name) ? removedCommands[name]! : undefined;
+  if (listed === undefined) return undefined;
+  const entry = typeof listed === "object" && "cli" in listed ? listed[surface] : listed;
+  const old = surface === "cli" ? `tether ${name.replace(".", " ")}` : name;
+  if (typeof entry === "string") return `${old} was removed. ${entry}`;
+  const item = byName.get(entry.verb)!, switches = entry.switches;
+  const command = switches
+    ? `tether ${item.name} ${verbFlags(item).positionals.map(word => `<${word}>`).join(" ")} ${switches.map(word => `--${word}`).join(" or ")}`
+    : item.usage;
+  const target = surface === "cli" || !item.tool ? command
+    : `the ${item.name} tool${switches ? ` with ${switches.map(word => `${word}: true`).join(" or ")}` : ""}, which takes ${verbArguments(item)}.`;
+  return `${old} was removed. ${entry.first ? `${entry.first} use` : "Use"} ${target}`;
+}
+
+/** Arguments the 0.2.0 surface removed, by tool spelling and CLI flag, with the fix for the verb; the fix doesn't repeat the old name. */
+const issued = "Pass the ID Tether issued you as agent.", noSequence = "Tether takes no sequence number.";
+const signer = (item: Verb) => `Tether tells agents apart itself, or by the ID it issued you as agent${item.arguments.includes("name") ? "; pass your name as name" : ""}.`;
+const removedArguments: Record<string, (item: Verb) => string> = {
+  actor: signer, agent_id: () => issued, "agent-id": () => issued, operation_id: () => noOperation, "operation-id": () => noOperation,
+  expected_sequence: () => noSequence, "expected-thread-sequence": () => noSequence,
+};
 /** The refusal of an argument a verb doesn't take, on both surfaces. It names the fix and doesn't repeat what was sent. */
-export const unknownArgument = (item: Verb) => `${item.name} takes only ${verbArguments(item)}.`;
+export const unknownArgument = (item: Verb, key = "") => {
+  const word = key.replace(/^--/, "");
+  const fix = Object.hasOwn(removedArguments, word) ? ` ${removedArguments[word]!(item)}` : "";
+  return `${item.name} takes only ${verbArguments(item)}.${fix}`;
+};
 
 /** A tool call's arguments, checked: an unknown tool, an unknown argument and a wrong type are refused, naming what the verb takes. */
 export function checkToolArguments(name: string, args: unknown): Record<string, any> {
   const item = byName.get(name);
-  if (!item?.tool) throw invalidRequest(`Tether has no such tool. Its tools are ${verbs.filter(v => v.tool).map(v => v.name).join(", ")}.`);
+  if (!item?.tool) throw invalidRequest(removedCommand(name, "tool") ?? `Tether has no such tool. Its tools are ${verbs.filter(v => v.tool).map(v => v.name).join(", ")}.`);
   return checkArguments(item, args);
 }
 
@@ -108,7 +172,7 @@ export function checkArguments(item: Verb, args: unknown, extra: readonly string
   if (!args || typeof args !== "object" || Array.isArray(args)) throw invalidRequest(`${item.name} takes ${verbArguments(item)}.`);
   for (const [key, value] of Object.entries(args)) {
     if (extra.includes(key)) continue;
-    if (!item.arguments.includes(key)) throw invalidRequest(unknownArgument(item));
+    if (!item.arguments.includes(key)) throw invalidRequest(unknownArgument(item, key));
     const type = words[key]!.schema!.type, list = key === "doc" && item.name === "add";
     const valid = list && Array.isArray(value) ? value.length > 0 && value.every(entry => typeof entry === "string" && entry.trim())
       : type === "number" ? typeof value === "number" && Number.isFinite(value) && value >= 0 : typeof value === type;

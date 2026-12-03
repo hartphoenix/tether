@@ -1,5 +1,6 @@
 import { diagnosticText, diagnosticOutput } from "../shared/diagnostics";
 import type { HostCapabilities } from "../shared/contracts";
+import { platformRevealsFiles } from "../shared/reveal";
 import type { HostAdapter, OpenViewRequest, OpenViewResult } from "./host-adapter";
 
 export type BrowserCommandRunner = (command: string[], env?: NodeJS.ProcessEnv) => Promise<void>;
@@ -27,7 +28,7 @@ export async function runOpenCommand(command: string[], env = browserEnvironment
 const capabilities: HostCapabilities = {
   embeddedBrowser: false,
   fileNavigatorHook: false,
-  revealFile: process.platform === "darwin",
+  revealFile: platformRevealsFiles(),
 };
 
 /** Host-neutral adapter for the ordinary system browser. */

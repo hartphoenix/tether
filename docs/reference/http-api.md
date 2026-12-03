@@ -67,7 +67,7 @@ An `initialize` request:
 
 No tool sends a turn: only the human can press Go.
 
-**Arguments.** Each argument is one word, the same string as the CLI's flag: `doc`, `thread`, `body`, `quote`, `prefix`, `suffix`, `resolve`, `reopen`, `all`, `continuation`, `name`, `agent` and `to`. `doc` is a Markdown path or `id:UUID`; `add` also takes a list. `agent` is optional everywhere. An unknown argument, or a tool that doesn't exist, is refused with what the tool takes.
+**Arguments.** Each argument is one word, the same string as the CLI's flag: `doc`, `thread`, `body`, `quote`, `prefix`, `suffix`, `resolve`, `reopen`, `all`, `continuation`, `name`, `agent` and `to`. `doc` is a Markdown path or `id:UUID`; `add` also takes a list. `agent` is optional everywhere. An unknown argument, or a tool that doesn't exist, is refused with what the tool takes; a removed one is refused with what replaces it.
 
 **Identity.** The service identifies the calling conversation itself, as the ID the CLI would sign with for the same conversation, in this order:
 
@@ -75,7 +75,7 @@ No tool sends a turn: only the human can press Go.
 2. A `threadId` in the call's `params._meta`, which Codex sends with every call, signs as `codex:THREAD_ID`.
 3. On macOS, the process that owns the connection, found by the account check: when Claude Code keeps a session record for it at `~/.claude/sessions/PID.json`, its `sessionId` signs as `claude:SESSION_ID`. The record is read on every call, so `/clear` starts a new identity. Tether looks in its own `~/.claude`, so a Claude Code session that keeps its records elsewhere (`CLAUDE_CONFIG_DIR`) is issued an ID instead.
 
-An `agent` the agent passes wins over all three, so a Claude subagent that shares its parent's connection can keep the ID Tether issued it. When none applies, the call issues an ID, returned as `agent` with a sentence asking the agent to pass it from then on. Each of these is a label, never a permission; see [trust boundaries](../contributing/trust-boundaries.md).
+An `agent` the agent passes wins over all three, so a Claude subagent that shares its parent's connection can keep the ID Tether issued it. When none applies, a `review`, `thread`, `reply`, `note` or `acknowledge` call issues an ID, returned as `agent` with a sentence asking the agent to pass it from then on; `add`, `moved` and `leave` issue none, and an `add` without an identity is treated as a human's. Each of these is a label, never a permission; see [trust boundaries](../contributing/trust-boundaries.md).
 
 **Results.** Each result is one `text` item. A read returns its data as JSON. A change returns its news: one sentence, JSON when it carries data (`news`, and `messages` a reply's author hadn't seen), or `ok` when there is none. There is no `structuredContent`: clients that show both would show every result twice. A failure sets `isError: true` and returns `{error: {code, message}}`, as the [CLI](cli.md#agent-commands) prints it: a refusal names its fix and applied nothing, and `details` appears only with news, such as quote `candidates`, or `outcome` when a change partly applied or may have.
 

@@ -145,9 +145,14 @@ try {
   await rm(goneLater);
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await fresh.goto((await daemon.launchView(goneGrant.documentId)).url);
-  // A reader that never loaded doesn't know whether its host reveals files, so it offers both.
-  await shows(fresh, "isn't at its saved location", ["Retry", "Show in Folder"]);
+  // A reader that never loaded doesn't know its host, so it offers Show in Folder on macOS, the only platform that reveals.
+  await shows(fresh, "isn't at its saved location", fileActions);
   await shoot(fresh, "file-missing-on-open");
+  const linux = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await linux.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "Linux x86_64" }));
+  await linux.goto((await daemon.launchView(goneGrant.documentId)).url);
+  await shows(linux, "isn't at its saved location", ["Retry"]);
+  await linux.close();
   // Retry opens it once it is back.
   await writeFile(goneLater, "# Gone\n\nBack again.\n");
   await notice(fresh).getByRole("button", { name: "Retry" }).click();

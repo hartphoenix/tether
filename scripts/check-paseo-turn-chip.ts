@@ -27,7 +27,7 @@ const calls = []; let renderer, transformer, revision = 1, hidden = false;
 window.host = {agents:{ref:() => ({refresh:async()=>({agent:{workspaceId:'workspace'}})})}};
 window.fixtureRpc = async (name,input) => {
  calls.push({name,input});
- if(name === 'tether.agent-documents') return {rows:hidden?[]:[row()]};
+ if(name === 'tether.agent-documents') return {rows:hidden?[]:[row()],revealFiles:true};
  if(name === 'tether.agent-menu' && input.action === 'chat-available') return {available:true};
  if(name === 'tether.agent-menu' && input.action === 'reach') return {groups:[],create:false};
  return {queued:true};

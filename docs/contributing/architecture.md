@@ -50,7 +50,7 @@ An agent reaches Tether through ten verbs, spelled the same as tools and as comm
 
 A refusal means that nothing was applied, and it names the command that fixes it. An error says more only when a change partly applied or its outcome is uncertain. An error shown to a person says what happened and offers the recovery when one is known. [`src/shared/errors.ts`](../../src/shared/errors.ts) holds those rules and the table of what each error means to the reader and Folio; only an unanswered request reads as a lost connection.
 
-While Tether is in beta, a contract may change without a bridge for older clients, and an argument from an older contract is refused like any unknown one. An agent session started before the change is reloaded or replaced. Two setups must keep working: a source checkout, and Linux.
+While Tether is in beta, a contract may change without a bridge for older clients, and an argument or command from an older contract is refused, naming what replaces it. An agent session started before the change is reloaded or replaced. Two setups must keep working: a source checkout, and Linux.
 
 To register a document for the user, call `recordRecent()` or run `tether add`; the lower-level registry doesn't synchronize host views. Terminal-specific behavior lives in host adapters, which keeps document and review code independent of any host.
 

@@ -21,6 +21,7 @@ import { styleComposerPillIcon } from ${JSON.stringify(resolve('integrations/pas
 window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
 const row = (id, name, state) => ({ documentId:id, path:'/Users/me/notes/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, unread:true, view:'active', hasConversation:true, agents:[{...role,agentId:'other-role',receiverId:'paseo:other',name:'Other agent',colorSlot:3,state:'ready'},{...role,state}] });
+let revealFiles = true;
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','underway')];
 const registrations = [], calls = [], registrationErrors = [];
 const validate = button => {
@@ -36,7 +37,7 @@ const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button
 const client = {
   paseo:{ agents:{ async list(){return {subscription:{subscribe(value){observer=value;},release(){}}};} } },
   async rpc(contract,input){calls.push({name:contract.name,input});
-    if(contract.name==='tether.agent-documents') return {rows:structuredClone(rows)};
+    if(contract.name==='tether.agent-documents') return {rows:structuredClone(rows),revealFiles};
     if(contract.name==='tether.document-menu') { if(input.action==='archive' && !input.confirmed) return {confirmationRequired:true}; return {}; }
     if(contract.name==='tether.agent-menu') {
       if(input.action==='chat-available') return {available:true};
@@ -54,7 +55,7 @@ const annotation = registerComposerPill(client, {id:'tether-annotations',workspa
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, registrationErrors, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
+window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -153,6 +154,13 @@ try {
       await page.waitForFunction(() => document.querySelector('.tether-go-docs .file')?.classList.contains('missing'));
       await page.locator('.tether-go-docs .file-row').first().click({button:'right',position:{x:3,y:3}});
       assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Copy file path', 'Reveal in Finder', 'Open in Default App', 'Locate file', 'Restore to active', 'Remove from Folio']);
+      // Where the host can't reveal files, the menu doesn't offer it, as in the Folio.
+      await page.keyboard.press('Escape');
+      const fetched = await page.evaluate(() => { const f = (window as any).fixture, n = f.calls.filter((c: any) => c.name === 'tether.agent-documents').length; f.noReveal(); return n; });
+      await page.waitForFunction(n => (window as any).fixture.calls.filter((c: any) => c.name === 'tether.agent-documents').length > n, fetched);
+      await page.waitForTimeout(50);
+      await page.locator('.tether-go-docs .file-row').first().click({button:'right',position:{x:3,y:3}});
+      assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Copy file path', 'Open in Default App', 'Locate file', 'Restore to active', 'Remove from Folio']);
       await page.getByRole('menuitem', {name:'Restore to active',exact:true}).click();
       await page.waitForFunction(() => (window as any).fixture.calls.some((c: any) => c.name === 'tether.document-menu' && c.input.action === 'restore'));
       await page.evaluate(() => (window as any).fixture.fileState({view:'active',missing:false,hasConversation:true}));

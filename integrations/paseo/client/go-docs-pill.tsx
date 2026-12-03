@@ -15,7 +15,7 @@ import { goBadge, renderGoDocuments, type GoRole } from './go-docs';
 import { isDesktop } from './web';
 import { openGoAgentMenu } from './go-agent-menu';
 
-type Entry = { workspace: string; rows: FolioEntry[]; revision: string; generation?: string; pending: boolean; listeners: Set<() => void>; registration?: PluginButtonRegistration };
+type Entry = { workspace: string; rows: FolioEntry[]; revealFiles?: boolean; revision: string; generation?: string; pending: boolean; listeners: Set<() => void>; registration?: PluginButtonRegistration };
 
 /** The host owns placement and popover dismissal; Tether owns only its content. */
 export function startGoDocuments(client: PluginClientContext): () => void {
@@ -81,7 +81,7 @@ export function startGoDocuments(client: PluginClientContext): () => void {
           else { entry.revision = ''; refresh(); }
         };
         renderGoDocuments(panel, rows, {
-          documentMenu: (row, x, y) => { closeDocumentMenu(); closeDocumentMenu = openFolioDocumentMenu({ file: row, allowed: goDocumentActions, x, y, notice, action: name => documentAction(row, name) }); },
+          documentMenu: (row, x, y) => { closeDocumentMenu(); closeDocumentMenu = openFolioDocumentMenu({ file: row, allowed: goDocumentActions, revealFiles: entry.revealFiles === true, x, y, notice, action: name => documentAction(row, name) }); },
           menu: (role, row, x, y) => menu(id, entry, role, row, x, y), notice,
           send: async (row, agentId) => await action(entry, { action: 'go', documentId: row.documentId!, agentId, operationId: crypto.randomUUID() }) as TurnPress,
           open: async (row, openThreads) => {
@@ -106,9 +106,9 @@ export function startGoDocuments(client: PluginClientContext): () => void {
       }
       if (entry.pending || entry.revision === revision) continue;
       entry.pending = true;
-      void client.rpc(agentDocumentsRpc, { generation, agentId: id }).then(({ rows }) => {
+      void client.rpc(agentDocumentsRpc, { generation, agentId: id }).then(({ rows, revealFiles }) => {
         if (lifetime.signal.aborted || entries.get(id) !== entry || getState().connection?.generation !== generation) return;
-        entry.rows = rows; entry.generation = generation; entry.revision = revision;
+        entry.rows = rows; entry.revealFiles = revealFiles; entry.generation = generation; entry.revision = revision;
         register(id, entry);
         for (const listener of entry.listeners) listener();
       }).catch(() => { entry.registration?.update({ visible: false }); entry.revision = revision; })

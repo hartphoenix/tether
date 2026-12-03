@@ -141,7 +141,7 @@ export const turnStatusRpc = defineRpc({ name: "tether.turn-status", input: z.ob
 
 /** Registrations follow the role's current receiver; the pump supplies invalidations. */
 export const agentDocumentsRpc = defineRpc({ name: "tether.agent-documents",
-  input: z.object({ ...generationInput, agentId: idSchema }), output: z.object({ rows: z.array(folioEntrySchema) }) });
+  input: z.object({ ...generationInput, agentId: idSchema }), output: z.object({ rows: z.array(folioEntrySchema), revealFiles: z.boolean() }) });
 
 /** The same scoped agent actions used by reader and Folio menus. */
 export const agentMenuRpc = defineRpc({ name: "tether.agent-menu",
