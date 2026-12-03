@@ -106,7 +106,7 @@ async function refreshMetadata(directory: string, root: Metadata<Root>, targets:
   const snapshot = signed(new Snapshot({ specVersion, version, expires: expires(7, now), meta: { "targets.json": new MetaFile({ version: targets.signed.version, length: Buffer.byteLength(targetBytes), hashes: { sha256: hash(targetBytes) } }) } }), keys.snapshot);
   root.verifyDelegate("snapshot", snapshot);
   const snapshotBytes = encode(snapshot);
-  const timestamp = signed(new Timestamp({ specVersion, version, expires: expires(1, now), snapshotMeta: new MetaFile({ version, length: Buffer.byteLength(snapshotBytes), hashes: { sha256: hash(snapshotBytes) } }) }), keys.timestamp);
+  const timestamp = signed(new Timestamp({ specVersion, version, expires: expires(3, now), snapshotMeta: new MetaFile({ version, length: Buffer.byteLength(snapshotBytes), hashes: { sha256: hash(snapshotBytes) } }) }), keys.timestamp);
   root.verifyDelegate("timestamp", timestamp);
   await exclusive(join(metadata, `${version}.snapshot.json`), snapshotBytes, 0o644);
   // Commit point: immutable referenced files exist before the new timestamp appears.

@@ -23,5 +23,5 @@ jobs:
           ref: update-metadata
           path: public-trust
           persist-credentials: false
-      - name: Verify public signatures and at least six hours of validity
+      - name: Verify public signatures and at least 24 hours of validity
         run: bun scripts/update-hosting.ts check public-trust 7c3d5f040c6c855813828a72a31a925efc7b62223c6eab8a32f8b0a40c894f74
