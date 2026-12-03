@@ -310,7 +310,7 @@ async function main() {
     else {
       const prefix = join(scratch, "paseo-cli");
       const node = tool("node");
-      await run([tool("npm"), "install", "--prefix", prefix, "--no-audit", "--no-fund", "@getpaseo/cli@0.11.2"], { env });
+      await run([tool("npm"), "install", "--prefix", prefix, "--no-audit", "--no-fund", "@getpaseo/cli@0.18.2"], { env });
       const entry = await realpath(join(prefix, "node_modules/.bin/paseo"));
       executable = join(prefix, "paseo");
       await writeFile(executable, `#!/bin/sh\nexec ${quote(node)} ${quote(entry)} "$@"\n`, { mode: 0o700 });

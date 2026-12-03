@@ -64,6 +64,6 @@ The button shows the Go's progress by its shape. A turning ring means a Go is un
 
 ## Compatibility limits
 
-Tether checks each host's minimum version and never refuses a later one. A later host release can still break an integration. The Paseo plugin was tested with Paseo 0.11.2; see [Tether in Paseo](paseo.md#compatibility).
+Tether checks each host's minimum version and never refuses a later one. A later host release can still break an integration. The Paseo plugin is tested with Paseo 0.18.2, and older versions from 0.11.2 may work but aren't tested; see [Tether in Paseo](paseo.md#compatibility).
 
 When you request something your host doesn't support, Tether reports it instead of switching to a browser. To find what failed, run `tether doctor` and the host's status command: `tether paseo status` or `tether cmux status`. [Recovery](recovery.md) covers relaunching and reconnecting saved views.
