@@ -61,7 +61,7 @@ test("setup repairs each thing doctor names", async () => {
     ["claude_plugin", "missing", async () => { f.hosts.state.claude.installed = false; }],
     ["claude_permission", "missing", async () => writeFile(f.settings, "{}")],
     ["codex_plugin", "disabled", async () => { f.hosts.state.codex.enabled = false; }],
-    ["codex_plugin", "differs", () => writeFile(join(f.home, ".codex/plugins/cache/tether/tether/0.1.5/.mcp.json"), "{}")],
+    ["codex_plugin", "differs", () => writeFile(join(f.home, `.codex/plugins/cache/tether/tether/${packageVersion}/.mcp.json`), "{}")],
     ["codex_plugin", "missing", async () => { f.hosts.state.codex.installed = false; }],
     ["guide", "differs", async () => { const guide = await welcomeGuide(f.config); await writeFile(guide.path, "old guide"); await writeFile(join(f.config.configDir, "guide.json"), JSON.stringify({ sha256: new Bun.CryptoHasher("sha256").update("old guide").digest("hex") })); }],
     ["guide", "missing", async () => rm((await welcomeGuide(f.config)).path)],
@@ -118,7 +118,7 @@ test("an update restores only what Tether owns and never connects or re-enables 
   // An enabled Codex holds its own copy, so an update refreshes it.
   f.hosts.state.codex.enabled = true;
   expect(states((await reconcileBundle(f.config, "update", f.options)).outcomes).codex_plugin).toBe("changed");
-  expect((await Bun.file(join(f.home, ".codex/plugins/cache/tether/tether/0.1.5/.mcp.json")).json()).mcpServers.tether.url).toContain(":45302/");
+  expect((await Bun.file(join(f.home, `.codex/plugins/cache/tether/tether/${packageVersion}/.mcp.json`)).json()).mcpServers.tether.url).toContain(":45302/");
 });
 
 test("plugin skills update without review, and an edited guide stays the person's", async () => {

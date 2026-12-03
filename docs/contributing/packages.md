@@ -80,7 +80,7 @@ This checks signed update metadata without applying Apple Developer ID signature
 
 ## Local update rehearsal
 
-`scripts/rehearse-update.ts` currently cannot complete from this checkout. It builds versions `0.1.0` and `0.2.0`, but `build-release.ts` requires a corresponding `docs/releases/<version>.md` file, and neither file exists. Repair those fixtures before running the rehearsal:
+`scripts/rehearse-update.ts` currently cannot complete from this checkout. It builds versions `0.1.0` and `0.2.0`, but `build-release.ts` requires a corresponding `docs/releases/<version>.md` file, and `0.1.0` has none. Repair that fixture before running the rehearsal:
 
 ```sh
 bun scripts/rehearse-update.ts

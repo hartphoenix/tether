@@ -1,6 +1,7 @@
 import { cp, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { version } from "../package.json";
 
 /** Stand-ins for `claude` and `codex` that behave as the real 2.1.322 and 0.166.0 commands did in a fake home
  * (evidence/G1.md): installing or adding turns a disabled plugin back on, Claude Code reads the plugin from its folder,
@@ -46,14 +47,14 @@ export function fakeAgentHosts(codexHome: string, state = initialState()) {
       if (key === "codex plugin list --json" && host.signedIn) throw new Error("codex plugin list failed: timed out");
       if (key === "codex plugin list --json" || key === "codex plugin list --marketplace tether --json") {
         if (host.listFails) throw new Error("codex plugin list failed: timed out");
-        return JSON.stringify({ installed: host.installed ? [{ pluginId: "tether@tether", version: "0.1.5", installed: true, enabled: host.enabled }] : [], available: [] });
+        return JSON.stringify({ installed: host.installed ? [{ pluginId: "tether@tether", version, installed: true, enabled: host.enabled }] : [], available: [] });
       }
       if (key === "codex plugin add --help") return "Install a plugin";
       if (key === "codex plugin marketplace list --json") return JSON.stringify({ marketplaces: host.marketplace ? [{ name: "tether", root: host.marketplace }] : [] });
       if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "add") { host.marketplace ??= args[3]!; return "{}"; }
       if (key === "codex plugin add tether@tether --json") {
         if (!host.marketplace) throw new Error("codex plugin add failed: marketplace not found");
-        const cache = join(codexHome, "plugins/cache/tether/tether/0.1.5");
+        const cache = join(codexHome, "plugins/cache/tether/tether", version);
         await mkdir(cache, { recursive: true });
         await cp(join(host.marketplace, "tether"), cache, { recursive: true });
         Object.assign(host, { installed: true, enabled: true }); return "{}";

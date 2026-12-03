@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { version } from "../package.json";
 import { defaultProfilePath, resolveConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { controlLaunch, ensureDaemon, stopDaemon } from "../src/server/lifecycle";
@@ -98,7 +99,7 @@ test("a service started the way the installer starts it compares the same home a
   await mkdir(bin);
   // Each host's plugin list after setup, as the stand-ins answer it; nothing else runs during a check.
   await writeFile(join(bin, "claude"), `#!/bin/sh\necho '[{"id":"tether@tether","enabled":true}]'\n`, { mode: 0o755 });
-  await writeFile(join(bin, "codex"), `#!/bin/sh\necho '{"installed":[{"pluginId":"tether@tether","version":"0.1.5","enabled":true}]}'\n`, { mode: 0o755 });
+  await writeFile(join(bin, "codex"), `#!/bin/sh\necho '{"installed":[{"pluginId":"tether@tether","version":"${version}","enabled":true}]}'\n`, { mode: 0o755 });
   const config = resolveConfig({ profile: "panel-service", configDir: join(home, "config"), runtimeDir: join(home, "runtime") });
   const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: process.env.TMPDIR, LANG: "en_US.UTF-8",
     TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir, TETHER_SUPPRESS_BROWSER: "1" };

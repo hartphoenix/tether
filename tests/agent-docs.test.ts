@@ -94,6 +94,18 @@ function* markdownLines(file: string) {
   }
 }
 
+// Release notes name what their release removed, under "What's gone"; those lines are exempt from the current-surface checks.
+function removalLines(file: string) {
+  const lines = new Set<number>();
+  if (!file.startsWith("docs/releases/")) return lines;
+  let inside = false;
+  for (const { text, fenced, line } of markdownLines(file)) {
+    if (!fenced && /^#{1,6}\s/.test(text)) inside = /^##\s+What's gone\s*$/.test(text);
+    else if (inside) lines.add(line);
+  }
+  return lines;
+}
+
 function* links(file: string) {
   for (const { text, fenced, line } of markdownLines(file)) {
     if (fenced) continue;
@@ -205,7 +217,9 @@ test("documented install lines match the release build", () => {
 test("documented CLI commands and flags exist", () => {
   const problems: string[] = [];
   for (const file of docs) {
+    const removed = removalLines(file);
     for (const { text, fenced, line } of markdownLines(file)) {
+      if (removed.has(line)) continue;
       const candidates = fenced
         ? text.split(/[|;&]/).map(segment => segment.trim())
         : Array.from(text.matchAll(inlineCode), match => match[2]!);
@@ -249,7 +263,9 @@ test("public text omits terms removed by the rebuild", () => {
     ...markdownFiles("integrations/agents"),
   ];
   for (const file of publicFiles) {
+    const removed = removalLines(file);
     for (const [index, text] of readLines(file).entries()) {
+      if (removed.has(index + 1)) continue;
       for (const term of removedTermsOnLine(text)) problems.push(`${file}:${index + 1} Removed term: ${term}`);
     }
   }
