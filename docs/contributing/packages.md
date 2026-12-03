@@ -76,17 +76,17 @@ Run `bun run check:go` to exercise the Go button, Paseo agent chat navigation, a
 
 `check-verified-update.ts <0.1.3-archive> <0.1.4-archive>` accepts exactly those two package versions. It copies the supplied packages, replaces their public trust files with test trust material and serves signed update metadata on loopback using ephemeral keys. It then exercises updates through the CLI, reader and Folio, checking draft and review recovery, backup and restore. The original archives and production publisher state remain unchanged.
 
-This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes. It also checks that updates refresh the installed plugin's skill and service address while preserving an external skill.
+This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes, and drives them with the current review commands; with the two archives, it uses the older commands those releases have. It also checks that updates refresh the installed plugin's skill and service address while preserving an external skill.
 
 ## Local update rehearsal
 
-`scripts/rehearse-update.ts` currently cannot complete from this checkout. It builds versions `0.1.0` and `0.2.0`, but `build-release.ts` requires a corresponding `docs/releases/<version>.md` file, and `0.1.0` has none. Repair that fixture before running the rehearsal:
+`scripts/rehearse-update.ts` builds two disposable packages from the current checkout, as versions 0.1.5 and 0.2.0 (each version needs its `docs/releases/<version>.md`), serves signed metadata on loopback with test keys and installs the first package into isolated directories:
 
 ```sh
 bun scripts/rehearse-update.ts
 ```
 
-After that repair, the script is intended to build two disposable packages, serve signed metadata on loopback with test keys and install the first package into isolated directories. It writes reader and Folio launchers, a walkthrough and a stop command to its output directory. Keep the process running while exercising updates.
+It writes reader and Folio launchers, a walkthrough and a stop command to its output directory. Keep the process running while exercising updates.
 
 With Playwright's Chromium installed, `bun scripts/rehearse-update.ts --verify` runs the browser checks. The script checks that the reader reconnects to the updated daemon, the review survives and the Folio offers an update check. It saves the verification result. Fresh-account installation and public release endpoints require separate checks.
 

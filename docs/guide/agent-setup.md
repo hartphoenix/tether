@@ -56,7 +56,7 @@ Tether doesn't install skills for it. The skills sit in Tether's installation: u
 
 The skills inside the plugin are Tether's files, and each update replaces them, as any plugin's update does. To give your agent different instructions, write them in its own instruction files.
 
-Tether doesn't update, record or check skills outside the plugin, and the `tether skills` commands that did are gone.
+Tether doesn't update, record or check skills outside the plugin, and the `skills` commands that did are gone from the CLI.
 
 ## Start a review
 
