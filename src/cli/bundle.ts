@@ -195,7 +195,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
           // Too old only when Codex runs and reports an older version; any other failure is its own cause, such as `node` missing.
           const unsupported = await command(codex, ["plugin", "add", "--help"], paths.env).then(() => null, (cause: Error) => cause);
           if (unsupported) {
-            const version = await command(codex, ["--version"], paths.env).then(out => /\d+\.\d+\.\d+/.exec(out)?.[0], () => undefined);
+            const version = await command(codex, ["--version"], paths.env).then(out => /^codex-cli (\d+\.\d+\.\d+)/m.exec(out)?.[1], () => undefined);
             if (version && !versionAtLeast(version, CODEX_PLUGIN_VERSION)) throw new Error(`This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.`);
             throw unsupported;
           }

@@ -39,7 +39,8 @@ async function checkDocLinks(docs: string, version: string) {
   }
 }
 
-await checkDocLinks(await realpath(join(root, "docs")), JSON.parse(await readFile(join(root, "release.json"), "utf8")).version);
+const { version } = JSON.parse(await readFile(join(root, "release.json"), "utf8"));
+await checkDocLinks(await realpath(join(root, "docs")), version);
 const scratch = await mkdtemp(join(tmpdir(), "tether-release-check-"));
 const config = resolveConfig({ configDir: join(scratch, "config"), runtimeDir: join(scratch, "runtime") });
 const env = { HOME: join(scratch, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: tmpdir(), TETHER_CONFIG_DIR: config.configDir,
@@ -58,7 +59,6 @@ try {
   for (const id of ["tether-review", "tetherball"]) {
     if (!(await readFile(join(root, "integrations/agents", id, "SKILL.md"), "utf8")).includes(`name: ${id}`)) throw new Error(`Missing bundled ${id}`);
   }
-  const { version } = JSON.parse(await readFile(join(root, "release.json"), "utf8"));
   if (!(await readFile(join(root, "docs/releases", `${version}.md`), "utf8")).startsWith(`# Tether ${version}`)) throw new Error("Missing bundled release notes");
   if (!(await readFile(join(root, "docs/guide/paseo.md"), "utf8")).startsWith("# Tether in Paseo")) throw new Error("Missing bundled Paseo guide");
   const plugin = join(root, "integrations/paseo");

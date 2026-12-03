@@ -19,8 +19,6 @@ async function managedPath(root: string): Promise<string> {
   return path;
 }
 
-/** Paseo's plugin list fails, among other causes, while Paseo isn't running. */
-export const PASEO_UNREACHABLE = "Couldn't reach Paseo; it may not be running. Open Paseo, then run tether setup again.";
 /** Paseo's Tether plugin, whatever its path; this installation's path; and a runner for Paseo's plugin commands. The
  * list comes from Paseo's daemon, so it fails when Paseo isn't running. */
 async function pluginInventory(host: HostInventory & { cli: string }, options: PaseoSetupOptions) {
@@ -28,7 +26,7 @@ async function pluginInventory(host: HostInventory & { cli: string }, options: P
   const home = resolve(options.home ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo"));
   const run = options.run ?? hostCommand;
   const command = (...args: string[]) => run(host.cli, ["plugin", ...args, "--home", home, "--json"]);
-  const plugins: Plugin[] = JSON.parse(await command("ls").catch(() => { throw new Error(PASEO_UNREACHABLE); }));
+  const plugins: Plugin[] = JSON.parse(await command("ls"));
   if (!Array.isArray(plugins)) throw new Error("Invalid Paseo plugin inventory.");
   const tether = plugins.find(plugin => plugin.id === "tether");
   return { path, home, command, tether, managed: tether?.path === path ? tether : undefined };
@@ -40,7 +38,10 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
   const stable = host.version?.match(/^(\d+\.\d+\.\d+)(?:[-+]|$)/)?.[1];
   if (stable && !versionAtLeast(stable, MINIMUM_PASEO_VERSION)) throw new Error(`The Tether plugin requires Paseo ${MINIMUM_PASEO_VERSION} or later; detected ${host.version}. Update Paseo first.`);
   if (!options.root && !process.env.TETHER_INSTALL_ROOT) throw new Error("Managed Paseo setup requires a packaged Tether installation.");
-  const { path, home, command, tether: current } = await pluginInventory({ ...host, cli: host.cli }, options);
+  // Paseo's plugin list fails, among other causes, while Paseo isn't running; other failures keep their own message.
+  const { path, home, command, tether: current } = await pluginInventory({ ...host, cli: host.cli }, options).catch(cause => {
+    throw (cause as { code?: unknown }).code === "host_command_failed" ? new Error("Couldn't reach Paseo; it may not be running. Open Paseo, then run tether setup again.") : cause;
+  });
   if (current && current.path !== path) throw new Error("An unmanaged Tether plugin is already configured in Paseo; preserved. Review it before replacing it.");
   // An explicit rerun refreshes the bundle but never enables a disabled plugin.
   const result: Plugin = current ? turnedOn(current) ? JSON.parse(await command("reload", "tether")) : current : JSON.parse(await command("install", path));
