@@ -19,10 +19,12 @@ import type { TetherConfig } from "./config";
 export async function convertAtStart(config: TetherConfig): Promise<void> {
   const record = await readStoreUpgrade(config);
   const leftovers = conversionLeftovers(config.configDir);
-  // Undefined when the store can't be opened read-only: a WAL store without its sidecars, or one whose WAL an
-  // interrupted conversion moved aside.
+  // Undefined when the store can't be opened read-only and an interrupted conversion left it: its WAL may be moved
+  // aside, so only the conversion command may open it. Without leftovers, a WAL store whose WAL is missing opens
+  // read-write, as the store's own open would.
   let format: number | null | undefined;
-  try { format = olderStoreFormat(config); } catch { format = undefined; }
+  try { format = olderStoreFormat(config); }
+  catch { format = leftovers.length || record?.state === "converting" ? undefined : olderStoreFormat(config, { readWrite: true }); }
   if (record?.state === "converting") {
     // A start stopped while converting, as a launcher stops one that outlasts its deadline.
     const backup = latestBackup(config, record.at);
@@ -32,12 +34,8 @@ export async function convertAtStart(config: TetherConfig): Promise<void> {
       ...(leftovers.length ? { notes: leftovers.map(name => `Conversion cleanup left ${name}.`) } : {}) });
     return;
   }
-  if (format === undefined) {
-    // Never open a store an interrupted conversion left: the conversion command puts it back first.
-    if (leftovers.length) return refuse(config, { reason: "An earlier conversion was interrupted, and its files are still in the data folder.", backup: null });
-    // Otherwise the store's own open refuses an older store.
-    return;
-  }
+  // Never open a store an interrupted conversion left: the conversion command puts it back first.
+  if (format === undefined) return refuse(config, { reason: "An earlier conversion was interrupted, and its files are still in the data folder.", backup: null });
   if (format === null) {
     // Converted by hand since the failure.
     if (record?.state === "failed") await writeStoreUpgrade(config, null);

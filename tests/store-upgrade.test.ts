@@ -225,3 +225,17 @@ process.kill(process.pid, "SIGKILL");`);
   const folio = await controlRequest<{ files: { path: string }[] }>(config, "/control/folio/list", { view: "all" });
   expect(folio.files.map(file => file.path)).toContain(wal);
 });
+
+test("an older store in WAL mode whose WAL is missing converts at the start instead of being refused", async () => {
+  const { config, path, env } = await oldStore();
+  const database = join(config.configDir, "tether.sqlite");
+  const db = new Database(database);
+  db.exec("PRAGMA journal_mode=WAL");
+  db.close();
+  for (const suffix of ["-wal", "-shm"]) await rm(database + suffix, { force: true });
+  started.push(config);
+  await ensureDaemon({ config, env });
+  expect(olderStoreFormat(config)).toBeNull();
+  const { files } = await controlRequest<{ files: { path: string }[] }>(config, "/control/folio/list", { view: "all" });
+  expect(files.map(file => file.path)).toEqual([path]);
+});
