@@ -13,7 +13,7 @@
 
 ## Install
 
-Packaged Tether includes a compiled plugin for Paseo 0.11.2 and later. The full Folio, reader panels and chat annotations need the Paseo desktop app, the Paseo daemon and Tether on the same Mac; Paseo's web and mobile clients show a basic document list.
+Packaged Tether includes a compiled plugin tested with Paseo 0.18.2. Older versions from 0.11.2 may work and aren't tested. The full Folio, reader panels and chat annotations need the Paseo desktop app, the Paseo daemon and Tether on the same Mac; Paseo's web and mobile clients show a basic document list.
 
 The installer registers the bundled plugin with the local Paseo daemon when it finds Paseo, using the CLI inside the Paseo app if `paseo` isn't on your PATH. If you install Paseo later, run:
 
@@ -72,4 +72,4 @@ Open **Settings → Plugins → Tether → ⋯ → Settings**. The screen shows 
 
 ## Compatibility
 
-The plugin requires Paseo 0.11.2 or later and has package coverage on 0.11.2 and Go adapter runtime coverage on 0.11.4 and 0.18.2. Tether doesn't block later Paseo releases. Its embedded Folio, reader panels and chat annotations rely on parts of Paseo's desktop app outside the supported plugin API, so a later Paseo release can break them. If that happens, the basic document list still works, and turning off custom panels opens readers as browser tabs.
+Tether is tested with Paseo 0.18.2: package and Go adapter runtime checks run against it. Older versions from 0.11.2 may work and aren't tested; setup refuses anything older. Tether doesn't block later Paseo releases. Its embedded Folio, reader panels and chat annotations rely on parts of Paseo's desktop app outside the supported plugin API, so a later Paseo release can break them. If that happens, the basic document list still works, and turning off custom panels opens readers as browser tabs.

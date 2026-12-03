@@ -20,7 +20,7 @@ async function run(exe: string, args: string[]) {
   } finally { clearTimeout(timer); }
 }
 const daemon = (...args: string[]) => run(executable, ["daemon", ...args, "--home", home]);
-const host = { id: "paseo" as const, installed: true, cli: executable, version: "0.11.2", active: false, connected: false };
+const host = { id: "paseo" as const, installed: true, cli: executable, version: "0.18.2", active: false, connected: false };
 let started = false;
 let checkFailed = false;
 try {
@@ -29,7 +29,7 @@ try {
   await cp(candidate, root, { recursive: true });
   await symlink(root, join(base, "installation/current"));
   await writeFile(configPath, JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: false }));
-  assert.match(await run(executable, ["--version"]), /0\.11\.2/);
+  assert.match(await run(executable, ["--version"]), /0\.18\.2/);
   started = true;
   await daemon("start", "--timeout", "30");
   const first = await setupPaseo(host, { root, home, run });
@@ -54,7 +54,7 @@ try {
   await run(executable, ["plugin", "disable", "tether", "--home", home, "--json"]);
   assert.equal((await setupPaseo(host, { root: next, home, run })).enabled, false);
   assert.equal(await removeManagedPaseo(host, { root: next, home, run }), true);
-  console.log(`Paseo 0.11.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
+  console.log(`Paseo 0.18.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
 } catch (error) {
   checkFailed = true;
   throw error;

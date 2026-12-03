@@ -22,7 +22,7 @@ test("host inventory distinguishes installed applications from active connection
 test("managed Paseo setup retains stable paths and disabled state, refuses unmanaged installs, and removes only its own plugin", async () => {
   const base = await temporary(), root = join(base, "releases/one"), path = join(base, "current/integrations/paseo");
   await mkdir(join(root, "integrations/paseo"), { recursive: true }); await symlink(root, join(base, "current"));
-  const host: HostInventory = { id: "paseo", cli: "/fake/paseo", version: "0.11.2", installed: true, active: false, connected: false };
+  const host: HostInventory = { id: "paseo", cli: "/fake/paseo", version: "0.18.2", installed: true, active: false, connected: false };
   let plugins: Array<{ id: string; path: string; enabled: boolean; status: string }> = [];
   const calls: string[][] = [];
   const options = { root, home: join(base, "paseo"), run: async (_exe: string, args: string[]) => {
@@ -42,10 +42,10 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   plugins[0]!.path = path;
   expect(await removeManagedPaseo(host, options)).toBe(true);
   expect((await Bun.file(join(import.meta.dir, "../integrations/paseo/paseo-plugin.json")).json()).requirements.paseo).not.toContain("<");
-  // Newer and unknown Paseo versions install; only a known older version is refused.
-  for (const version of ["0.11.4", "0.12.0", "1.0.0-beta.1", null]) {
+  // Every version from the minimum installs with a note unless it is the tested one; only a known older version is refused.
+  for (const version of ["0.11.2", "0.18.1", "0.19.0", "1.0.0-beta.1", null]) {
     plugins = [];
-    expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.11.2") });
+    expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.18.2") });
   }
   plugins = [];
   await expect(setupPaseo({ ...host, version: "0.11.1" }, options)).rejects.toThrow("0.11.2 or later");

@@ -5,9 +5,9 @@ import { runtimeRoot } from "../runtime-paths";
 import { hostCommand, type HostInventory } from "./host-discovery";
 import { versionAtLeast } from "../hosts/version";
 
-/** The plugin needs Paseo 0.11.2 APIs. Later releases install normally; Tether never sets an upper bound. */
+/** The plugin needs Paseo 0.11.2 APIs and is tested on 0.18.2. Any later release installs; Tether never sets an upper bound. */
 export const MINIMUM_PASEO_VERSION = "0.11.2";
-export const TESTED_PASEO_VERSION = "0.11.2";
+export const TESTED_PASEO_VERSION = "0.18.2";
 
 type Plugin = { id: string; path: string; enabled: boolean; status: string };
 export type PaseoSetupOptions = { root?: string; home?: string; run?: typeof hostCommand };
