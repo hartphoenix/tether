@@ -95,7 +95,7 @@ test("MCP refuses invalid arguments, naming what fixes them, and exposes no turn
   for (const [name, args] of [["turn_send", {}], ["thread", { doc }], ["thread", { doc, thread: "x", before: 0 }], ["review", { doc, all: "yes" }], ["add", { doc: [] }]]) {
     expect((await call(name as string, args)).isError).toBe(true);
   }
-  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, data: { error: { code: "invalid_request", message: "edit was removed. Tether no longer edits or deletes notes and replies. To correct one, use the reply tool, which takes doc, thread, body, resolve, reopen, name, agent." } } });
+  expect(await call("edit", { doc, old: "unique", new: "changed" })).toMatchObject({ isError: true, data: { error: { code: "invalid_request", message: "edit was removed. Tether no longer edits files: edit the file with your own tools." } } });
   expect(await call("frobnicate", {})).toMatchObject({ isError: true, data: { error: { code: "invalid_request", message: "Tether has no such tool. Its tools are review, thread, reply, note, acknowledge, add, moved, leave." } } });
   expect((await call("thread", { doc })).data.error.message).toBe("thread needs thread. It takes doc, thread, continuation, agent.");
   expect((await call("review", { doc, all: "yes" })).data.error.message).toBe("all must be true or false.");

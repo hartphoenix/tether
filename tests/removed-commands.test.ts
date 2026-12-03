@@ -41,7 +41,8 @@ const cli: Array<[string[], string]> = [
   [["read", "a.md"], `tether read was removed. ${reads}`],
   [["edit", "a.md"], `tether edit was removed. ${edits}`],
   [["delete", "a.md"], `tether delete was removed. ${edits}`],
-  [["operation", "a.md"], "tether operation was removed. Tether takes no operation ID. To retry"],
+  [["document", "edit", "a.md"], "tether document edit was removed. Tether no longer edits files: edit the file with your own tools."],
+  [["operation", "a.md"], "tether operation was removed. Tether takes no operation ID. An agent retrying"],
   [["skills"], `tether skills was removed. ${skills}`],
   [["skills", "list"], `tether skills list was removed. ${skills}`],
   [["skills", "read", "id"], `tether skills read was removed. ${skills}`],
@@ -82,7 +83,8 @@ test.each([
   ["skills", skills, skills],
   ["skills.merge", skills, skills],
   ["read", reads, reads],
-  ["edit", "Tether no longer edits or deletes notes and replies. To correct one, use the reply tool, which takes doc, thread, body, resolve, reopen, name, agent.", edits],
+  ["edit", "Tether no longer edits files: edit the file with your own tools.", edits],
+  ["document.edit", "Tether no longer edits files: edit the file with your own tools.", "Tether no longer edits files: edit the file with your own tools."],
   ["delete", "Tether no longer edits or deletes notes and replies. To correct one, use the reply tool, which takes doc, thread, body, resolve, reopen, name, agent.", edits],
 ])("%s is refused with its replacement on both surfaces", async (name, tool, command) => {
   expect(toolRefusal(name)).toBe(`${name} was removed. ${tool}`);
@@ -94,7 +96,7 @@ test.each([
   ["reply", ["a.md", "t", "--body", "x"], { thread: "t", body: "x" }, "actor", "--actor", `${signed}; pass your name as name.`],
   ["acknowledge", ["a.md"], {}, "actor", "--actor", `${signed}.`],
   ["reply", ["a.md", "t", "--body", "x"], { thread: "t", body: "x" }, "agent_id", "--agent-id", "Pass the ID Tether issued you as agent."],
-  ["note", ["a.md", "--quote", "q", "--body", "x"], { quote: "q", body: "x" }, "operation_id", "--operation-id", "Tether takes no operation ID. To retry a reply or note, resend it unchanged within ten minutes: Tether applies your identical reply in the same thread, or note on the same passage, once."],
+  ["note", ["a.md", "--quote", "q", "--body", "x"], { quote: "q", body: "x" }, "operation_id", "--operation-id", "Tether takes no operation ID. An agent retrying a reply or note resends it unchanged within ten minutes: Tether applies the same agent's identical reply in the same thread, or note on the same passage, once. A human's repeats are each applied."],
   ["reply", ["a.md", "t", "--body", "x"], { thread: "t", body: "x" }, "expected_sequence", "--expected-thread-sequence", "Tether takes no sequence number."],
 ] as const)("%s refuses the removed argument %s with its fix on both surfaces", async (verb, cliArgs, toolArgs, word, flag, fix) => {
   const takes = `${verb} takes only ${verbArguments(verbNamed(verb)!)}.`;

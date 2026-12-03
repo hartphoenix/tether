@@ -101,10 +101,14 @@ export const verbArguments = (item: Verb) => item.arguments.join(", ");
  * replacement, so an agent following an older skill copy recovers.
  */
 type Replacement = string | { verb: string; switches?: readonly string[]; first?: string };
+/** A name both surfaces used for different things gets a replacement per surface. */
+type PerSurface = { cli: Replacement; tool: Replacement };
 const noReads = "Tether no longer reads files for agents: read the file with your own tools. For a thread's passage and messages, or an event in it, use thread; for what changed, use review.";
-const noOperation = "Tether takes no operation ID. To retry a reply or note, resend it unchanged within ten minutes: Tether applies your identical reply in the same thread, or note on the same passage, once.";
+const noOperation = "Tether takes no operation ID. An agent retrying a reply or note resends it unchanged within ten minutes: Tether applies the same agent's identical reply in the same thread, or note on the same passage, once. A human's repeats are each applied.";
 const noSkills = "Tether no longer manages skills: its agent plugin carries them.";
-export const removedCommands: Record<string, Replacement> = {
+const editFile = "Tether no longer edits files: edit the file with your own tools.";
+const correctMessage: Replacement = { verb: "reply", first: "Tether no longer edits or deletes notes and replies. To correct one," };
+export const removedCommands: Record<string, Replacement | PerSurface> = {
   review_start: { verb: "review" }, pending: { verb: "review" }, threads: { verb: "review" },
   event: { verb: "thread" }, visual: { verb: "thread" },
   set_status: { verb: "reply", switches: ["resolve", "reopen"] }, resolve: { verb: "reply", switches: ["resolve"] }, reopen: { verb: "reply", switches: ["reopen"] },
@@ -120,16 +124,17 @@ export const removedCommands: Record<string, Replacement> = {
   "document.context": { verb: "thread" },
   "document.diff": { verb: "review" },
   read: noReads,
-  edit: { verb: "reply", first: "Tether no longer edits or deletes notes and replies. To correct one," },
-  delete: { verb: "reply", first: "Tether no longer edits or deletes notes and replies. To correct one," },
+  // 0.1.5's CLI edit and delete changed notes and replies; the interim edit tool changed the file.
+  edit: { cli: correctMessage, tool: editFile }, delete: correctMessage, "document.edit": editFile,
   operation: noOperation,
   skills: noSkills, "skills.list": noSkills, "skills.read": noSkills, "skills.merge": noSkills,
 };
 
 /** The refusal of a removed command or tool, naming its replacement on the caller's surface; undefined when the name was never removed. */
 export function removedCommand(name: string, surface: "cli" | "tool"): string | undefined {
-  const entry = Object.hasOwn(removedCommands, name) ? removedCommands[name]! : undefined;
-  if (entry === undefined) return undefined;
+  const listed = Object.hasOwn(removedCommands, name) ? removedCommands[name]! : undefined;
+  if (listed === undefined) return undefined;
+  const entry = typeof listed === "object" && "cli" in listed ? listed[surface] : listed;
   const old = surface === "cli" ? `tether ${name.replace(".", " ")}` : name;
   if (typeof entry === "string") return `${old} was removed. ${entry}`;
   const item = byName.get(entry.verb)!, switches = entry.switches;
