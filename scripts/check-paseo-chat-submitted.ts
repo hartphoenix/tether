@@ -11,6 +11,9 @@ assert.equal(Bun.spawnSync(["git", "-C", sourceRoot, "rev-parse", "HEAD"]).stdou
 const messageSource = await Bun.file(`${sourceRoot}/packages/app/src/components/message.tsx`).text();
 const native = messageSource.slice(messageSource.indexOf("function UserMessageImagePill("), messageSource.indexOf("interface AssistantTurnFooterProps"));
 assert.ok(native.includes('dataSet={MESSAGE_TEXT_DATASET}'));
+// A test-only seam: a later Paseo that filters attachments before keying its pills.
+const attachmentMap = '{attachments.map((attachment, index) => {';
+assert.equal(native.split(attachmentMap).length, 2);
 const entry = `
 import React, { memo, useCallback, useMemo, useState } from ${JSON.stringify(resolve("node_modules/react"))};
 import { createRoot } from ${JSON.stringify(resolve("node_modules/react-dom/client"))};
@@ -46,7 +49,7 @@ const DaemonUserMessageImagePill = LocalUserMessageImagePill;
 const MessageSender = () => null;
 const MessagePreview = ({children}) => <div><div>{children}</div></div>;
 const isRewindableMessage = (messageId, text) => Boolean(messageId) && text.trim().length > 0;
-${native}
+${native.replace(attachmentMap, '{(window.filterAttachments ? attachments.filter(window.filterAttachments) : attachments).map((attachment, index) => {')}
 let root = createRoot(document.getElementById('root'));
 w.render = (message, extra = {}) => root.render(<div data-message-id="submitted"><UserMessage serverId="host" agentId="agent" messageId="submitted" message={message} timestamp={new Date()} capabilities={{}} client={{}} images={[{id:'image',name:'image.png'}]} attachments={[{type:'uploaded_file',name:'notes.txt'}]} {...extra}/></div>);
 w.unmount = () => root.unmount();
@@ -184,6 +187,13 @@ for (const engine of [chromium, webkit]) {
     await page.evaluate(({ wire, others }) => (window as any).render(wire, { attachments: others }), { wire, others });
     await page.waitForFunction(() => !document.querySelector('[data-tether-batch-carrier]'));
     for (const name of ['notes.txt', 'Lookalike', 'fork-history', 'tether-annotation-batch:text']) assert.equal(await pill(name).isVisible(), true, name);
+    // If pill keys stop matching the attachment indices, nothing is hidden.
+    await page.evaluate(({ wire, attachments }) => { const w = window as any; w.filterAttachments = (a: any) => a.name !== 'notes.txt'; w.render(wire, { attachments }); }, { wire, attachments: [others[0], carrier, others[2]] });
+    await page.waitForFunction(() => document.body.textContent!.includes('fork-history') && !document.body.textContent!.includes('notes.txt'));
+    await page.evaluate(() => (window as any).display.refresh());
+    assert.equal(await page.locator('[data-tether-batch-carrier]').count(), 0);
+    for (const name of ['tether-annotation-batch:shown', 'fork-history']) assert.equal(await pill(name).isVisible(), true, name);
+    await page.evaluate(() => { delete (window as any).filterAttachments; });
     // A carrier alone hides its whole attachment row.
     await page.evaluate(({ wire, carrier }) => (window as any).render(wire, { attachments: [carrier] }), { wire, carrier });
     await page.waitForFunction(() => document.querySelectorAll('[data-tether-batch-carrier]').length === 2);

@@ -76,7 +76,8 @@ export function mountSubmittedStyles(): () => void {
 type Fiber = { key?: string | null; memoizedProps?: Record<string, unknown>; stateNode?: unknown; return?: Fiber | null; child?: Fiber | null; sibling?: Fiber | null; alternate?: Fiber | null };
 const carrierAttribute = "data-tether-batch-carrier";
 /** Paseo 0.18.2 shows a sent queued batch with the attachments it queued, including
- * Tether's carrier. Hide that one pill, found by React key `text:<index>`. Fails open:
+ * Tether's carrier. Hide that one pill, found by React key `text:<index>`, only when every
+ * pill's key matches Paseo's keying of the same attachments in order. Fails open:
  * if Paseo's internals differ, the pill stays visible and nothing else changes. */
 function hideBatchCarriers(row: HTMLElement) {
   // React reuses a keyed node for whatever attachment later takes that index.
@@ -90,21 +91,28 @@ function hideBatchCarriers(row: HTMLElement) {
     for (let depth = 0; owner && depth < 10 && !(Array.isArray(owner.memoizedProps?.attachments) && typeof owner.memoizedProps?.message === "string"); depth++) owner = owner.return;
     const attachments = owner?.memoizedProps?.attachments as unknown[] | undefined;
     if (!owner || !attachments) return;
-    const keys = new Set(attachments.flatMap((a, index) => isBatchCarrier(a) ? [`text:${index}`] : []));
-    if (!keys.size) return;
+    const carriers = new Set(attachments.flatMap((a, index) => isBatchCarrier(a) ? [`text:${index}`] : []));
+    if (!carriers.size) return;
+    // Paseo 0.18.2's key for each pill; any other list means indices may not line up, so hide nothing.
+    const expected = attachments.map((a, index) => `${(a as { type?: unknown })?.type}:${a && typeof a === "object" && "number" in a ? (a as { number: unknown }).number : index}`).join("\n");
     const stack: Fiber[] = owner.child ? [owner.child] : [];
     for (let visited = 0; stack.length && visited < 5000; visited++) {
       const fiber = stack.pop()!;
       if (fiber.sibling) stack.push(fiber.sibling);
-      if (fiber.key && keys.has(fiber.key)) {
-        let host: Fiber | null | undefined = fiber;
+      if (!fiber.key || !carriers.has(fiber.key)) { if (fiber.child) stack.push(fiber.child); continue; }
+      const pills: Fiber[] = [];
+      for (let sibling = fiber.return?.child; sibling; sibling = sibling.sibling) pills.push(sibling);
+      if (pills.map(pill => pill.key).join("\n") !== expected) return;
+      for (const pill of pills) {
+        if (!pill.key || !carriers.has(pill.key)) continue;
+        let host: Fiber | null | undefined = pill;
         while (host && !(host.stateNode instanceof HTMLElement)) host = host.child;
-        const pill = host?.stateNode as HTMLElement | undefined;
-        if (!pill || !row.contains(pill)) continue;
-        pill.setAttribute(carrierAttribute, "");
-        const list = pill.parentElement;
-        if (list && list !== row && [...list.children].every(child => child.hasAttribute(carrierAttribute))) list.setAttribute(carrierAttribute, "");
-      } else if (fiber.child) stack.push(fiber.child);
+        const element = host?.stateNode as HTMLElement | undefined;
+        if (element && row.contains(element)) element.setAttribute(carrierAttribute, "");
+      }
+      const list = row.querySelector(`[${carrierAttribute}]`)?.parentElement;
+      if (list && list !== row && [...list.children].every(child => child.hasAttribute(carrierAttribute))) list.setAttribute(carrierAttribute, "");
+      return;
     }
   } catch { /* Fail open: the native pill stays visible. */ }
 }
