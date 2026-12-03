@@ -42,6 +42,8 @@ export const CHANGES_MISSING = "The document changed, but the version you last a
 const CONTEXT_LINES = 1;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function fail(message: string, code = "invalid_request", status = 400): never { throw Object.assign(new Error(message), { code, status }); }
+/** An agent's refusal for a thread the document doesn't have, naming the read that lists them. */
+export const noSuchThread: () => never = () => fail("This document has no such thread. `review` with `all` lists its threads.", "thread_not_found", 404);
 function bound(value: number | undefined, fallback: number, min: number, max: number): number {
     const number = value ?? fallback;
     if (!Number.isSafeInteger(number) || number < min || number > max)
@@ -288,7 +290,7 @@ export class AgentReads {
         const before = bound(options.beforeSequence, Number.MAX_SAFE_INTEGER, 1, Number.MAX_SAFE_INTEGER);
         const state = this.state(path, body, "thread", JSON.stringify([threadId, before, options.actor]), options, 0);
         const summary = this.summary(doc.id, threadId, state.snapshot);
-        if (!summary || summary.status === "deleted") fail("This document has no such thread. `review` with `all` lists its threads.", "thread_not_found", 404);
+        if (!summary || summary.status === "deleted") noSuchThread();
         const thread = { id: threadId, ...(summary.anchor ? passage(summary.anchor, body) : {}), ...(summary.status === "resolved" ? { status: "resolved" } : {}) };
         const all = this.messages(doc.id, threadId, state.snapshot).filter(message => message.seq > state.after && message.seq < before);
         const messages: unknown[] = [];

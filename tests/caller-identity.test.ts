@@ -25,10 +25,11 @@ async function fixture() {
     const response = await fetch(`${daemon.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", ...options.headers },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { doc, ...args }, ...(options.meta ? { _meta: options.meta } : {}) } }) });
     const { result } = await response.json() as any;
-    return { isError: result.isError as boolean | undefined, data: JSON.parse(result.content[0].text) as Record<string, any> };
+    const text = result.content[0].text as string;
+    return { isError: result.isError as boolean | undefined, text, data: (text === "ok" ? {} : JSON.parse(text)) as Record<string, any> };
   };
   const cli = async (args: string[], env: Record<string, string>) => (await runCli(args, { config, env, readBody: async () => "A note." })).response as any;
-  return { daemon, doc, sessions, call, cli, session, identities: daemon.service.store.identities };
+  return { daemon, config, doc, sessions, call, cli, session, identities: daemon.service.store.identities };
 }
 
 test("a Claude caller is known from the process behind its connection, on every call, without agent", async () => {
@@ -106,4 +107,34 @@ test("an archived Paseo agent's name is free at once; a taken-over session frees
   // A stale lease is refused.
   const stale = await fetch(`${f.daemon.origin}/control/turn/adapter`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archived", hostId: "paseo-host", token: "stale", agentId: "paseo:second" }) });
   expect(stale.ok).toBe(false);
+});
+
+test("an agent Tether can't identify sees its issued ID in a change's result, and keeps its name with it", async () => {
+  const f = await fixture();
+  const human = await f.cli(["note", f.doc, "--quote", "A unique passage.", "--body", "Human note.", "--name", "human"], {});
+  const thread = human.data.thread as string;
+  // No session record for the connection and no session variable: each first call issues an ID.
+  const firstCalls: Array<[string, Record<string, unknown>, string[]]> = [
+    ["note", { quote: "A unique passage.", body: "Agent note." }, ["note", f.doc, "--quote", "A unique passage.", "--body", "Agent note."]],
+    ["reply", { thread, body: "Agent reply." }, ["reply", f.doc, thread, "--body", "Agent reply."]],
+  ];
+  for (const [index, [verb, args, argv]] of firstCalls.entries()) {
+    const named = { name: `Tool ${index}` };
+    // Through the tools: the ID comes back as `agent`, and a later call with it and the same name is the same agent.
+    const tool = await f.call(verb, { ...args, ...named });
+    expect(tool.isError).toBeUndefined();
+    expect(tool.data.agent).toStartWith("tether:");
+    expect(tool.data.news).toContain("issued you the ID in `agent`");
+    expect((await f.call("review", { agent: tool.data.agent, name: `Tool ${index}` })).isError).toBeUndefined();
+    // Through the CLI, as the agent reads it (no --json).
+    const printed = await runCli([...argv, "--name", `Cli ${index}`], { config: f.config, env: {} });
+    expect(printed.exitCode).toBe(0);
+    const issued = JSON.parse(printed.output!).agent as string;
+    expect(issued).toStartWith("tether:");
+    expect((await runCli(["review", f.doc, "--agent", issued, "--name", `Cli ${index}`], { config: f.config, env: {} })).exitCode).toBe(0);
+  }
+  // A first acknowledge has had no review shown, so it is refused and its ID discarded; after a review, it returns nothing.
+  expect((await f.call("acknowledge", {})).data.error.message).toContain("`review` shows one");
+  const reviewed = (await f.call("review", { name: "Acknowledger" })).data.agent;
+  expect((await f.call("acknowledge", { agent: reviewed })).text).toBe("ok");
 });

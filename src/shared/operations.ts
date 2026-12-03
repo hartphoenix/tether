@@ -197,8 +197,11 @@ export function toolSchema(item: Verb): JsonSchema {
   return { type: "object", properties: Object.fromEntries(item.arguments.map(name => [name, schema(name)])), required: item.required, additionalProperties: false };
 }
 
-/** The fields of a change's result that are news to the agent; the rest are details, which only `--json` shows. */
-const newsFields = ["news", "messages", "review"] as const;
+/**
+ * The fields of a change's result that are news to the agent, including the ID Tether issued it
+ * (`agent`, present only then); the rest are details, which only `--json` shows.
+ */
+const newsFields = ["agent", "news", "messages", "review"] as const;
 
 /**
  * What the agent is shown of a verb's result: a read's data, whole; a change's news, as its

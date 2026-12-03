@@ -241,17 +241,22 @@ test("moved follows a file with the same text, refuses a different one, and neve
   expect(await readFile(to, "utf8")).toContain("A unique passage.");
 });
 
-test("an agent with an issued ID hears once, on its first add, that Tether keeps nothing inside the file", async () => {
+test("an agent with an issued ID hears once that Tether keeps nothing inside the file, and that its Go button comes with a wait", async () => {
   const f = await fixture();
   const agent = f.data((await f.tool("review", { doc: f.path }, null)).text).agent as string;
   expect(agent).toBeString();
   const first = await f.tool("add", { doc: f.path, agent }, null);
-  expect(first.text).toStartWith("Tether keeps nothing inside the file; edit it with your own tools. No Go button on");
+  expect(first.text).toBe(`Tether keeps nothing inside the file; edit it with your own tools. Go reaches you through \`tether wait ${f.path} --agent ${agent}\`: keep it running in the background. When it returns a turn, take it, then run it again with --after and the returned cursor.`);
   const other = join(f.root, "other.md");
   await writeFile(other, "# Other\n");
   const second = await f.tool("add", { doc: other, agent }, null);
   expect(second.text).not.toContain("keeps nothing inside the file");
-  expect(second.text).toContain("No Go button on");
+  expect(second.text).toContain(`tether wait ${other} --agent ${agent}`);
+  // add registers nothing; the wait it names does, as the agent itself.
+  const document = f.store().documentForPath(f.path)!;
+  expect(f.daemon.hostTurns.agents(document.id)).toEqual([]);
+  expect((await f.run(["wait", f.path, "--agent", agent, "--timeout", "0"])).exitCode).toBe(0);
+  expect(f.daemon.hostTurns.agents(document.id).map(item => item.agentId)).toEqual([agent]);
 });
 
 test("add through the agent tools registers the caller's Go, says once to edit the file directly, and restores an archived document", async () => {

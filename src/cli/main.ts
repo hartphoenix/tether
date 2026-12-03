@@ -325,7 +325,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         const target = await readlink(command.path).catch(() => null);
         if (target === null || await realpath(resolve(dirname(command.path), target)) !== await realpath(command.target)) throw new Error(`Command has changed; preserved: ${command.path}`);
       }
-      const removed = await removeBundle(config, dependencies.harnessSetup);
+      const { removed, kept } = await removeBundle(config, dependencies.harnessSetup);
       if (removed.length) completed.push({ step: "agent_host_plugins_removed" });
       const hosts = await discoverHosts();
       if (await removeManagedPaseo(hosts.find(host => host.id === "paseo")!)) completed.push({ step: "paseo_plugin_removed" });
@@ -335,7 +335,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       await rename(resolve(root, "current"), retained);
       return { response: success(command, { removedCommands: commands.map(command => command.path), retainedInstallation: retained, privateData: config.configDir,
         removed,
-        message: "Documents, private reviews, agent skills, and release files are retained. Reinstall to restore command launchers." }), exitCode: 0 };
+        message: [...kept, "Documents, private reviews, agent skills, and release files are retained. Reinstall to restore command launchers."].join(" ") }), exitCode: 0 };
     }
     if (command === "update") {
       if (!process.env.TETHER_INSTALL_ROOT) throw new ControlRequestError("source_checkout", "Source checkouts update through Git. Use the release installer for a managed installation.", 400);

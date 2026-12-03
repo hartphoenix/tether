@@ -20,7 +20,7 @@ Tether turns Markdown files into a conversation surface, keeping your attention 
 
    > review tether notes on `{{DOCUMENT_PATH}}`
 
-   To copy a doc's path, open the Threads drawer and click **Copy file path**.
+   To copy a doc's path, open the Threads drawer, then **File actions** in its header, and click **Copy file path**.
 
 3. **Continue the thread(s).** Your agent decides where each answer belongs:
    * It replies to a single note in that note's thread, and a notification badge appears on the threads button.

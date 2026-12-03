@@ -43,7 +43,7 @@ import { isHumanId, HUMAN_ID, nameYourself } from "../shared/agent-identity";
 import { ViewStore, type StoredView, type ViewDrawer, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote } from "./quote-anchor";
-import { AgentReads, REPEAT_WINDOW_MS } from "../documents/agent-reads";
+import { AgentReads, REPEAT_WINDOW_MS, noSuchThread } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkArguments, verbRoute, type Verb } from "../shared/operations";
 import { EDIT_DIRECTLY, ISSUED_AGENT, REPEATED, SHORTCUTS_NOT_UPDATED, UNSEEN, joinNews, renamedByHuman } from "./agent-news";
@@ -62,6 +62,7 @@ import type { HostAdapter, HostTarget } from "../hosts/host-adapter";
 import { createBrowserHost } from "../hosts/browser";
 import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
+import { waitInstruction } from "../hosts/routes/pull";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
 import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
 import { LOCAL_HOSTS, isLocalHost, isSessionIdentity } from "../hosts/routes/local";
@@ -934,13 +935,15 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
    * Give an agent session that adds a document its Go button there. The session's existing role
    * (name, icon, color) is kept; a new role takes `name`, or is unnamed until the agent names itself.
    * Other agents' buttons stay as they are. The host is the caller's when it says (the CLI), else
-   * the Paseo host that lists the session, or the session's cmux surface or terminal.
+   * the Paseo host that lists the session, or the session's cmux surface or terminal. An agent
+   * without a session is told the wait that registers it.
    */
   async function agentGo(path: string, caller: Record<string, unknown>): Promise<AgentGo> {
     const refuse = (message: string): AgentGo => ({ path, registered: false, message });
     try {
       const recipientId = validAgentId(caller.agent);
-      if (!isSessionIdentity(recipientId)) return refuse(sessionRequirements.registration);
+      // An agent with no session Tether can reach gets its Go button on its first wait, as itself.
+      if (!isSessionIdentity(recipientId)) return { path, registered: false, wait: waitInstruction(path, recipientId) };
       const paseo = recipientId.startsWith("paseo:");
       const hostId = typeof caller.hostId === "string" ? caller.hostId : paseo ? hostTurns.hostOf("local", recipientId) : await turnRoutes.sessionHost(recipientId);
       if (!hostId || (paseo ? isLocalHost(hostId) : !isLocalHost(hostId))) return refuse(paseo ? "Tether couldn't find your Paseo host. Reload Paseo's Tether plugin, then add the document again." : "Tether couldn't tell where your session runs.");
@@ -1251,6 +1254,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const image = await service.visual(documentId, body.thread).then(result => result.artifact, () => undefined);
       return image ? { ...thread, image } : thread;
     }),
+    // The ledger refuses a reply to a missing thread in its own terms; the agent is told what lists the threads.
     reply: body => withControlDocument(body, async ({ documentId }) => {
       const document = { documentId }, actor = body.actor as string, threadId = body.thread as string;
       // The call itself proves any Go sent here arrived, so its review counts as shown.
@@ -1264,6 +1268,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       }
       if (body.resolve) await appendReview(documentId, { actor, threadId }, "resolve");
       return { thread: threadId, ...(messages.length ? { news: UNSEEN, messages } : {}) };
+    }).catch(cause => {
+      if (cause instanceof AnnotationLedgerError && cause.code === "missing-thread") noSuchThread();
+      throw cause;
     }),
     note: body => withControlDocument(body, async ({ documentId }) => {
       const doc = await service.read(documentId), actor = body.actor as string;
@@ -1322,14 +1329,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const recorded = await recents.recordMany(paths), added = recorded.added.map(entry => entry.path);
     const goes: AgentGo[] = [];
     if (typeof body.agent === "string") for (const path of added) goes.push(await agentGo(path, body));
-    const failed = goes.filter(go => !go.registered), registered = goes.filter(go => go.registered);
+    const failed = goes.filter(go => !go.registered && !go.wait), registered = goes.filter(go => go.registered);
     // Without an agent ID there is no one to remember, so a fresh document says it.
     let firstAdd = fresh;
     if (typeof body.agent === "string") { firstAdd = !toldEditDirectly.has(body.agent); toldEditDirectly.add(body.agent); }
     const news = [
       ...(firstAdd ? [EDIT_DIRECTLY] : []),
       ...failed.map(go => `No Go button on ${go.path}: ${go.message}`),
-      ...registered.flatMap(go => go.wait ? [go.wait] : []),
+      ...goes.flatMap(go => go.wait ? [go.wait] : []),
       ...registered.some(go => go.unnamed) ? [nameYourself(registered.find(go => go.unnamed)!.name!)] : [],
       ...recorded.hostSyncStatus === "failed" ? [SHORTCUTS_NOT_UPDATED] : [],
     ];
