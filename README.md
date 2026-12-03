@@ -64,11 +64,11 @@ You and your agent can edit the same Markdown file and discuss individual passag
 
 The reader includes Tether Light, Tether Dark, Light Treason, and Dark Academia, followed by seven Paseo palettes: Light, Dark, Zinc, Midnight, Claude, Ghostty, and Pure Black. You can also make your own themes, set custom colors, and link fonts from Google Fonts.
 
-![Tether Light in Paseo](docs/assets/tether-light-paseo.png)
+![Tether Light in Paseo](docs/assets/tether-light-paseo-020.png)
 
 *Tether Light in Paseo.*
 
-![Tether Dark in Paseo](docs/assets/tether-dark-paseo.png)
+![Tether Dark in Paseo](docs/assets/tether-dark-paseo-020.png)
 
 *Tether Dark in Paseo.*
 
