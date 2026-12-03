@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, chmod, lstat, stat, readlink, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveConfig } from "../src/server/config";
+import { defaultProfilePath, resolveConfig } from "../src/server/config";
 import { bundleDoctor, bundleReport, reconcileBundle, removeBundle, CLAUDE_TETHER_ALLOW, CODEX_PLUGIN_VERSION, type BundleOptions } from "../src/cli/bundle";
 import { welcomeGuide } from "../src/onboarding";
 import { handleMcp } from "../src/server/mcp";
@@ -50,6 +50,27 @@ test("one setup run installs the bundle into every host found, asks nothing, and
   const before = await stat(f.settings);
   expect(bundleReport((await reconcileBundle(f.config, "setup", f.options)).outcomes)).toEqual(["Nothing needed changing."]);
   expect((await stat(f.settings)).mtimeMs).toBe(before.mtimeMs);
+});
+
+test("setup limited to one agent host touches only that host's parts: no other host, no Paseo, login item or guide, and no default profile", async () => {
+  const f = await fakeHome();
+  let discovered = false;
+  const options: BundleOptions = { ...f.options, hosts: async () => { discovered = true; return []; } };
+  const profile = defaultProfilePath(f.home, { HOME: f.home });
+  const { outcomes, defaultProfile } = await reconcileBundle(f.config, "setup", { ...options, agentHost: "codex" });
+  expect(states(outcomes)).toEqual({ codex_plugin_files: "changed", codex_plugin: "changed" });
+  expect(defaultProfile).toBeUndefined();
+  expect(discovered).toBe(false);
+  expect(f.hosts.state.claude.installed).toBe(false);
+  expect(f.hosts.state.codex.installed).toBe(true);
+  expect(await Bun.file(f.settings).exists()).toBe(false);
+  expect(await Bun.file((await welcomeGuide(f.config)).path).exists()).toBe(false);
+  expect(await Bun.file(profile).exists()).toBe(false);
+  // The same run without the limit does all of them, so the checks above can tell.
+  expect((await reconcileBundle(f.config, "setup", options)).defaultProfile).toBe("bundle");
+  expect(await Bun.file(profile).exists()).toBe(true);
+  expect(await Bun.file((await welcomeGuide(f.config)).path).exists()).toBe(true);
+  expect(discovered).toBe(true);
 });
 
 test("setup repairs each thing doctor names", async () => {
