@@ -64,9 +64,7 @@ test.each([
 test.each([
   [["setup", "--agent-directory", "x"], "Unknown flag for setup."],
   [["setup", "--skills", "tetherball"], "Unknown flag for setup."],
-  [["skills", "list"], "Tether has no such command. Run tether --help for its commands."],
-  [["skills", "read", "id"], "Tether has no such command."],
-  [["skills", "merge", "id"], "Tether has no such command."],
+  [["skills", "list"], "tether skills was removed. Tether no longer manages skills: its agent plugin carries them."],
 ] as const)("the CLI refuses removed skill options or commands %j", async (args, message) => {
   const result = await runCli([...args]);
   expect(result).toMatchObject({ exitCode: 2, response: { ok: false, error: { code: "usage" } } });

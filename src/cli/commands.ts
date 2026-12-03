@@ -11,7 +11,7 @@ export function usage(message?: string): never {
   throw new CliUsageError(message ? `${message} ${usageText}` : usageText);
 }
 
-import { unknownArgument, verbFlags, verbs, words, type Verb } from "../shared/operations";
+import { removedCommand, unknownArgument, verbFlags, verbs, words, type Verb } from "../shared/operations";
 
 type FlagSpec = { value?: true };
 type CommandSpec = {
@@ -90,7 +90,10 @@ export function commandPrefix(argv: string[]): { name: string; start: number } {
 export function parseCommand(argv: string[]): ParsedCommand {
   const prefix = commandPrefix(argv);
   const spec = commandSpecs[prefix.name];
-  if (!spec) throw new CliUsageError("Tether has no such command. Run tether --help for its commands.");
+  if (!spec) {
+    const [first = "", second = ""] = argv;
+    throw new CliUsageError(removedCommand(`${first}.${second}`, "cli") ?? removedCommand(first, "cli") ?? "Tether has no such command. Run tether --help for its commands.");
+  }
   const verb = verbs.find(item => item.name === spec.name);
   try {
     const rest = argv.slice(prefix.start);
@@ -108,7 +111,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
       if (!literals && token === "--") { literals = true; continue; }
       if (!literals && token.startsWith("--")) {
         const flag = spec.flags?.[token];
-        if (!flag) usage(verb ? unknownArgument(verb) : `Unknown flag for ${spec.name}.`);
+        if (!flag) usage(verb ? unknownArgument(verb, token) : `Unknown flag for ${spec.name}.`);
         if (flags.has(token)) usage(`Flag may be specified only once: ${token}.`);
         if (flag.value) {
           const value = rest[++index];

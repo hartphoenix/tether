@@ -19,7 +19,7 @@ tether setup
 
 Setup also records your profile as the default, so `tether` commands reach it without `TETHER_PROFILE`. It keeps the plugin's files in `~/Library/Application Support/tether/plugins/`. Claude Code reads them there, though it also keeps a copy under `~/.claude/plugins/cache/`; Codex keeps its own copy, which setup and updates refresh.
 
-Start a new Claude Code or Codex session after setup. A session that was already open, including one whose agent ran setup, doesn't have Tether's tools.
+Start a new Claude Code or Codex session after setup. A session that was already open, including one whose agent ran setup, doesn't have Tether's tools. In Paseo, you can reload an open agent instead: right-click its tab and choose **Reload agent**.
 
 Setup reports what it changed and what failed. A part that fails doesn't stop the others, and running `tether setup` again retries it. When an agent runs setup, its harness may ask you before the agent's own settings change, or refuse; run `tether setup` yourself in a terminal to finish.
 

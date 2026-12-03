@@ -178,11 +178,11 @@ test("standalone page is rendered by the bundle with no inline behavior", () => 
 
 test("module hides unavailable native, import, export and service actions", async () => {
   const { dom } = runPage({ sequence: 1, files: [{ id: "one", path: "/one.md", name: "One", view: "active" }] }, undefined, false, undefined,
-    { pickFiles: false, importPackages: false, exportPackages: false, locateFiles: false, serviceControls: false });
+    { pickFiles: false, importPackages: false, exportPackages: false, locateFiles: false, revealFiles: false, serviceControls: false });
   await Bun.sleep(0);
   const doc = dom.window.document;
   doc.querySelector<HTMLButtonElement>(".file")!.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true }));
-  for (const selector of ['#add', '[data-action="export"]', '[data-action="locate"]', '[data-app-action="import"]', '[data-app-action="restart"]', '[data-app-action="quit"]']) {
+  for (const selector of ['#add', '[data-action="export"]', '[data-action="locate"]', '[data-action="reveal"]', '[data-app-action="import"]', '[data-app-action="restart"]', '[data-app-action="quit"]']) {
     expect(doc.querySelector<HTMLElement>(selector)?.hidden).toBe(true);
   }
   dom.window.close();

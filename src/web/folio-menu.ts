@@ -7,7 +7,7 @@ export function folioDocumentMenuMarkup(): string {
 
 export function configureFolioDocumentMenu(menu: HTMLElement, file: {
   pinned?: boolean; missing?: boolean; view?: string; hasConversation?: boolean;
-}, caps: { locateFiles?: boolean; exportPackages?: boolean }, allowed?: readonly string[]): void {
+}, caps: { locateFiles?: boolean; exportPackages?: boolean; revealFiles?: boolean }, allowed?: readonly string[]): void {
   const pin = menu.querySelector<HTMLElement>('[data-pin]')!;
   pin.innerHTML = iconSvg(file.pinned ? 'pin-off' : 'pin') + '<span class="menu-label">' + (file.pinned ? 'Unpin' : 'Pin') + '</span>';
   pin.dataset.action = file.pinned ? 'unpin' : 'pin';
@@ -18,6 +18,7 @@ export function configureFolioDocumentMenu(menu: HTMLElement, file: {
       action === 'restore' && file.view !== 'archive' ||
       action === 'locate' && (!file.missing || !caps.locateFiles) ||
       action === 'export' && !caps.exportPackages ||
+      action === 'reveal' && caps.revealFiles === false ||
       action === 'remove-entry' && !!file.hasConversation ||
       action === 'delete-conversation' && !file.hasConversation;
   }

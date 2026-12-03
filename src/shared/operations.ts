@@ -93,13 +93,64 @@ export function verbFlags(item: Verb): { positionals: string[]; variadic: boolea
 
 /** The arguments a verb takes, as its refusals name them. */
 export const verbArguments = (item: Verb) => item.arguments.join(", ");
+
+/**
+ * Commands and tools the 0.2.0 surface removed, with what replaces each: a verb, or a sentence when
+ * no verb does. Keys are tool names and CLI commands, a two-word command joined by a dot. Both
+ * surfaces refuse them with the replacement, so an agent following an older skill copy recovers.
+ */
+const ownTools = "Read and edit the file with your own tools.";
+export const removedCommands: Record<string, string | { verb: string }> = {
+  review_start: { verb: "review" }, pending: { verb: "review" }, threads: { verb: "review" },
+  event: { verb: "thread" }, visual: { verb: "thread" },
+  set_status: { verb: "reply" }, resolve: { verb: "reply" }, reopen: { verb: "reply" },
+  comment: { verb: "note" }, "quote-candidates": { verb: "note" },
+  folio_add: { verb: "add" }, "recents.add": { verb: "add" }, "folio.add": { verb: "add" }, "folio.restore": { verb: "add" },
+  "document.create": { verb: "add" }, "turn.register": { verb: "add" },
+  "document.move": { verb: "moved" }, "turn.unregister": { verb: "leave" },
+  "turn.assign": { verb: "join" }, "turn.takeover": { verb: "join" }, "turn.resume": { verb: "join" },
+  "turn.wait": { verb: "wait" },
+  "document.save": `Tether no longer writes files. ${ownTools}`,
+  "document.read": `Tether no longer reads files for agents. ${ownTools} A Go carries what changed.`,
+  "document.outline": `Tether no longer reads files for agents. ${ownTools}`,
+  "document.context": { verb: "thread" },
+  "document.diff": { verb: "review" },
+  read: `Tether no longer reads files for agents. ${ownTools} A Go carries what changed.`,
+  edit: `Tether no longer edits files or messages. ${ownTools}`,
+  delete: `Tether no longer edits files or messages. ${ownTools}`,
+  operation: "Tether no longer takes operation IDs: a repeated reply or note is applied once.",
+  skills: "Tether no longer manages skills: its agent plugin carries them.",
+};
+
+/** The refusal of a removed command or tool, naming its replacement on the caller's surface; undefined when the name was never removed. */
+export function removedCommand(name: string, surface: "cli" | "tool"): string | undefined {
+  const entry = Object.hasOwn(removedCommands, name) ? removedCommands[name]! : undefined;
+  if (entry === undefined) return undefined;
+  const old = surface === "cli" ? `tether ${name.replace(".", " ")}` : name;
+  if (typeof entry === "string") return `${old} was removed. ${entry}`;
+  const item = byName.get(entry.verb)!;
+  return surface === "cli" || !item.tool
+    ? `${old} was removed. Use ${item.usage}`
+    : `${old} was removed. Use the ${item.name} tool, which takes ${verbArguments(item)}.`;
+}
+
+/** Arguments the 0.2.0 surface removed, by tool spelling and CLI flag, with the fix; the fix doesn't repeat the old name. */
+const issued = "Pass the ID Tether issued you as agent.", noOperation = "Tether takes no operation ID: a repeated reply or note is applied once.", noSequence = "Tether takes no sequence number.";
+const removedArguments: Record<string, string> = {
+  actor: "Pass your name as name.", agent_id: issued, "agent-id": issued, operation_id: noOperation, "operation-id": noOperation,
+  expected_sequence: noSequence, "expected-thread-sequence": noSequence,
+};
 /** The refusal of an argument a verb doesn't take, on both surfaces. It names the fix and doesn't repeat what was sent. */
-export const unknownArgument = (item: Verb) => `${item.name} takes only ${verbArguments(item)}.`;
+export const unknownArgument = (item: Verb, key = "") => {
+  const word = key.replace(/^--/, "");
+  const fix = Object.hasOwn(removedArguments, word) ? ` ${removedArguments[word]}` : "";
+  return `${item.name} takes only ${verbArguments(item)}.${fix}`;
+};
 
 /** A tool call's arguments, checked: an unknown tool, an unknown argument and a wrong type are refused, naming what the verb takes. */
 export function checkToolArguments(name: string, args: unknown): Record<string, any> {
   const item = byName.get(name);
-  if (!item?.tool) throw invalidRequest(`Tether has no such tool. Its tools are ${verbs.filter(v => v.tool).map(v => v.name).join(", ")}.`);
+  if (!item?.tool) throw invalidRequest(removedCommand(name, "tool") ?? `Tether has no such tool. Its tools are ${verbs.filter(v => v.tool).map(v => v.name).join(", ")}.`);
   return checkArguments(item, args);
 }
 
@@ -108,7 +159,7 @@ export function checkArguments(item: Verb, args: unknown, extra: readonly string
   if (!args || typeof args !== "object" || Array.isArray(args)) throw invalidRequest(`${item.name} takes ${verbArguments(item)}.`);
   for (const [key, value] of Object.entries(args)) {
     if (extra.includes(key)) continue;
-    if (!item.arguments.includes(key)) throw invalidRequest(unknownArgument(item));
+    if (!item.arguments.includes(key)) throw invalidRequest(unknownArgument(item, key));
     const type = words[key]!.schema!.type, list = key === "doc" && item.name === "add";
     const valid = list && Array.isArray(value) ? value.length > 0 && value.every(entry => typeof entry === "string" && entry.trim())
       : type === "number" ? typeof value === "number" && Number.isFinite(value) && value >= 0 : typeof value === type;

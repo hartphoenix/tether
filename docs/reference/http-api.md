@@ -67,7 +67,7 @@ An `initialize` request:
 
 No tool sends a turn: only the human can press Go.
 
-**Arguments.** Each argument is one word, the same string as the CLI's flag: `doc`, `thread`, `body`, `quote`, `prefix`, `suffix`, `resolve`, `reopen`, `all`, `continuation`, `name`, `agent` and `to`. `doc` is a Markdown path or `id:UUID`; `add` also takes a list. `agent` is optional everywhere. An unknown argument, or a tool that doesn't exist, is refused with what the tool takes.
+**Arguments.** Each argument is one word, the same string as the CLI's flag: `doc`, `thread`, `body`, `quote`, `prefix`, `suffix`, `resolve`, `reopen`, `all`, `continuation`, `name`, `agent` and `to`. `doc` is a Markdown path or `id:UUID`; `add` also takes a list. `agent` is optional everywhere. An unknown argument, or a tool that doesn't exist, is refused with what the tool takes; a removed one is refused with what replaces it.
 
 **Identity.** The service identifies the calling conversation itself, as the ID the CLI would sign with for the same conversation, in this order:
 

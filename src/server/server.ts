@@ -1298,6 +1298,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     wait: (body, signal) => waitForGo(body, signal),
   };
 
+  /** Agents told `EDIT_DIRECTLY` since the service started: an agent hears it on its first add, whether or not it got a Go button. */
+  const toldEditDirectly = new Set<string>();
   /**
    * `add`: each document joins the Folio, an archived one restored, and an agent session that adds
    * it gets its Go button there. A document counts as reviewed by that agent as of the add.
@@ -1321,8 +1323,11 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const goes: AgentGo[] = [];
     if (typeof body.agent === "string") for (const path of added) goes.push(await agentGo(path, body));
     const failed = goes.filter(go => !go.registered), registered = goes.filter(go => go.registered);
+    // Without an agent ID there is no one to remember, so a fresh document says it.
+    let firstAdd = fresh;
+    if (typeof body.agent === "string") { firstAdd = !toldEditDirectly.has(body.agent); toldEditDirectly.add(body.agent); }
     const news = [
-      ...(goes.some(go => go.changed) || !goes.length && fresh ? [EDIT_DIRECTLY] : []),
+      ...(firstAdd ? [EDIT_DIRECTLY] : []),
       ...failed.map(go => `No Go button on ${go.path}: ${go.message}`),
       ...registered.flatMap(go => go.wait ? [go.wait] : []),
       ...registered.some(go => go.unnamed) ? [nameYourself(registered.find(go => go.unnamed)!.name!)] : [],
@@ -1420,7 +1425,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return {
       stateKey: `tether.folio.view.v2:${JSON.stringify([config.profile, target?.workspaceId ? target.host : null, target?.workspaceId ?? null])}`,
       pageFind: hostAdapter.capabilities(target).pageFind,
-      pickerAvailable: Boolean(pickFiles), locateFiles: Boolean(pickFiles),
+      pickerAvailable: Boolean(pickFiles), locateFiles: Boolean(pickFiles), revealFiles: hostAdapter.capabilities(target).revealFile,
     };
   }
 
