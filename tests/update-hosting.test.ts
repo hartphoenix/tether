@@ -106,6 +106,36 @@ test('the wait ends at its deadline, even mid-request, and keeps the last comple
   } finally { host.stop(); await f.close(); }
 });
 
+test('a body that stalls after its headers ends at the deadline as a timestamp fetch failure', async () => {
+  const { f, hash, deployed } = await deployment();
+  const host = await liveHost(deployed, async () => new Response(new ReadableStream({ start: controller => controller.enqueue(new TextEncoder().encode('{"signed":')) })));
+  try {
+    const started = Date.now();
+    await expect(checkLiveMetadata(deployed, hash, { waitMs: 300, intervalMs: 50 })).rejects.toThrow('Fetch failed for timestamp: the time allowed ran out. Timestamp version and expiry unavailable.');
+    expect(Date.now() - started).toBeLessThan(1500);
+  } finally { host.stop(); await f.close(); }
+});
+
+test('the wait refuses a deployed timestamp it cannot read, by name', async () => {
+  const { f, hash, deployed } = await deployment();
+  try {
+    await Bun.write(join(deployed, 'metadata/timestamp.json'), '{"signed":');
+    await expect(checkLiveMetadata(deployed, hash, { waitMs: 300 })).rejects.toThrow('Deployed timestamp unreadable: the local timestamp has no valid version to wait for. Timestamp version and expiry unavailable.');
+    await Bun.write(join(deployed, 'metadata/timestamp.json'), 'null');
+    await expect(checkLiveMetadata(deployed, hash, { waitMs: 300 })).rejects.toThrow('Deployed timestamp unreadable');
+  } finally { await f.close(); }
+});
+
+test('a single check retries one transient host failure, as before', async () => {
+  const { f, hash, deployed } = await deployment();
+  const current = await readFile(join(deployed, 'metadata/timestamp.json'));
+  const host = await liveHost(deployed, async count => count === 1 ? new Response('', { status: 503 }) : new Response(current));
+  try {
+    expect((await checkLiveMetadata(deployed, hash)).timestampVersion).toBe(2);
+    expect(host.requests()).toBe(2);
+  } finally { host.stop(); await f.close(); }
+});
+
 test('the default margin warns while less than a day remains', async () => {
   const f = await publisherFixture(Date.now() - 60 * hour);
   try {
@@ -143,8 +173,11 @@ test('a failed live check names the stage that failed', async () => {
       await expect(checkLiveMetadata(live, hash)).rejects.toThrow(verified);
       await Bun.write(join(live, 'metadata/1.snapshot.json'), Buffer.from(snapshot.toString().replace('"snapshot"', '"snapshoT"')));
       await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Signature chain failed for snapshot: the served metadata is malformed, unsigned or does not match.');
+      // Remote text naming another role doesn't change the role reported.
+      await Bun.write(join(live, 'metadata/timestamp.json'), JSON.stringify({ signed: { _type: 'snapshot' }, signatures: [] }));
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Signature chain failed for timestamp:');
       await Bun.write(join(live, 'metadata/timestamp.json'), '{not json');
-      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Signature chain failed for metadata: the served metadata is malformed, unsigned or does not match. Timestamp version and expiry unavailable.');
+      await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Signature chain failed for timestamp: the served metadata is malformed, unsigned or does not match. Timestamp version and expiry unavailable.');
       await rm(join(live, 'metadata/timestamp.json'));
       await expect(checkLiveMetadata(live, hash)).rejects.toThrow('Fetch failed for timestamp: the host answered HTTP 404. Timestamp version and expiry unavailable.');
     } finally { await f.close(); }

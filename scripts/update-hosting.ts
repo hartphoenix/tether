@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { Metadata, MetadataKind } from '@tufjs/models';
 import { BaseFetcher, Updater } from 'tuf-js';
 // tuf-js ends its root rotation on this class's 403 or 404, so the fetcher must throw it.
-import { DownloadHTTPError } from 'tuf-js/dist/error';
+import { DownloadHTTPError, ExpiredMetadataError } from 'tuf-js/dist/error';
 import { refreshPublisher } from './releases/publisher';
 
 async function bootstrap(directory: string, expected: string) {
@@ -75,18 +75,52 @@ export class LiveCheckError extends Error {
 
 const singleShotMs = 60000, requestMs = 15000;
 
-/** Every request stops at the check's deadline, so no attempt outlives it. Failures carry a fixed marker that survives tuf-js rethrowing them as text. */
+type Transport = 'deadline' | 'unreachable' | `http-${number}`;
+
+/**
+ * Every request, body read included, stops at the check's deadline. The fetcher records the role it
+ * last requested and how its transport failed, from its own URLs and responses, so diagnostics never
+ * read either out of library error text. A single check retries a transport failure once, as tuf-js did.
+ */
 class DeadlineFetcher extends BaseFetcher {
-  constructor(private readonly deadline: number) { super(); }
+  role = 'metadata';
+  transport?: Transport;
+  constructor(private readonly deadline: number, private readonly retries: number) { super(); }
+  private fail(kind: Transport): never {
+    this.transport = kind;
+    if (kind.startsWith('http-')) throw new DownloadHTTPError('Failed to download', Number(kind.slice(5)));
+    throw new Error('Failed to download');
+  }
   async fetch(url: string) {
-    const role = /(root|timestamp|snapshot|targets)\.json$/.exec(url)?.[1] ?? 'metadata';
-    const remaining = this.deadline - Date.now();
-    if (remaining <= 0) throw new Error(`tether-fetch:deadline:${role}`);
-    let response: Response;
-    try { response = await fetch(url, { signal: AbortSignal.timeout(Math.min(requestMs, remaining)) }); }
-    catch { throw new Error(`tether-fetch:${Date.now() >= this.deadline ? 'deadline' : 'unreachable'}:${role}`); }
-    if (!response.ok || !response.body) throw new DownloadHTTPError(`tether-fetch:http-${response.status}:${role}`, response.status);
-    return response.body as ReadableStream<Uint8Array<ArrayBuffer>>;
+    this.role = /(root|timestamp|snapshot|targets)\.json$/.exec(url)?.[1] ?? 'metadata';
+    this.transport = undefined;
+    for (let attempt = 0; ; attempt++) {
+      const remaining = this.deadline - Date.now();
+      if (remaining <= 0) this.fail('deadline');
+      const signal = AbortSignal.timeout(Math.min(requestMs, remaining));
+      let response: Response | undefined;
+      try { response = await fetch(url, { signal }); } catch {}
+      const kind: Transport | undefined = !response ? (Date.now() >= this.deadline ? 'deadline' : 'unreachable') : !response.ok || !response.body ? `http-${response.status}` : undefined;
+      if (!kind) return this.watch(response!.body!);
+      if (attempt < this.retries && (kind === 'unreachable' || /^http-5/.test(kind))) continue;
+      this.fail(kind);
+    }
+  }
+  /** Pass the body through, recording a read the timeout or deadline cuts off. */
+  private watch(body: ReadableStream<Uint8Array>) {
+    const reader = body.getReader();
+    return new ReadableStream<Uint8Array<ArrayBuffer>>({
+      pull: async controller => {
+        try {
+          const { done, value } = await reader.read();
+          if (done) controller.close(); else controller.enqueue(value as Uint8Array<ArrayBuffer>);
+        } catch (error) {
+          this.transport = Date.now() >= this.deadline ? 'deadline' : 'unreachable';
+          controller.error(error);
+        }
+      },
+      cancel: reason => reader.cancel(reason),
+    });
   }
 }
 
@@ -102,28 +136,30 @@ function timestampText(timestamp: ReturnType<typeof describeTimestamp>) {
 }
 
 /**
- * Name the failing stage of a TUF refresh in fixed words. The timestamp described is the one this
- * attempt verified against the pinned root, if it got that far; tuf-js holds it before checking expiry.
+ * Name the failing stage of a TUF refresh in fixed words. The role and transport come from the
+ * fetcher; the timestamp described is the one this attempt verified against the pinned root, if it
+ * got that far (tuf-js holds it before checking its expiry).
  */
-function describeFailure(error: unknown, updater: Updater, deadline: number) {
-  const text = error instanceof Error ? `${error.constructor.name} ${error.message}` : '';
-  const role = (/tether-fetch:[\w-]+:(\w+)/.exec(text) ?? /\b(root|timestamp|snapshot|targets)\b/.exec(text))?.[1] ?? 'metadata';
+function describeFailure(error: unknown, updater: Updater, fetcher: DeadlineFetcher, deadline: number) {
+  const { role, transport } = fetcher;
   const verified = describeTimestamp((updater as unknown as { trustedSet?: { timestamp?: { signed?: object } } }).trustedSet?.timestamp?.signed);
-  // A body read the deadline or request timeout cuts off surfaces from tuf-js as an abort.
-  const fetchFailure = /tether-fetch:(deadline|unreachable|http-(\d{3}))/.exec(text) ?? (/TimeoutError|AbortError|operation (was )?(aborted|timed out)/i.test(text) ? [, 'unreachable'] as const : null);
-  const stage = fetchFailure
-    ? `Fetch failed for ${role}: ${fetchFailure[2] ? `the host answered HTTP ${fetchFailure[2]}` : fetchFailure[1] === 'deadline' ? 'the time allowed ran out' : 'the host could not be reached in time'}.`
-    : /ExpiredMetadataError| is expired/.test(text) ? `Expiry: the served ${role} metadata has expired.`
+  // tuf-js rethrows snapshot and targets failures as text; only its own exact expiry wording counts.
+  const expired = error instanceof ExpiredMetadataError || (error instanceof Error && /^Unable to load (snapshot metadata|targets) error Error: (snapshot|targets)\.json is expired$/.test(error.message));
+  const stage = transport
+    ? `Fetch failed for ${role}: ${transport.startsWith('http-') ? `the host answered HTTP ${transport.slice(5)}` : transport === 'deadline' ? 'the time allowed ran out' : 'the host could not be reached in time'}.`
+    : expired ? `Expiry: the served ${role} metadata has expired.`
     : `Signature chain failed for ${role}: the served metadata is malformed, unsigned or does not match.`;
-  return new LiveCheckError(`${stage} ${timestampText(verified)}`, Boolean(fetchFailure) && Date.now() >= deadline);
+  return new LiveCheckError(`${stage} ${timestampText(verified)}`, Boolean(transport) && Date.now() >= deadline);
 }
 
-async function checkLiveOnce(publicDirectory: string, trust: { metadataUrl: string; targetsUrl: string }, minimumHours: number, minimumVersion: number, deadline: number) {
+async function checkLiveOnce(publicDirectory: string, trust: { metadataUrl: string; targetsUrl: string }, minimumHours: number, minimumVersion: number, deadline: number, retries: number) {
   const cache = await mkdtemp(join(tmpdir(), 'tether-hosting-check-'));
   try {
     await copyFile(join(publicDirectory, 'bootstrap/update-root.json'), join(cache, 'root.json'));
-    const updater = new Updater({ metadataDir: cache, metadataBaseUrl: trust.metadataUrl, targetBaseUrl: trust.targetsUrl, fetcher: new DeadlineFetcher(deadline) });
-    try { await updater.refresh(); } catch (error) { throw describeFailure(error, updater, deadline); }
+    const fetcher = new DeadlineFetcher(deadline, retries);
+    const updater = new Updater({ metadataDir: cache, metadataBaseUrl: trust.metadataUrl, targetBaseUrl: trust.targetsUrl, fetcher });
+    try { await updater.refresh(); } catch (error) { throw describeFailure(error, updater, fetcher, deadline); }
+    if (Date.now() > deadline) throw new LiveCheckError('Fetch failed: the time allowed ran out before verification finished. Timestamp version and expiry unavailable.', true);
     const timestamp = describeTimestamp(JSON.parse(await readFile(join(cache, 'timestamp.json'), 'utf8')).signed);
     if (!timestamp) throw new LiveCheckError('Signature chain failed for timestamp: its version or expiry is malformed.');
     if (timestamp.version < minimumVersion) throw new LiveCheckError(`Not yet deployed: expected timestamp version ${minimumVersion}. ${timestampText(timestamp)}`);
@@ -147,13 +183,14 @@ export async function checkLiveMetadata(publicDirectory: string, expectedRoot: s
   catch { throw new LiveCheckError('Pinned root failed: the bootstrap root does not match the pinned hash, has expired, or names invalid hosting URLs. Timestamp version and expiry unavailable.'); }
   let minimumVersion = 0;
   if (waitMs > 0) {
-    const deployed = await readFile(join(publicDirectory, 'metadata/timestamp.json'), 'utf8').then(text => describeTimestamp(JSON.parse(text).signed), () => undefined);
-    if (!deployed) throw new LiveCheckError('Deployed timestamp unreadable: the local timestamp has no valid version to wait for.');
+    let deployed;
+    try { deployed = describeTimestamp(JSON.parse(await readFile(join(publicDirectory, 'metadata/timestamp.json'), 'utf8'))?.signed); } catch {}
+    if (!deployed) throw new LiveCheckError('Deployed timestamp unreadable: the local timestamp has no valid version to wait for. Timestamp version and expiry unavailable.');
     minimumVersion = deployed.version;
   }
   let last: LiveCheckError | undefined;
   for (;;) {
-    try { return await checkLiveOnce(publicDirectory, trust, minimumHours, minimumVersion, deadline); }
+    try { return await checkLiveOnce(publicDirectory, trust, minimumHours, minimumVersion, deadline, waitMs > 0 ? 0 : 1); }
     catch (caught) {
       const error = caught instanceof LiveCheckError ? caught : new LiveCheckError('Live check failed for an unexpected reason. Timestamp version and expiry unavailable.');
       // An attempt the deadline cut short says less than the one before it.
