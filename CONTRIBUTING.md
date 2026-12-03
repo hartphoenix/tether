@@ -4,7 +4,7 @@ Read the [README](README.md) to get a feel for Tether, and use the [documentatio
 
 ## Run from source
 
-Use macOS and Bun 1.3.9 to match CI and the bundled runtime license notice. From the checkout, run each command separately:
+Use macOS and Bun 1.4.5 to match CI and the bundled runtime license notice. From the checkout, run each command separately:
 
 ```sh
 bun install --frozen-lockfile
