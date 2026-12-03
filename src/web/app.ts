@@ -22,7 +22,6 @@ import { configureEditorKeymaps } from './editor-keymaps';
 import { configureMarkdownSerialization } from "./markdown-serialization";
 import { createAppearanceSizing } from './thread-sizing';
 import { createFileActions } from './file-actions';
-import { createAgentHosts } from './agent-hosts';
 import { scrollToDocumentAnchor } from './anchor-navigation';
 import { linkFragment } from '../shared/link-fragment';
 import { headingAnchors } from './heading-anchors';
@@ -329,11 +328,6 @@ const fileActions = createFileActions({
   },
   export: exportReview,
 });
-const agentHosts = createAgentHosts({
-  // Each host's plugin list, and setup's host commands, can take longer than an ordinary request.
-  status: fresh => api(`api/agent-hosts${fresh ? '?fresh' : ''}`, {}, 60_000),
-  connect: host => api('api/agent-hosts', { method: 'POST', body: JSON.stringify({ host }) }, 180_000),
-});
 let appearance: { uiScale?: number; railWidth?: number; folioWidth?: number; noteTextSize?: number } = {};
 function applyAppearance(value: typeof appearance) {
   appearance = value;
@@ -489,16 +483,16 @@ function labelCrepeTools(): void {
   });
 }
 
-function request(pathname: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {
+function request(pathname: string, init: RequestInit = {}): Promise<Response> {
   return answered(apiPath(pathname), {
     ...init,
-    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
     credentials: "same-origin",
     headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...init.headers },
   });
 }
-async function fetchResponse(pathname: string, init: RequestInit = {}, timeoutMs?: number): Promise<Response> {
-  const response = await request(pathname, init, timeoutMs);
+async function fetchResponse(pathname: string, init: RequestInit = {}): Promise<Response> {
+  const response = await request(pathname, init);
   if (!response.ok) throw await responseFailure(response);
   return response;
 }
@@ -508,8 +502,8 @@ async function loadDocument(): Promise<DocumentResponse> {
   if (response.ok || response.status === 422) return await response.json() as DocumentResponse;
   throw await responseFailure(response);
 }
-async function api<T>(pathname: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
-  return await (await fetchResponse(pathname, init, timeoutMs)).json() as T;
+async function api<T>(pathname: string, init: RequestInit = {}): Promise<T> {
+  return await (await fetchResponse(pathname, init)).json() as T;
 }
 
 function getEditorView(): EditorView | null {
@@ -846,7 +840,6 @@ async function openDocument(discardCurrent = false, prefetched?: DocumentRespons
     });
     nextAnnotationUi = createAnnotationUi({
       root: annotationsRoot,
-      hostControl: agentHosts.root,
       fileControl: fileActions.root,
       turnControl: turnControls.root,
       editorRoot,

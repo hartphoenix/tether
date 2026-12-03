@@ -98,34 +98,6 @@
 }
 
 .wm-file-menu button[hidden] { display: none; }
-.wm-agent-hosts { position: relative; display: inline-flex; }
-/* A dot in the attention color: a host can be connected, or differs from what Tether installed. */
-.wm-agent-hosts.needs-attention > button::after {
-  content: ""; position: absolute; top: 3px; right: 3px;
-  width: calc(7px * var(--wm-ui-scale, 1)); height: calc(7px * var(--wm-ui-scale, 1));
-  border-radius: 50%; background: var(--tether-annotation); box-shadow: 0 0 0 2px var(--tether-low);
-}
-.wm-agent-hosts > button { position: relative; }
-.wm-agent-hosts-panel {
-  position: fixed; z-index: 50;
-  display: grid; gap: calc(2px * var(--wm-ui-scale, 1));
-  width: min(calc(340px * var(--wm-ui-scale, 1)), calc(100vw - 16px));
-}
-.wm-agent-hosts-panel[hidden] { display: none; }
-.wm-agent-hosts-panel:focus { outline: none; }
-.wm-agent-host {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: calc(10px * var(--wm-ui-scale, 1));
-  padding: calc(8px * var(--wm-ui-scale, 1)) calc(10px * var(--wm-ui-scale, 1));
-}
-.wm-agent-host-mark { display: inline-flex; padding-top: 1px; color: var(--tether-muted); }
-.wm-agent-host-mark svg { width: calc(16px * var(--wm-ui-scale, 1)); height: calc(16px * var(--wm-ui-scale, 1)); }
-.wm-agent-host[data-state="connected"] .wm-agent-host-mark { color: var(--tether-primary); }
-.wm-agent-host[data-state="differs"] .wm-agent-host-mark { color: var(--tether-error); }
-.wm-agent-host[data-state="available"] .wm-agent-host-mark { color: var(--tether-annotation); }
-.wm-agent-host-text { display: grid; gap: calc(2px * var(--wm-ui-scale, 1)); min-width: 0; }
-.wm-agent-host-detail { color: var(--tether-muted); font-size: .92em; }
-.wm-agent-host .tether-button { align-self: center; white-space: nowrap; }
-.wm-agent-hosts-note { margin: 0; padding: calc(8px * var(--wm-ui-scale, 1)) calc(10px * var(--wm-ui-scale, 1)); color: var(--tether-muted); }
 .wm-move-dialog { width: min(calc(460px * var(--wm-ui-scale, 1)), 90vw); }
 
 .wm-source-mode .wm-document-scroll, .milkdown.wm-source-mode .milkdown-top-bar .top-bar-inner { display: none; }

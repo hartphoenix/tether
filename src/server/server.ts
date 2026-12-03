@@ -3,8 +3,6 @@ import { secureReaderHtml } from "./csp";
 import { listenerCollisionMessage } from "../shared/listener-collision";
 import { handleMcp } from "./mcp";
 import { hostContactRecorder } from "./host-contacts";
-import { agentHostPanel } from "./agent-hosts";
-import { reloadLine, type BundleOptions } from "../cli/bundle";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
 import { goDocumentActions } from "../shared/folio-document-actions";
 import { formatMachinePath } from "../shared/machine-path";
@@ -136,8 +134,6 @@ export type DaemonOptions = TurnRouteOptions & {
   trashFile?: (path: string) => Promise<void>;
   pickFiles?: () => Promise<string[]>;
   pickMoveDirectory?: () => Promise<string | null>;
-  /** Where the connection panel finds agent hosts; tests point it at a fake home. */
-  agentHosts?: BundleOptions;
 };
 
 export type TetherDaemon = {
@@ -340,8 +336,7 @@ const fallbackHtml = `<!doctype html><meta charset="utf-8"><title>Tether</title>
 export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const releaseVersion = process.env.TETHER_INSTALL_ROOT ? JSON.parse(readFileSync(resolve(runtimeRoot(), "release.json"), "utf8")).version : sourceVersion;
   const config = options.config ?? resolveConfig();
-  const agentHosts = agentHostPanel(config, () => ({ ...options.agentHosts, port: daemon.port }));
-  const recordHostContact = hostContactRecorder(config, undefined, agentHosts.forget);
+  const recordHostContact = hostContactRecorder(config);
   const now = options.now ?? Date.now;
   const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
@@ -1442,10 +1437,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     const stateChanging = request.method !== "GET" && request.method !== "HEAD";
     if (stateChanging && !sameOrigin(request, daemon.origin)) return error("origin_mismatch", "State-changing requests must use the daemon origin.", 403);
     try {
-      // Connecting an agent host edits its configuration. A web page in the user's browser passes the account check;
-      // the Host check at the listener and the Origin check above refuse it. Neither refuses the reader itself.
-      if (apiPath === "/agent-hosts" && request.method === "GET") return json({ hosts: await agentHosts.status(new URL(request.url).searchParams.has("fresh")), reload: reloadLine }, { headers: { "cache-control": "no-store" } });
-      if (apiPath === "/agent-hosts" && request.method === "POST") return json(await agentHosts.connect(String((await requestJson(request)).host)));
       if (apiPath === "/folio-options" && request.method === "GET") return json({ ...folioOptions(view.target), embedded: view.target?.host === PASEO_HOST && view.target.surface === "panel", apiBase: "folio/api", settingsUrl: "folio/settings" });
       if (apiPath === "/bootstrap" && request.method === "GET") {
         const document = await service.read(documentId);

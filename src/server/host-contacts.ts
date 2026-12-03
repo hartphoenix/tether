@@ -15,7 +15,7 @@ export async function readHostContacts(config: TetherConfig): Promise<HostContac
 }
 
 /** One recorder per service: writes are serialized, and repeats within a minute are not written. */
-export function hostContactRecorder(config: TetherConfig, now = () => new Date(), recorded: () => void = () => {}) {
+export function hostContactRecorder(config: TetherConfig, now = () => new Date()) {
   let pending = Promise.resolve();
   const written = new Map<AgentHost, number>();
   return (host: string | null): void => {
@@ -29,7 +29,6 @@ export function hostContactRecorder(config: TetherConfig, now = () => new Date()
       const temporary = `${contactsPath(config)}.${crypto.randomUUID()}.tmp`;
       await writeFile(temporary, JSON.stringify(contacts) + "\n", { mode: 0o600 });
       await rename(temporary, contactsPath(config));
-      recorded();
     }).catch(cause => console.warn(`Could not record an agent host's connection: ${(cause as Error).message}`));
   };
 }
