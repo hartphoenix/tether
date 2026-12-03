@@ -3,7 +3,7 @@ import { mountFolioPage } from "./folio-client";
 import { readerSocket } from "./reader-launch";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { PrivateStore } from "../src/storage/private-store";
 import { RecentsRegistry } from "../src/recents/registry";
@@ -1066,22 +1066,25 @@ test("reader and Folio update endpoints no longer serve external skill actions",
   }
 });
 
-test("seeded release notes link to the seeded Paseo guide, and to this release on GitHub for every other doc", async () => {
+test("seeded release notes link to each doc in this release on GitHub, even beside a Paseo guide kept from an earlier release", async () => {
   const file = await fixture();
+  // An upgrade keeps the guide an earlier release seeded, which may lack a heading the new notes name.
+  const documents = join(file.config.configDir, "documents");
+  await mkdir(documents, { recursive: true });
+  await writeFile(join(documents, "Tether in Paseo.md"), "# Tether in Paseo\n\n## Install\n");
   const seeded = (await seedReleaseNotes(file.config))!;
+  expect(await readFile(join(documents, "Tether in Paseo.md"), "utf8")).toBe("# Tether in Paseo\n\n## Install\n");
   const source = await readFile(join(import.meta.dir, `../docs/releases/${packageVersion}.md`), "utf8");
   const body = await readFile(seeded, "utf8");
   const published = `https://github.com/hartphoenix/tether/blob/v${packageVersion}/docs/`;
   const targets = [...body.matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!).filter(target => !target.startsWith("assets/") && (!/^https?:/.test(target) || target.startsWith(published)));
   expect(targets.length).toBe([...source.matchAll(/\]\((\.\.\/(?:guide|reference)\/[^)\s]+)\)/g)].length);
   for (const target of targets) {
-    const path = target.split("#")[0]!;
-    // Each target exists: beside the notes, or in the source tree at the path GitHub publishes.
-    const local = path.startsWith(published) ? join(import.meta.dir, "../docs", path.slice(published.length)) : join(dirname(seeded), decodeURI(path));
-    expect(path.startsWith(published) || !path.includes("/")).toBe(true);
-    expect(await Bun.file(local).exists()).toBe(true);
+    // Each target is the release's own page, which exists in the source tree at the path GitHub publishes.
+    expect(target.startsWith(published)).toBe(true);
+    expect(await Bun.file(join(import.meta.dir, "../docs", target.split("#")[0]!.slice(published.length))).exists()).toBe(true);
   }
-  expect(targets.filter(target => target.startsWith("Tether%20in%20Paseo.md#"))).not.toHaveLength(0);
+  expect(targets).toContain(`${published}guide/paseo.md#go`);
   expect(body.replace(/\]\([^)]*\)/g, "]")).toBe(source.replace(/\]\([^)]*\)/g, "]"));
 });
 
