@@ -84,7 +84,8 @@ export default function contribute(server: PluginServerContext) {
     if (current !== session) return current ? current.hub.pump(-1, false) : unavailable();
     return result;
   });
-  server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId) })));
+  // Tether runs on this machine, and its Paseo host reveals files only on macOS (src/hosts/paseo.ts), as the Folio's menu does.
+  server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId), revealFiles: process.platform === "darwin" })));
   server.handle(documentMenuRpc, async raw => {
     const input = documentMenuRpc.input.parse(raw);
     return operate(input, async ({ turns }) => {
