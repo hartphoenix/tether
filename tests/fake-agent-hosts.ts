@@ -1,16 +1,15 @@
-import { cp, mkdir } from "node:fs/promises";
+import { cp, mkdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { version } from "../package.json";
 
 /** Stand-ins for `claude` and `codex` that behave as the real 2.1.322 and 0.166.0 commands did in a fake home
  * (evidence/G1.md): installing or adding turns a disabled plugin back on, Claude Code reads the plugin from its folder,
  * Codex copies it into its own cache and refuses to run while its home folder is missing, and removing what is absent
- * fails except for `codex plugin remove`. */
+ * fails except for `codex plugin remove`. Codex caches the plugin under the version its manifest declares. */
 function initialState() {
   return {
     claude: { marketplace: null as string | null, installed: false, enabled: false },
-    codex: { marketplace: null as string | null, installed: false, enabled: false, plugins: true, listFails: false, signedIn: false },
+    codex: { marketplace: null as string | null, version: null as string | null, installed: false, enabled: false, plugins: true, listFails: false, signedIn: false },
     calls: [] as string[][],
     failOn: null as string | null,
   };
@@ -47,14 +46,15 @@ export function fakeAgentHosts(codexHome: string, state = initialState()) {
       if (key === "codex plugin list --json" && host.signedIn) throw new Error("codex plugin list failed: timed out");
       if (key === "codex plugin list --json" || key === "codex plugin list --marketplace tether --json") {
         if (host.listFails) throw new Error("codex plugin list failed: timed out");
-        return JSON.stringify({ installed: host.installed ? [{ pluginId: "tether@tether", version, installed: true, enabled: host.enabled }] : [], available: [] });
+        return JSON.stringify({ installed: host.installed ? [{ pluginId: "tether@tether", version: host.version, installed: true, enabled: host.enabled }] : [], available: [] });
       }
       if (key === "codex plugin add --help") return "Install a plugin";
       if (key === "codex plugin marketplace list --json") return JSON.stringify({ marketplaces: host.marketplace ? [{ name: "tether", root: host.marketplace }] : [] });
       if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "add") { host.marketplace ??= args[3]!; return "{}"; }
       if (key === "codex plugin add tether@tether --json") {
         if (!host.marketplace) throw new Error("codex plugin add failed: marketplace not found");
-        const cache = join(codexHome, "plugins/cache/tether/tether", version);
+        host.version = JSON.parse(await readFile(join(host.marketplace, "tether/.codex-plugin/plugin.json"), "utf8")).version as string;
+        const cache = join(codexHome, "plugins/cache/tether/tether", host.version);
         await mkdir(cache, { recursive: true });
         await cp(join(host.marketplace, "tether"), cache, { recursive: true });
         Object.assign(host, { installed: true, enabled: true }); return "{}";

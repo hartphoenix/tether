@@ -94,7 +94,8 @@ function* markdownLines(file: string) {
   }
 }
 
-// Release notes name what their release removed, under "What's gone"; those lines are exempt from the current-surface checks.
+// Release notes name what their release removed under "What's gone". Only these exact mentions there are exempt.
+const historicalMentions = ["tether skills", "document save", "recents add"];
 function removalLines(file: string) {
   const lines = new Set<number>();
   if (!file.startsWith("docs/releases/")) return lines;
@@ -105,6 +106,8 @@ function removalLines(file: string) {
   }
   return lines;
 }
+const historical = (removed: Set<number>, line: number, mention: string) =>
+  removed.has(line) && historicalMentions.includes(mention.trim());
 
 function* links(file: string) {
   for (const { text, fenced, line } of markdownLines(file)) {
@@ -219,12 +222,12 @@ test("documented CLI commands and flags exist", () => {
   for (const file of docs) {
     const removed = removalLines(file);
     for (const { text, fenced, line } of markdownLines(file)) {
-      if (removed.has(line)) continue;
       const candidates = fenced
         ? text.split(/[|;&]/).map(segment => segment.trim())
         : Array.from(text.matchAll(inlineCode), match => match[2]!);
       for (const mention of candidates) {
         if (mention !== "tether" && !mention.startsWith("tether ")) continue;
+        if (historical(removed, line, mention)) continue;
         const [, ...args] = mention.trimEnd().split(/\s+/);
         const first = args[0];
         if (!first || first.startsWith("<") || first === "--help" || first === "--version") continue;
@@ -265,8 +268,7 @@ test("public text omits terms removed by the rebuild", () => {
   for (const file of publicFiles) {
     const removed = removalLines(file);
     for (const [index, text] of readLines(file).entries()) {
-      if (removed.has(index + 1)) continue;
-      for (const term of removedTermsOnLine(text)) problems.push(`${file}:${index + 1} Removed term: ${term}`);
+      for (const term of removedTermsOnLine(text)) if (!historical(removed, index + 1, term)) problems.push(`${file}:${index + 1} Removed term: ${term}`);
     }
   }
 
