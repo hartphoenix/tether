@@ -3,7 +3,7 @@ import { mountFolioPage } from "./folio-client";
 import { readerSocket } from "./reader-launch";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { JSDOM } from "jsdom";
 import { PrivateStore } from "../src/storage/private-store";
 import { RecentsRegistry } from "../src/recents/registry";
@@ -1064,6 +1064,25 @@ test("reader and Folio update endpoints no longer serve external skill actions",
       expect((await fetch(`${url}/${route}`, { method: "POST", headers, body: "{}" })).status).toBe(404);
     }
   }
+});
+
+test("seeded release notes link to the seeded Paseo guide, and to this release on GitHub for every other doc", async () => {
+  const file = await fixture();
+  const seeded = (await seedReleaseNotes(file.config))!;
+  const source = await readFile(join(import.meta.dir, `../docs/releases/${packageVersion}.md`), "utf8");
+  const body = await readFile(seeded, "utf8");
+  const published = `https://github.com/hartphoenix/tether/blob/v${packageVersion}/docs/`;
+  const targets = [...body.matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!).filter(target => !target.startsWith("assets/") && (!/^https?:/.test(target) || target.startsWith(published)));
+  expect(targets.length).toBe([...source.matchAll(/\]\((\.\.\/(?:guide|reference)\/[^)\s]+)\)/g)].length);
+  for (const target of targets) {
+    const path = target.split("#")[0]!;
+    // Each target exists: beside the notes, or in the source tree at the path GitHub publishes.
+    const local = path.startsWith(published) ? join(import.meta.dir, "../docs", path.slice(published.length)) : join(dirname(seeded), decodeURI(path));
+    expect(path.startsWith(published) || !path.includes("/")).toBe(true);
+    expect(await Bun.file(local).exists()).toBe(true);
+  }
+  expect(targets.filter(target => target.startsWith("Tether%20in%20Paseo.md#"))).not.toHaveLength(0);
+  expect(body.replace(/\]\([^)]*\)/g, "]")).toBe(source.replace(/\]\([^)]*\)/g, "]"));
 });
 
 test("the first view after an update opens the new release notes once", async () => {

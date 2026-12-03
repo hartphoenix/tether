@@ -34,7 +34,7 @@ The CLI and the service ship together; update both when adopting this contract.
 | `thread` | `id`, `quote`, `status` when resolved, `orphaned`, `visual` and `image` when they apply, `messages`, `continuation` when more |
 | `reply` | News when there is any: `messages` the author hadn't been shown, a repeat's sentence, a request to name itself; `--json` adds `thread` |
 | `note` | News when there is any; `--json` adds the new `thread` |
-| `add` | News when there is any; `--json` adds `added` and, for an agent session, `go` per document |
+| `add` | News when there is any; `--json` adds `added` and, for an agent session or an issued ID, `go` per document (for an issued ID, `registered: false` and the `wait` that registers it) |
 | `join` | `news`, and the agent's `review` |
 | `wait` | `{turn: {doc, cursor}, review}`, `{turn: null, cursor}` or `{turn: null, stopped: true}` |
 | `help` | Command names at top level, group syntax, or a command's usage and description |

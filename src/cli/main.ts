@@ -168,14 +168,14 @@ async function waitForGo(config: TetherConfig, input: Record<string, unknown>, t
       if (result.agent) { input.agent = result.agent; issued = { agent: result.agent, news: result.news }; }
     } catch (cause) {
       // `tether daemon stop` is deliberate: exit rather than start the service again.
-      if (cause instanceof ControlRequestError && cause.code === "service_stopped") return { turn: null, stopped: true };
+      if (cause instanceof ControlRequestError && cause.code === "service_stopped") return { ...issued, turn: null, stopped: true };
       const transient = cause instanceof ControlRequestError && (cause.status === 503 || cause.code === "transport_unavailable" || cause.code === "daemon_unavailable" || cause.incomplete);
       if (!transient || Date.now() >= deadline) throw cause;
       failures += 1;
       await Bun.sleep(Math.min(1_000 * Math.min(failures, 30), deadline - Date.now()));
       continue;
     }
-    if (result.stopped) return { turn: null, stopped: true };
+    if (result.stopped) return { ...issued, turn: null, stopped: true };
     const turn = result.turn;
     if (turn) {
       const received = await controlRequest<{ received: boolean }>(config, "/control/turn/received", { path: turn.path, agentId: turn.agentId, signalId: turn.signalId }, { start: false })

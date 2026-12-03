@@ -74,6 +74,10 @@ test("a route refuses a body without a word its verb needs, naming what the verb
   expect(await missing.json()).toEqual({ error: { code: "invalid_request", message: "reply needs thread. It takes doc, thread, body, resolve, reopen, name, agent." } });
   const old = await post({ path, threadId: "t", actor: "assistant", operationId: "x" });
   expect(((await old.json()) as any).error.message).toBe("reply takes only doc, thread, body, resolve, reopen, name, agent.");
+  // A missing thread keeps the route's status and says, in agent terms, what lists the threads.
+  const unknown = await post({ doc: path, thread: "nope", body: "Hi", agent: "codex:reader" });
+  expect(unknown.status).toBe(400);
+  expect(await unknown.json()).toMatchObject({ error: { code: "thread_not_found", message: "This document has no such thread. `review` with `all` lists its threads." } });
 });
 
 test("removed document edit command and route reject requests without changing the file", async () => {

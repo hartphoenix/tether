@@ -95,7 +95,12 @@ export async function seedReleaseNotes(config: TetherConfig): Promise<string | n
   }
   await seedPaseoGuide(directory, notes.version);
   // The copy sits beside the welcome document and the Paseo guide, so relative links follow them there.
-  const body = template.replaceAll("](../assets/", "](assets/").replaceAll("[[../getting-started.md|", "[[Getting started with Tether.md|").replaceAll("[[../guide/paseo.md|", `[[${PASEO_GUIDE}|`);
+  // A link to a doc that isn't seeded points to it in this release on GitHub.
+  const seeded: Record<string, string> = { "../getting-started.md": "Getting started with Tether.md", "../guide/paseo.md": PASEO_GUIDE };
+  const published = `https://github.com/hartphoenix/tether/blob/v${notes.version}/docs/releases/`;
+  const body = template.replaceAll("](../assets/", "](assets/").replaceAll("[[../getting-started.md|", `[[${seeded["../getting-started.md"]}|`).replaceAll("[[../guide/paseo.md|", `[[${PASEO_GUIDE}|`)
+    .replace(/\]\((?!https?:|#)([^)\s#]+\.md)(#[^)\s]*)?\)/g, (_, target: string, fragment = "") =>
+      `](${Object.hasOwn(seeded, target) ? encodeURI(seeded[target]!) : new URL(target, published).href}${fragment})`);
   try { await writeFile(notes.path, body, { flag: "wx", mode: 0o600 }); }
   catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
   return notes.path;

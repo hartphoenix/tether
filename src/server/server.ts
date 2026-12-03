@@ -43,7 +43,7 @@ import { isHumanId, HUMAN_ID, nameYourself } from "../shared/agent-identity";
 import { ViewStore, type StoredView, type ViewDrawer, cookieVerifier, verifiesCookie } from "./view-store";
 import { stopHostBridges } from "./stop-hosts";
 import { anchorForQuote } from "./quote-anchor";
-import { AgentReads, REPEAT_WINDOW_MS, noSuchThread } from "../documents/agent-reads";
+import { AgentReads, NO_SUCH_THREAD, REPEAT_WINDOW_MS } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkArguments, verbRoute, type Verb } from "../shared/operations";
 import { EDIT_DIRECTLY, ISSUED_AGENT, REPEATED, SHORTCUTS_NOT_UPDATED, UNSEEN, joinNews, renamedByHuman } from "./agent-news";
@@ -1269,8 +1269,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (body.resolve) await appendReview(documentId, { actor, threadId }, "resolve");
       return { thread: threadId, ...(messages.length ? { news: UNSEEN, messages } : {}) };
     }).catch(cause => {
-      if (cause instanceof AnnotationLedgerError && cause.code === "missing-thread") noSuchThread();
-      throw cause;
+      throw cause instanceof AnnotationLedgerError && cause.code === "missing-thread" ? new AnnotationLedgerError("missing-thread", NO_SUCH_THREAD) : cause;
     }),
     note: body => withControlDocument(body, async ({ documentId }) => {
       const doc = await service.read(documentId), actor = body.actor as string;
