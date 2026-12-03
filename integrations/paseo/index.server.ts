@@ -6,6 +6,7 @@ import { paseoLookup } from "./server/paseo-lookup";
 import { ProcessPool } from "./server/process-pool";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
 import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { platformRevealsFiles } from "../../src/shared/reveal";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(tetherSettings);
@@ -84,8 +85,8 @@ export default function contribute(server: PluginServerContext) {
     if (current !== session) return current ? current.hub.pump(-1, false) : unavailable();
     return result;
   });
-  // Tether runs on this machine, and its Paseo host reveals files only on macOS (src/hosts/paseo.ts), as the Folio's menu does.
-  server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId), revealFiles: process.platform === "darwin" })));
+  // Tether runs on this machine, and its Paseo host reveals files by the same rule, so the menu offers what the Folio's does.
+  server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId), revealFiles: platformRevealsFiles() })));
   server.handle(documentMenuRpc, async raw => {
     const input = documentMenuRpc.input.parse(raw);
     return operate(input, async ({ turns }) => {

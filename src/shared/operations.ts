@@ -96,30 +96,34 @@ export const verbArguments = (item: Verb) => item.arguments.join(", ");
 
 /**
  * Commands and tools the 0.2.0 surface removed, with what replaces each: a verb, or a sentence when
- * no verb does. Keys are tool names and CLI commands, a two-word command joined by a dot. Both
- * surfaces refuse them with the replacement, so an agent following an older skill copy recovers.
+ * no verb does. A verb may name the switches to set and a step to take first. Keys are tool names
+ * and CLI commands, a two-word command joined by a dot. Both surfaces refuse them with the
+ * replacement, so an agent following an older skill copy recovers.
  */
-const ownTools = "Read and edit the file with your own tools.";
-export const removedCommands: Record<string, string | { verb: string }> = {
+type Replacement = string | { verb: string; switches?: readonly string[]; first?: string };
+const noReads = "Tether no longer reads files for agents: read the file with your own tools. For a thread's passage and messages, or an event in it, use thread; for what changed, use review.";
+const noOperation = "Tether takes no operation ID. To retry a reply or note, resend it unchanged within ten minutes: Tether applies your identical reply in the same thread, or note on the same passage, once.";
+const noSkills = "Tether no longer manages skills: its agent plugin carries them.";
+export const removedCommands: Record<string, Replacement> = {
   review_start: { verb: "review" }, pending: { verb: "review" }, threads: { verb: "review" },
   event: { verb: "thread" }, visual: { verb: "thread" },
-  set_status: { verb: "reply" }, resolve: { verb: "reply" }, reopen: { verb: "reply" },
+  set_status: { verb: "reply", switches: ["resolve", "reopen"] }, resolve: { verb: "reply", switches: ["resolve"] }, reopen: { verb: "reply", switches: ["reopen"] },
   comment: { verb: "note" }, "quote-candidates": { verb: "note" },
   folio_add: { verb: "add" }, "recents.add": { verb: "add" }, "folio.add": { verb: "add" }, "folio.restore": { verb: "add" },
-  "document.create": { verb: "add" }, "turn.register": { verb: "add" },
+  "document.create": { verb: "add", first: "Tether no longer creates files: write the file with your own tools, then" },
+  "turn.register": { verb: "add" },
   "document.move": { verb: "moved" }, "turn.unregister": { verb: "leave" },
   "turn.assign": { verb: "join" }, "turn.takeover": { verb: "join" }, "turn.resume": { verb: "join" },
   "turn.wait": { verb: "wait" },
-  "document.save": `Tether no longer writes files. ${ownTools}`,
-  "document.read": `Tether no longer reads files for agents. ${ownTools} A Go carries what changed.`,
-  "document.outline": `Tether no longer reads files for agents. ${ownTools}`,
+  "document.save": { verb: "add", first: "Tether no longer writes files: edit the file with your own tools. If the Folio doesn't have it yet, or you need its Go button," },
+  "document.read": noReads, "document.outline": noReads,
   "document.context": { verb: "thread" },
   "document.diff": { verb: "review" },
-  read: `Tether no longer reads files for agents. ${ownTools} A Go carries what changed.`,
-  edit: `Tether no longer edits files or messages. ${ownTools}`,
-  delete: `Tether no longer edits files or messages. ${ownTools}`,
-  operation: "Tether no longer takes operation IDs: a repeated reply or note is applied once.",
-  skills: "Tether no longer manages skills: its agent plugin carries them.",
+  read: noReads,
+  edit: { verb: "reply", first: "Tether no longer edits or deletes notes and replies. To correct one," },
+  delete: { verb: "reply", first: "Tether no longer edits or deletes notes and replies. To correct one," },
+  operation: noOperation,
+  skills: noSkills, "skills.list": noSkills, "skills.read": noSkills, "skills.merge": noSkills,
 };
 
 /** The refusal of a removed command or tool, naming its replacement on the caller's surface; undefined when the name was never removed. */
@@ -128,22 +132,26 @@ export function removedCommand(name: string, surface: "cli" | "tool"): string | 
   if (entry === undefined) return undefined;
   const old = surface === "cli" ? `tether ${name.replace(".", " ")}` : name;
   if (typeof entry === "string") return `${old} was removed. ${entry}`;
-  const item = byName.get(entry.verb)!;
-  return surface === "cli" || !item.tool
-    ? `${old} was removed. Use ${item.usage}`
-    : `${old} was removed. Use the ${item.name} tool, which takes ${verbArguments(item)}.`;
+  const item = byName.get(entry.verb)!, switches = entry.switches;
+  const command = switches
+    ? `tether ${item.name} ${verbFlags(item).positionals.map(word => `<${word}>`).join(" ")} ${switches.map(word => `--${word}`).join(" or ")}`
+    : item.usage;
+  const target = surface === "cli" || !item.tool ? command
+    : `the ${item.name} tool${switches ? ` with ${switches.map(word => `${word}: true`).join(" or ")}` : ""}, which takes ${verbArguments(item)}.`;
+  return `${old} was removed. ${entry.first ? `${entry.first} use` : "Use"} ${target}`;
 }
 
-/** Arguments the 0.2.0 surface removed, by tool spelling and CLI flag, with the fix; the fix doesn't repeat the old name. */
-const issued = "Pass the ID Tether issued you as agent.", noOperation = "Tether takes no operation ID: a repeated reply or note is applied once.", noSequence = "Tether takes no sequence number.";
-const removedArguments: Record<string, string> = {
-  actor: "Pass your name as name.", agent_id: issued, "agent-id": issued, operation_id: noOperation, "operation-id": noOperation,
-  expected_sequence: noSequence, "expected-thread-sequence": noSequence,
+/** Arguments the 0.2.0 surface removed, by tool spelling and CLI flag, with the fix for the verb; the fix doesn't repeat the old name. */
+const issued = "Pass the ID Tether issued you as agent.", noSequence = "Tether takes no sequence number.";
+const signer = (item: Verb) => `Tether tells agents apart itself, or by the ID it issued you as agent${item.arguments.includes("name") ? "; pass your name as name" : ""}.`;
+const removedArguments: Record<string, (item: Verb) => string> = {
+  actor: signer, agent_id: () => issued, "agent-id": () => issued, operation_id: () => noOperation, "operation-id": () => noOperation,
+  expected_sequence: () => noSequence, "expected-thread-sequence": () => noSequence,
 };
 /** The refusal of an argument a verb doesn't take, on both surfaces. It names the fix and doesn't repeat what was sent. */
 export const unknownArgument = (item: Verb, key = "") => {
   const word = key.replace(/^--/, "");
-  const fix = Object.hasOwn(removedArguments, word) ? ` ${removedArguments[word]}` : "";
+  const fix = Object.hasOwn(removedArguments, word) ? ` ${removedArguments[word]!(item)}` : "";
   return `${item.name} takes only ${verbArguments(item)}.${fix}`;
 };
 
