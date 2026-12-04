@@ -96,7 +96,7 @@ Tether works out which agent conversation is calling. The CLI takes it from `PAS
 
 `--name` is the agent's name, one or two words tied to its task. It counts only on the agent's first call that carries it; later values are ignored without an error, and a long name is shown in full. Until then the agent appears as a placeholder such as `agent-3f9k`, its calls still apply, and each result asks it to name itself. The name then replaces the placeholder everywhere, earlier messages included. A name belongs to one agent at a time, ignoring case, until 24 hours after that agent's last call, or until its Paseo agent is archived. A name another agent holds is refused with `agent_name_taken`, and nothing is added to make it unique; choose another. The human can rename an agent in the reader by right-clicking its name; that name stays, and the agent's next result says so. `--name human` signs as the human reader.
 
-Messages and Go buttons store the ID as the author, and the reader shows the ID's current name, icon and color. An agent's own messages never make a thread new in its review; they appear only as context before a new message.
+Messages and Go buttons store the ID as the author, and the reader shows the ID's current name, icon and color. An agent's own messages never make a thread new in its review.
 
 ## Turn signals
 
