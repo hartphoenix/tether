@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { chromium, webkit, type Locator, type Page } from "playwright";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
+import { controlRequest } from "../src/server/lifecycle";
 
 // Isolate engines so Bun cannot strand WebKit's launch after Chromium exits in the same runtime.
 if (!process.env.TETHER_CHECK_ENGINE) {
@@ -72,7 +73,7 @@ const results: string[] = [], failures: string[] = [];
 try {
   const grant = await daemon.service.open(path);
   daemon.hostTurns.lease("local", "fixture-host", "go-plus-check");
-  await fetch(`${daemon.origin}/control/add`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ doc: path, agent: "paseo:fixture", hostId: "fixture-host", name: "Builder" }) });
+  await controlRequest(daemon.config, "/control/add", { doc: path, agent: "paseo:fixture", hostId: "fixture-host", name: "Builder" }, { start: false });
   for (const scale of [1, 2]) for (const scheme of ["light", "dark"] as const) {
     const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, colorScheme: scheme, deviceScaleFactor: scale });
     const page = await context.newPage();
