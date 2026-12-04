@@ -49,7 +49,7 @@ paseo plugin reload tether   # after changes; the app's own reload doesn't rebui
 paseo plugin logs tether
 ```
 
-Tests run from the repository root with `bun run test` (fresh processes, desktop-only selection). They cover the hub, the client handoff, and the hub against a real Tether daemon. Run `bun run check:suspension` for Chromium/WebKit checks of hidden requests, retained scroll, draft deduplication, and a Folio that stays quiet while idle; native Paseo workspace/tab/sidebar transitions still need a host check after installing the plugin.
+Tests run from the repository root with `bun run test` (every test file, each in a fresh process). They cover the hub, the client handoff, and the hub against a real Tether daemon. Run `bun run check:suspension` for Chromium/WebKit checks of hidden requests, retained scroll, draft deduplication, and a Folio that stays quiet while idle; native Paseo workspace/tab/sidebar transitions still need a host check after installing the plugin.
 
 Run `bun scripts/check-paseo-native-paste.ts /path/to/Electron` with Electron 44.2.0 for the native paste regression. The check uses a hidden guest, a closed menu gate, and a 30 ms renderer delay; it leaves the clipboard unchanged and requires existing nonempty text. It checks native paste, replacement, separate Undo/Redo, cancellation and excluded targets without logging clipboard contents. It uses Node for Playwright's Electron transport. Delivery from a real dictation app in Paseo remains a separate acceptance check.
 

@@ -22,6 +22,8 @@ export const SHORTCUTS_NOT_UPDATED = "The Folio has it, but Tether couldn't upda
 
 /** A caller Tether couldn't identify. */
 export const ISSUED_AGENT = "Tether couldn't tell which agent you are, so it issued you the ID in `agent`. Pass it as agent on every later call.";
+/** The same news as the CLI prints it, naming its flag. */
+export const ISSUED_AGENT_CLI = "Tether couldn't tell which agent you are, so it issued you the ID in `agent`. Pass it as `--agent` on every later command.";
 
 export const renamedByHuman = (name: string) => `The human named you "${name}"; Tether shows that name instead of yours.`;
 

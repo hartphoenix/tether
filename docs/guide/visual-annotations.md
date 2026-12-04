@@ -1,6 +1,6 @@
 # Notes on images and diagrams
 
-Choose **Add note** in an image or Mermaid diagram’s hover controls to open the viewer in region-selection mode, then drag a rectangle. You can also choose **Add note** inside the viewer. Write your note in the viewer and submit it. Tether saves the clean visual and the selection together in private review storage; the Markdown file stays unchanged.
+Choose **Add note** in an image or Mermaid diagram’s hover controls to open the viewer in region-selection mode, then drag a rectangle; in a diagram you can also tap an element. You can also choose **Add note** inside the viewer. Write your note in the viewer and submit it. Tether saves the clean visual and the selection together in private review storage; the Markdown file stays unchanged.
 
 Escape cancels a selection before closing the viewer. Cancelling or failing to save preserves the existing thread. If the document or visual changes while you compose, cancel and select again. Pending document edits must save successfully before selection begins.
 
