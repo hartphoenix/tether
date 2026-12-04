@@ -116,7 +116,7 @@ Every request is limited to the view's document. The routes below are stable; ot
 
 ### Events
 
-`GET api/events` is a WebSocket that tells the reader what changed, so it polls for nothing it carries; an idle reader makes no request. The upgrade must carry the daemon's origin, as a WebSocket is not covered by CORS; asked without an upgrade, the route answers `426`. Each message is JSON with a `type`, and each type is sent when it differs from what that socket was last sent:
+`GET api/events` is a WebSocket that tells the reader what changed, so it polls for nothing it carries; an idle reader makes no request, and the service does no file, database or timer work for it until something changes. The upgrade must carry the daemon's origin, as a WebSocket is not covered by CORS; asked without an upgrade, the route answers `426`. Each message is JSON with a `type`, and each type is sent when it differs from what that socket was last sent:
 
 - `document`: `path`, `bodyRevision`, `ledgerRevision`, `acknowledgementRevision` and `identityRevision`, as the service last observed them, and `unwatched` when the service couldn't watch the file's folder: the reason, in the reader's words. Until a later subscribe starts the watch, changes made outside Tether reach the reader only when it subscribes again. A file it can't read is sent instead as `error`, with the HTTP error's `status` and `error`; the next `document` replaces it.
 - `turns`: the snapshot `GET api/turns` returns.

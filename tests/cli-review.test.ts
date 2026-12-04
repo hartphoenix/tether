@@ -40,7 +40,9 @@ test("ordinary help is focused and invalid arguments cause no body read", async 
   for (const args of [["reply", "--help", "--unexpected"], ["--compact", "--help"], ["review", "file", "--compact"]]) {
     const result = await runCli(args, { readBody: async () => { reads++; return ""; } });
     expect(result).toMatchObject({ exitCode: 2, response: { ok: false, error: { code: "usage" } } });
-    expect(JSON.stringify(result.response)).not.toMatch(/outcome|retrySafe/);
+    // An agent verb's refusal carries no error facts; an unknown command's does, as every other command's.
+    if (args[0] === "--compact") expect(result.response).toMatchObject({ error: { details: { outcome: "not_applied", retrySafe: true } } });
+    else expect(JSON.stringify(result.response)).not.toMatch(/outcome|retrySafe/);
   }
   expect(reads).toBe(0);
 });

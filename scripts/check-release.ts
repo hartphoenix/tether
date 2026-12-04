@@ -8,6 +8,7 @@ import { unified } from "unified";
 import { resolveConfig } from "../src/server/config";
 import { controlLaunch } from "../src/server/lifecycle";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
+import { publishedDocLinks } from "../src/onboarding";
 
 const root = resolve(process.argv[2] ?? "");
 if (!process.argv[2]) throw new Error("Usage: bun scripts/check-release.ts <candidate-directory>");
@@ -20,11 +21,12 @@ function* linkTargets(node: Nodes): Generator<string> {
   if ("children" in node) for (const child of node.children) yield* linkTargets(child);
 }
 
-async function checkDocLinks(docs: string) {
+async function checkDocLinks(docs: string, version: string) {
   const parser = unified().use(remarkParse);
   for await (const file of new Bun.Glob("**/*.md").scan({ cwd: docs, dot: true })) {
-    const path = join(docs, file);
-    for (const target of linkTargets(parser.parse(await readFile(path, "utf8")))) {
+    const path = join(docs, file), text = await readFile(path, "utf8");
+    // Release notes reach the user as seeded copies, whose links to docs point to this release on GitHub.
+    for (const target of linkTargets(parser.parse(file.startsWith(`releases${sep}`) ? publishedDocLinks(text, version) : text))) {
       if (/^https?:/i.test(target)) continue;
       const localPath = decodeURIComponent(target.split(/[?#]/, 1)[0]!.trim());
       if (!localPath) continue;
@@ -37,7 +39,8 @@ async function checkDocLinks(docs: string) {
   }
 }
 
-await checkDocLinks(await realpath(join(root, "docs")));
+const { version } = JSON.parse(await readFile(join(root, "release.json"), "utf8"));
+await checkDocLinks(await realpath(join(root, "docs")), version);
 const scratch = await mkdtemp(join(tmpdir(), "tether-release-check-"));
 const config = resolveConfig({ configDir: join(scratch, "config"), runtimeDir: join(scratch, "runtime") });
 const env = { HOME: join(scratch, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: tmpdir(), TETHER_CONFIG_DIR: config.configDir,
@@ -56,7 +59,6 @@ try {
   for (const id of ["tether-review", "tetherball"]) {
     if (!(await readFile(join(root, "integrations/agents", id, "SKILL.md"), "utf8")).includes(`name: ${id}`)) throw new Error(`Missing bundled ${id}`);
   }
-  const { version } = JSON.parse(await readFile(join(root, "release.json"), "utf8"));
   if (!(await readFile(join(root, "docs/releases", `${version}.md`), "utf8")).startsWith(`# Tether ${version}`)) throw new Error("Missing bundled release notes");
   if (!(await readFile(join(root, "docs/guide/paseo.md"), "utf8")).startsWith("# Tether in Paseo")) throw new Error("Missing bundled Paseo guide");
   const plugin = join(root, "integrations/paseo");
@@ -70,7 +72,7 @@ try {
   await command("daemon", "status");
   await chmod(join(scratch, ".env"), 0o000);
   const setup = await command("setup", "--host", "browser");
-  await checkDocLinks(await realpath(dirname(setup.path)));
+  await checkDocLinks(await realpath(dirname(setup.path)), version);
   await command("setup", "--host", "browser");
   await command();
   const folio = await command("folio", "list");

@@ -6,7 +6,7 @@ import { commandResult } from "./results";
 import { realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
 import { readBoundedInput, writeExport } from "./io";
 import { agentView, checkRequired, verbFlags, verbNamed, words, type Verb } from "../shared/operations";
-import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../../integrations/paseo/shared/plugin-version";
+import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_RELOAD, PASEO_PLUGIN_VERSION } from "../../integrations/paseo/shared/plugin-version";
 import { usageText, commandSpecs, commandPrefix, CliUsageError, parseCommand, requiredFlag, optionalFlag, focusPreference, positiveInteger, usage } from "./commands";
 import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
@@ -251,7 +251,7 @@ function localFolioSelection(values: string[]): { documentIds: string[] } | { pa
 
 /** A command whose contract to the Paseo plugin changed refuses an older plugin; its `usage` code makes that plugin say to reload. */
 function requireCurrentPaseoPlugin(env: Record<string, string | undefined>): void {
-  if (env[PASEO_PLUGIN_ENV] !== PASEO_PLUGIN_VERSION) throw new CliUsageError("Reload the Tether plugin in Paseo; it is older than this Tether.");
+  if (env[PASEO_PLUGIN_ENV] !== PASEO_PLUGIN_VERSION) throw new CliUsageError(PASEO_PLUGIN_RELOAD);
 }
 
 /**
@@ -639,8 +639,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     const reported = completed.length ? operationError(cause, { outcome: uncertain ? "outcome_unknown" : "partially_applied", completed }) : cause;
     const details = reported && typeof reported === "object" ? (reported as { details?: unknown }).details : undefined;
     const exitCode = usageError ? 2 : 1;
-    // An agent verb's refusal, or an unknown command's, which may be an old agent command: the refusal names the fix and nothing else.
-    if (verb || !commandSpecs[command]) {
+    // An agent verb's refusal names the fix and nothing else. Every other refusal, a removed or unknown command's included, also says whether anything applied.
+    if (verb) {
       const error = agentError(code, diagnosticText(cause instanceof Error ? cause.message : String(cause)), details);
       return { response: { protocol: 1, ok: false, command, error }, exitCode, ...(verb && !json ? { output: JSON.stringify({ error }) } : {}) };
     }

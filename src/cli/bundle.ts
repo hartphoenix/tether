@@ -6,6 +6,7 @@ import { runtimeRoot } from "../runtime-paths";
 import { readHostContacts, type AgentHost } from "../server/host-contacts";
 import { discoverHosts, type HostInventory } from "./host-discovery";
 import { paseoPluginStatus, setupPaseo } from "./paseo-setup";
+import { versionAtLeast } from "../hosts/version";
 import { enableStartup, startupStatus } from "./startup";
 import { guideState, writeGuide } from "../onboarding";
 
@@ -191,8 +192,13 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
         if (mode === "update" && (check.ok || check.state !== "differs" || receipt.codex !== "plugin")) return null;
         return async () => {
           await mkdir(paths.codex, { recursive: true, mode: 0o700 });
-          const unsupported = await command(codex, ["plugin", "add", "--help"], paths.env).then(() => false, () => true);
-          if (unsupported) throw new Error(`This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.`);
+          // Too old only when Codex runs and reports an older version; any other failure is its own cause, such as `node` missing.
+          const unsupported = await command(codex, ["plugin", "add", "--help"], paths.env).then(() => null, (cause: Error) => cause);
+          if (unsupported) {
+            const version = await command(codex, ["--version"], paths.env).then(out => /^codex-cli (\d+\.\d+\.\d+)/m.exec(out)?.[1], () => undefined);
+            if (version && !versionAtLeast(version, CODEX_PLUGIN_VERSION)) throw new Error(`This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.`);
+            throw unsupported;
+          }
           const direct = receipt.codex === "direct";
           if (!direct) await record({ codex: "plugin" });
           await command(codex, ["plugin", "marketplace", "add", directory("codex"), "--json"], paths.env);
@@ -214,7 +220,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
       },
       repair: () => mode !== "setup" ? null : async () => {
         const result = await setupPaseo(paseo, { root: installRoot });
-        return result.status === "disabled" ? "Added the Tether plugin to Paseo. Turn on plugins in Paseo's settings to use it." : "Added the Tether plugin to Paseo.";
+        return [result.status === "disabled" ? "Added the Tether plugin to Paseo. Turn on plugins in Paseo's settings to use it." : "Added the Tether plugin to Paseo.", result.note].filter(Boolean).join(" ");
       },
     });
   }
@@ -318,7 +324,8 @@ export async function bundleDoctor(config: TetherConfig, options: BundleOptions 
   return { differences, hosts, notFound: outcomes.filter(outcome => outcome.state === "not_found").map(outcome => outcome.message) };
 }
 
-/** The commands that remove Tether's plugin from a host, for a person to run where that host is installed. */
+/** The commands that remove Tether's plugin from a host, for a person to run where that host is installed. The message
+ * quotes them in backticks, so a copy never carries the next sentence's first word. */
 const handRemoval = {
   claude: "claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether",
   codex: "codex plugin remove tether@tether; codex plugin marketplace remove tether",
@@ -338,7 +345,7 @@ export async function removeBundle(config: TetherConfig, options: HarnessSetupOp
     // A host that can't be reached keeps its receipt entry; everything else is still removed.
     const executable = which(host);
     const reachable = kind !== "plugin" || !await exists(host === "claude" ? paths.claude : paths.codex) || executable !== null;
-    if (!reachable) kept.push(`${hostName[host]} wasn't found on PATH, so its Tether plugin wasn't removed. Where ${hostName[host]} is installed, run: ${handRemoval[host]}`);
+    if (!reachable) kept.push(`${hostName[host]} wasn't found on PATH, so its Tether plugin wasn't removed. Where ${hostName[host]} is installed, run \`${handRemoval[host]}\`.`);
     if (kind === "plugin" && executable && await exists(host === "claude" ? paths.claude : paths.codex)) {
       const listed = JSON.parse(await command(executable, host === "claude" ? ["plugin", "list", "--json"] : CODEX_LIST, paths.env));
       const installed = host === "claude" ? listed.some?.((entry: any) => entry?.id === "tether@tether") : listed.installed?.some((entry: any) => entry?.pluginId === "tether@tether");

@@ -9,7 +9,7 @@ import { join } from "node:path";
 function initialState() {
   return {
     claude: { marketplace: null as string | null, installed: false, enabled: false },
-    codex: { marketplace: null as string | null, version: null as string | null, installed: false, enabled: false, plugins: true, listFails: false, signedIn: false },
+    codex: { marketplace: null as string | null, version: null as string | null, cliVersion: "0.166.0", installed: false, enabled: false, plugins: true, listFails: false, signedIn: false },
     calls: [] as string[][],
     failOn: null as string | null,
   };
@@ -48,6 +48,7 @@ export function fakeAgentHosts(codexHome: string, state = initialState()) {
         if (host.listFails) throw new Error("codex plugin list failed: timed out");
         return JSON.stringify({ installed: host.installed ? [{ pluginId: "tether@tether", version: host.version, installed: true, enabled: host.enabled }] : [], available: [] });
       }
+      if (key === "codex --version") return `codex-cli ${host.cliVersion}\n`;
       if (key === "codex plugin add --help") return "Install a plugin";
       if (key === "codex plugin marketplace list --json") return JSON.stringify({ marketplaces: host.marketplace ? [{ name: "tether", root: host.marketplace }] : [] });
       if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "add") { host.marketplace ??= args[3]!; return "{}"; }

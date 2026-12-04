@@ -4,3 +4,5 @@
  */
 export const PASEO_PLUGIN_ENV = "TETHER_PASEO_PLUGIN";
 export const PASEO_PLUGIN_VERSION = "2";
+/** The CLI's refusal of an older plugin; the plugin's runner shows it as it is, unlike other CLI messages. */
+export const PASEO_PLUGIN_RELOAD = "Reload the Tether plugin in Paseo; it is older than this Tether.";

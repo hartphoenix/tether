@@ -29,7 +29,7 @@ Acknowledging records that you reviewed; resolving says the human no longer need
 
 ## Writing
 
-Write replies a busy reader can act on: the answer first, then what they need to decide or check. Replies render Markdown tables and code, but not Mermaid, math or document-relative links.
+Write replies a busy reader can act on: the answer first, then what they need to decide or check. Replies render Markdown tables, code and document-relative links, but not Mermaid or math.
 
 Documents render Mermaid and math; escape literal dollar signs (`\$20`). Use a diagram or image when a structure, flow or comparison is hard to follow in prose. Prefer narrow tables. Links resolve relative to their file: `[Section](other.md#heading)` or `[[../path/file.md|Label]]`, with spaces kept literal.
 

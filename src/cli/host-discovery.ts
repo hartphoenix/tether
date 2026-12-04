@@ -17,7 +17,7 @@ export async function hostCommand(executable: string, args: string[]): Promise<s
       if (bytes > 1024 * 1024) { child.kill(); throw new Error("Host command output exceeded its limit."); }
       chunks.push(chunk);
     }
-    if (await child.exited !== 0) throw new Error("Host command failed; check the host's connection and plugin settings.");
+    if (await child.exited !== 0) throw Object.assign(new Error("Host command failed; check the host's connection and plugin settings."), { code: "host_command_failed" });
     return Buffer.concat(chunks).toString("utf8");
   } finally { clearTimeout(timer); }
 }

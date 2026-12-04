@@ -22,7 +22,7 @@ For an Intel build, replace `arm64` with `x64` in the archive path. Changing the
 
 The builder creates the package directory, then writes an archive, SHA-256 checksum and version-pinned bootstrap installer beside it. It refuses to overwrite an existing package directory or archive. The optional second argument selects a version. The optional third argument names a directory containing the public `update-root.json` and `update-trust.json` files. Keep private signing material outside the candidate.
 
-The package contains Bun, the CLI, the daemon, host bridges, web assets, the welcome guide, release notes, both optional agent skills, the compiled Paseo plugin and license notices. Users install the package without compiling source or installing Bun or npm dependencies. When they enable startup, Tether assembles a service app for their profile from the prebuilt native controller and icon, then signs that local bundle ad hoc with macOS `codesign`.
+The package contains Bun, the CLI, the daemon, host bridges, web assets, the welcome guide, release notes, the data conversion guide, the Paseo and agent setup guides, both optional agent skills, the Claude Code and Codex plugin templates, the compiled Paseo plugin, `install.sh` and license notices. Users install the package without compiling source or installing Bun or npm dependencies. When they enable startup, Tether assembles a service app for their profile from the prebuilt native controller and icon, then signs that local bundle ad hoc with macOS `codesign`.
 
 ## Background services
 
@@ -46,11 +46,11 @@ Run `bun run check:package-install` to check fresh setup, repair and partial uni
 
 `check-release.ts` uses isolated home, configuration and runtime directories with a minimal PATH. It checks the bundled documentation, skills and Paseo plugin, then exercises setup, Folio, reader assets, private review, backup and restore. It also rejects personal workspace-migration code in the plugin. The script stops its test daemon and retains its evidence directory.
 
-`check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly (status 1, discovery record removed) and a later start recovers from a crash. Its disable check verifies removal of the service bundle and embedded plist. It does not switch release versions or remove a real launchd job.
+`check-startup.ts` executes the native launcher and packaged login entry in disposable directories while mocking service registration and launchctl. It checks that the plist points at `current`, a second start reuses the daemon, SIGTERM stops it cleanly (status 1, discovery record removed) and a later start recovers from a crash. Its disable check verifies that the login job unloaded and its plist is gone. It does not switch release versions or remove a real launchd job.
 
-`check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, the first installation's setup report, a repeated setup that changes nothing, doctor, legacy widget cleanup and uninstall. It verifies that uninstall preserves private data and unrelated widgets. It sets `TETHER_SETUP_SKIP=login_item,paseo_plugin`, as `check-release.ts`, `check-verified-update.ts` and `rehearse-update.ts` do, because a login item and Paseo's plugin list live outside the fake home; `tests/bundle.test.ts` covers those parts' rules with stand-in hosts.
+`check-install.ts` tests checksum rejection, repeated installation, paths containing spaces, the first installation's setup report, a repeated setup that changes nothing, doctor, legacy widget cleanup and uninstall. It verifies that uninstall preserves private data and unrelated widgets. It sets `TETHER_SETUP_SKIP=login_item,paseo_plugin`, as `check-release.ts`, `check-verified-update.ts` and `rehearse-update.ts` do, because a login item and Paseo's plugin list live outside the fake home. `tests/bundle.test.ts` covers setup's Paseo part with a stand-in Paseo CLI; no automated check covers the login item part; the [native service](#native-service-registration) check exercises the registration it makes, in a disposable account.
 
-[The macOS CI workflow](../../.github/workflows/check.yml) runs `bun run check`, builds a candidate, then runs `check-release.ts` and `check-install.ts`. It installs the Paseo plugin's dependencies first, since `bun run check` also checks the plugin's types. The standalone startup, native service, Paseo package and update-rehearsal checks require separate runs.
+[The macOS CI workflow](../../.github/workflows/check.yml) installs Playwright's Chromium and WebKit, runs `bun run check` and `bun run check:loop`, builds a candidate, then runs `check-release.ts` and `check-install.ts`. It installs the Paseo plugin's dependencies first, since `bun run check` also checks the plugin's types. The standalone startup, native service, Paseo package and update-rehearsal checks require separate runs.
 
 ### Native service registration
 
@@ -76,17 +76,17 @@ Run `bun run check:go` to exercise the Go button, Paseo agent chat navigation, a
 
 `check-verified-update.ts <0.1.3-archive> <0.1.4-archive>` accepts exactly those two package versions. It copies the supplied packages, replaces their public trust files with test trust material and serves signed update metadata on loopback using ephemeral keys. It then exercises updates through the CLI, reader and Folio, checking draft and review recovery, backup and restore. The original archives and production publisher state remain unchanged.
 
-This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes. It also checks that updates refresh the installed plugin's skill and service address while preserving an external skill.
+This checks signed update metadata without applying Apple Developer ID signatures. Without arguments, the check builds test packages from the current checkout using the 0.1.4 and 0.1.5 release notes, and drives them with the current review commands; with the two archives, it uses the older commands those releases have. It also checks that updates refresh the installed plugin's skill and service address while preserving an external skill.
 
 ## Local update rehearsal
 
-`scripts/rehearse-update.ts` currently cannot complete from this checkout. It builds versions `0.1.0` and `0.2.0`, but `build-release.ts` requires a corresponding `docs/releases/<version>.md` file, and `0.1.0` has none. Repair that fixture before running the rehearsal:
+`scripts/rehearse-update.ts` builds two disposable packages from the current checkout, as versions 0.1.5 and 0.2.0 (each version needs its `docs/releases/<version>.md`), serves signed metadata on loopback with test keys and installs the first package into isolated directories:
 
 ```sh
 bun scripts/rehearse-update.ts
 ```
 
-After that repair, the script is intended to build two disposable packages, serve signed metadata on loopback with test keys and install the first package into isolated directories. It writes reader and Folio launchers, a walkthrough and a stop command to its output directory. Keep the process running while exercising updates.
+It writes reader and Folio launchers, a walkthrough and a stop command to its output directory. Keep the process running while exercising updates.
 
 With Playwright's Chromium installed, `bun scripts/rehearse-update.ts --verify` runs the browser checks. The script checks that the reader reconnects to the updated daemon, the review survives and the Folio offers an update check. It saves the verification result. Fresh-account installation and public release endpoints require separate checks.
 

@@ -41,13 +41,13 @@ Paths are relative to the file containing the link. Heading anchors follow GitHu
 
 ## Images
 
-Write image paths relative to the Markdown file; `../` and URL-encoded spaces both work. Tether displays PNG, JPEG, GIF, WebP, AVIF and SVG images up to 32 MiB. Absolute file paths don't work. A newly inserted local image appears once the document has saved. Remote image URLs load as they would in a browser.
+Write image paths relative to the Markdown file; `../` and URL-encoded spaces both work. Tether displays PNG, JPEG, GIF, WebP, AVIF and SVG images up to 32 MiB; an image you insert in the reader can be up to 10 MiB. Absolute file paths don't work. A newly inserted local image appears once the document has saved. Remote image URLs load as they would in a browser.
 
 Pinch an image to open it in the zoom viewer.
 
 ## Diagrams
 
-Tether renders Mermaid diagrams locally with [Pele](https://pele.run), using your theme's colors and reading font. Diagrams lay out again for narrow screens instead of shrinking, and on wide screens they can extend past the text column. Hover or tap an element to highlight what it connects to. To use the Mermaid library instead, add `diagrams: mermaid` to the document's frontmatter. **Edit** shows a diagram's source, and an invalid diagram shows its source in place of the drawing. To expand a diagram, choose **Zoom** or pinch it. In the viewer, pinch or use the zoom buttons to zoom, scroll to pan, and press Escape or **Close** to return to the document.
+Tether renders Mermaid diagrams locally with [Pele](https://pele.run), using your theme's colors and reading font. Diagrams lay out again for narrow screens instead of shrinking, and on wide screens they can extend past the text column. Hover or tap an element to highlight what it connects to. To use the Mermaid library instead, add `diagrams: mermaid` to the document's frontmatter. **Edit** shows a diagram's source. An invalid diagram shows «Diagram unavailable» in place of the drawing; choose **Edit** to inspect its source. To expand a diagram, choose **Zoom** or pinch it. In the viewer, pinch or use the zoom buttons to zoom, scroll to pan, and press Escape or **Close** to return to the document.
 
 ## Footnotes
 

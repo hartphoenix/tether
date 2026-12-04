@@ -16,6 +16,7 @@ tether setup
 
 - **Claude Code** gets the plugin and one rule in its `settings.json`, `mcp__plugin_tether_tether__*`, so it doesn't ask before each Tether tool.
 - **Codex** gets the plugin with its tools approved. Codex needs `codex plugin add`, which 0.166.0 has; setup says so if your Codex lacks it.
+- **Paseo** gets Tether's own plugin, in a packaged installation, when Paseo is installed and running; it puts Folio in Paseo's sidebar and delivers Go. [Tether in Paseo](paseo.md#install) covers it.
 
 Setup also records your profile as the default, so `tether` commands reach it without `TETHER_PROFILE`. It keeps the plugin's files in `~/Library/Application Support/tether/plugins/`. Claude Code reads them there, though it also keeps a copy under `~/.claude/plugins/cache/`; Codex keeps its own copy, which setup and updates refresh.
 
@@ -55,7 +56,7 @@ Tether doesn't install skills for it. The skills sit in Tether's installation: u
 
 The skills inside the plugin are Tether's files, and each update replaces them, as any plugin's update does. To give your agent different instructions, write them in its own instruction files.
 
-Tether doesn't update, record or check skills outside the plugin.
+Tether doesn't update, record or check skills outside the plugin, and the `skills` commands that did are gone from the CLI.
 
 ## Start a review
 

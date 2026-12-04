@@ -66,6 +66,13 @@ test("moved refuses a destination that isn't there and changes nothing", async (
   expect(await readFile(path, "utf8")).toBe(original);
 });
 
+test("a document that doesn't exist is refused with what fixes it", async () => {
+  const { root, config } = await fixture();
+  const result = await runCli(["review", join(root, "missing.md")], { config, env: {} });
+  expect(result.exitCode).toBe(1);
+  expect((result.response as any).error).toEqual({ code: "document_not_found", message: "The Markdown document does not exist. Pass the path of a file that exists; for a new document, write the file first, then add it." });
+});
+
 test("setup reports a changed host preference once", async () => {
   const { root, config } = await fixture();
   const home = join(root, "home");

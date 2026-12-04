@@ -64,6 +64,13 @@ test.each(cli)("the CLI refuses %j with its replacement", async (args, message) 
   expect(await cliRefusal(args)).toStartWith(message);
 });
 
+// Not an agent command's refusal: like every other command's, it says nothing applied and a retry is harmless.
+test("a removed or unknown command's refusal carries its outcome and retry safety", async () => {
+  for (const args of [["pending", "a.md"], ["document", "save", "a.md"], ["recents", "add", "a.md"], ["skills", "install"], ["folio", "add", "a.md"], ["frobnicate"]]) {
+    expect((await runCli(args)).response).toMatchObject({ ok: false, error: { code: "usage", details: { outcome: "not_applied", retrySafe: true } } });
+  }
+});
+
 test("every removed command has a CLI case, and a word Tether never had is still unknown", async () => {
   const key = ([first, second]: string[]) => Object.hasOwn(removedCommands, `${first}.${second}`) ? `${first}.${second}` : first!;
   expect([...new Set(cli.map(([args]) => key(args)))].sort()).toEqual(Object.keys(removedCommands).sort());

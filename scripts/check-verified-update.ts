@@ -70,6 +70,14 @@ esac
       const envelope = JSON.parse(await run([join(bin, "mdreview"), ...args], env));
       assert(envelope.ok, "CLI failure"); return envelope.data;
     };
+    // The supplied 0.1.3 and 0.1.4 releases have only the older review commands; packages built from this checkout have only the current ones.
+    const leaveNote = (path: string, quote: string, body: string) => supplied.length
+      ? cli("comment", path, "--actor", "human", "--quote", quote, "--body-file", body, "--operation-id", "verified-package-note")
+      : cli("note", path, "--quote", quote, "--body-file", body, "--json");
+    const threads = async (path: string): Promise<unknown[] | undefined> => {
+      const review = supplied.length ? await cli("pending", path, "--actor", "assistant") : await cli("review", path, "--all", "--json");
+      return review.threads ?? review.events;
+    };
     await cli("setup", "--host", "browser");
     const skill = join(base, "skills/tether-review/SKILL.md");
     await mkdir(join(base, "skills/tether-review"), { recursive: true });
@@ -84,7 +92,7 @@ esac
     }
     const path = join(base, "doc.md"); await writeFile(path, "# Verified update\n\nKeep this review.\n");
     const note = join(base, "note.txt"); await writeFile(note, "Retain this thread.");
-    await cli("comment", path, "--actor", "human", "--quote", "Keep this review.", "--body-file", note, "--operation-id", "verified-package-note");
+    await leaveNote(path, "Keep this review.", note);
     const exchange = async ({ url }: { url: string }) => {
       const response = await fetch(url, { redirect: "manual" });
       if (response.ok) return { cookie: "", url: new URL(url) };
@@ -99,7 +107,7 @@ esac
     if (mode === "cli") {
       const checked = await cli("update", "--check"); assert(checked.available?.version === versions[1], "CLI discovery failed");
       await cli("daemon", "stop"); await waitForDaemonStop([join(bin, "mdreview")], { env });
-      await cli("update", "--version", `v${versions[1]}`); await cli("pending", path, "--actor", "assistant");
+      await cli("update", "--version", `v${versions[1]}`); await threads(path);
     } else {
       const view = mode === "reader" ? reader : folio;
       const checked = await (await fetch(new URL("api/updates/check", view.url), { method: "POST", headers: { cookie: view.cookie, origin: view.url.origin, "content-type": "application/json" }, body: "{}" })).json() as any;
@@ -122,8 +130,7 @@ esac
     const recovered = await (await fetch(new URL("api/bootstrap", reader.url), { headers: { cookie: reader.cookie } })).json() as any;
     assert(recovered.draft?.body === "Unsaved draft" && recovered.draft?.baseRevision === initial.document.bodyRevision && recovered.draft?.scroll === 123, "Draft or conflict base lost");
     assert((await fetch(folio.url, { headers: { cookie: folio.cookie } })).ok, "Folio did not resume");
-    const pending = await cli("pending", path, "--actor", "assistant");
-    assert((pending.threads ?? pending.events)?.length, "Review lost");
+    assert((await threads(path))?.length, "Review lost");
     assert(await readFile(skill, "utf8") === instructions, "External skill changed");
     if (!supplied.length) {
       const bundled = join(selected, "integrations/agents/tether-review/SKILL.md");
