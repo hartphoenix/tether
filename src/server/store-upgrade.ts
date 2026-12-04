@@ -3,7 +3,7 @@
 // once, as a fresh install does, and reloads Tether's plugin in Paseo.
 import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { conversionLeftovers, convertStore, failureReason, failureReport, storeIntact, type Progress } from "../../scripts/convert-store";
+import { conversionLeftovers, convertStore, failureReason, failureReport, storeIntact, walMovedAside, type Progress } from "../../scripts/convert-store";
 import { olderStoreFormat, readStoreUpgrade, StoreNeedsConversionError, writeStoreUpgrade, type ConversionFailure, type SetupFailure } from "../storage/conversion";
 import { bundleReport, reconcileBundle, reloadLine } from "../cli/bundle";
 import { reloadAfterUpdate } from "../cli/paseo-setup";
@@ -18,11 +18,12 @@ import type { TetherConfig } from "./config";
 export async function convertAtStart(config: TetherConfig): Promise<void> {
   const record = await readStoreUpgrade(config);
   const leftovers = conversionLeftovers(config.configDir);
-  // Undefined when the store can't be opened read-only and an interrupted conversion left it: its WAL may be moved
-  // aside, so only the conversion command may open it. Without leftovers, a WAL store whose WAL is missing opens
-  // read-write, as the store's own open would.
+  // Undefined when an interrupted conversion left the store, and either its WAL is moved aside, which is decided
+  // without opening it, or it can't be opened read-only: only the conversion command may open it. Without leftovers,
+  // a WAL store whose WAL is missing opens read-write, as the store's own open would.
   let format: number | null | undefined;
-  try { format = olderStoreFormat(config); }
+  if (walMovedAside(config.configDir)) format = undefined;
+  else try { format = olderStoreFormat(config); }
   catch { format = leftovers.length || record?.state === "converting" ? undefined : olderStoreFormat(config, { readWrite: true }); }
   if (record?.state === "converting") {
     // A start stopped while converting, as a launcher stops one that outlasts its deadline.
