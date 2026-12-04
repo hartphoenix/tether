@@ -61,7 +61,7 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
 /** Read-only: whether this installation's plugin is registered in Paseo. */
 export async function paseoPluginStatus(host: HostInventory, options: PaseoSetupOptions = {}): Promise<boolean> {
   if (!host.cli) return false;
-  return Boolean((await pluginInventory({ ...host, cli: host.cli }, options)).managed);
+  return Boolean((await pluginInventory({ ...host, cli: host.cli }, { ...options, home: options.home ?? await recordedHome(options.root) })).managed);
 }
 
 /** Reloads this installation's plugin in a running Paseo, so it runs the updated code. Never adds it or turns it on. */
@@ -80,7 +80,10 @@ export async function reloadManagedPaseo(host: HostInventory | undefined, option
 /** After an update, the reload's line for the update's report. A failed reload is reported, never thrown. */
 export async function reloadAfterUpdate(options: PaseoSetupOptions & { skip?: string[]; discover?: typeof discoverHosts } = {}): Promise<{ line: string; failure?: string }> {
   if (options.skip?.includes("paseo_plugin")) return { line: "Paseo: skipped, as TETHER_SETUP_SKIP asks." };
-  try { return { line: await reloadManagedPaseo((await (options.discover ?? discoverHosts)()).find(host => host.id === "paseo"), options) }; }
+  try {
+    const home = options.home ?? await recordedHome(options.root);
+    return { line: await reloadManagedPaseo((await (options.discover ?? discoverHosts)()).find(host => host.id === "paseo"), { ...options, home }) };
+  }
   catch (cause) {
     const failure = `Paseo: couldn't reload Tether's plugin. ${(cause as Error).message}`;
     return { line: `${failure} Reload it in Paseo's Settings → Plugins.`, failure };
@@ -94,7 +97,7 @@ export async function reloadForUpdate(config: TetherConfig, options: Parameters<
   const root = options.root ?? runtimeRoot();
   const receipt = await paseoReceipt(root);
   if (!receipt) return null;
-  const { line } = await reloadAfterUpdate({ ...options, root, ...typeof receipt.home === "string" ? { home: receipt.home } : {} });
+  const { line } = await reloadAfterUpdate({ ...options, root });
   const version = await Bun.file(join(root, "release.json")).json().then(release => release.version ?? null, () => null);
   await writeUpdateState(config, { paseoReload: { at: new Date().toISOString(), version, line } });
   return line;
@@ -104,6 +107,13 @@ export async function reloadForUpdate(config: TetherConfig, options: Parameters<
 export async function paseoReceipt(root = runtimeRoot()): Promise<{ path: unknown; home: unknown } | null> {
   const receipt = resolve(dirname(dirname(root)), "paseo-installation.json");
   return readFile(receipt, "utf8").then(JSON.parse).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+}
+
+/** The Paseo home setup recorded, so later checks and reloads reach the Paseo that holds Tether's plugin, whatever
+ * PASEO_HOME is now. Undefined when Tether never added it. */
+async function recordedHome(root?: string): Promise<string | undefined> {
+  const home = (await paseoReceipt(root))?.home;
+  return typeof home === "string" ? home : undefined;
 }
 
 /**

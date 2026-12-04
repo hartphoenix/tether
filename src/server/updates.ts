@@ -9,6 +9,11 @@ export { newerVersion } from "../releases/verified-update";
 const interval = 6 * 60 * 60 * 1000;
 // Offline laptops are normal; only two days without one successful check is worth a notice.
 const prolonged = 48 * 60 * 60 * 1000;
+/** The user's own calendar day for a recorded time, as `tether doctor` dates an update's history. */
+export function localDay(at: string): string {
+  const date = new Date(at), pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
 export type AvailableUpdate = { version: string; tag: string; notes: string };
 /** `releaseNotesShown` names the last version whose release notes opened for the user. */
 /** `paseoReload` is what the last update's reload of the Paseo plugin did, for `tether doctor`. */

@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { publisherFixture } from "../tests/fixtures/publisher";
 import { fakeAgentHosts } from "../tests/fake-agent-hosts";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
+import { localDay } from "../src/server/updates";
 
 const repo = resolve(import.meta.dir, "..");
 const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -246,7 +247,7 @@ async function checkUpdate(baseline: Package, update: Install) {
     assert.deepEqual(doctor.bundle.differences, []);
     assert(setupNotice.prompt.endsWith("You're done when `tether doctor` says everything Tether installs is in place."));
     assert(doctor.report.includes("Everything Tether installs is in place."));
-    const history = doctor.report.indexOf(`On ${upgrade.at.slice(0, 10)}, the update from the earlier version did this (history, not the current state):`);
+    const history = doctor.report.indexOf(`On ${localDay(upgrade.at)}, the update from the earlier version did this (history, not the current state):`);
     assert.deepEqual(doctor.report.slice(history + 1), upgrade.report.map(line => `  ${line}`));
     const agent = async <T>(...args: string[]): Promise<T> =>
       JSON.parse(await run([update.executable, ...args], {
