@@ -21,7 +21,7 @@ type Guest = {
   dispatchEvent?(event: Event): boolean;
 };
 declare const document: { createElement(name: "webview"): Guest } | undefined;
-type BrowserRegistration = { browserId: string; workspaceId: string; webContentsId: number };
+type BrowserRegistration = { browserId: string; workspaceId: string; webContentsId: number; partition: string };
 declare const window: { paseoDesktop?: { browser?: { registerAttachedBrowser?: (input: BrowserRegistration) => unknown } } } | undefined;
 
 type Container = { appendChild(guest: Guest): unknown };
@@ -105,15 +105,19 @@ function launchUrl(value: string, kind: ViewKind): URL {
   return url;
 }
 
+/** Paseo's default browser profile, admitted for guests since Paseo 0.9.2. */
+const browserPartition = "persist:paseo-browser";
+
 // Paseo forwards its app shortcuts, and reloads the view on ⌘R, only for webviews registered as its
-// browsers. Its private bridge accepts any webview in its window using its browser profile, and drops
+// browsers. Its private bridge accepts any webview in its window using its browser profile (from Paseo 0.19,
+// only when the registration names the guest's partition; 0.18 ignores the field), and drops
 // the registration when the webview is destroyed. Without it, the view keeps every shortcut and ⌘R
 // reloads the whole app. Registration also lists the view in agents' browser tools, as Paseo's own
 // browser tabs already are.
 function registerShortcuts(guest: Guest, browserId: string, workspaceId: string | undefined): void {
   const register = typeof window === "undefined" ? undefined : window.paseoDesktop?.browser?.registerAttachedBrowser;
   if (!workspaceId || typeof register !== "function" || typeof guest.getWebContentsId !== "function") return;
-  try { void Promise.resolve(register({ browserId, workspaceId, webContentsId: guest.getWebContentsId() })).catch(() => {}); }
+  try { void Promise.resolve(register({ browserId, workspaceId, webContentsId: guest.getWebContentsId(), partition: browserPartition })).catch(() => {}); }
   catch {}
 }
 
@@ -316,7 +320,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         listen("focus", markPaneFocused);
         listen("mousedown", markPaneFocused);
         listen("destroyed", fail);
-        guest.setAttribute("partition", "persist:paseo-browser");
+        guest.setAttribute("partition", browserPartition);
         Object.assign(guest.style, { width: "100%", height: "100%", display: "flex", flex: "1" });
         guest.setAttribute("src", url.href);
         clearTimeout(timer);
