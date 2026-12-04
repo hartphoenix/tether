@@ -93,7 +93,7 @@ export async function installVerifiedRelease(root: string, config: import("../se
     const metadata = JSON.parse(await readFile(join(installation, "install.json"), "utf8"));
     if (typeof metadata.binDirectory !== "string" || !isAbsolute(metadata.binDirectory)) throw new Error("Invalid installation metadata.");
     const env: Record<string, string> = {};
-    for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]) if (process.env[key]) env[key] = process.env[key]!;
+    for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TETHER_SETUP_SKIP"]) if (process.env[key]) env[key] = process.env[key]!;
     Object.assign(env, { TETHER_INSTALL_DIR: installation, TETHER_BIN_DIR: metadata.binDirectory, TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir });
     const child = Bun.spawn(["/bin/bash", join(root, "install.sh"), "--archive", archive, "--sha256", release.sha256, "--version", release.tag, "--no-open"], { env, stdout: "pipe", stderr: "pipe" });
     const { diagnosticOutput } = await import("../shared/diagnostics");

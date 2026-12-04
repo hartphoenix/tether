@@ -2,8 +2,10 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { realpath, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { runtimeRoot } from "../runtime-paths";
-import { hostCommand, type HostInventory } from "./host-discovery";
+import { discoverHosts, hostCommand, type HostInventory } from "./host-discovery";
 import { versionAtLeast } from "../hosts/version";
+import { writeUpdateState } from "../server/updates";
+import type { TetherConfig } from "../server/config";
 
 /** The plugin needs Paseo 0.11.2 APIs and is tested on 0.18.2. Any later release installs; Tether never sets an upper bound. */
 export const MINIMUM_PASEO_VERSION = "0.11.2";
@@ -49,7 +51,7 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
   return { path, installed: !current, status: result.status, enabled: result.enabled, testedPaseo: TESTED_PASEO_VERSION,
     ...(stable === TESTED_PASEO_VERSION ? {} : { note: `Tested with Paseo ${TESTED_PASEO_VERSION}; detected ${host.version ?? "an unknown version"}. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether.` }),
     themes: ["Tether Light", "Tether Dark", "Light Treason", "Dark Academia"],
-    next: result.status === "disabled" ? "Enable plugins in Paseo Settings → Plugins when ready. Tether left the global switch unchanged." : "The plugin follows Tether package updates. Reload it in Paseo after updating to activate the new code." };
+    next: result.status === "disabled" ? "Enable plugins in Paseo Settings → Plugins when ready. Tether left the global switch unchanged." : "The plugin follows Tether package updates." };
 }
 
 /** Read-only: whether this installation's plugin is registered in Paseo. */
@@ -63,7 +65,7 @@ export async function reloadManagedPaseo(host: HostInventory | undefined, option
   if (!host?.cli) return "Paseo: not installed, so there was no plugin to reload.";
   let inventory: Awaited<ReturnType<typeof pluginInventory>>;
   try { inventory = await pluginInventory({ ...host, cli: host.cli }, options); }
-  catch { return "Paseo: not running, so Tether's plugin wasn't reloaded. Reload it in Paseo's Settings → Plugins when you next open Paseo."; }
+  catch { return "Paseo: not running. Tether's plugin loads the new code when Paseo next starts."; }
   const { managed, command } = inventory;
   if (!managed) return "Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.";
   if (!turnedOn(managed)) return "Paseo: Tether's plugin is turned off; left as it is.";
@@ -71,10 +73,39 @@ export async function reloadManagedPaseo(host: HostInventory | undefined, option
   return "Paseo: reloaded Tether's plugin.";
 }
 
+/** After an update, the reload's line for the update's report. A failed reload is reported, never thrown. */
+export async function reloadAfterUpdate(options: PaseoSetupOptions & { skip?: string[]; discover?: typeof discoverHosts } = {}): Promise<{ line: string; failure?: string }> {
+  if (options.skip?.includes("paseo_plugin")) return { line: "Paseo: skipped, as TETHER_SETUP_SKIP asks." };
+  try { return { line: await reloadManagedPaseo((await (options.discover ?? discoverHosts)()).find(host => host.id === "paseo"), options) }; }
+  catch (cause) {
+    const failure = `Paseo: couldn't reload Tether's plugin. ${(cause as Error).message}`;
+    return { line: `${failure} Reload it in Paseo's Settings → Plugins.`, failure };
+  }
+}
+
+/** Every update but the one from 0.1.5 or earlier, which reloads on its first start: reloads the plugin Tether added to
+ * Paseo and records the line for `tether doctor`. Null, doing nothing, in a source checkout or when Tether never added it. */
+export async function reloadForUpdate(config: TetherConfig, options: Parameters<typeof reloadAfterUpdate>[0] = {}): Promise<string | null> {
+  if (!options.root && !process.env.TETHER_INSTALL_ROOT) return null;
+  const root = options.root ?? runtimeRoot();
+  const receipt = await paseoReceipt(root);
+  if (!receipt) return null;
+  const { line } = await reloadAfterUpdate({ ...options, root, ...typeof receipt.home === "string" ? { home: receipt.home } : {} });
+  const version = await Bun.file(join(root, "release.json")).json().then(release => release.version ?? null, () => null);
+  await writeUpdateState(config, { paseoReload: { at: new Date().toISOString(), version, line } });
+  return line;
+}
+
+/** The record `setupPaseo` leaves of the plugin it added: its path and Paseo's home. Null when Tether never added it. */
+export async function paseoReceipt(root = runtimeRoot()): Promise<{ path: unknown; home: unknown } | null> {
+  const receipt = resolve(dirname(dirname(root)), "paseo-installation.json");
+  return readFile(receipt, "utf8").then(JSON.parse).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+}
+
 /** Remove only the exact managed registration; never remove another installation. */
 export async function removeManagedPaseo(host: HostInventory, options: PaseoSetupOptions = {}): Promise<boolean> {
   const receipt = resolve(dirname(dirname(options.root ?? runtimeRoot())), "paseo-installation.json");
-  const saved = await readFile(receipt, "utf8").then(JSON.parse).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
+  const saved = await paseoReceipt(options.root);
   if (!saved) return false;
   if (!host.cli) throw new Error("Paseo is unavailable. Remove the managed Tether plugin in Paseo before uninstalling Tether.");
   const path = await managedPath(options.root ?? runtimeRoot());

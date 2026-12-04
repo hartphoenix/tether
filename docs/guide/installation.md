@@ -32,7 +32,7 @@ tether
 
 The update saves its backup beside the configuration directory, verifies the signed metadata and the archive, and then runs the installer. If the download or verification is interrupted, your current installation stays in place. If an upgrade fails, keep the backup and the old release files. Don't run an older `tether` against a database that a newer version has upgraded unless you have a tested way to restore it.
 
-An update rewrites only Tether's own files: the plugin's files and skills, the port and an unedited guide. It never connects an agent host you didn't set up, turns on a plugin you turned off, puts back a permission rule you removed, or adds a login item, except once when updating from Tether 0.1.5 or earlier ([below](#updating-from-tether-015-or-earlier)). Run `tether setup` to do those. After an update, reload the Paseo plugin in Paseo's **Settings → Plugins** when you're ready.
+An update rewrites only Tether's own files: the plugin's files and skills, the port and an unedited guide. It never connects an agent host you didn't set up, turns on a plugin you turned off, puts back a permission rule you removed, or adds a login item, except once when updating from Tether 0.1.5 or earlier ([below](#updating-from-tether-015-or-earlier)). Run `tether setup` to do those. An update reloads Tether's plugin in Paseo when Paseo is running and the plugin is on; otherwise Paseo loads the new code when it next starts. If Tether's panel in Paseo misbehaves after an update, reload the plugin in Paseo's **Settings → Plugins**.
 
 ### Updating from Tether 0.1.5 or earlier
 

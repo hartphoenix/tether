@@ -11,14 +11,15 @@ const interval = 6 * 60 * 60 * 1000;
 const prolonged = 48 * 60 * 60 * 1000;
 export type AvailableUpdate = { version: string; tag: string; notes: string };
 /** `releaseNotesShown` names the last version whose release notes opened for the user. */
-type UpdateState = { dismissed?: string | null; failed?: boolean; lastAttempt?: number; lastSuccess?: number; failureSince?: number | null; releaseNotesShown?: string | null };
+/** `paseoReload` is what the last update's reload of the Paseo plugin did, for `tether doctor`. */
+type UpdateState = { paseoReload?: { at: string; version: string | null; line: string }; dismissed?: string | null; failed?: boolean; lastAttempt?: number; lastSuccess?: number; failureSince?: number | null; releaseNotesShown?: string | null };
 export type UpdateStatus = { releaseNotesPending?: boolean;
   /** A setup step after converting an older store failed, and the user hasn't dismissed the notice. */
   setupNotice?: SetupNotice | null; managed: boolean; available: AvailableUpdate | null; installing: boolean; failed: boolean; lastAttempt?: number; lastSuccess?: number; checkFailed: boolean; prolongedFailure: boolean;
   /** Why this installation cannot check at all; not a failure that retrying fixes. */
   unavailableReason: string | null; checkError: string | null; version: string | null };
 const writes = new Map<string, Promise<void>>();
-async function state(config: TetherConfig): Promise<UpdateState> {
+export async function readUpdateState(config: TetherConfig): Promise<UpdateState> {
   try { return JSON.parse(await readFile(join(config.configDir, "updates.json"), "utf8")) ?? {}; }
   catch { return {}; }
 }
@@ -27,7 +28,7 @@ export async function writeUpdateState(config: TetherConfig, patch: UpdateState)
   const path = join(config.configDir, "updates.json");
   const next = (writes.get(path) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify({ ...await state(config), ...patch }), { mode: 0o600 });
+    await writeFile(temporary, JSON.stringify({ ...await readUpdateState(config), ...patch }), { mode: 0o600 });
     await rename(temporary, path);
   });
   writes.set(path, next);
@@ -73,7 +74,7 @@ export class UpdateService {
         }
         this.unavailableReason = null;
         this.checkError = cause instanceof UpdateCheckError ? cause.message : "Tether couldn't check for updates.";
-        const previous = await state(this.options.config);
+        const previous = await readUpdateState(this.options.config);
         await writeUpdateState(this.options.config, { failureSince: previous.failureSince ?? now });
       }
     })().finally(() => { this.pending = undefined; });
@@ -82,7 +83,7 @@ export class UpdateService {
 
   async status(force = false): Promise<UpdateStatus> {
     await this.check(force);
-    const saved = await state(this.options.config), version = await this.version();
+    const saved = await readUpdateState(this.options.config), version = await this.version();
     // After an update, the running release's notes are pending until a view opens them.
     const releaseNotesPending = Boolean(this.options.root && version && saved.releaseNotesShown !== version && await Bun.file(join(this.options.root, "docs/releases", `${version}.md`)).exists());
     const notice = setupNotice(await readStoreUpgrade(this.options.config).catch(() => null), version);
