@@ -51,14 +51,14 @@ Each agent working on a document gets a **Go** button at the bottom of the threa
 | Agent runs in | Delivery |
 | --- | --- |
 | Paseo | The Tether Paseo plugin sends the press into the agent's session. The plugin must be connected. |
-| cmux 0.65.2 or later | cmux delivers the press to Claude Code or Codex without typing into the terminal. |
+| cmux 0.65.2 or later | cmux delivers the press to Claude Code or Codex without typing into the terminal, except to an embedded Codex, which gets one line typed at an empty prompt. |
 | Other terminals and older cmux | The agent receives presses by keeping `tether wait` running. |
 
 Any press cmux can't deliver waits for `tether wait`. The [CLI reference](../reference/cli.md#delivery) gives the exact conditions.
 
 Right-click a Go button or its role label for **Go** (or **Cancel queued turn** while a press is held), **Add another agent**, **Rename agent…**, **Remove agent** and **Copy role takeover prompt**; Paseo adds **Go to agent chat**. **Add another agent** copies a prompt that gives the agent you paste it into its own Go button on the document; in Paseo it can also deliver the prompt to an agent you choose. **Remove agent** removes the agent's Go button from this document. [Tether in Paseo](paseo.md#go) describes each item.
 
-A press is always accepted. If the agent is in the middle of a turn, Paseo steers the turn. For an agent in cmux, Tether holds the press until cmux reports the agent idle; a later press replaces one still held. A Go carries every note the agent hasn't handled, with its passage, and the lines others changed in the document since the agent last acknowledged it (see [Changes](../reference/protocol.md#changes)), so the agent can answer without reading the document first; a press typed into a cmux terminal carries only the document's ID.
+A press is always accepted. If the agent is in the middle of a turn, Paseo steers the turn. For an agent in cmux, Tether holds the press until cmux reports the agent idle with no dialog open; a later press replaces one still held. A Go carries every note the agent hasn't handled, with its passage, and the lines others changed in the document since the agent last acknowledged it (see [Changes](../reference/protocol.md#changes)), so the agent can answer without reading the document first; a press typed into a cmux terminal carries only the document's ID.
 
 To tell the agent something about the whole document for this turn, use the small «+» (**Add note**) at the bottom right of the Go button in the threads drawer. It opens the note window; **Note + Go**, or ⌘↩, presses Go with your text, which reaches the agent at the top of the Go. Tether keeps the text with that Go only; it doesn't become a thread. If that Go fails before the agent receives it, or a later press replaces it, your next press carries the note too, so nothing you wrote is lost.
 

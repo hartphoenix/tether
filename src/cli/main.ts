@@ -3,7 +3,7 @@ import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
 import { agentError, errorFacts, type ErrorFacts } from "../shared/errors";
 import { diagnosticText, errorDetails, operationError } from "../shared/diagnostics";
 import { commandResult } from "./results";
-import { realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
+import { lstat, realpath, readFile, readlink, unlink, rename } from "node:fs/promises";
 import { readBoundedInput, writeExport } from "./io";
 import { agentView, checkRequired, verbFlags, verbNamed, words, type Verb } from "../shared/operations";
 import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_RELOAD, PASEO_PLUGIN_VERSION } from "../../integrations/paseo/shared/plugin-version";
@@ -26,6 +26,7 @@ import { installVerifiedRelease, readUpdateTrust } from "../releases/verified-up
 import { readUpdateState, UpdateService, writeUpdateState } from "../server/updates";
 import { discoverHosts } from "./host-discovery";
 import { removeManagedPaseo } from "./paseo-setup";
+import { ISSUED_AGENT, ISSUED_AGENT_CLI } from "../server/agent-news";
 import { runtimeRoot } from "../runtime-paths";
 import { needsConversion, readStoreUpgrade, StoreNeedsConversionError } from "../storage/conversion";
 import type { RecoveryView } from "../hosts/recovery";
@@ -317,24 +318,31 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before uninstalling: tether daemon stop", 409);
       const startup = await disableStartup(config);
       if (!startup.unloaded) throw new Error("The login startup job could not be unloaded; installation was preserved. Retry: tether startup disable");
+      completed.push({ step: "login_item_removed" });
       const root = dirname(dirname(runtimeRoot()));
       const installation = JSON.parse(await readFile(resolve(root, "install.json"), "utf8"));
       if (typeof installation.binDirectory !== "string") throw new Error("Missing installation metadata.");
-      const commands = ["tether", "mdreview"].map(name => ({ path: resolve(installation.binDirectory, name), target: resolve(root, "current", name) }));
-      for (const command of commands) {
-        const target = await readlink(command.path).catch(() => null);
-        if (target === null || await realpath(resolve(dirname(command.path), target)) !== await realpath(command.target)) throw new Error(`Command has changed; preserved: ${command.path}`);
+      // A command link that no longer leads to this installation isn't Tether's to remove; a changed one is named.
+      const commands: string[] = [], kept: string[] = [];
+      for (const name of ["tether", "mdreview"]) {
+        const path = resolve(installation.binDirectory, name);
+        const target = await readlink(path).catch(() => null);
+        const leadsHere = target !== null && await realpath(resolve(dirname(path), target)).catch(() => null) === await realpath(resolve(root, "current", name));
+        if (leadsHere) commands.push(path);
+        else if (await lstat(path).then(() => true, () => false)) kept.push(`${path} now points somewhere else, so uninstall left it.`);
       }
-      const { removed, kept } = await removeBundle(config, dependencies.harnessSetup);
-      if (removed.length) completed.push({ step: "agent_host_plugins_removed" });
-      const hosts = await discoverHosts();
-      if (await removeManagedPaseo(hosts.find(host => host.id === "paseo")!)) completed.push({ step: "paseo_plugin_removed" });
+      const bundle = await removeBundle(config, dependencies.harnessSetup);
+      if (bundle.removed.length) completed.push({ step: "agent_host_plugins_removed" });
+      kept.unshift(...bundle.kept);
+      const paseo = await removeManagedPaseo((await discoverHosts()).find(host => host.id === "paseo")!);
+      if (paseo.removed) completed.push({ step: "paseo_plugin_removed" });
+      if (paseo.kept) kept.push(paseo.kept);
       if ((await removeWaveWidgets(dependencies.waveCleanup)).length) completed.push({ step: "wave_launchers_removed" });
-      for (const command of commands) { await unlink(command.path); completed.push({ step: "command_removed", path: command.path }); }
+      for (const path of commands) { await unlink(path); completed.push({ step: "command_removed", path }); }
       const retained = resolve(root, `uninstalled-${Date.now()}`);
       await rename(resolve(root, "current"), retained);
-      return { response: success(command, { removedCommands: commands.map(command => command.path), retainedInstallation: retained, privateData: config.configDir,
-        removed,
+      return { response: success(command, { removedCommands: commands, retainedInstallation: retained, privateData: config.configDir,
+        removed: bundle.removed,
         message: [...kept, "Documents, private reviews, agent skills, and release files are retained. Reinstall to restore command launchers."].join(" ") }), exitCode: 0 };
     }
     if (command === "update") {
@@ -459,6 +467,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
         : verb.name === "join" ? await send().catch(cause => errorDetails(cause).outcome !== "outcome_unknown" ? Promise.reject(cause)
           : send().catch(retry => { throw operationError(retry, { outcome: "outcome_unknown" }); }))
         : await send();
+      // The service's news names the tools' `agent` argument; the CLI names its flag.
+      if (typeof result.news === "string") result.news = result.news.replace(ISSUED_AGENT, ISSUED_AGENT_CLI);
       // Inside Paseo, an agent's addition names the document on its workspace's Tether button.
       if (verb.name === "add" && !dependencies.host && paseoLaunchTarget() !== undefined && await paseoConnected(config)) {
         for (const path of result.added as string[]) await createPaseoHost(config).announce(path);

@@ -44,7 +44,7 @@ The folio has these tools:
    * To its right is the **Archive**. To archive a doc, right-click it and choose **Archive**.
 2. **Filters** & **Sorting**
 
-   * The **Filter** (funnel) button saves custom searches. Type a word and press return to save it, then click its pill button to toggle it on or off. Filters match **file paths**, **file names**, and the **first H1 heading in each doc**.
+   * The **Filter** (funnel) button shows and hides the filter field. Type a word there and press return to save it as a filter, then click its pill button to toggle it on or off. Filters match each document's **path** and **title**: its first heading at the highest level it uses, or its file name when it has no heading.
    * The **Sorting** button changes how docs are ordered and grouped.
 3. **Folio Menu** & **Right-Click Context Menu**
 
@@ -70,7 +70,7 @@ To get even more out of Tether:
 
 3. Add a **filter** for each project:
 
-   Click the **Filter** (funnel) button in the folio, type the project folder's name, and press return to save it as a filter. Add subdirectories or specific titles to narrow it further.
+   Type the project folder's name in the folio's filter field and press return to save it as a filter. If the field is hidden, the **Filter** (funnel) button shows it. Add subdirectories or specific titles to narrow it further.
 
 4. Use **hotkeys** to work faster:
 

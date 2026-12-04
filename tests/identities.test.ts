@@ -187,6 +187,8 @@ test("a route call that names no agent is issued an ID", async () => {
   const token = await readControlToken(config);
   const review = await fetch(`${daemon.origin}/control/review`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ doc: path, name: "Route caller" }) }).then(response => response.json() as Promise<any>);
   expect(review.agent).toMatch(/^tether:[a-f0-9]{12}$/);
+  // The tools' sentence names their `agent` argument; the CLI's names its flag.
+  expect(review.news).toStartWith("Tether couldn't tell which agent you are, so it issued you the ID in `agent`. Pass it as agent on every later call.");
   expect(daemon.service.store.identities.find(review.agent)!.name).toBe("Route caller");
 });
 
@@ -195,7 +197,7 @@ test("an agent without a session is issued an ID, told to pass it back, and keep
   const first = await cli(["review", path, "--name", "Plain terminal"]);
   const id = first.data.agent as string;
   expect(id).toMatch(/^tether:[a-f0-9]{12}$/);
-  expect(first.data.news).toBe("Tether couldn't tell which agent you are, so it issued you the ID in `agent`. Pass it as agent on every later call.");
+  expect(first.data.news).toBe("Tether couldn't tell which agent you are, so it issued you the ID in `agent`. Pass it as `--agent` on every later command.");
   const again = await cli(["review", path, "--agent", id]);
   expect(again.ok).toBe(true);
   expect(again.data).not.toHaveProperty("agent");

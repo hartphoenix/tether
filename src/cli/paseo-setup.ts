@@ -5,6 +5,7 @@ import { runtimeRoot } from "../runtime-paths";
 import { discoverHosts, hostCommand, type HostInventory } from "./host-discovery";
 import { versionAtLeast } from "../hosts/version";
 import { writeUpdateState } from "../server/updates";
+import { shellWord } from "../hosts/routes/pull";
 import type { TetherConfig } from "../server/config";
 
 /** The plugin needs Paseo 0.11.2 APIs and is tested on 0.18.2. Any later release installs; Tether never sets an upper bound. */
@@ -105,19 +106,29 @@ export async function paseoReceipt(root = runtimeRoot()): Promise<{ path: unknow
   return readFile(receipt, "utf8").then(JSON.parse).catch(cause => { if (cause.code === "ENOENT") return null; throw cause; });
 }
 
-/** Remove only the exact managed registration; never remove another installation. */
-export async function removeManagedPaseo(host: HostInventory, options: PaseoSetupOptions = {}): Promise<boolean> {
+/**
+ * Remove only the exact managed registration; never remove another installation. While Paseo isn't running its plugin
+ * list fails, so the plugin and its receipt stay, and `kept` names the command that removes it.
+ */
+export async function removeManagedPaseo(host: HostInventory, options: PaseoSetupOptions = {}): Promise<{ removed: boolean; kept?: string }> {
   const receipt = resolve(dirname(dirname(options.root ?? runtimeRoot())), "paseo-installation.json");
   const saved = await paseoReceipt(options.root);
-  if (!saved) return false;
+  if (!saved) return { removed: false };
   if (!host.cli) throw new Error("Paseo is unavailable. Remove the managed Tether plugin in Paseo before uninstalling Tether.");
   const path = await managedPath(options.root ?? runtimeRoot());
   if (saved.path !== path || typeof saved.home !== "string") throw new Error("Paseo installation record changed; preserved.");
   const run = options.run ?? hostCommand;
   const flags = ["--home", saved.home, "--json"];
-  const plugins: Plugin[] = JSON.parse(await run(host.cli, ["plugin", "ls", ...flags]));
-  if (!plugins.some(plugin => plugin.id === "tether" && plugin.path === path)) return false;
+  let plugins: Plugin[];
+  try { plugins = JSON.parse(await run(host.cli, ["plugin", "ls", ...flags])); }
+  catch (cause) {
+    if ((cause as { code?: unknown }).code !== "host_command_failed") throw cause;
+    const cli = host.cli === Bun.which("paseo") ? "paseo" : shellWord(host.cli);
+    const home = saved.home === join(homedir(), ".paseo") ? "" : ` --home ${shellWord(saved.home)}`;
+    return { removed: false, kept: `Paseo wasn't running, so Tether's plugin in Paseo wasn't removed. Open Paseo, then run \`${cli} plugin remove tether${home}\`.` };
+  }
+  if (!plugins.some(plugin => plugin.id === "tether" && plugin.path === path)) return { removed: false };
   await run(host.cli, ["plugin", "remove", "tether", ...flags]);
   await rm(receipt);
-  return true;
+  return { removed: true };
 }

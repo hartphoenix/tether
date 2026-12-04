@@ -39,9 +39,9 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   expect(calls.every(args => args.includes(options.home))).toBe(true);
   plugins[0]!.path = "/personal/plugin";
   await expect(setupPaseo(host, options)).rejects.toThrow("unmanaged");
-  expect(await removeManagedPaseo(host, options)).toBe(false);
+  expect(await removeManagedPaseo(host, options)).toEqual({ removed: false });
   plugins[0]!.path = path;
-  expect(await removeManagedPaseo(host, options)).toBe(true);
+  expect(await removeManagedPaseo(host, options)).toEqual({ removed: true });
   expect((await Bun.file(join(import.meta.dir, "../integrations/paseo/paseo-plugin.json")).json()).requirements.paseo).not.toContain("<");
   // Every version from the minimum installs with a note unless it is the tested one; only a known older version is refused.
   for (const version of ["0.11.2", "0.18.1", "0.19.0", "1.0.0-beta.1", null]) {

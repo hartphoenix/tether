@@ -60,7 +60,7 @@ test("uninstall reports the first removed launcher if removing the second fails"
   `);
   expect(result.firstExists).toBe(false);
   expect(result.secondExists).toBe(true);
-  expect(result.result).toMatchObject({ exitCode: 1, response: { command: "uninstall", error: { code: "EACCES", details: { outcome: "partially_applied", completed: [{ step: "command_removed" }] } } } });
+  expect(result.result).toMatchObject({ exitCode: 1, response: { command: "uninstall", error: { code: "EACCES", details: { outcome: "partially_applied", completed: [{ step: "login_item_removed" }, { step: "command_removed" }] } } } });
 });
 
 test("uninstall finishes when an agent host it set up is gone from PATH, naming how to remove that plugin", async () => {
@@ -85,6 +85,61 @@ test("uninstall finishes when an agent host it set up is gone from PATH, naming 
   expect(result.commandExists).toBe(false);
   expect(result.result.exitCode).toBe(0);
   expect(result.result.response.data.message).toStartWith("Claude Code wasn't found on PATH, so its Tether plugin wasn't removed. Where Claude Code is installed, run `claude plugin uninstall tether@tether --scope user; claude plugin marketplace remove tether`. ");
+});
+
+/** A managed installation in `root`: both command links, the login item stubbed, legacy Wave widgets off. */
+const installed = `
+  const release = join(root,"releases","v1"), bin=join(root,"bin");
+  await fs.mkdir(join(release,"integrations","paseo"),{recursive:true}); await fs.mkdir(bin);
+  await fs.symlink(release,join(root,"current"));
+  await fs.writeFile(join(root,"install.json"),JSON.stringify({binDirectory:bin}));
+  for(const name of ["tether","mdreview"]) {await fs.writeFile(join(release,name),"fixture");await fs.symlink(join(root,"current",name),join(bin,name));}
+  process.env.TETHER_INSTALL_ROOT=release;
+  mock.module(modulePath("src/hosts/wave-cleanup.ts"),()=>({uninstallWave:async()=>{throw new Error("Must not uninstall legacy widgets");},removeWaveWidgets:async()=>[]}));
+  const startup = await import(modulePath("src/cli/startup.ts"));
+  mock.module(modulePath("src/cli/startup.ts"), () => ({ ...startup, disableStartup: async () => ({ enabled: false, unloaded: true }) }));
+  const exists = path => fs.lstat(path).then(()=>true,()=>false);
+`;
+
+test("uninstall leaves a command link that points elsewhere, removes the rest, and names the link", async () => {
+  const result = await isolated(`${installed}
+    await fs.unlink(join(bin,"tether")); await fs.writeFile(join(root,"other"),"another tether"); await fs.symlink(join(root,"other"),join(bin,"tether"));
+    const {runCli}=await import(modulePath("src/cli/main.ts"));
+    const {resolveConfig}=await import(modulePath("src/server/config.ts"));
+    const result=await runCli(["uninstall","--confirm"],{config:resolveConfig({runtimeDir:join(root,"runtime"),configDir:join(root,"config")})});
+    console.log(JSON.stringify({result,bin,tether:await fs.readlink(join(bin,"tether")),mdreview:await exists(join(bin,"mdreview")),current:await exists(join(root,"current"))}));
+  `);
+  expect(result.result.exitCode).toBe(0);
+  expect(result.tether).toEndWith("/other");
+  expect(result.mdreview).toBe(false);
+  expect(result.current).toBe(false);
+  expect(result.result.response.data.removedCommands).toEqual([`${result.bin}/mdreview`]);
+  expect(result.result.response.data.message).toStartWith(`${result.bin}/tether now points somewhere else, so uninstall left it. `);
+});
+
+test("uninstall while Paseo isn't running removes the rest and names the command that removes Tether's Paseo plugin", async () => {
+  const result = await isolated(`${installed}
+    // A stand-in Paseo CLI whose plugin list fails, as Paseo's does while Paseo isn't running.
+    const paseo = join(root,"Paseo CLI"), calls = join(root,"calls");
+    await fs.writeFile(paseo, ["#!/bin/sh", 'printf "[%s]" "$@" >> "' + calls + '"', 'echo >> "' + calls + '"', "exit 1"].join(String.fromCharCode(10)), { mode: 0o755 });
+    const discovery = await import(modulePath("src/cli/host-discovery.ts"));
+    mock.module(modulePath("src/cli/host-discovery.ts"), () => ({ ...discovery, discoverHosts: async () => [{ id: "paseo", installed: true, cli: paseo, version: "0.18.2", active: false, connected: false }] }));
+    const receipt = join(root,"paseo-installation.json");
+    await fs.writeFile(receipt, JSON.stringify({ path: join(root,"current","integrations","paseo"), home: join(root,"paseo home") }));
+    const {runCli}=await import(modulePath("src/cli/main.ts"));
+    const {resolveConfig}=await import(modulePath("src/server/config.ts"));
+    const result=await runCli(["uninstall","--confirm"],{config:resolveConfig({runtimeDir:join(root,"runtime"),configDir:join(root,"config")})});
+    // The named command pastes into a shell as written, spaces and all.
+    const named = result.response.data.message.match(/run \x60([^\x60]+)\x60/)[1];
+    await Bun.spawn(["/bin/sh", "-c", named]).exited;
+    console.log(JSON.stringify({result,root,paseo,calls:await fs.readFile(calls,"utf8"),receipt:await exists(receipt),tether:await exists(join(bin,"tether")),current:await exists(join(root,"current"))}));
+  `);
+  expect(result.result.exitCode).toBe(0);
+  expect(result.calls.trim().split("\n")).toEqual([`[plugin][ls][--home][${result.root}/paseo home][--json]`, `[plugin][remove][tether][--home][${result.root}/paseo home]`]);
+  expect(result.receipt).toBe(true);
+  expect(result.tether).toBe(false);
+  expect(result.current).toBe(false);
+  expect(result.result.response.data.message).toStartWith(`Paseo wasn't running, so Tether's plugin in Paseo wasn't removed. Open Paseo, then run \`'${result.paseo}' plugin remove tether --home '${result.root}/paseo home'\`. `);
 });
 
 test("a managed installation without update trust refuses before creating a backup", async () => {

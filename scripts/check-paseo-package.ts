@@ -54,7 +54,7 @@ try {
   assert.notEqual(upgraded.status, "failed");
   await run(executable, ["plugin", "disable", "tether", "--home", home, "--json"]);
   assert.equal((await setupPaseo(host, { root: next, home, run })).enabled, false);
-  assert.equal(await removeManagedPaseo(host, { root: next, home, run }), true);
+  assert.deepEqual(await removeManagedPaseo(host, { root: next, home, run }), { removed: true });
   console.log(`Paseo 0.18.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
 } catch (error) {
   checkFailed = true;
