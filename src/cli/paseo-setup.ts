@@ -5,6 +5,7 @@ import { runtimeRoot } from "../runtime-paths";
 import { discoverHosts, hostCommand, type HostInventory } from "./host-discovery";
 import { versionAtLeast } from "../hosts/version";
 import { writeUpdateState } from "../server/updates";
+import { shellWord } from "../hosts/routes/pull";
 import type { TetherConfig } from "../server/config";
 
 /** The plugin needs Paseo 0.11.2 APIs and is tested on 0.18.2. Any later release installs; Tether never sets an upper bound. */
@@ -122,8 +123,8 @@ export async function removeManagedPaseo(host: HostInventory, options: PaseoSetu
   try { plugins = JSON.parse(await run(host.cli, ["plugin", "ls", ...flags])); }
   catch (cause) {
     if ((cause as { code?: unknown }).code !== "host_command_failed") throw cause;
-    const cli = host.cli === Bun.which("paseo") ? "paseo" : host.cli;
-    const home = saved.home === join(homedir(), ".paseo") ? "" : ` --home ${saved.home}`;
+    const cli = host.cli === Bun.which("paseo") ? "paseo" : shellWord(host.cli);
+    const home = saved.home === join(homedir(), ".paseo") ? "" : ` --home ${shellWord(saved.home)}`;
     return { removed: false, kept: `Paseo wasn't running, so Tether's plugin in Paseo wasn't removed. Open Paseo, then run \`${cli} plugin remove tether${home}\`.` };
   }
   if (!plugins.some(plugin => plugin.id === "tether" && plugin.path === path)) return { removed: false };

@@ -12,7 +12,8 @@ export class PullRoute implements TurnRoute {
   deliver(signal: HostSignal): Promise<Receipt> { return this.delivery.deliverPull(signal); }
 }
 
-const shellWord = (value: string) => /^[\w:./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+/** A word that pastes into a shell as itself: bare when safe, otherwise single-quoted. */
+export const shellWord = (value: string) => /^[\w:./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 /** What an agent that pulls its Go is told once: the command that waits, with the ID Tether issued it when it has no session. */
 export function waitInstruction(doc: string, issuedAgent?: string): string {
   const command = `tether wait ${shellWord(doc)}${issuedAgent ? ` --agent ${shellWord(issuedAgent)}` : ""}`;
