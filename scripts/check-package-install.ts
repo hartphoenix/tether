@@ -1,6 +1,6 @@
 import "./no-system-browser";
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { publisherFixture } from "../tests/fixtures/publisher";
@@ -298,6 +298,9 @@ async function main() {
       await writeFile(join(cwd, `docs/releases/${version}.md`), `# Tether ${version}\n\nPackaged install test fixture.\n`);
     }
     await run([process.execPath, "install", "--frozen-lockfile"], { cwd, env });
+    // Older tags carry only the Bun license they shipped on; the fixture is built and run on this Bun, so its notice matches.
+    const license = `licenses/bun-${Bun.version}-LICENSE.md`;
+    if (!await exists(join(cwd, license))) await copyFile(join(repo, license), join(cwd, license));
     const candidate = join(scratch, version, "app");
     await run([process.execPath, "--no-env-file", "scripts/build-release.ts", candidate, version, trust], { cwd, env });
     return { candidate, archive: join(dirname(candidate), `tether-darwin-${process.arch}.tar.gz`) };
