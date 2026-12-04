@@ -5,9 +5,11 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { startDaemon } from "../src/server/server";
+import { controlRequest } from "../src/server/lifecycle";
+import type { TetherConfig } from "../src/server/config";
 
 /** An agent verb, as the agent's session calls it over HTTP. */
-const control = (daemon: { origin: string }, verb: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(JSON.stringify(value)); return value; });
+const control = (daemon: { config: TetherConfig }, verb: string, body: Record<string, unknown>) => controlRequest(daemon.config, `/control/${verb}`, body, { start: false });
 import { resolveConfig } from "../src/server/config";
 
 const directory = await mkdtemp("/tmp/tether-go-reader-");

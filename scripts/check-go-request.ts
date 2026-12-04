@@ -5,10 +5,11 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { chromium, webkit, type Page } from "playwright";
 import { startDaemon } from "../src/server/server";
-import { resolveConfig } from "../src/server/config";
+import { resolveConfig, type TetherConfig } from "../src/server/config";
+import { controlRequest } from "../src/server/lifecycle";
 import { carriedReview } from "../src/server/host-turns";
 
-const control = (daemon: { origin: string }, verb: string, body: Record<string, unknown>) => fetch(`${daemon.origin}/control/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(JSON.stringify(value)); return value; });
+const control = (daemon: { config: TetherConfig }, verb: string, body: Record<string, unknown>) => controlRequest(daemon.config, `/control/${verb}`, body, { start: false });
 const screenshots = process.env.TETHER_GO_REQUEST_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots, { recursive: true });
 

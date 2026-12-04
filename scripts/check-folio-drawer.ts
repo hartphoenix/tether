@@ -10,7 +10,7 @@ import { chromium, webkit } from 'playwright';
 import { createDaemon } from '../src/server/server';
 import { resolveConfig } from '../src/server/config';
 import { createWebBundleResponder } from '../src/web/bundle';
-import { controlRecentsLaunch } from '../src/server/lifecycle';
+import { controlRecentsLaunch, controlRequest } from '../src/server/lifecycle';
 import { runCli } from '../src/cli/main';
 import { builtInDesign, type CustomTheme } from '../src/shared/themes';
 
@@ -386,8 +386,7 @@ try {
   await reopened.close();
   // A local Codex without a listener stays unavailable, but its full reason is readable on the dot.
   const reason = 'The agent is not listening; run tether wait';
-  const added = await fetch(`${daemon.origin}/control/add`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ doc: `id:${grants[1]!.documentId}`, agent: 'codex:reason-fixture', hostId: 'tether:terminal' }) });
-  assert.equal(added.status, 200);
+  await controlRequest(config, '/control/add', { doc: `id:${grants[1]!.documentId}`, agent: 'codex:reason-fixture', hostId: 'tether:terminal' }, { start: false });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   const unavailableDot = drawer.locator('.wm-turn-agent[data-state="unavailable"] .wm-turn-button').last();
   await unavailableDot.waitFor();
