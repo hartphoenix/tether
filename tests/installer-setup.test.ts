@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readdir, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile, symlink, rm, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { discoverHosts, type HostInventory } from "../src/cli/host-discovery";
-import { setupPaseo, reloadManagedPaseo, removeManagedPaseo } from "../src/cli/paseo-setup";
+import { setupPaseo, reloadManagedPaseo, reloadForUpdate, removeManagedPaseo } from "../src/cli/paseo-setup";
+import type { TetherConfig } from "../src/server/config";
 import { resolveConfig } from "../src/server/config";
 
 const directories: string[] = [];
@@ -66,7 +67,7 @@ test("after converting an older store, Paseo's copy of this installation's plugi
   expect(await reloadManagedPaseo(undefined, options)).toBe("Paseo: not installed, so there was no plugin to reload.");
   expect(await reloadManagedPaseo({ ...host, cli: null }, options)).toBe("Paseo: not installed, so there was no plugin to reload.");
   // Paseo's daemon isn't running: its plugin list fails.
-  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: not running, so Tether's plugin wasn't reloaded. Reload it in Paseo's Settings → Plugins when you next open Paseo.");
+  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: not running. Tether's plugin loads the new code when Paseo next starts.");
   plugins = [];
   expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.");
   plugins = [{ id: "tether", path: "/personal/plugin", enabled: true, status: "running" }];
@@ -77,6 +78,51 @@ test("after converting an older store, Paseo's copy of this installation's plugi
   plugins = [{ id: "tether", path, enabled: true, status: "running" }];
   expect(await reloadManagedPaseo(host, options)).toBe("Paseo: reloaded Tether's plugin.");
   expect(calls.at(-1)).toEqual(["plugin", "reload", "tether", "--home", options.home, "--json"]);
+});
+
+test("every update reloads the plugin Tether added to a running Paseo, records it for doctor, and leaves a turned-off plugin alone", async () => {
+  const base = await temporary(), root = join(base, "releases/two"), path = join(base, "current/integrations/paseo"), paseoHome = join(base, "paseo");
+  await mkdir(join(root, "integrations/paseo"), { recursive: true }); await symlink(root, join(base, "current"));
+  await writeFile(join(root, "release.json"), '{"version":"0.2.1"}');
+  const config = { configDir: join(base, "config") } as TetherConfig;
+  await mkdir(config.configDir);
+  // A stand-in Paseo CLI: its plugin list fails while "Paseo" isn't running, as the real one's does, and it logs each call.
+  const cli = join(base, "paseo-cli"), plugins = join(base, "plugins.json"), log = join(base, "calls.log");
+  await writeFile(cli, `#!/bin/sh\necho "$*" >> '${log}'\n[ -f '${plugins}' ] || exit 1\ncase "$2" in ls) cat '${plugins}';; reload) echo '{"id":"tether","enabled":true,"status":"running"}';; *) exit 3;; esac\n`);
+  await chmod(cli, 0o755);
+  const discover = async () => [{ id: "paseo" as const, cli, version: "0.18.2", installed: true, active: false, connected: false }];
+  const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+  const recorded = async () => JSON.parse(await readFile(join(config.configDir, "updates.json"), "utf8")).paseoReload;
+
+  // Tether never added the plugin: nothing is asked of Paseo.
+  expect(await reloadForUpdate(config, { root, discover })).toBeNull();
+  await writeFile(join(base, "paseo-installation.json"), JSON.stringify({ path, home: paseoHome }));
+  // Paseo not running: the update still succeeds and says nothing more is needed.
+  expect(await reloadForUpdate(config, { root, discover })).toBe("Paseo: not running. Tether's plugin loads the new code when Paseo next starts.");
+  // Turned off: listed, never reloaded or turned on.
+  await writeFile(plugins, JSON.stringify([{ id: "tether", path, enabled: false, status: "disabled" }]));
+  expect(await reloadForUpdate(config, { root, discover })).toBe("Paseo: Tether's plugin is turned off; left as it is.");
+  expect((await calls()).filter(call => !call.startsWith("plugin ls"))).toEqual([]);
+  // Running and on: reloaded in the Paseo home setup recorded, and the result kept for doctor.
+  await writeFile(plugins, JSON.stringify([{ id: "tether", path, enabled: true, status: "running" }]));
+  expect(await reloadForUpdate(config, { root, discover })).toBe("Paseo: reloaded Tether's plugin.");
+  expect((await calls()).at(-1)).toBe(`plugin reload tether --home ${paseoHome} --json`);
+  expect(await recorded()).toMatchObject({ version: "0.2.1", line: "Paseo: reloaded Tether's plugin." });
+  // TETHER_SETUP_SKIP stops the reload; a failed reload is reported, not thrown.
+  const before = (await calls()).length;
+  expect(await reloadForUpdate(config, { root, discover, skip: ["paseo_plugin"] })).toBe("Paseo: skipped, as TETHER_SETUP_SKIP asks.");
+  expect((await calls()).length).toBe(before);
+  expect(await reloadForUpdate(config, { root, discover: async () => { throw new Error("discovery broke"); } })).toBe("Paseo: couldn't reload Tether's plugin. discovery broke Reload it in Paseo's Settings → Plugins.");
+});
+
+test("a source checkout's update never reloads Paseo's plugin", async () => {
+  const previous = process.env.TETHER_INSTALL_ROOT;
+  delete process.env.TETHER_INSTALL_ROOT;
+  try {
+    let discovered = false;
+    expect(await reloadForUpdate({ configDir: await temporary() } as TetherConfig, { discover: async () => { discovered = true; return []; } })).toBeNull();
+    expect(discovered).toBe(false);
+  } finally { if (previous !== undefined) process.env.TETHER_INSTALL_ROOT = previous; }
 });
 
 test("bare CLI reads the saved default profile, with explicit and environment overrides", async () => {

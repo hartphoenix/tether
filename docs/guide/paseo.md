@@ -24,7 +24,7 @@ tether setup
 
 Paseo plugins run trusted, unsandboxed code, so setup leaves Paseo's global plugin switch alone. Turn it on in **Settings → Plugins** when you're ready. Disable other chat annotation plugins before using Tether's.
 
-After a Tether update, reload the plugin in **Settings → Plugins** to load the new code. An update never turns on a disabled plugin. `tether paseo status` reports whether the plugin is connected.
+A Tether update reloads the plugin in a running Paseo, so it runs the new code; when Paseo isn't running, it loads the new code when it next starts. An update never turns on a disabled plugin. If Tether's panel misbehaves, reload the plugin in **Settings → Plugins**. `tether paseo status` reports whether the plugin is connected.
 
 An agent that was open before setup doesn't have Tether's tools. Right-click its tab and choose **Reload agent** (in Paseo 0.18.2), or start a new agent.
 

@@ -362,6 +362,18 @@ test("doctor labels a missing guide", async () => {
   expect(report.some(line => line.includes("undefined"))).toBe(false);
 });
 
+test("doctor ends with what the last update's Paseo reload did, dated as history", async () => {
+  const { runCli } = await import("../src/cli/main");
+  const { writeUpdateState } = await import("../src/server/updates");
+  const f = await fakeHome();
+  await mkdir(f.config.configDir, { recursive: true });
+  await writeUpdateState(f.config, { paseoReload: { at: "2026-12-03T10:00:00.000Z", version: "0.2.1", line: "Paseo: reloaded Tether's plugin." } });
+  const result = await runCli(["doctor"], { config: f.config, harnessSetup: f.options });
+  if (!result.response.ok) throw new Error(JSON.stringify(result.response.error));
+  const { report } = result.response.data as { report: string[] };
+  expect(report.slice(-2)).toEqual(["On 2026-12-03, the update to 0.2.1 did this (history, not the current state):", "  Paseo: reloaded Tether's plugin."]);
+});
+
 test("doctor reports a missing host without reporting its last contact", async () => {
   const { runCli } = await import("../src/cli/main");
   const f = await fakeHome();

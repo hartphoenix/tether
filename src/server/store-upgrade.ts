@@ -6,8 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { conversionLeftovers, convertStore, failureReason, failureReport, storeIntact, type Progress } from "../../scripts/convert-store";
 import { olderStoreFormat, readStoreUpgrade, StoreNeedsConversionError, writeStoreUpgrade, type ConversionFailure, type SetupFailure } from "../storage/conversion";
 import { bundleReport, reconcileBundle, reloadLine } from "../cli/bundle";
-import { discoverHosts } from "../cli/host-discovery";
-import { reloadManagedPaseo } from "../cli/paseo-setup";
+import { reloadAfterUpdate } from "../cli/paseo-setup";
 import type { TetherConfig } from "./config";
 
 /**
@@ -93,15 +92,9 @@ export async function finishStoreUpgrade(config: TetherConfig, port: number, opt
     }
     report.push(...bundleReport(outcomes));
     // Paseo not installed, not running, or without Tether's plugin is reported; only a reload that fails is a failure.
-    if (skip?.includes("paseo_plugin")) report.push("Paseo: skipped, as TETHER_SETUP_SKIP asks.");
-    else {
-      try { report.push(await reloadManagedPaseo((await discoverHosts()).find(host => host.id === "paseo"))); }
-      catch (cause) {
-        const message = `Paseo: couldn't reload Tether's plugin. ${(cause as Error).message}`;
-        report.push(`${message} Reload it in Paseo's Settings → Plugins.`);
-        failures.push({ host: "paseo", message });
-      }
-    }
+    const paseo = await reloadAfterUpdate({ skip });
+    report.push(paseo.line);
+    if (paseo.failure) failures.push({ host: "paseo", message: paseo.failure });
     report.push(reloadLine);
   }
   await writeStoreUpgrade(config, { state: "done", at: new Date().toISOString(), backup: record.backup, report, ...(failures.length ? { failures } : {}) });

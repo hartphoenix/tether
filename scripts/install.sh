@@ -94,12 +94,8 @@ if [ -f "$destination/lib/migrate-startup.js" ]; then
 fi
 echo "Installed Tether: $destination"
 case ":$PATH:" in *":$bin_directory:"*) ;; *) echo "To use tether in this shell: export PATH=\"$bin_directory:\$PATH\"" ;; esac
-if [ "$first_install" = 0 ]; then
-  if [ -f "$install_root/paseo-installation.json" ]; then
-    echo 'Paseo plugin updated on disk. Reload Tether in Paseo Settings > Plugins when ready; disabled plugins remain disabled.'
-  fi
-  exit 0
-fi
+# An update's report, including the Paseo plugin's reload, came from update-agent-skills.js above.
+if [ "$first_install" = 0 ]; then exit 0; fi
 # Setup reports what it changed; one failed part never stops the rest or this installation.
 setup_output=$("$install_root/current/tether" setup) || true
 "$destination/runtime/bun" --no-env-file -e '
