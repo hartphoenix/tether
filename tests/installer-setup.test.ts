@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readdir, readFile, writeFile, symlink, rm, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { discoverHosts, type HostInventory } from "../src/cli/host-discovery";
-import { setupPaseo, reloadManagedPaseo, reloadForUpdate, removeManagedPaseo } from "../src/cli/paseo-setup";
+import { setupPaseo, reloadManagedPaseo, reloadForUpdate, reloadAfterUpdate, paseoPluginStatus, removeManagedPaseo } from "../src/cli/paseo-setup";
 import type { TetherConfig } from "../src/server/config";
 import { resolveConfig } from "../src/server/config";
 
@@ -113,6 +113,35 @@ test("every update reloads the plugin Tether added to a running Paseo, records i
   expect(await reloadForUpdate(config, { root, discover, skip: ["paseo_plugin"] })).toBe("Paseo: skipped, as TETHER_SETUP_SKIP asks.");
   expect((await calls()).length).toBe(before);
   expect(await reloadForUpdate(config, { root, discover: async () => { throw new Error("discovery broke"); } })).toBe("Paseo: couldn't reload Tether's plugin. discovery broke Reload it in Paseo's Settings → Plugins.");
+});
+
+test("the first start's reload and doctor's Paseo check use the Paseo home setup recorded, whatever PASEO_HOME is now", async () => {
+  const base = await temporary(), root = join(base, "releases/two"), path = join(base, "current/integrations/paseo"), recorded = join(base, "recorded-paseo");
+  await mkdir(join(root, "integrations/paseo"), { recursive: true }); await symlink(root, join(base, "current"));
+  await writeFile(join(base, "paseo-installation.json"), JSON.stringify({ path, home: recorded }));
+  const host: HostInventory = { id: "paseo", cli: "/fake/paseo", version: "0.18.2", installed: true, active: false, connected: false };
+  const calls: string[][] = [];
+  const run = async (_exe: string, args: string[]) => {
+    calls.push(args);
+    // Tether's plugin lives only in the recorded home.
+    const listed = args[args.indexOf("--home") + 1] === recorded ? [{ id: "tether", path, enabled: true, status: "running" }] : [];
+    if (args[1] === "ls") return JSON.stringify(listed);
+    if (args[1] === "reload") return JSON.stringify(listed[0]);
+    throw new Error("Unexpected mutation");
+  };
+  const saved = { home: process.env.PASEO_HOME, root: process.env.TETHER_INSTALL_ROOT };
+  delete process.env.PASEO_HOME;
+  process.env.TETHER_INSTALL_ROOT = root;
+  try {
+    // As the first start after converting calls it: no root and no home.
+    expect(await reloadAfterUpdate({ run, discover: async () => [host] })).toEqual({ line: "Paseo: reloaded Tether's plugin." });
+    expect(calls.at(-1)).toEqual(["plugin", "reload", "tether", "--home", recorded, "--json"]);
+    expect(await paseoPluginStatus(host, { root, run })).toBe(true);
+    expect(calls.at(-1)).toEqual(["plugin", "ls", "--home", recorded, "--json"]);
+  } finally {
+    if (saved.home === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = saved.home;
+    if (saved.root === undefined) delete process.env.TETHER_INSTALL_ROOT; else process.env.TETHER_INSTALL_ROOT = saved.root;
+  }
 });
 
 test("a source checkout's update never reloads Paseo's plugin", async () => {

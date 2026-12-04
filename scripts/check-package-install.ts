@@ -1,11 +1,12 @@
 import "./no-system-browser";
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { publisherFixture } from "../tests/fixtures/publisher";
 import { fakeAgentHosts } from "../tests/fake-agent-hosts";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
+import { localDay } from "../src/server/updates";
 
 const repo = resolve(import.meta.dir, "..");
 const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -246,7 +247,7 @@ async function checkUpdate(baseline: Package, update: Install) {
     assert.deepEqual(doctor.bundle.differences, []);
     assert(setupNotice.prompt.endsWith("You're done when `tether doctor` says everything Tether installs is in place."));
     assert(doctor.report.includes("Everything Tether installs is in place."));
-    const history = doctor.report.indexOf(`On ${upgrade.at.slice(0, 10)}, the update from the earlier version did this (history, not the current state):`);
+    const history = doctor.report.indexOf(`On ${localDay(upgrade.at)}, the update from the earlier version did this (history, not the current state):`);
     assert.deepEqual(doctor.report.slice(history + 1), upgrade.report.map(line => `  ${line}`));
     const agent = async <T>(...args: string[]): Promise<T> =>
       JSON.parse(await run([update.executable, ...args], {
@@ -298,6 +299,9 @@ async function main() {
       await writeFile(join(cwd, `docs/releases/${version}.md`), `# Tether ${version}\n\nPackaged install test fixture.\n`);
     }
     await run([process.execPath, "install", "--frozen-lockfile"], { cwd, env });
+    // Older tags carry only the Bun license they shipped on; the fixture is built and run on this Bun, so its notice matches.
+    const license = `licenses/bun-${Bun.version}-LICENSE.md`;
+    if (!await exists(join(cwd, license))) await copyFile(join(repo, license), join(cwd, license));
     const candidate = join(scratch, version, "app");
     await run([process.execPath, "--no-env-file", "scripts/build-release.ts", candidate, version, trust], { cwd, env });
     return { candidate, archive: join(dirname(candidate), `tether-darwin-${process.arch}.tar.gz`) };

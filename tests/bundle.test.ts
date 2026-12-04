@@ -397,11 +397,16 @@ test("doctor ends with what the last update's Paseo reload did, dated as history
   const { writeUpdateState } = await import("../src/server/updates");
   const f = await fakeHome();
   await mkdir(f.config.configDir, { recursive: true });
-  await writeUpdateState(f.config, { paseoReload: { at: "2026-12-03T10:00:00.000Z", version: "0.2.1", line: "Paseo: reloaded Tether's plugin." } });
-  const result = await runCli(["doctor"], { config: f.config, harnessSetup: f.options });
-  if (!result.response.ok) throw new Error(JSON.stringify(result.response.error));
-  const { report } = result.response.data as { report: string[] };
-  expect(report.slice(-2)).toEqual(["On 2026-12-03, the update to 0.2.1 did this (history, not the current state):", "  Paseo: reloaded Tether's plugin."]);
+  // Early on 4 December in UTC is still 3 December in the user's time zone: the date is the user's own.
+  await writeUpdateState(f.config, { paseoReload: { at: "2026-12-04T02:00:00.000Z", version: "0.2.1", line: "Paseo: reloaded Tether's plugin." } });
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  try {
+    const result = await runCli(["doctor"], { config: f.config, harnessSetup: f.options });
+    if (!result.response.ok) throw new Error(JSON.stringify(result.response.error));
+    const { report } = result.response.data as { report: string[] };
+    expect(report.slice(-2)).toEqual(["On 2026-12-03, the update to 0.2.1 did this (history, not the current state):", "  Paseo: reloaded Tether's plugin."]);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });
 
 test("doctor reports a missing host without reporting its last contact", async () => {

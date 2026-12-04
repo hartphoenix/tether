@@ -23,7 +23,7 @@ import { bundleDoctor, bundleReport, reconcileBundle, removeBundle, reloadLine, 
 import { agentSetupGuidance, hostPreference, readHostPreference, releaseNotesDocument, saveHostPreference, welcomeGuide, type HostPreference } from "./setup";
 import { backupState, restoreState } from "./backup";
 import { installVerifiedRelease, readUpdateTrust } from "../releases/verified-update";
-import { readUpdateState, UpdateService, writeUpdateState } from "../server/updates";
+import { localDay, readUpdateState, UpdateService, writeUpdateState } from "../server/updates";
 import { discoverHosts } from "./host-discovery";
 import { removeManagedPaseo } from "./paseo-setup";
 import { ISSUED_AGENT, ISSUED_AGENT_CLI } from "../server/agent-news";
@@ -380,8 +380,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           ...bundle.notFound,
           ...bundle.hosts.filter(item => item.state !== "not_found").map(item => item.message),
           // Last, and dated: what the update did then. A step that failed then is current only if a difference above says so.
-          ...(upgrade?.state === "done" ? [`On ${upgrade.at.slice(0, 10)}, the update from the earlier version did this (history, not the current state):`, ...upgrade.report.map(line => `  ${line}`)] : []),
-          ...(paseoReload ? [`On ${paseoReload.at.slice(0, 10)}, the update${paseoReload.version ? ` to ${paseoReload.version}` : ""} did this (history, not the current state):`, `  ${paseoReload.line}`] : []),
+          ...(upgrade?.state === "done" ? [`On ${localDay(upgrade.at)}, the update from the earlier version did this (history, not the current state):`, ...upgrade.report.map(line => `  ${line}`)] : []),
+          ...(paseoReload ? [`On ${localDay(paseoReload.at)}, the update${paseoReload.version ? ` to ${paseoReload.version}` : ""} did this (history, not the current state):`, `  ${paseoReload.line}`] : []),
         ],
         cmux: (await runCli(["cmux", "status"], dependencies)).response,
       }), exitCode: 0 };
