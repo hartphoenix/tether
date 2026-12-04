@@ -92,6 +92,40 @@ test("CLI registration, reader events, idempotent sends and adapter receipts use
   } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test("a Go carrying chat annotations, requeued as proven absent, is claimed again and delivers them once", async () => {
+  const directory = await mkdtemp("/tmp/tether-requeue-http-"), path = join(directory, "document.md");
+  await writeFile(path, "# Test\n");
+  const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  await daemon.ready;
+  const post = async (route: string, input: object) => {
+    const response = await fetch(`${daemon.origin}/control/${route}`, { method: "POST", headers: { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" }, body: JSON.stringify(input) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(JSON.stringify(result));
+    return result as any;
+  };
+  const chat = (operation: object) => post("chat", { host: "host", agent: "agent", operation });
+  try {
+    const { token } = await post("turn/adapter", { action: "lease", hostId: "host", instance: "worker" });
+    expect((await runCli(["add", path, "--name", "Requeue test"], { config, env: { PASEO_AGENT_ID: "agent", TETHER_PASEO_HOST_ID: "host" } })).exitCode).toBe(0);
+    await chat({ kind: "save", draft: { id: "draft", quote: "quoted", feedback: "noted" } });
+    const sent = await post("turn/send", { path, agentId: "paseo:agent", operationId: "requeue-operation" });
+    const receipt = (action: string) => post("turn/adapter", { action, hostId: "host", token, signalId: sent.signalId, position: { epoch: "session", seq: 0 } });
+    expect((await chat({ kind: "read" })).submission).toMatchObject({ id: sent.signalId, state: "prepared" });
+    await receipt("claim");
+    expect((await chat({ kind: "read" })).submission.state).toBe("dispatching");
+    await receipt("requeue");
+    expect((await chat({ kind: "read" })).submission).toMatchObject({ state: "prepared", messageId: null });
+    await receipt("claim");
+    expect((await chat({ kind: "read" })).submission).toMatchObject({ state: "dispatching", messageId: sent.signalId });
+    await receipt("accepted");
+    expect(await chat({ kind: "read" })).toMatchObject({ drafts: [], submission: null });
+    expect((await post("turn/status", { path })).agents[0].state).toBe("underway");
+    // Delivered once: the annotation can't be saved again under its ID.
+    await expect(chat({ kind: "save", draft: { id: "draft", quote: "quoted", feedback: "again" } })).rejects.toThrow("was delivered");
+  } finally { await daemon.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test("an add from a Paseo session whose host Tether can't find says so, and still adds the document", async () => {
   const directory = await mkdtemp("/tmp/tether-register-http-");
   const config = resolveConfig({ profile: "register-test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });

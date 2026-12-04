@@ -1118,6 +1118,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const scope = { host: signal.hostId, agent: (signal.recipientId ?? signal.agentId).slice(6) };
       const submission = chatStore.operate({ ...scope, operation: { kind: "read" } }).submission;
       if (submission?.id === signal.signalId) {
+        if (body.action === "requeue") chatStore.requeued(scope.host, scope.agent, signal.signalId);
         if (body.action === "claim") chatStore.operate({ ...scope, operation: { kind: "dispatch", id: signal.signalId, messageId: signal.signalId, text: signal.text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } } });
         if (body.action === "accepted") chatStore.operate({ ...scope, operation: { kind: "accepted", id: signal.signalId, messageId: signal.signalId } });
       }

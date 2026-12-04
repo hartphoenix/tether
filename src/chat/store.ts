@@ -112,6 +112,20 @@ export class ChatStore {
       return this.read(scope);
     })();
     if (op.kind === "read" || op.kind === "wait") return result;
+    return this.changed(scope);
+  }
+  /**
+   * A Go's send was proven absent and requeued: its submission may be dispatched again. Server-only;
+   * a composer send whose delivery is uncertain keeps refusing a retry.
+   */
+  requeued(host: string, agent: string, id: string): void {
+    const scope = JSON.stringify([host, agent]), pending = this.read(scope).submission;
+    if (pending?.id !== id || pending.state !== "dispatching") return;
+    pending.state = "prepared"; pending.messageId = null; pending.wire = null;
+    this.db.query("UPDATE chat_submissions SET payload=? WHERE scope=? AND id=?").run(JSON.stringify(pending), scope, id);
+    this.changed(scope);
+  }
+  private changed(scope: string): ChatState {
     this.revisions.set(scope, (this.revisions.get(scope) ?? 0) + 1);
     for (const listener of [...this.listeners.get(scope) ?? []]) listener();
     return this.read(scope);
