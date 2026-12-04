@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { linkSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveConfig, type TetherConfig } from "../src/server/config";
 import { setDeliberateStop } from "../src/server/start-policy";
 import { setupNotice } from "../src/server/setup-notice";
 import { controlRequest, ensureDaemon, statusDaemon, stopDaemon, waitUntilStopped } from "../src/server/lifecycle";
-import { conversionCommand, olderStoreFormat, readStoreUpgrade } from "../src/storage/conversion";
+import { conversionCommand, olderStoreFormat, readStoreUpgrade, writeStoreUpgrade } from "../src/storage/conversion";
 
 const checkout = join(import.meta.dir, "..");
 const daemonEntry = join(checkout, "src/server/daemon.ts");
@@ -210,11 +210,23 @@ process.kill(process.pid, "SIGKILL");`);
   await rename(`${database}-wal`, `${database}-wal.before-conversion`);
   const listing = async () => (await readdir(config.configDir)).sort();
   const files = await listing();
+  // Records every statement on the store, whether or not this SQLite would refuse to read it.
+  const opened = join(root, "opened.log"), preload = join(root, "watch.ts");
+  await writeFile(preload, `import { Database } from "bun:sqlite";
+import { appendFileSync } from "node:fs";
+for (const name of ["query", "prepare", "exec", "run"]) {
+  const original = Database.prototype[name];
+  Database.prototype[name] = function (...args) {
+    if (String(this.filename).endsWith("/tether.sqlite")) appendFileSync(${JSON.stringify(opened)}, name + "\\n");
+    return original.apply(this, args);
+  };
+}`);
 
-  const refused = await ensureDaemon({ config, env }).catch(cause => cause);
+  const refused = await ensureDaemon({ config, env, command: [process.execPath, "--no-env-file", "--preload", preload, daemonEntry, "serve"] }).catch(cause => cause);
   expect(refused).toMatchObject({ code: "store_needs_conversion" });
   expect(refused.message).toContain("An earlier conversion was interrupted, and its files are still in the data folder. Nothing was replaced.");
-  // Nothing opened the store: no new WAL beside it.
+  // Nothing opened the store: no statement ran on it, and no new WAL is beside it.
+  expect(await Bun.file(opened).exists()).toBe(false);
   expect((await listing()).filter(name => name !== "conversion.json")).toEqual(files);
 
   const manual = Bun.spawnSync([process.execPath, "scripts/convert-store.ts", "--config", config.configDir], { cwd: checkout,
@@ -224,6 +236,30 @@ process.kill(process.pid, "SIGKILL");`);
   await ensureDaemon({ config, env });
   const folio = await controlRequest<{ files: { path: string }[] }>(config, "/control/folio/list", { view: "all" });
   expect(folio.files.map(file => file.path)).toContain(wal);
+});
+
+test("a start stopped after the converted store was in place, before the old one's link and WAL were removed, carries on to the setup", async () => {
+  const { root, config, path, env } = await oldStore();
+  const database = join(config.configDir, "tether.sqlite");
+  const at = new Date().toISOString();
+  await copyFile(database, join(root, "old.sqlite"));
+  const manual = Bun.spawnSync([process.execPath, "scripts/convert-store.ts", "--config", config.configDir], { cwd: checkout,
+    env: { ...env, TETHER_PROFILE: config.profile, TETHER_CONFIG_DIR: config.configDir, TETHER_RUNTIME_DIR: config.runtimeDir } });
+  expect(JSON.parse(manual.stdout.toString())).toMatchObject({ ok: true });
+  // What the stopped start left: the old store's link, now naming a file other than the store, and its WAL moved aside.
+  await rename(join(root, "old.sqlite"), `${database}.before-conversion`);
+  await writeFile(`${database}-wal.before-conversion`, "");
+  await writeStoreUpgrade(config, { state: "converting", at, setup: false });
+
+  started.push(config);
+  await ensureDaemon({ config, env });
+  const { files } = await controlRequest<{ files: { path: string }[] }>(config, "/control/folio/list", { view: "all" });
+  expect(files.map(file => file.path)).toEqual([path]);
+  let record = await readStoreUpgrade(config);
+  for (let attempt = 0; record?.state !== "done" && attempt < 50; attempt++) { await Bun.sleep(100); record = await readStoreUpgrade(config); }
+  expect(record).toMatchObject({ state: "done", backup: join(root, (await backups(root))[0]!) });
+  expect(record?.state === "done" && record.report).toEqual(expect.arrayContaining([
+    "Conversion cleanup left tether.sqlite-wal.before-conversion.", "Conversion cleanup left tether.sqlite.before-conversion."]));
 });
 
 test("an older store in WAL mode whose WAL is missing converts at the start instead of being refused", async () => {

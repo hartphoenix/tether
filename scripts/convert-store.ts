@@ -842,6 +842,15 @@ const notPutBack = "The conversion could not put the old store back, and its fil
 export function conversionLeftovers(directory: string): string[] {
   return (fileInfo(directory) ? readdirSync(directory) : []).filter(name => name.startsWith(beforeConversion) || name === walBeforeConversion).sort();
 }
+
+/**
+ * Whether an interrupted conversion moved the old store's WAL aside while the old store may still be at its path
+ * (its link names the same file, or is gone). Told from the files alone: an open there, even read-only, may start
+ * a new WAL that the conversion command can't put the old one back over.
+ */
+export function walMovedAside(directory: string): boolean {
+  return !!fileInfo(join(directory, walBeforeConversion)) && oldStoreInPlace(join(directory, beforeConversion), join(directory, databaseName));
+}
 const liveSidecars = ["-wal", "-journal"];
 const writtenSuffix = ".written-during-conversion";
 const writtenDuringPromotion = (kept: string[]) => `Another program wrote to Tether's data while the conversion was replacing it. Nothing was replaced, and the data is as it was before. What that program wrote is kept in the data folder as ${kept.join(" and ")}. Quit every program that uses Tether's data before converting again.`;

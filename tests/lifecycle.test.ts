@@ -116,8 +116,10 @@ test("startup lock ownership releases when a launcher crashes", async () => {
   const config = resolveConfig({ runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
   const module = new URL("../src/server/config.ts", import.meta.url).pathname;
   const script = `import { acquireStartupLock } from ${JSON.stringify(module)};
-    const lock = await acquireStartupLock(${JSON.stringify(config)});
-    console.log('locked'); setInterval(() => {}, 1000);`;
+    // Held in a global: Bun closes an unreachable FileHandle at garbage collection, which would release the lock.
+    // The collection is forced, so a handle held only in an unused binding fails here every time.
+    globalThis.lock = await acquireStartupLock(${JSON.stringify(config)});
+    Bun.gc(true); console.log('locked'); setInterval(() => {}, 1000);`;
   const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
   try {
     const reader = child.stdout.getReader();
