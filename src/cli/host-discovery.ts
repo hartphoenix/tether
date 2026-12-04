@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 export type HostInventory = { id: "paseo" | "cmux"; installed: boolean; cli: string | null; version: string | null; active: boolean; connected: boolean | null };
 export async function exists(path: string): Promise<boolean> { return stat(path).then(() => true, () => false); }
+/** The version a host app or CLI reports, or null. */
+export function reportedVersion(output: string): string | null { return output.match(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/)?.[0] ?? null; }
 
 /** Bounded subprocesses without a shell; output is never forwarded from host tools. */
 export async function hostCommand(executable: string, args: string[]): Promise<string> {
@@ -38,7 +40,7 @@ export async function discoverHosts(options: { home?: string; applicationRoots?:
     let version: string | null = null;
     try {
       const output = app ? await run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", join(app, "Contents/Info.plist")]) : cli ? await run(cli, ["--version"]) : "";
-      version = output.match(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/)?.[0] ?? null;
+      version = reportedVersion(output);
     } catch { /* Installed and callable are separate facts. */ }
     const installed = Boolean(app || cli || spec.active);
     return { id: spec.id, installed, cli, version, active: spec.active, connected: spec.connected };

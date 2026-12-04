@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { setupPaseo, removeManagedPaseo } from "../src/cli/paseo-setup";
+import { reportedVersion } from "../src/cli/host-discovery";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
 
-const candidate = resolve(process.argv[2] ?? ""), executable = process.argv[3];
-if (!process.argv[2] || !executable) throw new Error("Usage: bun scripts/check-paseo-package.ts <candidate-directory> <paseo-cli>");
+// An expected version guards a fetched CLI against a registry quietly resolving a different release.
+const candidate = resolve(process.argv[2] ?? ""), executable = process.argv[3], expected = process.argv[4];
+if (!process.argv[2] || !executable) throw new Error("Usage: bun scripts/check-paseo-package.ts <candidate-directory> <paseo-cli> [expected-version]");
 const base = await mkdtemp(join(tmpdir(), "paseo-pkg-")), home = join(base, "paseo"), root = join(base, "installation/releases/one");
 const env = { HOME: join(base, "user"), PATH: `${root}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: base, PASEO_HOME: home, TETHER_SETUP_SKIP: "login_item,paseo_plugin", TETHER_PROFILE: "paseo-package-check", TETHER_CONFIG_DIR: join(base, "tether-config"), TETHER_RUNTIME_DIR: join(base, "tether-runtime"), TETHER_SUPPRESS_BROWSER: "1" };
 const configPath = join(home, "config.json");
@@ -21,7 +23,6 @@ async function run(exe: string, args: string[]) {
   } finally { clearTimeout(timer); }
 }
 const daemon = (...args: string[]) => run(executable, ["daemon", ...args, "--home", home]);
-const host = { id: "paseo" as const, installed: true, cli: executable, version: "0.18.2", active: false, connected: false };
 let started = false;
 let checkFailed = false;
 try {
@@ -30,7 +31,10 @@ try {
   await cp(candidate, root, { recursive: true });
   await symlink(root, join(base, "installation/current"));
   await writeFile(configPath, JSON.stringify({ daemon: { listen: join(home, "daemon.sock") }, pluginsEnabled: false }));
-  assert.match(await run(executable, ["--version"]), /0\.18\.2/);
+  const version = reportedVersion(await run(executable, ["--version"]));
+  assert.ok(version, "The Paseo CLI reported no version.");
+  if (expected) assert.equal(version, expected);
+  const host = { id: "paseo" as const, installed: true, cli: executable, version, active: false, connected: false };
   started = true;
   await daemon("start", "--timeout", "30");
   const first = await setupPaseo(host, { root, home, run });
@@ -55,7 +59,7 @@ try {
   await run(executable, ["plugin", "disable", "tether", "--home", home, "--json"]);
   assert.equal((await setupPaseo(host, { root: next, home, run })).enabled, false);
   assert.deepEqual(await removeManagedPaseo(host, { root: next, home, run }), { removed: true });
-  console.log(`Paseo 0.18.2: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
+  console.log(`Paseo ${version}: packaged directory install, disabled-state preservation, runtime compilation/loading, current-pointer upgrade/reload, and removal passed.`);
 } catch (error) {
   checkFailed = true;
   throw error;

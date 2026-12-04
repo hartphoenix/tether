@@ -309,7 +309,7 @@ async function main() {
 
   async function checkPaseo(pkg: Package) {
     const override = process.env.TETHER_TEST_PASEO_CLI;
-    let executable: string;
+    let executable: string, expected: string[] = [];
     if (override) executable = resolve(override);
     else {
       const prefix = join(scratch, "paseo-cli");
@@ -318,8 +318,9 @@ async function main() {
       const entry = await realpath(join(prefix, "node_modules/.bin/paseo"));
       executable = join(prefix, "paseo");
       await writeFile(executable, `#!/bin/sh\nexec ${quote(node)} ${quote(entry)} "$@"\n`, { mode: 0o700 });
+      expected = ["0.18.2"];
     }
-    console.log(await run([process.execPath, "--no-env-file", "scripts/check-paseo-package.ts", pkg.candidate, executable], { env }));
+    console.log(await run([process.execPath, "--no-env-file", "scripts/check-paseo-package.ts", pkg.candidate, executable, ...expected], { env }));
   }
 
   const install = (name: string) => installation(scratch, name, browserCache);

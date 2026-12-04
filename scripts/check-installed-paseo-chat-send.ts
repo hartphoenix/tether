@@ -1,17 +1,19 @@
 import "./no-system-browser";
-/** Installed editor and native dispatch/queue functions, isolated from app/profile state. */
+/** Installed editor and native dispatch/queue functions, isolated from app/profile state.
+ * Optional argument: a Paseo web entry bundle, for checking a release other than the installed one.
+ * Paseo 0.19 queues on the host through `sendAgentMessage`; earlier releases queue in the client. */
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { installedPaseo } from './fixtures/installed-paseo';
 const selected = process.argv.find(a => a.startsWith('--engine='))?.slice(9);
 if (!selected) {
   for (const name of ['chromium', 'webkit']) {
-    const child = Bun.spawn([process.execPath, import.meta.path, `--engine=${name}`], { stdout: 'inherit', stderr: 'inherit', timeout: 60_000 });
+    const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), `--engine=${name}`], { stdout: 'inherit', stderr: 'inherit', timeout: 60_000 });
     assert.equal(await child.exited, 0, name);
   }
   process.exit(0);
 }
-const { source, ids } = await installedPaseo();
+const { source, ids } = await installedPaseo(process.argv.slice(2).find(a => !a.startsWith('--')));
 function moduleId(signature: string) {
   const matches = source.split('\n__d(').filter(body => body.includes(signature));
   assert.equal(matches.length, 1, `Installed boundary changed: ${signature}`);
@@ -34,6 +36,8 @@ try {
   await page.evaluate(async ({ ids, editor, actions, plugin }) => {
     const w = window as any, r = w.__r; r(ids.theme);
     const React = r(ids.react), { EditingTextInput } = r(editor), native = r(actions);
+    w.hostQueue = typeof native.enqueueComposerAgentMessage === 'function';
+    const uploadImages = async () => { await new Promise(resolve => setTimeout(resolve, 30)); return []; };
     w.paseoDesktop = {}; w.sent = []; w.optimistic = []; w.queues = new Map(); w.offline = false;
     w.saved = { drafts: [], submission: null }; w.agent = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const client = w.client = { async sendAgentMessage(agent: string, text: string, options: any) { w.sent.push({ agent, text, options }); }, async fetchAgentTimeline() { return { entries: [], hasOlder: false }; } };
@@ -48,9 +52,9 @@ try {
         if (!text.trim()) return;
         if (w.blockSend) { if (w.appendNext) ref.current.replaceText(text + 'later'); return; }
         ref.current.reset();
+        if (queue && w.hostQueue) { void native.enqueueComposerAgentMessage({ agentId: w.agent, text, attachments, client, uploadImages }); return; }
         if (queue) { native.queueComposerMessage({ agentId: w.agent, text, attachments, queue: q }); return; }
-        void native.dispatchComposerAgentMessage({ agentId: w.agent, text, attachments, client, activeTurnBehavior: p.defaultSendBehavior,
-          encodeImages: async () => { await new Promise(resolve => setTimeout(resolve, 30)); return []; },
+        void native.dispatchComposerAgentMessage({ agentId: w.agent, text, attachments, client, activeTurnBehavior: p.defaultSendBehavior, uploadImages,
           submission: { begin(_agent: string, message: any) { w.optimistic.push(message); }, accept() {}, reject() {} } });
       };
       return React.createElement('div', { 'data-testid': 'message-input-root' },
@@ -95,14 +99,19 @@ try {
     if (mode === 'Enter') await input.press('Enter');
     else if (mode === 'button') await page.getByRole('button', { name: 'Send', exact: true }).click();
     else await input.press('Control+Enter');
-    if (mode === 'alternate-queue') {
+    if (mode === 'alternate-queue' && await page.evaluate(() => (window as any).hostQueue)) {
+      await page.waitForFunction(() => (window as any).sent.at(-1).text.includes('note alternate-queue'));
+      const sent = await page.evaluate(() => (window as any).sent.at(-1));
+      assert.equal(sent.options.activeTurnBehavior, 'queue'); assert.equal(sent.options.attachments[0].id, 'fixture');
+      assert.equal((sent.text.match(/<chat-selection/g) ?? []).length, 1); assert.ok(!JSON.stringify(sent).includes('tether-annotation-batch'));
+    } else if (mode === 'alternate-queue') {
       await page.waitForFunction(() => (window as any).q.read((window as any).agent).length === 1);
       const row = await page.evaluate(() => (window as any).q.read((window as any).agent)[0]);
       assert.match(row.text, /note alternate-queue/);
       await page.evaluate(async actions => {
         const w = window as any, native = w.__r(actions), row = w.q.read(w.agent)[0];
         await native.sendQueuedComposerMessageNow({ agentId: w.agent, messageId: row.id, queue: w.q,
-          submitMessage: ({ text, attachments }: any) => native.dispatchComposerAgentMessage({ agentId: w.agent, text, attachments, client: w.client, activeTurnBehavior: 'interrupt', encodeImages: async () => [],
+          submitMessage: ({ text, attachments }: any) => native.dispatchComposerAgentMessage({ agentId: w.agent, text, attachments, client: w.client, activeTurnBehavior: 'interrupt', uploadImages: async () => [],
             submission: { begin(_agent: string, message: any) { w.optimistic.push(message); }, accept() {}, reject() {} } }) });
       }, actions);
       const sent = await page.evaluate(() => (window as any).sent.at(-1));
@@ -126,5 +135,6 @@ try {
   await input.fill('plain offline'); await input.press('Enter');
   await page.waitForFunction(() => (window as any).sent.at(-1).text === 'plain offline');
   assert.equal(await page.getByRole('button', { name: /Check status|Check acceptance|Restore queued batch/ }).count(), 0);
-  console.log(`PASS ${selected}: installed EditingTextInput live insertion, original Enter/button/alternate queue, native optimistic/transport equality, attachments, interruption behavior, immediate plain send offline.`);
+  const queuePath = await page.evaluate(() => (window as any).hostQueue) ? 'host queue' : 'client queue, Send now interrupts';
+  console.log(`PASS ${selected}: installed EditingTextInput live insertion, original Enter/button/alternate queue (${queuePath}), native optimistic/transport equality, attachments, immediate plain send offline.`);
 } finally { await browser.close(); server.stop(true); }
