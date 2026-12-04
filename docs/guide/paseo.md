@@ -22,7 +22,7 @@ tether setup
 ```
  Setup refuses only a Paseo older than 0.11.2. For any other version, it installs the plugin and notes when the version differs from the tested one. If you already have an unmanaged Tether plugin, setup keeps it and reports it for review.
 
-Paseo plugins run trusted, unsandboxed code, so setup leaves Paseo's global plugin switch alone. Turn it on in **Settings → Plugins** when you're ready. Disable other chat annotation plugins before using Tether's.
+Paseo plugins run trusted, unsandboxed code, so setup leaves Paseo's global plugin switch alone. Turn it on in **Settings → Plugins** when you're ready. Paseo 0.19 and later also ask once before running Tether's plugin in the app; choose **Allow**, or allow it later under **Settings → Plugins**. Until you do, Folio, Tether's panels and chat annotations don't appear, while Go still works. Disable other chat annotation plugins before using Tether's.
 
 A Tether update reloads the plugin in a running Paseo, so it runs the new code; when Paseo isn't running, it loads the new code when it next starts. An update never turns on a disabled plugin. If Tether's panel misbehaves, reload the plugin in **Settings → Plugins**. `tether paseo status` reports whether the plugin is connected.
 

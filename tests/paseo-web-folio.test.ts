@@ -417,7 +417,7 @@ test("reader and Folio launches are not interchangeable", async () => {
 });
 
 test("each attachment registers the guest with Paseo's browser bridge under one stable ID", async () => {
-  const registrations: Array<{ browserId: string; workspaceId: string; webContentsId: number }> = [];
+  const registrations: Array<{ browserId: string; workspaceId: string; webContentsId: number; partition: string }> = [];
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: { paseoDesktop: { browser: { registerAttachedBrowser: async (input: any) => { registrations.push(input); } } } } });
   try {
@@ -428,7 +428,9 @@ test("each attachment registers the guest with Paseo's browser bridge under one 
     guest.webContentsId = 41;
     guest.emit("did-attach");
     expect(registrations).toHaveLength(2);
-    expect(registrations[0]).toMatchObject({ workspaceId: "w1", webContentsId: 40 });
+    // Paseo 0.19 refuses a registration that doesn't name the guest's own partition.
+    expect(registrations[0]).toMatchObject({ workspaceId: "w1", webContentsId: 40, partition: "persist:paseo-browser" });
+    expect(guest.attributes).toContainEqual(["partition", registrations[0]!.partition]);
     // Paseo's automation RPC rejects our former prefixed IDs; UUID v4 is accepted.
     expect(registrations[0]!.browserId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     expect(registrations[1]).toEqual({ ...registrations[0]!, webContentsId: 41 });
