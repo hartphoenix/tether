@@ -13,20 +13,20 @@
 
 ## Install
 
-Packaged Tether includes a compiled plugin tested with Paseo 0.18.2. Older versions from 0.11.2 may work and aren't tested. The full Folio, reader panels and chat annotations need the Paseo desktop app, the Paseo daemon and Tether on the same Mac; Paseo's web and mobile clients show a basic document list.
+Packaged Tether includes a compiled plugin tested with Paseo 0.18.2 and 0.19.1. Older versions from 0.11.2 may work and aren't tested. The full Folio, reader panels and chat annotations need the Paseo desktop app, the Paseo daemon and Tether on the same Mac; Paseo's web and mobile clients show a basic document list.
 
 The installer registers the bundled plugin with the local Paseo daemon when it finds Paseo, using the CLI inside the Paseo app if `paseo` isn't on your PATH. Paseo must be running: if it isn't, setup says so, and you open Paseo and run `tether setup` again. If you install Paseo later, open it, then run:
 
 ```sh
 tether setup
 ```
- Setup refuses only a Paseo older than 0.11.2. For any other version, it installs the plugin and notes when the version differs from the tested one. If you already have an unmanaged Tether plugin, setup keeps it and reports it for review.
+ Setup refuses only a Paseo older than 0.11.2. For any other version, it installs the plugin and notes when the version isn't a tested one. If you already have an unmanaged Tether plugin, setup keeps it and reports it for review.
 
 Paseo plugins run trusted, unsandboxed code, so setup leaves Paseo's global plugin switch alone. Turn it on in **Settings → Plugins** when you're ready. Paseo 0.19 and later also ask once before running Tether's plugin in the app; choose **Allow**, or allow it later under **Settings → Plugins**. Until you do, Folio, Tether's panels and chat annotations don't appear, while Go still works. Disable other chat annotation plugins before using Tether's.
 
 A Tether update reloads the plugin in a running Paseo, so it runs the new code; when Paseo isn't running, it loads the new code when it next starts. An update never turns on a disabled plugin. If Tether's panel misbehaves, reload the plugin in **Settings → Plugins**. `tether paseo status` reports whether the plugin is connected.
 
-An agent that was open before setup doesn't have Tether's tools. Right-click its tab and choose **Reload agent** (in Paseo 0.18.2), or start a new agent.
+An agent that was open before setup doesn't have Tether's tools. Right-click its tab and choose **Reload agent** (in Paseo 0.18.2 and later), or start a new agent.
 
 ## Folio and documents
 
@@ -67,7 +67,7 @@ Each saved passage gets a numbered badge. Click a badge or its highlight to edit
 
 Send a message as usual, and your annotations go with it in the order you made them. To send only annotations, press Enter in an empty composer. Paseo's queue, steer and interrupt settings still apply. The sent message shows each quote, labeled with who said it, followed by your feedback, and you can select and annotate that text again for your next turn.
 
-Queued annotations belong to that queued message; new annotations accompany your next send. Use Paseo’s queue edit control to revise the combined message. Paseo presents send failures and its retry controls.
+Queued annotations belong to that queued message; new annotations accompany your next send. Use Paseo’s queue edit control to revise the combined message. In Paseo 0.19 and later, Paseo holds the queue: Tether counts a queued message's annotations as sent once Paseo accepts it into the queue, and editing it returns the message, its notes as text, to the composer. Paseo presents send failures and its retry controls.
 
 If notes cannot load, open the annotations pill and choose **Retry**. If notes could not be attached, use **Copy notes** there to include them yourself.
 
@@ -83,4 +83,4 @@ Open **Settings → Plugins → Tether → ⋯ → Settings**. The screen shows 
 
 ## Compatibility
 
-Tether is tested with Paseo 0.18.2: package and Go adapter runtime checks run against it. Older versions from 0.11.2 may work and aren't tested; setup refuses anything older. Tether doesn't block later Paseo releases. Its embedded Folio, reader panels and chat annotations rely on parts of Paseo's desktop app outside the supported plugin API, so a later Paseo release can break them. If that happens, the basic document list still works, and turning off custom panels opens readers as browser tabs.
+Tether is tested with Paseo 0.18.2 and 0.19.1: package and Go adapter runtime checks run against both. Older versions from 0.11.2 may work and aren't tested; setup refuses anything older. Tether doesn't block later Paseo releases. Its embedded Folio, reader panels and chat annotations rely on parts of Paseo's desktop app outside the supported plugin API, so a later Paseo release can break them. If that happens, the basic document list still works, and turning off custom panels opens readers as browser tabs.

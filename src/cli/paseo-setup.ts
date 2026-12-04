@@ -8,9 +8,10 @@ import { writeUpdateState } from "../server/updates";
 import { shellWord } from "../hosts/routes/pull";
 import type { TetherConfig } from "../server/config";
 
-/** The plugin needs Paseo 0.11.2 APIs and is tested on 0.18.2. Any later release installs; Tether never sets an upper bound. */
+/** The plugin needs Paseo 0.11.2 APIs and is tested on these releases. Any later release installs; Tether never sets an upper bound. */
 export const MINIMUM_PASEO_VERSION = "0.11.2";
-export const TESTED_PASEO_VERSION = "0.18.2";
+export const TESTED_PASEO_VERSIONS = ["0.18.2", "0.19.1"];
+const testedPaseo = TESTED_PASEO_VERSIONS.join(" and ");
 
 type Plugin = { id: string; path: string; enabled: boolean; status: string };
 export type PaseoSetupOptions = { root?: string; home?: string; run?: typeof hostCommand };
@@ -52,8 +53,8 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
   const temporary = `${receipt}.${crypto.randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify({ path, home }) + "\n", { mode: 0o600 });
   await rename(temporary, receipt);
-  return { path, installed: !current, status: result.status, enabled: result.enabled, testedPaseo: TESTED_PASEO_VERSION,
-    ...(stable === TESTED_PASEO_VERSION ? {} : { note: `Tested with Paseo ${TESTED_PASEO_VERSION}; detected ${host.version ?? "an unknown version"}. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether.` }),
+  return { path, installed: !current, status: result.status, enabled: result.enabled, testedPaseo,
+    ...(stable && TESTED_PASEO_VERSIONS.includes(stable) ? {} : { note: `Tested with Paseo ${testedPaseo}; detected ${host.version ?? "an unknown version"}. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether.` }),
     themes: ["Tether Light", "Tether Dark", "Light Treason", "Dark Academia"],
     next: result.status === "disabled" ? "Enable plugins in Paseo Settings → Plugins when ready. Tether left the global switch unchanged." : "The plugin follows Tether package updates." };
 }
