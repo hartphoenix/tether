@@ -302,6 +302,14 @@ test("a Go names the agent it is for in its marker", () => {
   expect(service.prepare("doc-a", registration.agentId, "unknown").text).not.toContain("agent=");
 });
 
+test("a Go carries its document's title in its marker, so a chat names it without listing documents", () => {
+  const service = new HostTurns(goDatabase([["doc-a", "/a.md", "machine-a"]]));
+  service.register(registration);
+  expect(service.prepare("doc-a", registration.agentId, "titled", undefined, undefined, "Sol", undefined, 'Design & "plan"').text)
+    .toMatch(/ agent="Sol" title="Design &amp; &quot;plan&quot;" \/>$/);
+  expect(service.prepare("doc-a", registration.agentId, "untitled").text).not.toContain("title=");
+});
+
 test("a Go on a route that carries no review shows nothing; progress reports arrival and the turn's end", () => {
   const db = goDatabase([["doc-a", "/a.md", "machine-a"]]), service = new HostTurns(db);
   service.register(registration);

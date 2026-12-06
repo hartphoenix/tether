@@ -23,7 +23,8 @@ const key = (documentId: string, agentId: string) => JSON.stringify([documentId,
 const recipient = (subscription: Pick<HostSubscription, "agentId" | "recipientId">) => subscription.recipientId ?? subscription.agentId;
 const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 /** The marker that ends every Go message; Paseo shows it as a document chip. It names the agent the Go is for: its name, or its placeholder until it names itself. */
-const goMarker = (path: string, documentId: string, signalId: string, name?: string) => `<tether-turn path="${xml(path)}" document-id="${xml(documentId)}" signal-id="${signalId}"${name ? ` agent="${xml(name)}"` : ""} />`;
+/** `title` is the document's title as the Folio shows it, so a chat can name the document without listing any. */
+const goMarker = (path: string, documentId: string, signalId: string, name?: string, title?: string) => `<tether-turn path="${xml(path)}" document-id="${xml(documentId)}" signal-id="${signalId}"${name ? ` agent="${xml(name)}"` : ""}${title ? ` title="${xml(title)}"` : ""} />`;
 /** A review carried in a Go: JSON with `<` escaped, so the block's end tag never occurs inside it. */
 const goReview = (review: string) => `<tether-review>${review.replaceAll("<", "\\u003c")}</tether-review>`;
 /** The review a Go's message carries, parsed; the message is its one copy. */
@@ -209,7 +210,7 @@ export class HostTurns {
    * Build an invitation for a press; publishing it is a separate durable step. `review` is what the
    * Go carries: the agent's review as `review` returns it; `seen`, what that review showed. `name` is the agent's.
    */
-  prepare(documentId: string, agentId: string, operationId: string, review?: string, seen?: HostSignal["seen"], name?: string, forwards?: string[]): HostSignal {
+  prepare(documentId: string, agentId: string, operationId: string, review?: string, seen?: HostSignal["seen"], name?: string, forwards?: string[], title?: string): HostSignal {
     const prior = this.db.query("SELECT payload FROM host_turn_signals WHERE operation_id=?").get(operationId) as { payload: string } | null;
     if (prior) {
       const signal = JSON.parse(prior.payload) as HostSignal;
@@ -219,7 +220,7 @@ export class HostTurns {
     const subscription = this.registration(documentId, agentId);
     if (!subscription) throw fail("This agent is not registered on the document.");
     const signalId = crypto.randomUUID();
-    const marker = goMarker(subscription.path, documentId, signalId, name);
+    const marker = goMarker(subscription.path, documentId, signalId, name, title);
     return { ...subscription, signalId, operationId, state: "pending", requestedAt: new Date(this.now()).toISOString(),
       text: review === undefined ? marker : `${goReview(review)}\n\n${marker}`, ...(review !== undefined && seen ? { seen } : {}), ...(forwards?.length ? { forwards } : {}) };
   }

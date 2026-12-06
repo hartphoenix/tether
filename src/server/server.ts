@@ -1,3 +1,4 @@
+import { markdownTitle } from "../core/markdown-title";
 import { isViewPath } from "../shared/view-path";
 import { secureReaderHtml } from "./csp";
 import { listenerCollisionMessage } from "../shared/listener-collision";
@@ -947,7 +948,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const hostPress = async (documentId: string, agentId: string, operationId: string, request?: string) => {
     const carried = await readSource({ documentId }, (document, source) => {
       const { result, through, revision } = agentReads.review(document, source, { actor: agentId, whole: true });
-      return { result: result as Record<string, unknown>, seen: { through, bodyRevision: revision, order: privateStore.observationOrder() } };
+      // The document's title, as the Folio shows it, goes with the Go, so a chat can name it without listing documents.
+      return { result: result as Record<string, unknown>, seen: { through, bodyRevision: revision, order: privateStore.observationOrder() }, title: markdownTitle(source) ?? undefined };
     }).catch(() => undefined);
     let review: Record<string, unknown> | undefined = carried?.result;
     const owed = hostTurns.undelivered(documentId, agentId), requests = [...owed.notes, ...(request ? [request] : [])];
@@ -955,7 +957,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const { threads, ...rest } = review ?? {};
       review = { request: requests.length === 1 ? requests[0] : requests, ...rest, ...(Array.isArray(threads) && threads.length ? { threads } : {}) };
     }
-    return turnRoutes.request(documentId, agentId, operationId, review && JSON.stringify(review), carried?.seen, privateStore.identities.find(agentId)?.name, owed.signalIds);
+    return turnRoutes.request(documentId, agentId, operationId, review && JSON.stringify(review), carried?.seen, privateStore.identities.find(agentId)?.name, owed.signalIds, carried?.title);
   };
   /**
    * A Go that arrived shows its agent the review it carried; when its turn finishes, Tether

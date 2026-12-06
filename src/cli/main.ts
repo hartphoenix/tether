@@ -12,7 +12,7 @@ import { usageText, commandSpecs, commandPrefix, CliUsageError, parseCommand, re
 import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
 import { resolveConfig, type TetherConfig } from "../server/config";
-import { cancelLaunch, controlRecentsLaunch, controlRequest, ControlRequestError, ensureDaemon, restartDaemon, statusDaemon, stopDaemon, waitUntilStopped } from "../server/lifecycle";
+import { cancelLaunch, controlRecentsLaunch, controlRequest, ControlRequestError, ensureDaemon, restartDaemon, startService, statusDaemon, stopDaemon, waitUntilStopped } from "../server/lifecycle";
 import { createBrowserHost } from "../hosts/browser";
 import { createCmuxHost, CmuxHostAdapter, CmuxHostError, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "../hosts/cmux";
 import { cmuxBridgeStatus, startCmuxBridge, stopCmuxBridge, type CmuxBridgeStatus } from "../hosts/cmux-bridge";
@@ -541,7 +541,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (argv[0] === "daemon" && argv[1] === "status") return { response: success(command, await statusDaemon(config)), exitCode: 0 };
     // Explicit, so both end a quit. Restart also ends a service that runs but doesn't answer.
-    if (argv[0] === "daemon" && argv[1] === "start") { await ensureDaemon({ config }); return { response: success(command, await statusDaemon(config)), exitCode: 0 }; }
+    if (argv[0] === "daemon" && argv[1] === "start") { await startService(config); return { response: success(command, await statusDaemon(config)), exitCode: 0 }; }
     if (argv[0] === "daemon" && argv[1] === "restart") { await restartDaemon(config); return { response: success(command, await statusDaemon(config)), exitCode: 0 }; }
     if (argv[0] === "daemon" && argv[1] === "stop") {
       const result = await stopDaemon(config, { deliberate: true });

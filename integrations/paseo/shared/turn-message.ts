@@ -1,5 +1,9 @@
-/** `requests`: the human's notes on the whole document that the Go carried (the review's `request`), the earliest first. */
-export type TurnMessage = { path: string; documentId?: string; signalId?: string; requests?: string[]; annotations: string };
+/**
+ * `requests`: the human's notes on the whole document that the Go carried (the review's `request`), the earliest first.
+ * `title`: the document's title as the Folio showed it when the Go was sent; a Go from an older Tether has none.
+ */
+export type TurnMessage = { path: string; documentId?: string; signalId?: string; title?: string; requests?: string[]; annotations: string };
+const unescape = (value: string) => value.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&apos;", "'").replaceAll("&amp;", "&");
 
 /** The notes a Go's review carries as `request`: one, or a list. */
 function reviewRequests(review: string | undefined): string[] | undefined {
@@ -17,9 +21,9 @@ function reviewRequests(review: string | undefined): string[] | undefined {
  * remains intact.
  */
 export function parseTurnMessage(text: string): TurnMessage | undefined {
-  const marker = /(?:^|\n\n)(?:<tether-review>([^]*?)<\/tether-review>\n\n)?<tether-turn path="([^"]+)"(?: document-id="([a-zA-Z0-9-]+)")?(?: signal-id="([a-zA-Z0-9-]+)")?(?: agent="[^"]*")? \/>$/.exec(text);
+  const marker = /(?:^|\n\n)(?:<tether-review>([^]*?)<\/tether-review>\n\n)?<tether-turn path="([^"]+)"(?: document-id="([a-zA-Z0-9-]+)")?(?: signal-id="([a-zA-Z0-9-]+)")?(?: agent="[^"]*")?(?: title="([^"]*)")? \/>$/.exec(text);
   if (!marker) return;
   const requests = reviewRequests(marker[1]);
-  const path = marker[2]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-  return { path, ...(marker[3] ? { documentId: marker[3] } : {}), ...(marker[4] ? { signalId: marker[4] } : {}), ...(requests ? { requests } : {}), annotations: text.slice(0, marker.index) };
+  const path = unescape(marker[2]!);
+  return { path, ...(marker[3] ? { documentId: marker[3] } : {}), ...(marker[4] ? { signalId: marker[4] } : {}), ...(marker[5] ? { title: unescape(marker[5]) } : {}), ...(requests ? { requests } : {}), annotations: text.slice(0, marker.index) };
 }

@@ -175,8 +175,9 @@ An agent command prints what [Agent commands](#agent-commands) describes. Every 
 ## Workspace recovery and startup
 
 - `tether daemon stop`: quit the service, and return once it has exited, so the next command can run at once. Agents waiting with `tether wait` stop waiting.
-- `tether daemon start`: start the service, ending a quit. `tether daemon status` reports `quit: true` while the service is stopped because it was quit.
+- `tether daemon start`: start the service, ending a quit. `tether daemon status` always reports `quit`: `true` while the service is stopped because it was quit or its profile folder is missing.
 - `tether daemon restart`: stop the service and start it again. A service that runs but doesn't answer is ended first.
+- A service that runs as a launchd job (the login item, or a source checkout's service) records its job; `start` and `restart` then go through `launchctl kickstart`, so launchd owns the new process, as do the Folio's **Restart service** and the restart after an update. A service started before it recorded its job is found by the login item setup made, or by its profile's source-checkout service. Without a job, the service starts on its own.
 - `tether resume --inspect`: from a cmux terminal, inspect existing cmux panes, without starting a stopped daemon or navigating.
 - `tether resume`: start the service, attach cmux, and inspect existing Tether panes. Shared shells recover independently; this command does not reload mounted readers or legacy error pages.
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.
