@@ -36,6 +36,15 @@ const shoot = async (page: Page, name: string, scheme: string) => {
   if (!screenshots || engineName !== "chromium") return;
   await page.waitForTimeout(800); // The loading animation fades in after 400 ms.
   await page.screenshot({ path: join(screenshots, `${name}-${scheme}.png`) });
+  // A close-up of the ring, where one shows, so its size and contrast can be judged.
+  const ring = await page.evaluate(() => {
+    const node = [...document.querySelectorAll<HTMLElement>(".tether-progress")].find(item => !item.closest("[hidden]") && item.getBoundingClientRect().width > 0 && getComputedStyle(item).opacity !== "0");
+    const box = node?.getBoundingClientRect();
+    return box && { x: box.x + box.width / 2, y: box.y + box.height / 2, width: innerWidth, height: innerHeight };
+  });
+  if (!ring) return;
+  const size = 120, x = Math.max(0, Math.min(ring.width - size, ring.x - size / 2)), y = Math.max(0, Math.min(ring.height - size, ring.y - size / 2));
+  await page.screenshot({ path: join(screenshots, `${name}-ring-${scheme}.png`), clip: { x, y, width: size, height: size } });
 };
 /** The ring's one line, on hover and for assistive technology. */
 const statusIs = async (ring: import("playwright").Locator, label: string) => {

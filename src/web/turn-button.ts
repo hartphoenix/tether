@@ -4,6 +4,7 @@ import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
 import { createNoteWindow } from './note-window';
 import { placeOverlay } from './overlay';
+import { dismissDraftAlert, openDraftAlert } from './go-draft-alert';
 
 /**
  * One agent on a document. `busy`: its host reports it running a turn, and no Go of this
@@ -52,6 +53,8 @@ export function createTurnControls(options: {
   /** The document's title, shown in an agent's slot until the agent names itself. */
   documentLabel?: () => string;
   agentMenu?: (agentId: string, x: number, y: number) => void;
+  /** What the alert of a Go held by unsent text offers (requirement change 37). */
+  held?: { cancel(agentId: string, signalId: string): Promise<void>; chat?: { available(agentId: string): Promise<boolean>; open(agentId: string): Promise<void> } };
   copyAssignment?: (agent?: TurnAgent, additional?: boolean) => Promise<void>;
 }) {
   const root = document.createElement('div');
@@ -127,22 +130,31 @@ export function createTurnControls(options: {
       item.append(note);
       current.note = note;
     }
-    // A compact button, or a Go held by unsent text, opens the agent menu on a click and presses on a double-click.
-    const menuFirst = () => !!key && !!options.agentMenu && (options.compact === true || current.agent?.wait?.input === 'draft');
+    // A Go held by unsent text opens its alert on a click, apart from the Go menu, and presses on a double-click.
+    const heldByDraft = () => !!key && !!options.held && current.agent?.wait?.input === 'draft' && !!current.agent.signalId;
     button.addEventListener('click', event => {
-      if (menuFirst()) {
+      if (heldByDraft()) {
+        event.stopPropagation();
+        if (event.detail < 2 && current.agent) {
+          const { agentId, signalId } = current.agent;
+          const held = options.held!;
+          openDraftAlert({ origin: button, message: GO_DRAFT_STATUS, notice: options.notice,
+            cancel: () => held.cancel(agentId, signalId!), ...(held.chat ? { chat: { available: () => held.chat!.available(agentId), open: () => held.chat!.open(agentId) } } : {}) });
+        }
+      } else if (options.compact && key && options.agentMenu) {
         event.stopPropagation();
         if (event.detail < 2 && current.agent) {
           button.focus({ preventScroll: true });
           const rect = button.getBoundingClientRect();
-          options.agentMenu?.(current.agent.agentId, rect.right + 8, rect.top);
+          options.agentMenu(current.agent.agentId, rect.right + 8, rect.top);
         }
       } else void press(current);
     });
     if (key) button.addEventListener('dblclick', event => {
-      if (!menuFirst()) return;
+      if (!options.compact && !heldByDraft()) return;
       event.preventDefault(); event.stopPropagation();
       dismissAgentOverlay();
+      dismissDraftAlert();
       void press(current);
     });
     if (key && options.agentMenu) for (const target of [caption, button]) bindAgentMenu(target, (x, y) => {

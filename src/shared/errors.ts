@@ -19,7 +19,7 @@ export const UNREACHABLE_CODE = "transport_unavailable";
  * asks `tether daemon status` and offers Start or Restart; elsewhere only a quit is known, from the service as it
  * stops, and the fix is in Terminal. Otherwise the page keeps its loading animation and says nothing.
  */
-export const QUIT_MESSAGE = "Tether is quit.";
+export const QUIT_MESSAGE = "Tether is stopped.";
 export const QUIT_TERMINAL_FIX = "To start it, open Terminal, type tether and press Return.";
 export const UNRESPONSIVE_MESSAGE = "Tether isn't responding.";
 export const START_ACTION = "Start Tether";

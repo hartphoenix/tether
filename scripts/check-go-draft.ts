@@ -62,27 +62,34 @@ try {
         }
         const go = page.locator('.wm-turn-agent[data-state="underway"] .wm-turn-button');
         await go.waitFor();
-        // A click opens the popover; it presses nothing.
+        // A click opens the alert, apart from the Go menu; it presses nothing.
         await go.click();
-        const menu = page.locator(".wm-agent-menu");
-        await menu.locator(".tether-menu-heading", { hasText: GO_DRAFT_STATUS }).waitFor();
-        await menu.getByRole("menuitem", { name: "Go to agent chat" }).waitFor();
-        assert.deepEqual((await menu.getByRole("menuitem").allTextContents()).slice(0, 2), ["Cancel", "Go to agent chat"]);
+        const alert = page.locator(".wm-go-alert");
+        await alert.locator("p", { hasText: GO_DRAFT_STATUS }).waitFor();
+        await alert.getByRole("button", { name: "Go to agent chat" }).waitFor();
+        assert.deepEqual(await alert.getByRole("button").allTextContents(), ["Cancel", "Go to agent chat"]);
+        assert.equal(await page.locator(".wm-agent-menu").count(), 0, "The alert is not the Go menu");
         assert.equal(posts.filter(post => post.path === "turn").length, 0, "A click on a held Go does not press");
         if (screenshots && engine === chromium) await page.screenshot({ path: join(screenshots, `go-draft-${scheme}.png`) });
-        await menu.getByRole("menuitem", { name: "Go to agent chat" }).click();
-        await page.waitForFunction(() => !document.querySelector(".wm-agent-menu"));
+        await alert.getByRole("button", { name: "Go to agent chat" }).click();
+        await alert.waitFor({ state: "detached" });
         assert.deepEqual(posts.at(-1), { path: "agent-chat", body: { roleId: "paseo:sol" } });
         await go.click();
-        await menu.getByRole("menuitem", { name: "Cancel" }).click();
+        await alert.getByRole("button", { name: "Cancel" }).click();
         for (let n = 0; n < 50 && posts.at(-1)?.path !== "turn-cancel"; n++) await page.waitForTimeout(20);
         assert.deepEqual(posts.at(-1), { path: "turn-cancel", body: { agentId: "paseo:sol", signalId: "held-go" } });
+        // The Go menu opens as it did before, by right-click, with its own items.
+        await go.click({ button: "right" });
+        const menu = page.locator(".wm-agent-menu");
+        await menu.getByRole("menuitem", { name: "Cancel queued turn" }).waitFor();
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached" });
         // A double-click presses again, which sends the Go with the unsent text.
         await go.dblclick();
         for (let n = 0; n < 50 && posts.at(-1)?.path !== "turn"; n++) await page.waitForTimeout(20);
         assert.equal(posts.filter(post => post.path === "turn").length, 1, "A double-click presses once");
         await page.close();
-        console.log(`${engine.name()}: ${scheme}: a held Go's popover says why, Cancel and Go to agent chat act, and a double-click presses`);
+        console.log(`${engine.name()}: ${scheme}: a held Go's alert says why, its buttons act, the Go menu is unchanged, and a double-click presses`);
       }
     } finally { await browser.close(); }
   }

@@ -309,6 +309,13 @@ const turnControls = createTurnControls({
   notice: message => chrome.setNotice(message),
   identity: identities.get,
   agentMenu: agentMenu.open,
+  held: {
+    cancel: async (agentId, signalId) => { await api('api/turn-cancel', { method: 'POST', body: JSON.stringify({ agentId, signalId }) }); },
+    chat: {
+      available: async roleId => (await api<{ available: boolean }>(`api/agent-chat?${new URLSearchParams({ roleId })}`)).available,
+      open: async roleId => { await api('api/agent-chat', { method: 'POST', body: JSON.stringify({ roleId }) }); },
+    },
+  },
   copyAssignment: (agent, additional) => agentMenu.copyAssignment({ agentId: agent?.agentId, additional }),
 });
 const fileActions = createFileActions({

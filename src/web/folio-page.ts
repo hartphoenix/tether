@@ -33,7 +33,7 @@ export function folioHtml(options: FolioPageOptions = {}): string {
   body{background:var(--bg);color:var(--text)}
   ${options.settingsOnly ? settingsStyles : ""}
   #folio-boot{margin:24px;font:14px/1.5 system-ui}
-  #folio-boot>span{position:fixed;inset:0;margin:auto;display:block;box-sizing:border-box;width:14px;height:14px;border:2px solid color-mix(in srgb,var(--muted) 25%,transparent);border-top-color:var(--muted);border-radius:50%;animation:folio-boot-turn .9s linear infinite}
+  #folio-boot>span{position:fixed;inset:0;margin:auto;display:block;box-sizing:border-box;width:24px;height:24px;border:3px solid color-mix(in srgb,var(--muted) 35%,transparent);border-top-color:var(--muted);border-radius:50%;animation:folio-boot-turn .9s linear infinite}
   #folio-boot>:not(span){opacity:0;animation:folio-boot-appear .2s 6s forwards}
   #folio-boot.is-failed>span{display:none}
   #folio-boot.is-failed>*{animation:none;opacity:1}

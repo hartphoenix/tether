@@ -721,6 +721,13 @@ export function mountFolio(
               return result;
             },
             agentMenu: (id, x, y) => agentMenu.open(id, x, y, file.id),
+            held: {
+              cancel: async (agentId, signalId) => { await jsonPost("turn-cancel", { agentId, signalId, documentId: file.id }); refreshList(); },
+              chat: {
+                available: async roleId => (await (await fetch(`${api}/agent-chat?${new URLSearchParams({ roleId, documentId: file.id })}`, { signal: lifecycle.signal })).json()).available === true,
+                open: async roleId => { await jsonPost("agent-chat", { roleId, documentId: file.id }); },
+              },
+            },
             notice: setStatus,
           });
           agentControls.set(file.id, controls);
