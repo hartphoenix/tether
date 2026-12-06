@@ -59,12 +59,12 @@ try {
   await folio.getByText("This view no longer has access.", { exact: false }).waitFor();
   await Bun.sleep(16_000); // Exceeds the retired five-pass window.
   await cookie(1004); await cookie(1005);
-  // Access errors offer no Retry (src/shared/errors.ts); the reader re-checks on pageshow.
+  // Access errors offer no Retry (src/shared/errors.ts); the reader and the Folio re-check on pageshow.
   await late.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-  await folio.getByRole("link", { name: "Retry", exact: true }).click();
+  await folio.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   console.log(`${engine}: mounting delayed authorized reader`);
   await late.locator(".ProseMirror").first().waitFor();
-  await folio.locator(".folio-scroll").waitFor();
+  await folio.locator("#freshness").waitFor({ state: "hidden" });
   const duplicate = await context.newPage(); await duplicate.goto(`${origin}/s/fixture-1004/`);
   await duplicate.locator(".ProseMirror").first().waitFor();
   const page = pages[0]!;
@@ -100,7 +100,7 @@ try {
   for (let n = 0; n < 350 && !recoveredAt; n++) await Bun.sleep(100);
   assert(recoveredAt, "live data resumes within the retry cap");
   await page.waitForFunction(() => document.querySelector(".ProseMirror") === (window as any).__liveEditor && document.querySelector(".ProseMirror")?.textContent?.includes("Unsaved lifecycle edit"));
-  await page.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));
+  await page.locator("#progress").waitFor({ state: "hidden" });
   await Bun.sleep(2500);
   assert.equal(await page.evaluate(() => document.querySelector(".ProseMirror") === (window as any).__liveEditor), true);
   assert.deepEqual(await page.evaluate(() => ({ text: window.getSelection()?.anchorNode?.textContent, offset: window.getSelection()?.anchorOffset })), selection);

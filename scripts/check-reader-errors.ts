@@ -31,6 +31,8 @@ const shows = async (page: Page, text: string, buttons: string[]) => {
 try {
   const grant = await daemon.service.open(path);
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  // Reconnecting stops after five minutes; the check moves the page's clock rather than waiting.
+  await page.clock.install();
   // The reader's event socket: passed through to the service, or answered with an error, or dropped.
   // A route applies only to pages loaded after it.
   let socketMode: "pass" | "unexpected" | "drop" = "pass";
@@ -73,14 +75,19 @@ try {
   await shows(page, UNEXPECTED_MESSAGE, ["Reload"]);
   await shoot(page, "unexpected");
 
-  // Only an unanswered request reads as a lost connection, and it keeps retrying.
+  // Only an unanswered request reads as a lost connection. It retries showing only the loading animation,
+  // and after five minutes stops and says so, with Reconnect.
   socketMode = "drop";
   await page.route("**/api/events", route => route.abort("connectionrefused"));
   await reconnect();
+  await page.locator("#progress").waitFor();
+  for (let n = 0; n < 20 && !(await notice(page).textContent())?.includes(CONNECTION_MESSAGE); n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
   await notice(page).filter({ hasText: CONNECTION_MESSAGE }).waitFor();
+  assert.deepEqual(await notice(page).getByRole("button").allTextContents(), ["Reconnect"]);
   await shoot(page, "connection");
   socketMode = "pass";
   await page.unroute("**/api/events");
+  await notice(page).getByRole("button", { name: "Reconnect" }).click();
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent, undefined, { timeout: 10_000 });
 
   // A save that landed but whose answer was lost is verified, not reported as failed or as a lost connection.

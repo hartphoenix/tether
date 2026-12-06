@@ -14,10 +14,16 @@ export type Failure = { status?: number; code?: string; message?: string };
 /** A request that never reached the service, or whose answer never arrived. */
 export const UNREACHABLE_CODE = "transport_unavailable";
 
-export const CONNECTION_MESSAGE = "Reconnecting to Tether… If you quit Tether, start it again.";
+/** Shown once reconnecting has stopped (phase B, "Retries"); while it retries, a page shows only its loading animation. */
+export const CONNECTION_MESSAGE = "Tether isn't responding.";
+export const CONNECTION_FIX = "Choose Reconnect. If that doesn't work, Tether may have stopped: open Terminal, type tether and press Return, then choose Reconnect again. If it still doesn't connect, type tether doctor in Terminal to find the problem.";
 export const ACCESS_MESSAGE = "This view no longer has access. Reopen it from Tether.";
 export const UNEXPECTED_MESSAGE = "Tether couldn't display this document.";
-export const FOLIO_UNAVAILABLE_MESSAGE = "Tether couldn't load the Folio.";
+export const FOLIO_UNAVAILABLE_MESSAGE = "Tether couldn't list your documents.";
+export const FOLIO_UNAVAILABLE_FIX = "Choose Retry. If that doesn't work, type tether doctor in Terminal to find the problem.";
+/** The service answers, but listing the Folio's files outlasted every try. */
+export const FOLIO_SLOW_MESSAGE = "Tether is taking too long to list your documents.";
+export const FOLIO_SLOW_FIX = "Choose Retry. If that doesn't work, choose Restart service in the Folio menu, then choose Retry again.";
 
 const connectionCodes = new Set([UNREACHABLE_CODE, "daemon_unavailable", "daemon_unreachable", "service_stopping", "service_stopped", "connector_disconnected"]);
 const conflictCodes = new Set(["stale_revision", "conflict"]);
@@ -43,15 +49,19 @@ export function errorCategory(failure: Failure): ErrorCategory {
   return "unexpected";
 }
 
-/** What a page shows: what happened, and the actions that help. `subject` names what failed to load. */
-export function describeError(failure: Failure, subject: "document" | "folio" = "document"): { category: ErrorCategory; message: string; detail?: string; actions: ErrorAction[] } {
+/**
+ * What a page shows: what happened, the service's own words where they help, and what to do about it, with the
+ * actions that help. `subject` names what failed to load.
+ */
+export function describeError(failure: Failure, subject: "document" | "folio" = "document"): { category: ErrorCategory; message: string; detail?: string; fix?: string; actions: ErrorAction[] } {
   const category = errorCategory(failure);
-  if (category === "connection") return { category, message: CONNECTION_MESSAGE, actions: ["retry"] };
+  if (category === "connection") return { category, message: CONNECTION_MESSAGE, fix: CONNECTION_FIX, actions: ["retry"] };
   if (category === "access") return { category, message: ACCESS_MESSAGE, actions: [] };
   if (category === "file") return { category, message: fileMessages[failure.code!]!, actions: ["retry", "show-in-folder"] };
   if (category === "conflict") return { category, message: failure.message ?? "", actions: [] };
-  const message = subject === "folio" ? FOLIO_UNAVAILABLE_MESSAGE : UNEXPECTED_MESSAGE;
-  return { category, message, ...(failure.message ? { detail: failure.message } : {}), actions: ["reload"] };
+  // The Folio's list failure names no internal cause: the person can only retry or look into the installation.
+  if (subject === "folio") return { category, message: FOLIO_UNAVAILABLE_MESSAGE, fix: FOLIO_UNAVAILABLE_FIX, actions: ["retry"] };
+  return { category, message: UNEXPECTED_MESSAGE, ...(failure.message ? { detail: failure.message } : {}), actions: ["reload"] };
 }
 
 /**

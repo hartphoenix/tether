@@ -793,3 +793,28 @@ button.tether-badge { cursor: pointer; }
   mask-image: linear-gradient(to bottom, #000 80%, transparent);
 }
 .tether-setup-notice .tether-setup-notice-copy { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 0; padding: 0; }
+
+/* Work under way (progress.ts): a ring that fades in after a moment, so quick work shows nothing. */
+.tether-progress {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: calc(14px * var(--wm-ui-scale, 1));
+  block-size: calc(14px * var(--wm-ui-scale, 1));
+  border: calc(2px * var(--wm-ui-scale, 1)) solid color-mix(in srgb, var(--tether-muted) 25%, transparent);
+  border-top-color: var(--tether-muted);
+  border-radius: 50%;
+  vertical-align: middle;
+  opacity: 0;
+  animation: tether-progress-appear 200ms ease-out 400ms forwards, tether-progress-turn 900ms linear infinite;
+}
+.tether-progress[hidden] { display: none; }
+@keyframes tether-progress-appear { to { opacity: 1; } }
+@keyframes tether-progress-turn { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) {
+  .tether-progress { animation: tether-progress-appear 200ms ease-out 400ms forwards, tether-progress-turn 2400ms linear infinite; }
+}
+:is(h1, h2, h3) > .tether-progress { margin-inline-start: .5em; }
+/* A ring standing alone, with nothing else yet to show, centers in the view. */
+.folio-list-progress { position: fixed; inset: 0; margin: auto; }
+.wm-folio-drawer .folio-list-progress, .wm-folio-drawer > .tether-progress { position: absolute; inset: 0; margin: auto; }

@@ -60,16 +60,19 @@ try {
       assert.equal(await reader.locator('#zoom-menu').getByRole('slider', { name: 'Note text', exact: true }).inputValue(), '16');
       const settings = await context.newPage();
       await settings.goto((await controlRecentsLaunch(config)).url);
+      const previews: unknown[] = [];
+      settings.on('request', request => { if (request.url().endsWith('/api/preferences-preview')) previews.push(request.postDataJSON()); });
       await settings.goto(new URL('settings', settings.url()).href);
-      await settings.locator('#freshness').waitFor({ state: 'hidden' });
+      await settings.locator('#ui-scale:enabled').waitFor();
       assert.equal(await settings.locator('#ui-scale').inputValue(), String(Math.round(expected * 100)));
       assert.equal(await settings.locator('#ui-scale').getAttribute('min'), '80');
       assert.equal(await settings.locator('#ui-scale').getAttribute('max'), '180');
       near(await settings.evaluate(() => Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale'))), factor, 'Settings initial scale');
-      // Automatic preview and an untouched Save must retain the unrounded migrated value.
-      const heartbeat = await settings.waitForResponse(response => response.url().endsWith('/api/preferences-preview'));
-      assert.equal(heartbeat.request().postDataJSON().uiScale, expected, 'Settings preview quantized the saved size');
+      // Settings previews only a change, never on its own; an untouched Save keeps the unrounded migrated value.
+      const saved = settings.waitForRequest(request => request.url().endsWith('/api/preferences') && request.method() === 'POST');
       await settings.locator('#settings-save').click();
+      assert.equal((await saved).postDataJSON().uiScale, expected, 'Settings save quantized the saved size');
+      assert.deepEqual(previews, [], 'Settings previewed without a change');
       await settings.waitForFunction(() => document.querySelector('#settings-feedback')?.textContent === 'Preferences saved.');
       const stored = JSON.parse(await readFile(config.preferencesPath, 'utf8'));
       assert.equal(stored.interfaceScaleVersion, 1); assert.equal(stored.uiScale, expected);

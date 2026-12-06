@@ -67,6 +67,7 @@ import { createThemePicker } from "./themes";
 import { documentTabTitle, filenameStem } from "./document-title";
 import { DraftPersistence, recoverDraft } from "./draft-recovery";
 import { createReconnectLoop } from "./reconnect";
+import { setProgressStatus } from "./progress";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
 import type { ReviewRecord, SessionBootstrap } from "../shared/contracts";
@@ -1339,19 +1340,20 @@ const reportSeen = createSeenReporter(
 addEventListener("focus", () => { void reportSeen(); });
 document.addEventListener("visibilitychange", () => { void reportSeen(); });
 addEventListener("tether-host-state", () => { void reportSeen(); });
-/** A failure other than a lost connection stops the loop until the reader looks again. */
-let stoppedOnError = false, errorNotice = 0;
+let errorNotice = 0;
+// Reconnecting makes the service compare the file again.
+const reconnect = () => { if (viewIsVisible()) { connection.pause(); connection.wake(); } };
 const errorActions: Record<ErrorAction, NoticeAction> = {
-  // Reconnecting makes the service compare the file again.
-  retry: { label: "Retry", run: () => { if (viewIsVisible()) { connection.pause(); connection.wake(); } } },
+  retry: { label: "Retry", run: reconnect },
   "show-in-folder": { label: "Show in Folder", run: () => { void api("api/file/reveal", { method: "POST" }).catch(error => chrome.setNotice(error.message, 0)); } },
   reload: { label: "Reload", run: () => location.reload() },
 };
 function showFailure(failure: ApiFailure): ReturnType<typeof describeError> {
   const shown = describeError(failure);
   // Before the first load the host's abilities are unknown; only macOS can reveal, and the reader runs on the service's machine.
-  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized && navigator.platform.startsWith("Mac")).map(action => errorActions[action]);
-  errorNotice = chrome.setNotice(shown.detail ? `${shown.message} ${shown.detail}` : shown.message, 0, actions);
+  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized && navigator.platform.startsWith("Mac"))
+    .map(action => action === "retry" && shown.category === "connection" ? { label: "Reconnect", run: reconnect } : errorActions[action]);
+  errorNotice = chrome.setNotice([shown.message, shown.detail, shown.fix].filter(Boolean).join(" "), 0, actions);
   return shown;
 }
 /** Why the service isn't watching this file's folder, while the reader shows it. */
@@ -1391,24 +1393,39 @@ async function receive(event: ReaderEvent): Promise<void> {
     if (!enterReadOnly(failure)) showFailure(failure);
   }
 }
-/** Loads the document once, then holds its event socket open; a closed socket reconnects with backoff. */
+/**
+ * Loads the document once, then holds its event socket open. A load that may pass by itself retries on the
+ * request terms; a closed socket reconnects on the live-connection terms. Meanwhile only the loading animation
+ * shows. When the retries keep failing, or the service refuses, the reader stops and says what to do.
+ */
+const progress = document.querySelector<HTMLElement>("#progress")!;
 const connection = createReconnectLoop({
+  kind: () => initialized ? "connection" : "request",
   run: async signal => {
     if (!viewIsVisible()) return;
+    setProgressStatus(progress, initialized ? "Connecting to Tether…" : "Loading document…");
+    progress.hidden = false;
     if (!initialized) await start(signal);
     await readerEvents(apiPath("api/events"), signal, {
       // A new subscription starts the watch again; the service says if it still can't.
-      opened: () => { stoppedOnError = false; connection.connected(); showUnwatched(undefined); },
+      opened: () => { connection.connected(); progress.hidden = true; showUnwatched(undefined); },
       receive,
     });
   },
+  onRetrying: () => {
+    if (initialized) disconnected = true;
+    chrome.clearNotice(errorNotice);
+    setProgressStatus(progress, "Reconnecting to Tether…");
+    progress.hidden = false;
+  },
   onError: error => {
     if (initialized) disconnected = true;
-    const failure = showFailure(error as ApiFailure);
-    if (failure.category !== "connection") { stoppedOnError = true; connection.pause(); }
+    progress.hidden = true;
+    showFailure(error as ApiFailure);
   },
 });
-addEventListener("focus", () => { if (stoppedOnError && viewIsVisible()) connection.wake(); });
+// Looking again is the user's action: a reader that isn't connected tries again at once.
+addEventListener("focus", () => { if (viewIsVisible()) connection.wake(); });
 addEventListener("pageshow", () => { if (viewIsVisible()) connection.wake(); });
 addEventListener("online", () => { if (viewIsVisible()) connection.wake(); });
 let lastViewVisibility = viewIsVisible();
@@ -1416,7 +1433,7 @@ const updateViewVisibility = () => {
   const visible = viewIsVisible();
   if (visible === lastViewVisibility) return;
   lastViewVisibility = visible;
-  if (!viewIsVisible()) { persistPosition(true); void persistDraft(); connection.pause(); }
+  if (!viewIsVisible()) { persistPosition(true); void persistDraft(); connection.pause(); progress.hidden = true; }
   else connection.wake();
 };
 document.addEventListener("visibilitychange", updateViewVisibility);

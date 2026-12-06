@@ -55,6 +55,8 @@ try {
       await library.locator('#freshness').waitFor({ state: 'hidden' });
       const openSettings = async () => {
         await folio.locator('#settings-dialog').waitFor({ state: 'visible' });
+        // Settings wait for the service's values before they can be changed.
+        await folio.locator('#ui-scale:enabled').waitFor();
         await folio.evaluate(() => document.fonts.ready);
       };
       const scale = async (value: number) => folio.locator('#ui-scale').evaluate((el, value) => { (el as HTMLInputElement).value = String(value); el.dispatchEvent(new Event('input')); }, value);
@@ -114,10 +116,21 @@ try {
       check(parseFloat(await folio.locator('#settings-dialog').evaluate(el => getComputedStyle(el).fontSize)) === parseFloat(pinned) * 1.25, 'Settings pins the saved scale after reload');
       const savedGeometry = await settingsGeometry();
       await scale(100); await sameGeometry(savedGeometry); await folio.locator('#settings-save').click(); await folio.waitForFunction(() => !(document.querySelector('#settings-save') as HTMLButtonElement).disabled);
-      // A crashed preview expires independently of any browser cleanup.
-      await folio.evaluate(async () => { await fetch('api/preferences-preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: 'crashed-test', uiScale: .8 }) }); });
+      // A preview lasts while its owner's socket is open, with nothing renewing it, and ends when a crash closes the socket.
+      await folio.evaluate(async () => {
+        const socket = new WebSocket(new URL('api/events?previewOwner=crashed-test', location.href).href.replace(/^http/, 'ws'));
+        await new Promise(resolve => { socket.onopen = resolve; });
+        (window as unknown as { crashed: WebSocket }).crashed = socket;
+        await fetch('api/preferences-preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: 'crashed-test', uiScale: .8 }) });
+      });
       await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(interfaceScale.min)));
-      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1)), { timeout: 20000 });
+      if (name === 'chromium') {
+        // Longer than the 15-second lease the preview once had.
+        await Bun.sleep(16_000);
+        check(await reader.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) === String(interfaceScaleFactor(interfaceScale.min)), 'preview ended while its socket was open');
+      }
+      await folio.evaluate(() => (window as unknown as { crashed: WebSocket }).crashed.close());
+      await reader.waitForFunction(expected => getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale') === expected, String(interfaceScaleFactor(1)), { timeout: 5000 });
       console.log(`${name}: appearance and preview checks passed`);
       await reader.evaluate(async () => { await fetch('api/preferences', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ railWidth: 300 }) }); });
       check(errors.length === 0, errors.join('\n'));
