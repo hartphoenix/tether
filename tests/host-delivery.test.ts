@@ -1,7 +1,7 @@
 import { openReader, readerSocket } from "./reader-launch";
 import { expect, setSystemTime, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createDaemon } from "../src/server/server";
 import { readControlToken, resolveConfig } from "../src/server/config";
 import { runCli } from "../src/cli/main";
@@ -513,6 +513,14 @@ test("cmux without a mapped surface or bridge falls back to tether wait and says
     await r.press("claude:alpha");
     await until(async () => /cmux bridge is unavailable/.test((await r.turns())[0]?.reason ?? ""));
     expect(f.sent).toHaveLength(0);
+    // The bridge recovers and rewrites its record: that event, not a timer, sends the held Go.
+    await Bun.sleep(300);
+    f.setBridge(true);
+    await Bun.sleep(300);
+    expect(f.sent).toHaveLength(0);
+    await mkdir(dirname(f.config.cmuxBridgePath), { recursive: true });
+    await writeFile(f.config.cmuxBridgePath, "{}");
+    await until(() => f.sent.length === 1);
   } finally { await f.close(); }
 });
 

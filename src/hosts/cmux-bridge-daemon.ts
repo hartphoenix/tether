@@ -380,9 +380,15 @@ function relaunched(): boolean {
 }
 // The stream only signals cmux exit. Recovery runs on attach and service change; probing panes on every
 // focus or selection event competes with the user's own clicks.
+let watchedBefore = false;
 const liveness = bridgeLiveness({
   relaunched, sameHost, currentDaemon, shutdown,
-  watchEvents: () => eventTask = host.watchRecovery(() => {}, eventAbort.signal),
+  watchEvents: () => {
+    // Regaining cmux rewrites the record, which tells the service that a held Go can now be sent.
+    if (watchedBefore) void publishRecord().catch(() => {});
+    watchedBefore = true;
+    return eventTask = host.watchRecovery(() => {}, eventAbort.signal);
+  },
 });
 let unwatchFiles = () => {};
 

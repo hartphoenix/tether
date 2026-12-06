@@ -21,7 +21,7 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
   const hookDir = options.cmuxHookDir ?? join(homedir(), ".cmuxterm");
   const codexReady = options.localTurns?.codexReady ?? ((pid: number) => codexOnDaemon(pid));
   const local = new LocalTurnDelivery(turns, {
-    hookDir, send: ticket => sendThroughCmuxBridge(config, ticket), sendReady: () => cmuxBridgeHealthy(config),
+    hookDir, bridgeRecord: config.cmuxBridgePath, send: ticket => sendThroughCmuxBridge(config, ticket), sendReady: () => cmuxBridgeHealthy(config),
     inputBlocker: target => cmuxInputBlocker(config, target), codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
     codexReady, capabilityKey: codexCapabilityKey, ...options.localTurns,
   });

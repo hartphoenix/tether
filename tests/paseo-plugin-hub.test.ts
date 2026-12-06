@@ -521,3 +521,13 @@ test('threads badge keeps workspace routing and requests the reader threads targ
   await transport.open('id:document', 'workspace', true);
   expect(calls).toEqual([['open', 'id:document', '--host', 'paseo', '--open-threads']]);
 });
+
+test('a stopped Go connection shows as stopped, so clients offer Reconnect even while the wait is healthy', async () => {
+  let goStopped = false;
+  const hub = new Hub({ run: fakeTether().run, pumpMs: 10, goStopped: () => goStopped });
+  try {
+    expect((await hub.pump(-1, false)).status.stopped).toBeUndefined();
+    goStopped = true;
+    expect((await hub.pump(-1, false)).status).toMatchObject({ stopped: true, error: expect.stringContaining('Reconnect') });
+  } finally { hub.stop(); }
+});

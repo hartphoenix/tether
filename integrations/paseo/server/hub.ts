@@ -39,6 +39,8 @@ export type HubOptions = {
   /** Whether readers open as plugin panels; read on every pump. */
   readerPanels?: () => boolean;
   agentChatHost?: () => string | undefined;
+  /** Whether the Go connection stopped retrying; clients then offer Reconnect as for the wait. */
+  goStopped?: () => boolean;
   /** Verified local identity, independent of the turn adapter's connection state. */
   readerHost?: () => Promise<string>;
 };
@@ -50,6 +52,8 @@ export type HubOptions = {
  */
 type Held = { intent: Intent; leaseUntil: number; freshUntil: number; notices: Map<string, Announced> };
 type Announced = { path?: string; documentId?: string; machineId?: string; at: number };
+
+const GO_STOPPED = "Tether's Go connection to Paseo stopped after failing for five minutes. Reconnect to try again.";
 
 /** A failed documents list, said plainly with what to do; the Go menu shows it beside its retry. */
 function agentDocumentsError(cause: unknown): Error {
@@ -313,7 +317,7 @@ export class Hub {
       notices: this.options.buttons?.() === false ? {} : Object.fromEntries([...this.notices].map(([workspaceId, notice]) => [workspaceId, this.notice(notice)])),
       buttons: this.options.buttons?.() !== false,
       readerPanels: this.options.readerPanels?.() === true,
-      status: this.status,
+      status: this.status.stopped || !this.options.goStopped?.() ? this.status : { ...this.status, stopped: true, error: this.status.error ?? GO_STOPPED },
       goAgents: this.goAgents,
     };
   }

@@ -19,10 +19,16 @@ mock.module("../integrations/paseo/server/turn-transport", () => ({
   }),
 }));
 const waits: number[] = [];
+let blockWaits = false;
 let clock = 0;
 mock.module("../integrations/paseo/server/turn-dispatcher", () => ({
   TurnDispatcher: class { update() {} stop() {} wake() {} },
-  waitForTurnConnection: async (ms: number) => { waits.push(ms); clock += ms; await Bun.sleep(0); },
+  // With `blockWaits`, a backoff ends only when its signal does, as a long real one would.
+  waitForTurnConnection: async (ms: number, signal: AbortSignal) => {
+    waits.push(ms);
+    if (blockWaits) { await new Promise<void>(resolve => { if (signal.aborted) resolve(); else signal.addEventListener("abort", () => resolve(), { once: true }); }); return; }
+    clock += ms; await Bun.sleep(0);
+  },
 }));
 const { startTurnAdapter } = await import("../integrations/paseo/server/turn-adapter");
 
@@ -54,9 +60,12 @@ test("a failing adapter backs off, stops after five minutes, and a person's acti
   const lifetime = new AbortController();
   const errors = console.error;
   console.error = () => {};
-  const adapter = startTurnAdapter(async () => ({}), lifetime.signal, { now: () => clock });
+  let changes = 0;
+  const adapter = startTurnAdapter(async () => ({}), lifetime.signal, { now: () => clock, changed: () => { changes++; } });
   try {
     await until(() => adapter.status().stage === "stopped");
+    expect(adapter.stopped()).toBe(true);
+    expect(changes).toBe(2);
     expect(waits.slice(0, 8)).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
     expect(clock).toBeGreaterThanOrEqual(5 * 60_000);
     const attempts = hostAttempts;
@@ -68,5 +77,25 @@ test("a failing adapter backs off, stops after five minutes, and a person's acti
     expect(adapter.status().connected).toBe(true);
     expect(commands.at(-1)).toMatchObject({ action: "agent-menu", input: { action: "go" } });
     expect(adapter.reconnect()).toBe(false);
+    expect(adapter.stopped()).toBe(false);
   } finally { console.error = errors; lifetime.abort(); endStream(); }
+});
+
+test("a Go press during a long backoff wakes it instead of waiting it out", async () => {
+  hostReachable = false; waits.length = 0; clock = 0;
+  const lifetime = new AbortController();
+  const errors = console.error;
+  console.error = () => {};
+  // Fails until the backoff reaches a wait that only a person's action ends.
+  const adapter = startTurnAdapter(async () => ({}), lifetime.signal, { now: () => clock });
+  try {
+    blockWaits = true;
+    await until(() => waits.length > 0);
+    await Bun.sleep(20);
+    hostReachable = true;
+    const started = Date.now();
+    await adapter.menu({ action: "go" });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(adapter.status().connected).toBe(true);
+  } finally { blockWaits = false; console.error = errors; lifetime.abort(); endStream(); }
 });

@@ -13,7 +13,7 @@ const DISCONNECTED = "Tether's Go connection to Paseo is down. Check that Tether
  * renews it. Paseo's agents and workspaces are reported on connect, when Paseo creates or archives one, and before a menu lists
  * agents to reach. After five minutes of failing it stops, until `reconnect` or a person's action restarts it.
  */
-export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, options: { now?: () => number } = {}) {
+export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, options: { now?: () => number; changed?: () => void } = {}) {
   const now = options.now ?? Date.now;
   const instance = crypto.randomUUID();
   let stage = "host", connections = 0, reported: string | undefined, running = false;
@@ -21,6 +21,8 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, optio
   let dispatcher: TurnDispatcher | undefined;
   const waiters = new Set<() => void>();
   let done: Promise<void> = Promise.resolve();
+  /** Cuts a backoff wait short when a person acts. */
+  let wakeBackoff = () => {};
 
   /** Reports run one at a time; asks during a report share one more after it. */
   const coalesced = (report: () => Promise<void>) => {
@@ -71,20 +73,25 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, optio
       if (lifetime.aborted) break;
       failingSince ||= now();
       if (now() - failingSince >= RECONNECT_GIVE_UP_MS) break;
-      await waitForTurnConnection(reconnectDelay(attempt++), lifetime);
+      const nap = new AbortController();
+      wakeBackoff = () => nap.abort();
+      await waitForTurnConnection(reconnectDelay(attempt++), AbortSignal.any([lifetime, nap.signal]));
+      wakeBackoff = () => {};
     }
     running = false;
     for (const wake of [...waiters]) wake();
+    options.changed?.();
   };
   const start = (): boolean => {
     if (running || lifetime.aborted) return false;
     running = true;
     done = loop();
+    options.changed?.();
     return true;
   };
   /** The connection, restarting a stopped adapter and waiting briefly for one that is reconnecting. */
   const connection = async () => {
-    start();
+    if (!start()) wakeBackoff();
     if (!connected && running) {
       await new Promise<void>(resolve => {
         const wake = () => { if (connected || !running) finish(); };
@@ -101,6 +108,8 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, optio
   return {
     get done() { return done; },
     status: () => ({ connected: !!connected, stage: running ? stage : "stopped", connections, ...(connected ? { hostId: connected.hostId } : {}) }),
+    /** Whether it stopped retrying and waits for a person's action. */
+    stopped: () => !running && !lifetime.aborted,
     /** A person acted: restart the adapter if it stopped retrying. */
     reconnect: start,
     menu: async (input: Record<string, unknown>) => {

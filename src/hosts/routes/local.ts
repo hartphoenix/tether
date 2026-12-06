@@ -6,7 +6,7 @@ import { PullRoute } from "./pull";
 import { receiptOf, type Receipt, type TurnRoute } from "../turn-route";
 import { watch, type FSWatcher } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { carriedReview, type HostSignal, type HostTurns } from "../../server/host-turns";
 
 import { LOCAL_HOSTS, LOCAL_HOST_IDS, isLocalHost, type LocalHostId } from "./local-target";
@@ -79,6 +79,8 @@ export class DeliveryError extends Error {
 
 export type LocalTurnOptions = {
   hookDir: string;
+  /** The cmux bridge's record, rewritten whenever the bridge starts, follows a new service or regains cmux: a held Go's news that it can send. */
+  bridgeRecord?: string;
   /** Asks the cmux bridge to redeem a send ticket. Throws DeliveryError on refusal or failure. */
   send(ticket: string): Promise<void>;
   /** Whether the cmux bridge can send now; a press waits for pull otherwise. */
@@ -149,10 +151,21 @@ export class LocalTurnDelivery {
         if (name && !/^(claude|codex)-hook-sessions\.json$/.test(String(name))) return;
         void this.hooksChanged();
       });
-      this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); });
+      // A failed watcher is re-armed by the next pass, which runs now.
+      this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); void this.drive(); });
     } catch { return this.hooksArmed; /* Hooks may be installed after this service starts. */ }
     // A newly armed watcher also reports writes made just before it: stamp what is about to be read.
     return this.hooksArmed = this.stampHooks().then(stamp => { this.hookStamp = stamp; });
+  }
+  private bridgeWatcher?: FSWatcher;
+  /** While a cmux Go is held, the bridge record's rewrite is the news that the bridge can send again. */
+  private observeBridge(): void {
+    const record = this.options.bridgeRecord;
+    if (!record || this.bridgeWatcher || this.stopped) return;
+    try {
+      this.bridgeWatcher = watch(dirname(record), (_event, name) => { if (!name || String(name) === basename(record)) void this.drive(); });
+      this.bridgeWatcher.on("error", () => { this.bridgeWatcher?.close(); this.bridgeWatcher = undefined; });
+    } catch { /* The folder appears with the first bridge; a reader subscribe or hook event still drives a pass. */ }
   }
   private async hooksChanged(): Promise<void> {
     const stamp = await this.stampHooks();
@@ -211,7 +224,7 @@ export class LocalTurnDelivery {
   stop(): void {
     this.stopped = true;
     clearTimeout(this.timer); this.off?.();
-    this.hookWatcher?.close(); this.observations.clear();
+    this.hookWatcher?.close(); this.bridgeWatcher?.close(); this.observations.clear();
     for (const hostId of LOCAL_HOST_IDS) this.turns.release("local", hostId, this.token(hostId));
   }
   /**
@@ -303,8 +316,11 @@ export class LocalTurnDelivery {
     for (const id of this.observations.keys()) if (!ids.has(id)) this.observations.delete(id);
     for (const id of this.reported.keys()) if (!ids.has(id)) this.reported.delete(id);
     // A cmux Go underway waits for its agent's hooks to report it idle: keep the watcher while one exists.
-    if (underway) await this.observeHooks();
-    else if (!relevant.length) { this.hookWatcher?.close(); this.hookWatcher = undefined; }
+    if (underway) { await this.observeHooks(); this.observeBridge(); }
+    else {
+      this.bridgeWatcher?.close(); this.bridgeWatcher = undefined;
+      if (!relevant.length) { this.hookWatcher?.close(); this.hookWatcher = undefined; }
+    }
     for (const hostId of LOCAL_HOST_IDS) {
       for (const s of this.snapshot(hostId).subscriptions) {
         const reason = await this.unavailable(hostId, recipient(s), s.documentId).catch(() => "Agent delivery could not be checked");
