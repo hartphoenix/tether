@@ -5,7 +5,7 @@ import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { ProcessPool } from "./server/process-pool";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
-import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, reconnectRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 import { platformRevealsFiles } from "../../src/shared/reveal";
 
 export default function contribute(server: PluginServerContext) {
@@ -14,6 +14,10 @@ export default function contribute(server: PluginServerContext) {
   type Session = { connection: Connection; controller: AbortController; hub: Hub; turns: ReturnType<typeof startTurnAdapter> };
   let current: Session | null = null;
   let disposed = false, subscribed = false, buttons = true, readerPanels = false;
+  /** Pumps waiting while settings aren't ready; any settings change wakes them. */
+  const settingsWaiters = new Set<() => void>();
+  /** Counts settings changes; an unavailable batch carries it, so a pump that already has that state waits for the next. */
+  let settingsRevision = 0;
   const clear = () => {
     const previous = current;
     current = null;
@@ -23,6 +27,8 @@ export default function contribute(server: PluginServerContext) {
   };
   const apply = (state: Awaited<ReturnType<typeof settings.read>>) => {
     if (disposed) return;
+    settingsRevision++;
+    for (const wake of [...settingsWaiters]) wake();
     if (state.status !== "ready") { clear(); return; }
     const values = state.values;
     buttons = values.buttons;
@@ -50,7 +56,7 @@ export default function contribute(server: PluginServerContext) {
   const unsubscribe = settings.subscribe(state => { subscribed = true; apply(state); initialized(); });
   void settings.read().then(state => { if (!subscribed) apply(state); initialized(); }, () => { initialized(); });
   const unavailable = (error = "Tether connection settings are unavailable. Check plugin settings."): PumpBatch => ({
-    connection: null, revision: -1, folio: null, intents: [], notices: {}, buttons, readerPanels,
+    connection: null, revision: settingsRevision, folio: null, intents: [], notices: {}, buttons, readerPanels,
     status: { connected: false, tether: null, error },
   });
   const attach = (session: Session, { paseo }: PluginHandlerContext) => session.hub.attach(paseoLookup(paseo));
@@ -78,7 +84,16 @@ export default function contribute(server: PluginServerContext) {
       return unavailable("Tether plugin changed. Reload Paseo to update this view.");
     }
     const session = current;
-    if (!session) return unavailable();
+    if (!session && input.generation === null && input.revision === settingsRevision && !disposed) {
+      // The client already shows that settings aren't ready: hold its pump until they change, as a connected one waits for news.
+      await new Promise<void>(resolve => {
+        const wake = () => { clearTimeout(timer); settingsWaiters.delete(wake); resolve(); };
+        const timer = setTimeout(wake, 25_000);
+        settingsWaiters.add(wake);
+      });
+    }
+    if (!current) return unavailable();
+    if (current !== session) return current.hub.pump(-1, false);
     attach(session, context);
     const result = await session.hub.pump(input.generation === session.connection.generation ? input.revision : -1, input.executor, input.agentChat === true);
     // A stopped Hub wakes old polls; never forward its cached state or launch leases.
@@ -93,7 +108,15 @@ export default function contribute(server: PluginServerContext) {
       return documentMenuRpc.output.parse(await turns.documentMenu(input));
     });
   });
-  server.handle(agentMenuRpc, input => operate(input, ({ turns }) => turns.menu(input)));
+  server.handle(agentMenuRpc, input => operate(input, ({ hub, turns }) => { hub.reconnect(); return turns.menu(input); }));
+  // A person acted: connections that stopped retrying start again.
+  server.handle(reconnectRpc, async () => {
+    await loaded;
+    const session = current;
+    if (!session) return { restarted: false };
+    const hub = session.hub.reconnect(), turns = session.turns.reconnect();
+    return { restarted: hub || turns };
+  });
   server.handle(turnStatusRpc, async () => { await loaded; return current?.turns.status() ?? { connected: false }; });
   server.handle(agentChatRpc, input => operate(input, ({ hub }) => hub.agentChat(input.documentId, input.roleId)));
   server.handle(ackRpc, input => operate(input, async ({ hub }) => ({ acknowledged: await hub.ack(input.ids) })));
@@ -115,12 +138,14 @@ export default function contribute(server: PluginServerContext) {
 
   const turnHooks = ["agent.turn_started", "agent.turn_ended", "agent.permission_requested", "agent.permission_resolved", "agent.archived"] as const;
   const stopTurnHooks = [...turnHooks.map(name => server.on(name, event => current?.turns.wake(event.agent.id))),
-    server.on("agent.archived", event => { void current?.turns.archived(event.agent.id); })];
+    server.on("agent.archived", event => { void current?.turns.archived(event.agent.id); }),
+    // What Tether knows of Paseo's agents and workspaces changes only when Paseo creates or archives one.
+    ...(["agent.created", "agent.archived", "workspace.created", "workspace.archived"] as const).map(name => server.on(name, () => current?.turns.inventoryChanged()))];
   server.before("agent.session_open", ({ request }) => ({ ...request, env: { ...request.env,
     ...(request.workspaceId ? { TETHER_PASEO_WORKSPACE_ID: request.workspaceId } : {}),
     // An empty profile setting leaves agents on the recorded default, as bare `tether` resolves it.
     ...(current ? { ...(current.connection.profile && request.env.TETHER_PROFILE === undefined ? { TETHER_PROFILE: current.connection.profile } : {}),
       ...(current.turns.status().hostId ? { TETHER_PASEO_HOST_ID: current.turns.status().hostId! } : {}) } : {}),
   } }));
-  return async () => { disposed = true; const stopping = clear(); initialized(); unsubscribe(); for (const stop of stopTurnHooks) stop(); await stopping; };
+  return async () => { disposed = true; const stopping = clear(); initialized(); unsubscribe(); for (const wake of [...settingsWaiters]) wake(); for (const stop of stopTurnHooks) stop(); await stopping; };
 }

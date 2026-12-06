@@ -36,7 +36,7 @@ async function fixture() {
     return await response.json() as any;
   };
   const daemon = createDaemon({ config, startupGraceMs: 600_000, cmuxHookDir: hooks, localTurns: {
-    pollMs: 20, sendReady: async () => bridge, alive: async pid => { identityChecks++; return alive && pid === 4242; },
+    sendReady: async () => bridge, alive: async pid => { identityChecks++; return alive && pid === 4242; },
     probe: async pid => { livenessChecks++; return alive && pid === 4242; },
     capabilityKey: async () => String(capability),
     inputBlocker: async () => { observations++; return blocker; },
@@ -200,7 +200,7 @@ test("cmux reader empty slot: a Claude session in cmux joins and Go is sent to i
   } finally { await f.close(); }
 });
 
-test("embedded Codex reports busy and draft together, waits for input clearance, and never reads draft text", async () => {
+test("embedded Codex reports busy and draft together, waits for input clearance without a timer, and never reads draft text", async () => {
   const f = await fixture();
   const codexHook = (lifecycle: string) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
     sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt: Date.now() / 1000 - 5, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
@@ -216,8 +216,15 @@ test("embedded Codex reports busy and draft together, waits for input clearance,
     await codexHook("idle");
     await until(async () => (await r.turns())[0]?.wait?.agentWorking !== true);
     expect(f.sent).toHaveLength(0);
+    // Nothing announces a cleared input, and no timer looks for it: the Go waits for the next event.
     f.setInputBlocker();
-    await until(() => f.sent.length === 1, 4000);
+    const looked = f.observations();
+    await Bun.sleep(300);
+    expect(f.observations()).toBe(looked);
+    expect(f.sent).toHaveLength(0);
+    // The reader returning to view looks again, and the Go is typed.
+    await r.subscribe();
+    await until(() => f.sent.length === 1);
     expect(f.observations()).toBeLessThan(8);
   } finally { await f.close(); }
 });
@@ -235,8 +242,11 @@ test("a cmux dialog holds Go until the agent answers it and becomes idle", async
     await f.hook("alpha", "idle");
     await Bun.sleep(100);
     expect(f.sent).toHaveLength(0);
+    // Answering the dialog lets the agent work, and its hooks report it idle again.
     f.setInputBlocker();
-    await until(() => f.sent.length === 1, 4000);
+    await f.hook("alpha", "running");
+    await f.hook("alpha", "idle");
+    await until(() => f.sent.length === 1);
   } finally { await f.close(); }
 });
 
@@ -845,7 +855,7 @@ test("the local Go route runs no timer with no cmux slot and no Go underway", as
   } finally { await f.close(); }
 });
 
-test("a cmux slot with no Go underway runs no timer; a reader's subscribe checks it again, and a Go underway is watched until it settles", async () => {
+test("a cmux slot runs no timer, with or without a Go underway; a reader's subscribe checks it again, and hook events move a Go underway", async () => {
   const f = await fixture();
   try {
     await f.hook("alpha", "idle");
@@ -867,16 +877,21 @@ test("a cmux slot with no Go underway runs no timer; a reader's subscribe checks
     f.setAlive(true);
     await f.hook("alpha", "idle");
     await until(async () => (await r.turns())[0]?.state === "ready");
-    // A Go underway is looked at on a timer: the agent is working, so it is held.
+    // A Go held for a working agent runs no timer: nothing is looked at until cmux's hooks record a change.
     await f.hook("alpha", "running");
     await until(async () => (await r.turns())[0]?.state === "busy");
     const held = await r.press("claude:alpha");
-    const looked = f.checks().identityChecks;
-    await until(() => f.checks().identityChecks >= looked + 3);
+    await until(async () => (await r.turns())[0]?.reason === "Held until the cmux agent is idle");
+    const looked = f.checks(), probed = f.livenessChecks(), observed = f.observations();
+    await Bun.sleep(300);
+    expect(f.checks()).toEqual(looked);
+    expect(f.livenessChecks()).toBe(probed);
+    expect(f.observations()).toBe(observed);
     expect(f.daemon.hostTurns.signal(held.signalId)?.state).toBe("pending");
-    // The agent's session ends during the Go: the press reports it.
+    // The hook write that records the agent idle delivers the Go.
     await f.hook("alpha", "idle");
     await until(() => f.sent.length === 1);
+    // The agent's session ends during the Go: the press reports it.
     await f.hook("alpha", null);
     await until(() => f.daemon.hostTurns.signal(held.signalId)?.state === "failed");
     expect(f.daemon.hostTurns.signal(held.signalId)?.reason).toBe("The agent's cmux session ended.");

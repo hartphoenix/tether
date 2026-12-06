@@ -7,6 +7,7 @@ import { useEffect, useMemo } from "react";
 import { FlatList, Pressable, Text, TextInput, View } from "react-native";
 import { openRpc, pinRpc, type FolioEntry } from "../shared/contracts";
 import { setState, useTetherState, type FolioScope } from "./state";
+import { reconnect } from "./pump";
 
 function within(path: string, root: string): boolean {
   return path.startsWith(root.endsWith("/") ? root : `${root}/`);
@@ -89,6 +90,7 @@ export function FolioList({ theme, layout, navigation, workspaceId }: PluginWork
       </View>
       {!openBrowser ? <Text style={styles.note}>Reader tabs open only in Paseo desktop.</Text> : null}
       {status.error ? <Text style={styles.note}>Tether is unavailable: {status.error}</Text> : null}
+      {status.stopped ? <Pressable accessibilityRole="button" onPress={reconnect} style={styles.note}><Text style={{ color: theme.colors.accent }}>Reconnect</Text></Pressable> : null}
       <FlatList
         data={entries}
         keyExtractor={entry => entry.documentId ?? entry.path}

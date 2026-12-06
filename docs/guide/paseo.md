@@ -69,7 +69,7 @@ Send a message as usual, and your annotations go with it in the order you made t
 
 Queued annotations belong to that queued message; new annotations accompany your next send. Use Paseo’s queue edit control to revise the combined message. In Paseo 0.19 and later, Paseo holds the queue: Tether counts a queued message's annotations as sent once Paseo accepts it into the queue, and editing it returns the message, its notes as text, to the composer. Paseo presents send failures and its retry controls.
 
-If notes cannot load, open the annotations pill and choose **Retry**. If notes could not be attached, use **Copy notes** there to include them yourself.
+If notes cannot load, open the annotations pill and choose **Retry**. If Tether stops answering, the pill says so; click in the chat to try again. If notes could not be attached, use **Copy notes** there to include them yourself.
 
 Unsent annotations stay saved until you send or delete them, including when you archive the chat.
 

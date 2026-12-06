@@ -4,71 +4,107 @@ import { registerComposerPill } from './composer-pills';
 import type { TurnPress } from '../../../src/web/turn-button';
 import type { z } from "zod";
 import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientContext } from '@getpaseo/plugin/client';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { mountComponentStyles, showComponentNotice } from '../../../src/web/component-styles';
 import { bindAgentMenu } from '../../../src/web/agent-menu';
 import folioCss from '../../../src/web/folio.css' with { type: 'text' };
-import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, openRpc, type FolioEntry } from '../shared/contracts';
-import { getState, subscribeState } from './state';
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, openRpc, type FolioEntry, type GoAgent } from '../shared/contracts';
+import { getState, subscribeState, useTetherState } from './state';
 import { goBadge, renderGoDocuments, type GoRole } from './go-docs';
 import { isDesktop } from './web';
 import { openGoAgentMenu } from './go-agent-menu';
 
-type Entry = { workspace: string; rows: FolioEntry[]; revealFiles?: boolean; revision: string; generation?: string; pending: boolean; listeners: Set<() => void>; registration?: PluginButtonRegistration };
+/** One agent's documents as one load returned them, with the connection they belong to. */
+type Loaded = { rows: FolioEntry[]; revealFiles: boolean; generation: string };
+type Entry = { workspace: string; presentation?: string; registration?: PluginButtonRegistration; loading?: Promise<Loaded>; reload?: () => void };
 
-/** The host owns placement and popover dismissal; Tether owns only its content. */
+// The popover's own states: a quiet loading animation, and a failure with its retry.
+const ownCss = `
+.tether-go-docs-loading { display:flex; justify-content:center; padding:14px; }
+.tether-go-docs-loading::before { content:""; width:14px; height:14px; border-radius:50%; border:2px solid var(--tether-muted, currentColor); border-top-color:transparent; opacity:.6; animation:tether-go-docs-spin 900ms linear infinite; }
+@keyframes tether-go-docs-spin { to { rotate:1turn; } }
+@media (prefers-reduced-motion: reduce) { .tether-go-docs-loading::before { animation-duration:3s; } }
+.tether-go-docs-failure { display:flex; flex-direction:column; gap:8px; align-items:flex-start; padding:4px 2px; max-width:260px; }
+.tether-go-docs-failure p { margin:0; }
+`;
+
+/**
+ * The Go menu on each chat's composer. Whether a chat shows it, and its badge, come from Tether over the plugin's live
+ * connection; its documents load only when it opens, through a query for that agent alone. The host owns placement and popover
+ * dismissal; Tether owns only its content.
+ */
 export function startGoDocuments(client: PluginClientContext): () => void {
   if (!isDesktop()) return () => {};
   const lifetime = new AbortController(), entries = new Map<string, Entry>();
   const releaseComponents = mountComponentStyles(document);
   document.documentElement.classList.add('tether-go-docs-host');
-  const style = document.createElement('style'); style.textContent = folioCss; document.head.append(style);
+  const style = document.createElement('style'); style.textContent = folioCss + ownCss; document.head.append(style);
   let releaseAgents = () => {};
   const notice = (message: string) => showComponentNotice(document, message);
-  const action = async (entry: Entry, input: Omit<z.infer<typeof agentMenuRpc.input>, 'generation' | 'workspaceId'>) => {
+  const role = (id: string): GoAgent | undefined => getState().goAgents[`paseo:${id}`];
+  /** Asks for the same agent while one load runs share it; the plugin server retries a failure that may pass by itself. */
+  const load = (id: string, entry: Entry): Promise<Loaded> => {
     const generation = getState().connection?.generation;
-    if (!generation || generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
-    return client.rpc(agentMenuRpc, { ...input, generation, workspaceId: entry.workspace });
+    if (!generation || !getState().status.connected) return Promise.reject(new Error('Tether isn’t connected. Wait a moment, then try again.'));
+    return entry.loading ??= client.rpc(agentDocumentsRpc, { generation, agentId: id })
+      .then(({ rows, revealFiles }) => ({ rows, revealFiles, generation }))
+      .finally(() => { entry.loading = undefined; });
   };
-  const menu = (id: string, entry: Entry, role: GoRole, row: FolioEntry | undefined, x: number, y: number) => {
-    openGoAgentMenu({ role, row, rows: entry.rows, x, y, notice, ownChat: role.receiverId === `paseo:${id}`,
-      action: input => action(entry, input), changed: () => { entry.revision = ''; refresh(); } });
+  const current = (loaded: Loaded) => {
+    if (getState().connection?.generation !== loaded.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
+    return loaded.generation;
   };
-  const register = (id: string, entry: Entry) => {
-    const role = entry.rows.flatMap(row => row.agents ?? []).find(role => role.receiverId === `paseo:${id}`);
-    // Paseo requires nonempty labels; the pill's scoped CSS hides this visual label.
-    const presentation = { title: role?.name ?? 'Documents', label: role?.name ?? 'Documents', visible: !!role };
-    if (entry.registration) { entry.registration.update(presentation); return; }
-    const useRows = () => useSyncExternalStore(listener => { entry.listeners.add(listener); return () => { entry.listeners.delete(listener); }; }, () => entry.rows);
-    const Badge = () => {
-      const rows = useRows(), ref = useRef<View>(null);
-      useEffect(() => {
-        const mount = ref.current as unknown as HTMLElement | null, row = rows[0], role = row?.agents?.find(role => role.receiverId === `paseo:${id}`);
-        if (!mount || !row || !role) return;
-        mount.replaceChildren(goBadge(role));
-        const target = mount.closest<HTMLElement>('button, [role="button"]') ?? mount;
-        const mark = () => { if (!target.classList.contains('tether-go-docs-pill')) target.classList.add('tether-go-docs-pill'); };
-        mark();
-        const observer = new MutationObserver(mark);
-        observer.observe(target, { attributes: true, attributeFilter: ['class'] });
-        mount.classList.add('tether-go-docs-icon');
-        const unbind = bindAgentMenu(target, (x, y) => menu(id, entry, role, undefined, x, y));
-        return () => { observer.disconnect(); unbind(); target.classList.remove('tether-go-docs-pill'); };
-      }, [rows]);
-      return <View ref={ref} />;
-    };
-    const Content = (props: PluginButtonContentProps) => {
-      const rows = useRows(), ref = useRef<View>(null);
-      useEffect(() => {
-        const mount = ref.current as unknown as HTMLElement | null;
-        if (!mount || props.context !== 'agent' || props.agentId !== id) return;
-        const panel = document.createElement('div'); mount.append(panel);
-        let closeDocumentMenu = () => {};
-        let closeConfirm = () => {};
+  const action = async (entry: Entry, loaded: Loaded, input: Omit<z.infer<typeof agentMenuRpc.input>, 'generation' | 'workspaceId'>) =>
+    client.rpc(agentMenuRpc, { ...input, generation: current(loaded), workspaceId: entry.workspace });
+  /** The agent menu for `role`; without one, for this chat's own role, found in its loaded documents. */
+  const menu = (id: string, entry: Entry, loaded: Loaded, role: GoRole | undefined, row: FolioEntry | undefined, x: number, y: number) => {
+    const shown = role ?? loaded.rows.flatMap(row => row.agents ?? []).find(agent => agent.receiverId === `paseo:${id}`);
+    if (!shown) { notice('This agent has no documents now.'); return; }
+    openGoAgentMenu({ role: shown, row, rows: loaded.rows, x, y, notice, ownChat: shown.receiverId === `paseo:${id}`,
+      action: input => action(entry, loaded, input), changed: () => entry.reload?.() });
+  };
+
+  const Badge = ({ id }: { id: string }) => {
+    const ref = useRef<View>(null);
+    const shown = useTetherState(state => JSON.stringify(state.goAgents[`paseo:${id}`] ?? null));
+    useEffect(() => {
+      const mount = ref.current as unknown as HTMLElement | null, owned = JSON.parse(shown) as GoAgent | null, entry = entries.get(id);
+      if (!mount || !owned || !entry) return;
+      mount.replaceChildren(goBadge(owned));
+      const target = mount.closest<HTMLElement>('button, [role="button"]') ?? mount;
+      const mark = () => { if (!target.classList.contains('tether-go-docs-pill')) target.classList.add('tether-go-docs-pill'); };
+      mark();
+      const observer = new MutationObserver(mark);
+      observer.observe(target, { attributes: true, attributeFilter: ['class'] });
+      mount.classList.add('tether-go-docs-icon');
+      // The agent's own menu needs a document to act through, so it loads that agent's documents first: it opens on a click.
+      const unbind = bindAgentMenu(target, (x, y) => { void load(id, entry).then(loaded => menu(id, entry, loaded, undefined, undefined, x, y), error => notice(error instanceof Error ? error.message : 'Couldn’t load this agent’s documents.')); });
+      return () => { observer.disconnect(); unbind(); target.classList.remove('tether-go-docs-pill'); };
+    }, [shown]);
+    return <View ref={ref} />;
+  };
+
+  const Content = ({ id, ...props }: PluginButtonContentProps & { id: string }) => {
+    const ref = useRef<View>(null);
+    useEffect(() => {
+      const mount = ref.current as unknown as HTMLElement | null, entry = entries.get(id);
+      if (!mount || !entry || props.context !== 'agent' || props.agentId !== id) return;
+      const panel = document.createElement('div'); mount.append(panel);
+      let closeDocumentMenu = () => {}, closeConfirm = () => {}, open = true, shown = false;
+      let revision = getState().folioRevision;
+      const loading = () => { const spinner = document.createElement('div'); spinner.className = 'tether-go-docs-loading'; spinner.setAttribute('role', 'status'); spinner.setAttribute('aria-label', 'Loading documents'); panel.className = ''; panel.replaceChildren(spinner); };
+      const failed = (error: unknown) => {
+        const box = document.createElement('div'); box.className = 'tether-go-docs-failure'; box.setAttribute('role', 'alert');
+        const text = document.createElement('p');
+        text.textContent = `Couldn’t load this agent’s documents. ${error instanceof Error ? error.message : ''}`.trim();
+        const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'tether-button'; retry.textContent = 'Retry';
+        retry.onclick = () => show(false);
+        box.append(text, retry); panel.className = ''; panel.replaceChildren(box); shown = false;
+      };
+      const rendered = (loaded: Loaded) => {
         const documentAction = async (row: FolioEntry, name: string, confirmed = false): Promise<void> => {
-          if (!entry.generation || getState().connection?.generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
-          const result = await client.rpc(documentMenuRpc, { generation: entry.generation, workspaceId: entry.workspace, documentId: row.documentId!, action: name as GoDocumentAction, ...(confirmed ? { confirmed: true } : {}) });
+          const result = await client.rpc(documentMenuRpc, { generation: current(loaded), workspaceId: entry.workspace, documentId: row.documentId!, action: name as GoDocumentAction, ...(confirmed ? { confirmed: true } : {}) });
           if (result.confirmationRequired) {
             const dialog = document.createElement('dialog'); dialog.className = 'tether-dialog'; dialog.setAttribute('aria-label', 'Confirm archive');
             dialog.innerHTML = '<p>Archive retention is immediate. Delete this Folio entry and its conversation?</p><div class="tether-dialog-actions"><button class="tether-button" data-cancel>Cancel</button><button class="tether-button" data-confirm>Confirm</button></div>';
@@ -78,47 +114,55 @@ export function startGoDocuments(client: PluginClientContext): () => void {
             dialog.oncancel = closeConfirm; document.body.append(dialog); dialog.showModal(); return;
           }
           if (result.copiedPath !== undefined) { await navigator.clipboard.writeText(result.copiedPath); notice('File path copied.'); }
-          else { entry.revision = ''; refresh(); }
+          else show(true);
         };
-        renderGoDocuments(panel, rows, {
-          documentMenu: (row, x, y) => { closeDocumentMenu(); closeDocumentMenu = openFolioDocumentMenu({ file: row, allowed: goDocumentActions, revealFiles: entry.revealFiles === true, x, y, notice, action: name => documentAction(row, name) }); },
-          menu: (role, row, x, y) => menu(id, entry, role, row, x, y), notice,
-          send: async (row, agentId) => await action(entry, { action: 'go', documentId: row.documentId!, agentId, operationId: crypto.randomUUID() }) as TurnPress,
+        closeDocumentMenu();
+        renderGoDocuments(panel, loaded.rows, {
+          documentMenu: (row, x, y) => { closeDocumentMenu(); closeDocumentMenu = openFolioDocumentMenu({ file: row, allowed: goDocumentActions, revealFiles: loaded.revealFiles, x, y, notice, action: name => documentAction(row, name) }); },
+          menu: (role, row, x, y) => menu(id, entry, loaded, role, row, x, y), notice,
+          send: async (row, agentId) => await action(entry, loaded, { action: 'go', documentId: row.documentId!, agentId, operationId: crypto.randomUUID() }) as TurnPress,
           open: async (row, openThreads) => {
-            if (!entry.generation || getState().connection?.generation !== entry.generation) throw new Error('Tether connection changed. Reopen the documents pill.');
-            await client.rpc(openRpc, { generation: entry.generation, workspaceId: props.workspaceId, ...(openThreads ? { openThreads: true } : {}),
+            await client.rpc(openRpc, { generation: current(loaded), workspaceId: props.workspaceId, ...(openThreads ? { openThreads: true } : {}),
               ...(row.documentId ? { documentId: row.documentId } : { path: row.path }) });
             props.close();
           } });
-        return () => { closeDocumentMenu(); closeConfirm(); panel.remove(); };
-      }, [rows]);
-      return <View ref={ref} />;
-    };
-    entry.registration = registerComposerPill(client, { id: 'tether-go-documents', workspaceId: entry.workspace, agentId: id,
-      button: { icon: Badge, ...presentation, behavior: { kind: 'popover', Content } } });
-  };
-  const refresh = () => {
-    const state = getState(), generation = state.connection?.generation;
-    const revision = JSON.stringify([generation, state.folioRevision, state.status.connected]);
-    for (const [id, entry] of entries) {
-      if (!generation || !state.status.connected) {
-        entry.registration?.update({ visible: false }); entry.revision = ''; continue;
+        shown = true;
+      };
+      /** A change while open reloads in place; a first load or a retry shows the loading animation. */
+      function show(quiet: boolean): void {
+        if (!quiet || !shown) loading();
+        load(id, entry!).then(loaded => { if (open) rendered(loaded); }, error => { if (open) failed(error); });
       }
-      if (entry.pending || entry.revision === revision) continue;
-      entry.pending = true;
-      void client.rpc(agentDocumentsRpc, { generation, agentId: id }).then(({ rows, revealFiles }) => {
-        if (lifetime.signal.aborted || entries.get(id) !== entry || getState().connection?.generation !== generation) return;
-        entry.rows = rows; entry.revealFiles = revealFiles; entry.generation = generation; entry.revision = revision;
-        register(id, entry);
-        for (const listener of entry.listeners) listener();
-      }).catch(() => { entry.registration?.update({ visible: false }); entry.revision = revision; })
-        .finally(() => { entry.pending = false; if (!lifetime.signal.aborted) refresh(); });
-    }
+      entry.reload = () => show(true);
+      const off = subscribeState(() => {
+        const next = getState().folioRevision;
+        if (next !== revision) { revision = next; if (next !== undefined) show(true); }
+      });
+      show(false);
+      return () => { open = false; off(); if (entry.reload) entry.reload = undefined; closeDocumentMenu(); closeConfirm(); panel.remove(); };
+    }, [props.context === 'agent' ? props.agentId : undefined]);
+    return <View ref={ref} />;
   };
+
+  /** Show, update or hide one chat's Go menu from what Tether last said; no request. */
+  const present = (id: string, entry: Entry) => {
+    const state = getState(), owned = role(id);
+    const visible = !!owned && !!state.connection && state.status.connected;
+    const presentation = { title: owned?.name ?? 'Documents', label: owned?.name ?? 'Documents', visible };
+    const key = JSON.stringify(presentation);
+    if (entry.presentation === key) return;
+    entry.presentation = key;
+    if (entry.registration) { entry.registration.update(presentation); return; }
+    if (!visible) return;
+    // Paseo requires nonempty labels; the pill's scoped CSS hides this visual label.
+    entry.registration = registerComposerPill(client, { id: 'tether-go-documents', workspaceId: entry.workspace, agentId: id,
+      button: { icon: () => <Badge id={id} />, ...presentation, behavior: { kind: 'popover', Content: props => <Content {...props} id={id} /> } } });
+  };
+  const refresh = () => { for (const [id, entry] of entries) present(id, entry); };
   const upsert = (id: string, workspace: string | undefined, archived?: string | null) => {
     const old = entries.get(id);
     if (old && (old.workspace !== workspace || archived)) { old.registration?.remove(); entries.delete(id); }
-    if (workspace && !archived && !entries.has(id)) entries.set(id, { workspace, rows: [], revision: '', pending: false, listeners: new Set() });
+    if (workspace && !archived && !entries.has(id)) entries.set(id, { workspace });
   };
   const unsubscribe = subscribeState(refresh);
   void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {

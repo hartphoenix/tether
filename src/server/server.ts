@@ -639,9 +639,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return requireFolioFile(record.path);
   }
 
-  async function folioOperation(action: string, body: Record<string, unknown>, target?: HostTarget, browser = false): Promise<unknown> {
+  async function folioOperation(action: string, body: Record<string, unknown>, target?: HostTarget, browser = false, signal?: AbortSignal): Promise<unknown> {
     const selected = folioReferences(body);
-    if (action === "list") { await expireRecents(); return folioPayload(await recents.folioSnapshot(body as ListFolioOptions)); }
+    if (action === "list") return folioPayload(await recents.folioSnapshot(body as ListFolioOptions, { signal, expire: expiryAllowed }));
     if (action === "sync") return recents.retryHostSync(target);
     if (browser) for (const reference of selected) await folioRecord(reference);
     if (action === "archive" || action === "clear-unpinned") {
@@ -888,6 +888,26 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     return value;
   };
   const allTurnAgents = (documentId: string) => hostTurns.agents(documentId);
+  /**
+   * The Paseo agents that have documents, archived ones included, each with the role its Go menu shows: the one on its most
+   * recently opened document. The plugin's wait carries it, so a chat shows or hides its Go menu without listing the Folio.
+   * Registrations, documents and names all change the Folio version, so it is recomputed only then.
+   */
+  let paseoAgentsCache: { key: string; value: Record<string, { agentId: string; receiverId: string; name: string; icon: string | null; colorSlot: number | null }> } | undefined;
+  const paseoGoAgents = () => {
+    const key = JSON.stringify([pullQueue.status(PASEO_HOST).folio, privateStore.identities.revision()]);
+    if (paseoAgentsCache?.key === key) return paseoAgentsCache.value;
+    const opened = new Map((privateStore.db.query("SELECT id, opened_at FROM documents").all() as Array<{ id: string; opened_at: number }>).map(row => [row.id, row.opened_at]));
+    const roles = new Map<string, { agentId: string; openedAt: number }>();
+    for (const s of hostTurns.subscriptions()) {
+      const receiverId = privateStore.identities.receiver(s.agentId), openedAt = opened.get(s.documentId) ?? 0;
+      if (receiverId.startsWith("paseo:") && (roles.get(receiverId)?.openedAt ?? -1) < openedAt) roles.set(receiverId, { agentId: s.agentId, openedAt });
+    }
+    const receivers = [...roles.keys()], identities = receivers.length ? privateStore.identities.resolve(receivers.map(id => roles.get(id)!.agentId), now()) : [];
+    const value = Object.fromEntries(receivers.map((receiverId, index) => [receiverId, { agentId: roles.get(receiverId)!.agentId, receiverId, name: identities[index]!.name, icon: identities[index]!.icon, colorSlot: identities[index]!.colorSlot }]));
+    paseoAgentsCache = { key, value };
+    return value;
+  };
   const agentChatReceiver = (documentId: string, roleId: string, hostId?: string) => {
     const subscription = hostTurns.subscriptions().find(s => s.documentId === documentId && s.agentId === roleId && s.owner === "local");
     const receiver = privateStore.identities.receiver(roleId);
@@ -1149,7 +1169,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     try {
       validateControlInput(body, pathname);
       if (!pathname.startsWith("/control/folio/")) throw invalidRequest("Control endpoint not found.");
-      return await folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target));
+      return await folioOperation(pathname.slice("/control/folio/".length), body, hostTarget(body.target), false, signal);
     } catch (cause) {
       if (!cause || typeof cause !== "object") throw cause;
       const failure = cause as { status?: unknown; details?: unknown };
@@ -1945,7 +1965,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }
         if (pathname.startsWith("/control/folio/") && request.method === "POST") {
           const body = await requestJson(request, false);
-          return json(await operationDispatch(pathname, body));
+          return json(await operationDispatch(pathname, body, request.signal));
         }
         if (pathname === "/control/recents/launch" && request.method === "POST") {
           const body = await requestJson(request);
@@ -1997,7 +2017,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             const after = Number(body.after ?? 0), folio = Number(body.folio ?? -1), timeoutMs = Math.min(Math.max(Number(body.timeoutMs ?? 0), 0), 25_000);
             if (![after, folio, timeoutMs].every(Number.isFinite)) throw invalidRequest("Invalid wait cursor.");
             expiryAllowed = true;
-            return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal, body.agentChatHost === undefined ? undefined : turnIdentifier(body.agentChatHost, "Paseo host ID")), instanceId });
+            return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal, body.agentChatHost === undefined ? undefined : turnIdentifier(body.agentChatHost, "Paseo host ID")), instanceId, goAgents: paseoGoAgents() });
           }
           if (operation === "ack") {
             if (!Array.isArray(body.ids) || !body.ids.every(id => typeof id === "string")) throw invalidRequest("Intent ids are required.");
@@ -2018,7 +2038,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         }
         if (pathname === "/control/turn/events" && request.method === "GET") {
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
-          return turnEventStream(AbortSignal.any([request.signal, turnLifetime.signal]), fn => hostTurns.subscribe(fn), () => hostTurns.snapshot("local", hostId));
+          // The open stream is the adapter's lease: it holds while the stream does, with no renewal.
+          const signal = AbortSignal.any([request.signal, turnLifetime.signal]);
+          signal.addEventListener("abort", hostTurns.hold("local", hostId), { once: true });
+          return turnEventStream(signal, fn => hostTurns.subscribe(fn), () => hostTurns.snapshot("local", hostId));
         }
         if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), true));
         if (pathname === "/control/turn/received" && request.method === "POST") {

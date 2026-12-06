@@ -15,7 +15,8 @@ export const GO_REASONS = {
   limit: `The agent didn't open the document within ${UNCONFIRMED_GO_LIMIT_MS / 3_600_000} hours.`,
   replaced: "Replaced by a later Go.",
 } as const;
-type Lease = { instance: string; token: string; until: number };
+/** `held` counts the adapter's open event streams; while one is open the lease needs no renewal. */
+type Lease = { instance: string; token: string; until: number; held?: number };
 type Activity = { running: boolean };
 const fail = (message: string, status = 409) => Object.assign(new Error(message), { code: "turn_conflict", status });
 const key = (documentId: string, agentId: string) => JSON.stringify([documentId, agentId]);
@@ -57,8 +58,10 @@ export class HostTurns {
     this.schedule();
   }
   connected(owner: string, hostId: string): boolean {
-    const lease = this.leases.get(key(owner, hostId));
-    return !!lease && lease.until > this.now();
+    return this.live(this.leases.get(key(owner, hostId)));
+  }
+  private live(lease: Lease | undefined): lease is Lease {
+    return !!lease && (!!lease.held || lease.until > this.now());
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   /** Called with each Go that arrives (accepted) or whose turn finishes (completed). */
@@ -296,12 +299,32 @@ export class HostTurns {
    * the service's own adapter for a host it delivers to itself holds it until it releases it as the service stops.
    */
   lease(owner: string, hostId: string, instance: string): { token: string; until: number } {
-    const id = key(owner, hostId), lease = this.leases.get(id);
-    if (lease && lease.until > this.now() && lease.instance !== instance) throw fail("Another adapter owns this host connection.");
-    const next = { instance, token: lease?.instance === instance ? lease.token : crypto.randomUUID(), until: isLocalHost(hostId) ? Infinity : this.now() + 45_000 };
+    const id = key(owner, hostId), lease = this.leases.get(id), live = this.live(lease);
+    if (live && lease.instance !== instance) throw fail("Another adapter owns this host connection.");
+    const next: Lease = { instance, token: lease?.instance === instance ? lease.token : crypto.randomUUID(), until: isLocalHost(hostId) ? Infinity : this.now() + 45_000,
+      ...(live && lease.instance === instance && lease.held ? { held: lease.held } : {}) };
     this.leases.set(id, next);
-    if (!lease || lease.until <= this.now()) this.changed();
-    return next;
+    if (!live) this.changed();
+    return { token: next.token, until: next.until };
+  }
+  /**
+   * An out-of-process adapter's open event stream holds its lease for as long as it stays open; call the returned function when
+   * it closes. A lease granted within the last 45 seconds outlives the close, so an adapter reconnecting does not lose the one it just took.
+   */
+  hold(owner: string, hostId: string): () => void {
+    const id = key(owner, hostId), lease = this.leases.get(id);
+    if (!this.live(lease)) return () => {};
+    lease.held = (lease.held ?? 0) + 1;
+    const token = lease.token;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const current = this.leases.get(id);
+      if (current?.token !== token || !current.held) return;
+      current.held -= 1;
+      if (!this.live(current)) this.changed();
+    };
   }
   release(owner: string, hostId: string, token: string): void {
     const id = key(owner, hostId);
@@ -310,7 +333,7 @@ export class HostTurns {
   /** Refuse a host adapter whose lease is not current. */
   checkLease(owner: string, hostId: string, token: string): void {
     const lease = this.leases.get(key(owner, hostId));
-    if (!lease || lease.token !== token || lease.until <= this.now()) throw fail("The host lease expired.");
+    if (!this.live(lease) || lease.token !== token) throw fail("The host lease expired.");
   }
   /** Whether an invitation still belongs to a live registration and its receiver (or is a handoff). */
   private current(signal: HostSignal): boolean {

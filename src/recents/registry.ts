@@ -357,7 +357,8 @@ export class RecentsRegistry {
     await this.mutate(async () => { await this.writeStored([]); });
   }
 
-  async listFolio(options: ListFolioOptions = {}): Promise<FolioEntry[]> {
+  /** With a signal, the walk stops between documents once it aborts. */
+  async listFolio(options: ListFolioOptions = {}, signal?: AbortSignal): Promise<FolioEntry[]> {
     if (!this.database) {
       const files = await this.files({ includeStale: true });
       return Promise.all(files.map(async (file) => ({
@@ -372,6 +373,7 @@ export class RecentsRegistry {
     for (const path of this.titles.keys()) if (!knownPaths.has(path)) this.titles.delete(path);
     const result: FolioEntry[] = [];
     for (const row of rows) {
+      signal?.throwIfAborted();
       const agents = this.agents(row);
       if ((options.agentId || options.roleId) && !agents.some(agent =>
         (!options.agentId || agent.receiverId === options.agentId) && (!options.roleId || agent.agentId === options.roleId))) continue;

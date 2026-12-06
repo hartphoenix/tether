@@ -21,7 +21,7 @@ import { styleComposerPillIcon } from ${JSON.stringify(resolve('integrations/pas
 window.paseoDesktop = {};
 const role = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2, state:'ready' };
 const row = (id, name, state) => ({ documentId:id, path:'/Users/me/notes/'+name+'.md', name, directory:'/project/docs', repository:null, pinned:false, missing:false, attentionCount:12, openedAt:1, unread:true, view:'active', hasConversation:true, agents:[{...role,agentId:'other-role',receiverId:'paseo:other',name:'Other agent',colorSlot:3,state:'ready'},{...role,state}] });
-let revealFiles = true;
+let revealFiles = true, failing = false;
 let rows = [row('00000000-0000-4000-8000-000000000001','Design','ready'), row('00000000-0000-4000-8000-000000000002','Notes','underway')];
 const registrations = [], calls = [], registrationErrors = [];
 const validate = button => {
@@ -37,11 +37,11 @@ const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button
 const client = {
   paseo:{ agents:{ async list(){return {subscription:{subscribe(value){observer=value;},release(){}}};} } },
   async rpc(contract,input){calls.push({name:contract.name,input});
-    if(contract.name==='tether.agent-documents') return {rows:structuredClone(rows),revealFiles};
+    if(contract.name==='tether.agent-documents') { if(failing) throw new Error("Tether didn't answer in time. Try again; if it keeps happening, restart Tether."); return {rows:structuredClone(rows),revealFiles}; }
     if(contract.name==='tether.document-menu') { if(input.action==='archive' && !input.confirmed) return {confirmationRequired:true}; return {}; }
     if(contract.name==='tether.agent-menu') {
       if(input.action==='chat-available') return {available:true};
-      if(input.action==='rename') {rows=rows.map(row=>({...row,agents:row.agents.map(a=>({...a,name:input.name}))})); return {};}
+      if(input.action==='rename') {rows=rows.map(row=>({...row,agents:row.agents.map(a=>({...a,name:input.name}))})); goAgent={...goAgent,name:input.name}; setState({goAgents:{'paseo:agent':goAgent},folioRevision:++revision}); return {};}
       if(input.action==='reach') return {groups:[],create:false};
       if(input.action==='prompt') return {prompt:'handoff'};
     }
@@ -49,13 +49,14 @@ const client = {
   },
   addComposerPill(input){const registration={...input,button:validate(input.button)};registrations.push(registration);draw();return {update(patch){registration.button=validate({...registration.button,...patch});draw();},remove(){registration.removed=true;draw();}};}
 };
-setState({connection:{generation:'generation',tetherPath:'/tether',profile:'test'},folioRevision:1,status:{connected:true,tether:'daemon',error:null}});
+let goAgent = { agentId:'role', receiverId:'paseo:agent', name:'Builder', icon:'flame', colorSlot:2 };
+setState({connection:{generation:'generation',tetherPath:'/tether',profile:'test'},folioRevision:1,status:{connected:true,tether:'daemon',error:null},goAgents:{'paseo:agent':goAgent}});
 const AnnotationIcon = () => { const ref=React.useRef(null); React.useEffect(()=>styleComposerPillIcon(ref.current),[]); return <div ref={ref}/>; };
 const annotation = registerComposerPill(client, {id:'tether-annotations',workspaceId:'workspace',agentId:'agent',button:{title:'Annotations',label:'2',visible:true,icon:AnnotationIcon,behavior:{kind:'popover',Content:()=>null}}});
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({folioRevision:++revision});},stop };
+window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({goAgents:{},folioRevision:++revision});},fail(on){failing=on;},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -83,6 +84,21 @@ try {
       assert.equal(await pill.innerText(), '');
       assert.deepEqual(await page.locator('.host-pill').evaluateAll(nodes => nodes.map(n => n.classList.contains('tether-go-docs-pill') ? 'go' : 'annotations')), ['go','annotations']);
       assert.equal(await pill.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+      // The pill shows from what Tether said over the live connection; its documents load only when it opens.
+      const listed = () => page.evaluate(() => (window as any).fixture.calls.filter((c: any) => c.name === 'tether.agent-documents'));
+      assert.deepEqual(await listed(), []);
+      await page.evaluate(() => (window as any).fixture.reset());
+      await page.waitForTimeout(50);
+      assert.deepEqual(await listed(), [], 'A Folio change with the menu closed lists nothing');
+      // A failed load says what happened with a retry, and keeps the pill.
+      await page.evaluate(() => (window as any).fixture.fail(true));
+      await pill.click();
+      await page.getByRole('alert').filter({ hasText: "Couldn’t load this agent’s documents. Tether didn't answer in time." }).waitFor();
+      await page.evaluate(() => (window as any).fixture.fail(false));
+      await page.getByRole('button', { name: 'Retry', exact: true }).click();
+      await page.locator('.tether-go-docs .file-row').first().waitFor();
+      assert.deepEqual((await listed()).map((c: any) => c.input), [{ generation: 'generation', agentId: 'agent' }, { generation: 'generation', agentId: 'agent' }]);
+      await pill.click();
       await pill.click();
       assert.equal(await page.locator('.tether-go-docs .file-row').count(), 2);
       assert.equal(await page.locator('.tether-go-docs .folio-threads:visible').count(), 2);

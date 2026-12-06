@@ -324,3 +324,35 @@ test("a Go on a route that carries no review shows nothing; progress reports arr
   expect(progress).toEqual([["accepted", seen], ["completed", seen]]);
   db.close();
 });
+test("an adapter's open event stream holds its lease with no renewal; closing it ends the lease, but not one just retaken", () => {
+  const db = goDatabase([["doc-a", "/a.md", "machine-a"]]); let now = 1;
+  const service = new HostTurns(db, () => now);
+  let changes = 0; service.subscribe(() => { changes++; });
+  const lease = service.lease("local", "host-a", "plugin");
+  const close = service.hold("local", "host-a");
+  now += 10 * 60_000;
+  expect(service.connected("local", "host-a")).toBe(true);
+  expect(() => service.checkLease("local", "host-a", lease.token)).not.toThrow();
+  expect(() => service.lease("local", "host-a", "intruder")).toThrow("Another");
+  const before = changes;
+  close(); close();
+  expect(service.connected("local", "host-a")).toBe(false);
+  expect(changes).toBe(before + 1);
+  expect(() => service.checkLease("local", "host-a", lease.token)).toThrow("expired");
+  // Reconnecting: the new lease is taken before the old stream's close is seen; that close leaves it alone.
+  service.lease("local", "host-a", "plugin");
+  const old = service.hold("local", "host-a");
+  now += 60_000;
+  const retaken = service.lease("local", "host-a", "plugin");
+  const current = service.hold("local", "host-a");
+  old();
+  now += 60_000;
+  expect(service.connected("local", "host-a")).toBe(true);
+  current();
+  expect(service.connected("local", "host-a")).toBe(false);
+  expect(() => service.checkLease("local", "host-a", retaken.token)).toThrow("expired");
+  // A stream opened with no lease holds nothing.
+  service.hold("other", "host-b")();
+  expect(service.connected("other", "host-b")).toBe(false);
+  db.close();
+});

@@ -7,7 +7,7 @@ import { createTetherRunner, TetherError } from "../integrations/paseo/server/te
 import { readPaseoHostId } from "../integrations/paseo/server/turn-sdk";
 import { localTransport } from "../integrations/paseo/server/transport";
 
-type Batch = { cursor: number; folio: number; intents: unknown[]; instanceId: string };
+type Batch = { cursor: number; folio: number; intents: unknown[]; instanceId: string; goAgents?: Record<string, unknown> };
 
 /** A scripted Tether: `paseo wait` yields queued batches in order and otherwise blocks. */
 function fakeTether(files: Array<Record<string, unknown>> = []) {
@@ -405,77 +405,114 @@ test("reader launch waits for verified identity and never caches a missing or in
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
-test('agent documents include archived registrations, follow receivers, and invalidate with Folio', async () => {
+test('agent documents come from a query for that agent alone, never the whole Folio', async () => {
   const role = { agentId: 'role', receiverId: 'paseo:current', name: 'Builder', icon: 'flame', colorSlot: 1, state: 'ready' };
-  const tether = fakeTether([{ ...entry('/w/a.md', 1), id: 'doc-a', view: 'archive', hasConversation: true, agents: [{ ...role, agentId: 'other-role', receiverId: 'paseo:other' }, role] }, { ...entry('/w/b.md', 1), id: 'doc-b', agents: [{ ...role, receiverId: 'paseo:other' }] }]);
+  const tether = fakeTether([{ ...entry('/w/a.md', 1), id: 'doc-a', view: 'archive', hasConversation: true, agents: [role] }]);
   const hub = new Hub({ run: tether.run, pumpMs: 10 });
   try {
-    expect((await hub.agentDocuments('current')).map(row => row.path)).toEqual(['/w/a.md']);
-    expect((await hub.agentDocuments('current'))[0]).toMatchObject({ view: 'archive', hasConversation: true, agents: [{ agentId: 'other-role' }, { agentId: 'role' }] });
-    expect(tether.calls).toContainEqual(['folio', 'list', '--view', 'all', '--sort', 'opened']);
-    expect(await hub.agentDocuments('retired')).toEqual([]);
-    expect(tether.calls.filter(args => args[0] === 'folio')).toHaveLength(1);
+    expect((await hub.agentDocuments('current'))[0]).toMatchObject({ path: '/w/a.md', view: 'archive', hasConversation: true, agents: [{ agentId: 'role' }] });
+    expect(tether.calls.filter(args => args[0] === 'folio')).toEqual([['folio', 'list', '--view', 'all', '--sort', 'opened', '--agent-id', 'paseo:current']]);
+    // A Folio change lists nothing for agents: the Go menu asks again only when it is open.
     hub.start(); tether.push({ cursor: 0, folio: 1, intents: [], instanceId: 'daemon' }); await settle();
-    tether.state.files[0] = { ...entry('/w/a.md', 1), agents: [{ ...role, receiverId: 'paseo:replacement', state: 'working' }] };
-    tether.push({ cursor: 0, folio: 2, intents: [], instanceId: 'daemon' }); await settle();
-    expect(await hub.agentDocuments('current')).toEqual([]);
-    expect((await hub.agentDocuments('replacement'))[0]!.agents![0]!.state).toBe('working');
-    expect(tether.calls.some(args => args[0] === 'open' || args[0] === 'turn')).toBe(false);
+    expect(tether.calls.filter(args => args[0] === 'folio' && args.includes('all'))).toHaveLength(1);
   } finally { hub.stop(); }
 });
 
-test('a theme re-sent unchanged leaves the Folio revision alone; a changed one raises it', async () => {
+test('which agents have documents comes from the wait, and only a change wakes clients', async () => {
   const tether = fakeTether();
   const hub = new Hub({ run: tether.run, pumpMs: 10 });
-  const revision = async () => (await hub.pump(-1, false)).folioRevision;
-  await hub.theme('client', 'paseo-dark');
-  const first = await revision();
-  await hub.theme('client', 'paseo-dark');
-  expect(await revision()).toBe(first);
-  // The re-send still reaches Tether, which may have restarted and forgotten it.
-  expect(tether.calls.filter(args => args[1] === 'theme')).toHaveLength(2);
-  await hub.theme('client', 'paseo-light');
-  expect(await revision()).toBe(first! + 1);
-  await hub.theme('other-client', 'paseo-light');
-  expect(await revision()).toBe(first! + 2);
-  await hub.theme('other-client', null);
-  expect(await revision()).toBe(first! + 3);
-  await hub.theme('other-client', null);
-  expect(await revision()).toBe(first! + 3);
-  hub.stop();
+  const builder = { agentId: 'role', receiverId: 'paseo:a', name: 'Builder', icon: 'flame', colorSlot: 1 };
+  try {
+    hub.start();
+    tether.push({ cursor: 0, folio: 0, intents: [], instanceId: 'daemon', goAgents: { 'paseo:a': builder } } as Batch); await settle();
+    const first = await hub.pump(-1, false);
+    expect(first.goAgents).toEqual({ 'paseo:a': builder });
+    tether.push({ cursor: 0, folio: 0, intents: [], instanceId: 'daemon', goAgents: { 'paseo:a': { ...builder } } } as Batch); await settle();
+    expect((await hub.pump(first.revision, false)).revision).toBe(first.revision);
+    tether.push({ cursor: 0, folio: 0, intents: [], instanceId: 'daemon', goAgents: {} } as Batch); await settle();
+    const changed = await hub.pump(first.revision, false);
+    expect(changed.revision).toBeGreaterThan(first.revision);
+    expect(changed.goAgents).toEqual({});
+  } finally { hub.stop(); }
 });
 
-test('overlapping agent-document asks share one list; a newer revision waits and gets one follow-up', async () => {
-  const role = { agentId: 'role', receiverId: 'paseo:a', name: 'Builder', icon: 'flame', colorSlot: 1, state: 'ready' };
-  const releases: Array<(outcome: 'ok' | 'fail') => void> = [];
-  let lists = 0;
+test('a theme reaches Tether only when it changes, and again after Tether restarts', async () => {
+  const tether = fakeTether();
+  const hub = new Hub({ run: tether.run, pumpMs: 10 });
+  const sent = () => tether.calls.filter(args => args[1] === 'theme').map(args => args.slice(2));
+  try {
+    const revision = (await hub.pump(-1, false)).folioRevision;
+    await hub.theme('client', 'paseo-dark');
+    await hub.theme('client', 'paseo-dark');
+    expect(sent()).toEqual([['client', 'paseo-dark']]);
+    await hub.theme('client', 'paseo-light');
+    await hub.theme('other-client', null);
+    await hub.theme('other-client', null);
+    expect(sent()).toEqual([['client', 'paseo-dark'], ['client', 'paseo-light'], ['other-client', 'unknown']]);
+    // A theme never re-lists anything.
+    expect((await hub.pump(-1, false)).folioRevision).toBe(revision);
+    hub.start();
+    tether.push({ cursor: 0, folio: 0, intents: [], instanceId: 'first' }); await settle();
+    expect(sent()).toHaveLength(3);
+    tether.push({ cursor: 0, folio: 0, intents: [], instanceId: 'restarted' }); await settle();
+    expect(sent().slice(3)).toEqual([['client', 'paseo-light'], ['other-client', 'unknown']]);
+  } finally { hub.stop(); }
+});
+
+test('asks for one agent share a list; a list that times out retries four times with growing waits, then says what to do', async () => {
+  const waits: number[] = [];
+  let lists = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
   const run = async (args: string[]) => {
     if (args[0] !== 'folio') return {};
     lists++;
-    const outcome = await new Promise<'ok' | 'fail'>(resolve => releases.push(resolve));
-    if (outcome === 'fail') throw new TetherError('transport_unavailable', 'timed out');
-    return { files: [{ ...entry('/w/a.md', 1), agents: [role] }] };
+    if (args.includes('paseo:slow')) { await gate; throw new TetherError('transport_unavailable', 'timed out'); }
+    if (args.includes('paseo:refused')) throw new TetherError('permission_denied', 'Tether cannot access this document. Check file permissions.');
+    return { files: [entry('/w/a.md', 1)] };
   };
-  const hub = new Hub({ run, pumpMs: 10 });
-  const first = [hub.agentDocuments('a'), hub.agentDocuments('a')].map(ask => ask.catch(error => error));
-  await settle();
-  expect(lists).toBe(1);
-  await hub.theme('client', 'one');
-  const later = [hub.agentDocuments('a'), hub.agentDocuments('b')];
-  await hub.theme('client', 'two');
-  later.push(hub.agentDocuments('a'));
-  await settle();
-  expect(lists).toBe(1);
-  // The running list fails; its callers see the failure, and the follow-up still runs once for everyone after.
-  releases.shift()!('fail');
-  expect((await Promise.all(first)).map(error => error.code)).toEqual(['transport_unavailable', 'transport_unavailable']);
-  await settle();
-  expect(lists).toBe(2);
-  releases.shift()!('ok');
-  expect((await Promise.all(later)).map(rows => rows.length)).toEqual([1, 0, 1]);
-  expect(await hub.agentDocuments('a')).toHaveLength(1);
-  expect(lists).toBe(2);
-  hub.stop();
+  const hub = new Hub({ run, pumpMs: 10, sleep: async ms => { waits.push(ms); } });
+  try {
+    const asks = [hub.agentDocuments('slow'), hub.agentDocuments('slow')].map(ask => ask.catch((error: Error) => error));
+    await settle();
+    expect(lists).toBe(1);
+    release();
+    const errors = await Promise.all(asks);
+    expect(lists).toBe(5);
+    expect(waits).toEqual([500, 1000, 2000, 4000]);
+    expect(errors[0]).toBe(errors[1]);
+    expect((errors[0] as Error).message).toBe("Tether didn't answer in time. Try again; if it keeps happening, restart Tether.");
+    // A refusal is not retried.
+    await expect(hub.agentDocuments('refused')).rejects.toThrow('Check file permissions');
+    expect(lists).toBe(6);
+    expect(await hub.agentDocuments('fine')).toHaveLength(1);
+  } finally { hub.stop(); }
+});
+
+test('the wait reconnects with growing waits, stops after five minutes of failure, and restarts on reconnect', async () => {
+  let clock = 0, failing = true;
+  const waits: number[] = [];
+  const tether = fakeTether();
+  const run = async (args: string[], env?: Record<string, string>) => {
+    if (failing && args[1] === 'wait') throw new TetherError('daemon_unreachable', 'Tether could not be reached. Check the connection in plugin settings.');
+    return tether.run(args, env);
+  };
+  const hub = new Hub({ run, pumpMs: 10, now: () => clock, sleep: async ms => { waits.push(ms); clock += ms; } });
+  try {
+    hub.start();
+    await settle();
+    expect(waits.slice(0, 8)).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+    expect(clock).toBeGreaterThanOrEqual(5 * 60_000);
+    const stopped = await hub.pump(-1, false);
+    expect(stopped.status).toMatchObject({ connected: false, stopped: true, error: 'Tether could not be reached. Check the connection in plugin settings.' });
+    const attempts = waits.length;
+    await settle();
+    expect(waits.length).toBe(attempts);
+    failing = false;
+    expect(hub.reconnect()).toBe(true);
+    expect(hub.reconnect()).toBe(false);
+    tether.push({ cursor: 0, folio: 0, intents: [], instanceId: 'daemon' }); await settle();
+    expect((await hub.pump(-1, false)).status).toEqual({ connected: true, tether: 'daemon', error: null });
+  } finally { hub.stop(); }
 });
 
 test('threads badge keeps workspace routing and requests the reader threads target', async () => {

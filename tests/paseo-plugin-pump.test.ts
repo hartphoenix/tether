@@ -63,3 +63,36 @@ test("pump acknowledgements keep the generation of the delivered intent", async 
     acceptBatch(batch("B", "daemon-B", 0));
   } finally { stop(); release(); next(batch("B", "daemon-B", 0)); await tick(); }
 });
+
+test("a failing pump backs off, stops after five minutes with Reconnect, and restarts on reconnect or a person's return", async () => {
+  disconnect();
+  const { reconnect } = await import(pumpModule) as { reconnect: () => void };
+  let clock = 0, failing = true, pumps = 0;
+  const waits: number[] = [], reconnects: unknown[] = [];
+  const stop = (startPump as any)({
+    rpc: async (contract: { name: string }) => {
+      if (contract.name === "tether.reconnect") { reconnects.push(contract.name); return { restarted: true }; }
+      pumps++;
+      if (failing) throw new Error("plugin server gone");
+      return new Promise(() => {});
+    },
+  }, { now: () => clock, sleep: async (ms: number) => { waits.push(ms); clock += ms; } });
+  try {
+    for (let i = 0; i < 100 && !getState().status.stopped; i++) await tick();
+    expect(getState().status).toMatchObject({ connected: false, stopped: true });
+    expect(getState().status.error).toContain("Reconnect");
+    expect(waits.slice(0, 8)).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+    const stopped = pumps;
+    await tick();
+    expect(pumps).toBe(stopped);
+    failing = false;
+    reconnect();
+    await tick();
+    expect(pumps).toBe(stopped + 1);
+    // A running pump whose server-side connection stopped asks the server to restart it on the person's return.
+    setState({ status: { connected: false, tether: null, error: "Tether could not be reached.", stopped: true } });
+    reconnect();
+    await tick();
+    expect(reconnects).toEqual(["tether.reconnect"]);
+  } finally { stop(); }
+});

@@ -6,12 +6,14 @@ import { useMemo, useState } from "react";
 import { Text } from "react-native";
 import { tetherSettings } from "../shared/contracts";
 import { useTetherState } from "./state";
+import { reconnect } from "./pump";
 
 type Ready = Extract<SettingsState<typeof tetherSettings.schema>, { status: "ready" }>;
 
 function Connection({ theme }: Pick<PluginSurfaceProps, "theme">) {
   const status = useTetherState(state => state.status);
   const text = status.connected ? "Connected" : status.error ? `Not connected: ${status.error}` : "Connecting…";
+  if (status.stopped) return <SettingsAction label="Tether" hint={text} actionLabel="Reconnect" onPress={reconnect} />;
   return (
     <SettingsRow label="Tether" hint={text}>
       <Text style={{ color: status.connected ? theme.colors.foreground : theme.colors.foregroundMuted }}>{status.connected ? "●" : "○"}</Text>

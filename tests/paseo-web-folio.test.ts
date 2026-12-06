@@ -75,7 +75,8 @@ function mount(options: Partial<Parameters<typeof mountFolioWebview>[1]> = {}) {
   const states: FolioViewState[] = [];
   let launches = 0;
   const dispose = mountFolioWebview({ appendChild: (guest: Guest) => guests.push(guest) }, {
-    cacheKey: "workspace-a", launch: async () => { launches++; return launched(); },
+    // A first failure is final here; the bounded retries have their own test.
+    cacheKey: "workspace-a", launch: async () => { launches++; return launched(); }, retryDelaysMs: [],
     onState: state => states.push(state), ...options,
   });
   return { states, dispose, get launches() { return launches; } };
@@ -168,7 +169,7 @@ test("cold concurrent mounts launch separately; a failed older view cannot evict
 
 test("a failed cached navigation retries its scoped session without minting authority", async () => {
   const first = mount(); await tick(); guests[0]!.ready(); first.dispose();
-  const retry = mount(); guests[1]!.navigate(session, 401);
+  const retry = mount({ retryDelaysMs: [500] }); guests[1]!.navigate(session, 401);
   await Bun.sleep(550);
   expect(retry.launches).toBe(0);
   expect(guests[1]!.removed).toBe(true);
@@ -385,7 +386,7 @@ test("reader views accept panel launches with a heading and cache the session wi
 
 test("a saved reader session survives a failed navigation without automatic reauthorization", async () => {
   const sessions: Array<string | undefined> = [];
-  const view = mount({ kind: "reader", cacheKey: "reader-b", saved: `${origin}/s/old/`, onSession: url => sessions.push(url) });
+  const view = mount({ kind: "reader", cacheKey: "reader-b", saved: `${origin}/s/old/`, onSession: url => sessions.push(url), retryDelaysMs: [500] });
   guests[0]!.navigate(`${origin}/s/old/`, 401);
   expect(sessions).toEqual([]);
   await Bun.sleep(550);
@@ -485,7 +486,7 @@ test("direct reader handles retry a daemon outage without requesting a replaceme
   const url = `${origin}/s/durable-reader/?surface=panel&themeClient=12345678-1234-1234-1234-123456789abc`;
   const final = `${origin}/s/durable-reader/`;
   let launches = 0;
-  const view = mount({ kind: "reader", launch: async () => { launches++; return { url }; } });
+  const view = mount({ kind: "reader", launch: async () => { launches++; return { url }; }, retryDelaysMs: [500] });
   await tick();
   expect(guests[0]!.src).toBe(url);
   guests[0]!.emit("did-fail-load", { isMainFrame: true, errorCode: -102 });
@@ -530,4 +531,14 @@ test("a ticket URL is refused by the reader panel's and the Folio's launch check
   await Bun.sleep(600);
   for (const view of views) { expect(view.launches()).toBe(1); expect(view.states).toEqual(["loading", "refused"]); }
   expect(guests).toHaveLength(0);
+});
+
+test("a failed load retries on its own while showing that it is loading, then stops at the bound and shows the failure", async () => {
+  const view = mount({ cacheKey: "bounded", retryDelaysMs: [1, 2], launch: async () => { throw new Error("Tether didn't answer"); } });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(view.states).toEqual(["loading", "loading", "loading", "loading", "loading", "failed"]);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(view.states.at(-1)).toBe("failed");
+  expect(view.states).toHaveLength(6);
+  view.dispose();
 });

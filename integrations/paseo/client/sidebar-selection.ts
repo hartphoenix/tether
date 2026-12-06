@@ -28,14 +28,15 @@ export function startSidebarSelection(): () => void {
     if (id) { root.style.setProperty("--tc-sidebar-selected", selected[id]!); root.dataset.tetherSidebarSelected = id; }
     else { root.style.removeProperty("--tc-sidebar-selected"); delete root.dataset.tetherSidebarSelected; }
   };
-  // Theme switches change the root class or rewrite theme stylesheets; the interval covers constructed sheets.
+  // Theme switches change the root class or rewrite theme stylesheets. A constructed sheet changes neither, so a return to
+  // the window looks again; nothing runs on a timer.
   const observer = new MutationObserver(sync);
   observer.observe(root, { attributes: true, attributeFilter: ["class"] });
   observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-  const timer = setInterval(sync, 2000);
+  window.addEventListener("focus", sync);
   sync();
   return () => {
-    observer.disconnect(); clearInterval(timer); style.remove();
+    observer.disconnect(); window.removeEventListener("focus", sync); style.remove();
     root.style.removeProperty("--tc-sidebar-selected"); delete root.dataset.tetherSidebarSelected;
   };
 }
