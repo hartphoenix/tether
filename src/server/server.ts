@@ -345,8 +345,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   // Bind before anything holds a resource: a taken port then fails with nothing to undo, so the caller's retry starts clean.
   // Longer than the host turn stream's 15-second heartbeat, so an idle stream is not cut.
   const bunServer = Bun.serve<ReaderSocket, never>({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, websocket: {
-    open: socket => { readerEvents.open(socket); broadcastUpdates(); },
-    close: socket => readerEvents.close(socket),
+    open: socket => { readerEvents.open(socket); previewSocketOpened(socket.data); broadcastUpdates(); },
+    close: socket => { readerEvents.close(socket); previewSocketClosed(socket.data); },
     message: () => {},
   }, fetch: (request, server) => serveRequest(request, server) });
   let privateStore: PrivateStore;
@@ -443,7 +443,26 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const recentsTickets = new Map<string, { expiresAt: number; target?: HostTarget }>();
   const themeSubscribers = new Set<(value: AppPreferences) => void>([() => readerEvents.preferencesChanged()]);
   let scalePreview: { owner: string; uiScale: number } | undefined;
-  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * A scale preview lasts while its owner's settings page holds its event socket open: the socket names the owner,
+   * and its close ends the preview, whether the page closed, crashed or lost its connection. No timer renews it.
+   */
+  const previewOwners = new WeakMap<ReaderSocket, string>();
+  const previewSockets = new Map<string, number>();
+  function previewSocketOpened(data: ReaderSocket) {
+    const owner = previewOwners.get(data);
+    if (owner) previewSockets.set(owner, (previewSockets.get(owner) ?? 0) + 1);
+  }
+  function previewSocketClosed(data: ReaderSocket) {
+    const owner = previewOwners.get(data);
+    if (!owner) return;
+    const open = (previewSockets.get(owner) ?? 1) - 1;
+    if (open > 0) { previewSockets.set(owner, open); return; }
+    previewSockets.delete(owner);
+    if (scalePreview?.owner !== owner) return;
+    scalePreview = undefined;
+    void broadcastPreferences();
+  }
   const displayPreferences = (base: AppPreferences) => ({ ...base, committedUiScale: base.uiScale ?? 1, ...(scalePreview ? { uiScale: scalePreview.uiScale } : {}) });
   const broadcastPreferences = () => {
     const operation = preferenceWrites.then(async () => {
@@ -457,27 +476,26 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     try { return updatePreferences(base, { uiScale: body.uiScale, railWidth: body.railWidth, folioWidth: body.folioWidth, noteTextSize: body.noteTextSize, defaultDocumentZoom: body.defaultDocumentZoom }); }
     catch (cause) { throw invalidRequest((cause as Error).message); }
   }
-  function previewScale(body: Record<string, unknown>) {
+  /** Whether the preview now shows. A preview from an owner with no open socket is not shown: nothing would end it. */
+  function previewScale(body: Record<string, unknown>): boolean {
     if (typeof body.owner !== 'string' || body.owner.length > 100 || !body.owner) throw invalidRequest('Preview owner required');
     if (body.uiScale === null) {
-      if (scalePreview?.owner !== body.owner) return;
+      if (scalePreview?.owner !== body.owner) return false;
       scalePreview = undefined;
-      clearTimeout(previewTimer);
     } else {
       const checked = validateAppearance(preferencesFrom(null), { uiScale: body.uiScale });
       if (checked.uiScale === undefined) throw invalidRequest('Scale required');
+      if (!previewSockets.has(body.owner)) return false;
       scalePreview = { owner: body.owner, uiScale: checked.uiScale };
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(() => { scalePreview = undefined; void broadcastPreferences(); }, 15000);
-      previewTimer.unref();
     }
     void broadcastPreferences();
+    return body.uiScale !== null;
   }
   function saveAppearance(body: Record<string, unknown>) {
     const operation = preferenceWrites.then(async () => {
       const value = validateAppearance(await preferences(), body);
       await writePreferences(value);
-      if (scalePreview?.owner === body.owner) { scalePreview = undefined; clearTimeout(previewTimer); }
+      if (scalePreview?.owner === body.owner) scalePreview = undefined;
       for (const subscriber of themeSubscribers) subscriber(value);
       return value;
     });
@@ -1785,7 +1803,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (!sameOrigin(request, daemon.origin)) return error('origin_mismatch', 'State-changing requests must use the daemon origin.', 403);
         try {
           const body = await requestJson(request);
-          if (suffix === '/api/preferences-preview') { previewScale(body); return json({ previewed: true }); }
+          if (suffix === '/api/preferences-preview') return json({ previewed: previewScale(body) });
           return json(await saveAppearance(body));
         } catch (cause) { return controlError(cause); }
       }
@@ -1820,6 +1838,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return error("upgrade_required", "The Folio's event stream is a WebSocket.", 426);
         if (request.headers.get("origin") !== daemon.origin) return error("origin_mismatch", "The Folio's event stream must use the daemon origin.", 403);
         const data: ReaderSocket = { viewId: session.id, themeClient: themeClient(request, session.target) };
+        const previewOwner = url.searchParams.get("previewOwner");
+        if (previewOwner && previewOwner.length <= 100) previewOwners.set(data, previewOwner);
         if (bunServer.upgrade(request, { data })) return UPGRADED;
         return error("upgrade_required", "The Folio's event stream is a WebSocket.", 426);
       }
@@ -2119,7 +2139,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       if (stopping) return stopping;
       stopped = true;
       settleReady(); // Release requests waiting for startup before draining them.
-      clearTimeout(previewTimer);
       pullQueue.close();
       turnLifetime.abort();
       localTurns.stop();

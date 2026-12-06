@@ -78,7 +78,8 @@ try {
       window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
       window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
     });
-    await page.locator("#notice").filter({ hasText: "Reconnecting" }).waitFor({ timeout: 5_000 });
+    // While it reconnects, the reader shows only its loading animation.
+    await page.locator("#progress").waitFor({ state: "visible", timeout: 5_000 });
     await writeFile(path, "# Plan\n\nWritten while the reader was disconnected.\n");
     await Bun.sleep(2_000);
     if (await page.locator(".ProseMirror").filter({ hasText: "Written while the reader was disconnected." }).count()) throw new Error("The edit arrived while the socket was down: something else delivered it");

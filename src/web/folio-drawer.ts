@@ -2,6 +2,10 @@ import { createRailResize } from './rail-resize';
 import { iconFolio } from "./icons";
 import { mountFolio } from './folio';
 import type { FolioOptions } from './folio';
+import { createReconnectLoop } from './reconnect';
+import { createProgress } from './progress';
+import { answered, responseFailure, type ApiFailure } from './api-error';
+import { describeError } from '../shared/errors';
 
 /** The reader supplies only placement; all Folio behavior lives in mountFolio. */
 export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: string) => void, currentDocumentId: string | undefined, persistWidth: (width: number) => Promise<unknown>, onError: (error: unknown) => void) {
@@ -16,7 +20,7 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
   scrim.className = 'wm-folio-scrim';
   document.body.append(scrim, drawer);
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
-  let opened = false, dispose: (() => void) | undefined, loading = false, destroyed = false;
+  let opened = false, dispose: (() => void) | undefined, destroyed = false;
   let width: number | undefined;
   let resize: ReturnType<typeof createRailResize> | undefined;
   const disposeContents = () => { resize?.destroy(); resize = undefined; dispose?.(); dispose = undefined; };
@@ -33,26 +37,46 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
       closeTimer = setTimeout(disposeContents, 200);
       button.focus({ preventScroll: true }); return;
     }
-    if (!dispose && !loading) {
-      loading = true;
-      drawer.textContent = 'Loading Folio…';
-      try {
-        const response = await fetch('api/folio-options');
-        if (!response.ok) throw new Error('Cannot load Folio. Close and reopen to retry.');
-        const options: FolioOptions = await response.json();
-        if (destroyed || !opened) return;
-        dispose = mountFolio(drawer, { ...options, openBrowser, drawer: true, currentDocumentId, pageFind: false, onClose: () => { void setOpen(false); } });
-        resize = createRailResize(document.documentElement, drawer, next => { width = next; return persistWidth(next); }, onError, {
-          label: 'Folio width', edge: 'right', property: '--wm-folio-width', defaultWidth: 360, minWidth: 280,
-          scale: () => Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) || 1,
-          availableWidth: () => document.documentElement.clientWidth * .9,
-        });
-        resize.update(width);
-      } catch (error) { drawer.textContent = (error as Error).message; }
-      finally { loading = false; }
+    if (!dispose) {
+      drawer.replaceChildren(createProgress('Loading Folio'));
+      optionsLoad.refresh();
+      return;
     }
     if (opened) drawer.querySelector<HTMLElement>('.top button')?.focus({ preventScroll: true });
   };
+  /** The drawer's options, asked for when it opens, on the request retry terms; a failure stays in the drawer with a retry. */
+  const optionsLoad = createReconnectLoop({
+    kind: () => 'request',
+    run: async signal => {
+      const response = await answered('api/folio-options', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+      if (!response.ok) throw await responseFailure(response);
+      const options: FolioOptions = await response.json();
+      if (destroyed || !opened || dispose) return;
+      dispose = mountFolio(drawer, { ...options, openBrowser, drawer: true, currentDocumentId, pageFind: false, onClose: () => { void setOpen(false); } });
+      resize = createRailResize(document.documentElement, drawer, next => { width = next; return persistWidth(next); }, onError, {
+        label: 'Folio width', edge: 'right', property: '--wm-folio-width', defaultWidth: 360, minWidth: 280,
+        scale: () => Number(getComputedStyle(document.documentElement).getPropertyValue('--wm-ui-scale')) || 1,
+        availableWidth: () => document.documentElement.clientWidth * .9,
+      });
+      resize.update(width);
+      drawer.querySelector<HTMLElement>('.top button')?.focus({ preventScroll: true });
+    },
+    onError: error => {
+      if (destroyed || !opened || dispose) return;
+      const shown = describeError(error as ApiFailure, 'folio');
+      const notice = document.createElement('p');
+      notice.className = 'tether-notice';
+      notice.textContent = [shown.message, shown.fix].filter(Boolean).join(' ');
+      if (shown.actions.includes('retry')) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = shown.category === 'connection' ? 'Reconnect' : 'Retry';
+        retry.onclick = () => { drawer.replaceChildren(createProgress('Loading Folio')); optionsLoad.wake(); };
+        notice.append(' ', retry);
+      }
+      drawer.replaceChildren(notice);
+    },
+  });
   const toggle = () => { void setOpen(!opened); };
   const close = () => { void setOpen(false); };
   const key = (event: KeyboardEvent) => {
@@ -62,5 +86,5 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
   button.addEventListener('click', toggle);
   scrim.addEventListener('click', close);
   document.addEventListener('keydown', key);
-  return { update(next?: number) { width = next; resize?.update(width); }, destroy() { destroyed = true; clearTimeout(closeTimer); disposeContents(); drawer.remove(); scrim.remove(); button.removeEventListener('click', toggle); document.removeEventListener('keydown', key); } };
+  return { update(next?: number) { width = next; resize?.update(width); }, destroy() { destroyed = true; optionsLoad.dispose(); clearTimeout(closeTimer); disposeContents(); drawer.remove(); scrim.remove(); button.removeEventListener('click', toggle); document.removeEventListener('keydown', key); } };
 }

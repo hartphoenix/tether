@@ -101,7 +101,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     check(await restored.locator("#conflict").isVisible(), "conflicting draft was not flagged");
     check(await restored.evaluate(() => document.querySelector<HTMLElement>(".wm-document-scroll")!.scrollTop) > 1000, "reading position lost during initialization");
     await wake(restored); // Network failure AFTER mounting/recovering the editor.
-    await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));
+    await restored.locator("#progress").waitFor({ state: "hidden" });
     for (let n = 0; n < 100 && sockets < 2; n++) await restored.waitForTimeout(50);
     check(sockets >= 2, "post-mount socket failure did not retry");
     check(bootstraps === 1, "post-mount failure reran bootstrap");
@@ -115,7 +115,7 @@ for (const browser of [engine === "chromium" ? chromium : webkit]) {
     const reconnected = new Promise<void>(resolve => { framed = resolve; });
     await wake(restored); await wake(restoredFolio);
     await reconnected;
-    await restored.waitForFunction(() => !document.querySelector("#notice")?.textContent?.includes("Reconnecting"));
+    await restored.locator("#progress").waitFor({ state: "hidden" });
     check(bootstraps === 1, "daemon replacement rebuilt dirty editor");
     // Legacy JSON pages deliberately remain untouched: shell recovery supersedes
     // page repair, and a failed script probe never authorizes navigation.

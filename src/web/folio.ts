@@ -14,6 +14,7 @@ import { mountUpdateNotice, type UpdateNotice } from "./update-notice";
 import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
+import { createProgress } from "./progress";
 import { renderRelaunchNotice } from "./relaunch-notice";
 import { contrastRatio } from "../shared/themes";
 
@@ -28,7 +29,7 @@ import type {
 } from "../recents/registry";
 
 import type { FolioSnapshot } from "../recents/service";
-import { describeError } from "../shared/errors";
+import { CONNECTION_MESSAGE, FOLIO_SLOW_FIX, FOLIO_SLOW_MESSAGE, FOLIO_UNAVAILABLE_FIX, describeError, errorCategory } from "../shared/errors";
 import { answered, responseFailure } from "./api-error";
 import type { folioTheme } from "./folio-page";
 type Preferences = ReturnType<typeof folioTheme> & {
@@ -60,6 +61,11 @@ export type FolioOptions = FolioPageOptions & {
   idPrefix?: string;
   /** Standalone uses the document element; a drawer can keep appearance on its container. */
   themeRoot?: HTMLElement;
+  /**
+   * The page learns its options, appearance and files from the service's snapshot answer, which it asks for
+   * on mount. Until then the Folio is usable with what it has, and offers nothing it may not support.
+   */
+  optionsFromService?: boolean;
 };
 
 function folioCapabilities(options: FolioPageOptions) {
@@ -127,12 +133,12 @@ export function mountFolio(
   };
   root.addEventListener("paste", pasteTextInput);
   disposers.push(installMenuMotion(document, root));
-  if (options.pageFind)
-    disposers.push(
-      installPageFind({ roots: () => [root.querySelector('[data-folio-id="list"]')!] }),
-    );
-  const api = options.apiBase ?? "./api",
-    caps = folioCapabilities(options);
+  const installFind = (pageFind?: boolean) => {
+    if (pageFind) disposers.push(installPageFind({ roots: () => [root.querySelector('[data-folio-id="list"]')!] }));
+  };
+  if (!options.optionsFromService) installFind(options.pageFind);
+  const api = options.apiBase ?? "./api";
+  let caps = folioCapabilities(options.optionsFromService ? { pickerAvailable: false, locateFiles: false, revealFiles: false, ...options } : options);
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
     root.querySelector<T>(selector.replace(/#([\w-]+)/g, '[data-folio-id="$1"]'))!;
   const list = $("#list"),
@@ -154,7 +160,10 @@ export function mountFolio(
     selectedPath: string | null = null,
     selectionMode = false,
     busy = false,
+    /** The Folio can act on its rows: files have loaded and access holds. Rows stay usable while a refresh or reconnect is under way or failed. */
     verified = false,
+    /** Files have arrived at least once. */
+    loaded = false,
     lastSequence = -1,
     lastInstance: string | null = null,
     pendingConfirm: (() => void | Promise<void>) | null = null,
@@ -171,9 +180,32 @@ export function mountFolio(
     filtersVisible = true;
   let activeFilters: string[] | undefined;
   let committedScale = options.uiScale ?? 1,
-    previewTimer: ReturnType<typeof setInterval> | undefined,
     previewQueue = Promise.resolve();
+  /**
+   * The scale this page previews to every reader, or null. The service keeps a preview while this page's
+   * event socket stays open and drops it when the socket closes, so it is sent on change and again on reconnecting.
+   */
+  let previewing: number | null = null;
   const previewOwner = crypto.randomUUID();
+  /**
+   * Settings show a value only once the service has said it. Appearance comes first, on connecting; the archive
+   * setting comes with the files. Until then that field waits beside the loading animation.
+   */
+  let preferencesKnown = !options.optionsFromService, retentionKnown = false, savingSettings = false;
+  /** The Folio's event socket: connecting, open, retrying, or stopped after a refusal or retries that kept failing. */
+  let socketState: "connecting" | "open" | "retrying" | "stopped" = "connecting";
+  /** The socket opened and the service is listing the files for it. */
+  let awaitingFolio = false;
+  /** The snapshot request: on mount when the options come from the service, and after a change made here. */
+  let listState: "idle" | "busy" | "failed" = "idle";
+  /** Why the files or the socket stopped trying; shown until they succeed or the user retries. */
+  let listFailure: ActionError | undefined, connectionFailure: ActionError | undefined;
+  const working = () => listState === "busy" || socketState === "connecting" || socketState === "retrying" || awaitingFolio;
+  const listProgress = createProgress("Loading documents");
+  listProgress.classList.add("folio-list-progress");
+  const headerProgress = createProgress("Loading");
+  headerProgress.hidden = true;
+  if (!options.settingsOnly) $(".tabs").after(headerProgress);
   let noteTextSize = options.noteTextSize ?? 16;
   const noteSizeInput = $<HTMLInputElement>("#note-text-size");
   const showNoteSize = () =>
@@ -190,6 +222,8 @@ export function mountFolio(
   const setScale = (value: number) =>
     themeRoot.style.setProperty("--wm-ui-scale", String(interfaceScaleFactor(value)));
   const preview = (value: number | null) => {
+    previewing = value;
+    if (socketState !== "open") return previewQueue;
     previewQueue = previewQueue
       .catch(() => {})
       .then(() =>
@@ -206,10 +240,16 @@ export function mountFolio(
     $("#ui-scale-value").textContent = value + "%";
     return settingsScale;
   };
+  const showSettingsState = () => {
+    for (const input of [scaleInput, zoomInput, noteSizeInput]) input.disabled = !preferencesKnown;
+    $<HTMLSelectElement>("#retention-mode").disabled = $<HTMLInputElement>("#retention-days").disabled = !retentionKnown;
+    // An archive setting the service hasn't said shows no value rather than a guess.
+    if (!retentionKnown) { $<HTMLSelectElement>("#retention-mode").selectedIndex = -1; $<HTMLInputElement>("#retention-days").hidden = true; }
+    $<HTMLButtonElement>("#settings-save").disabled = !preferencesKnown || savingSettings;
+  };
   const cancelSettings = () => {
     if (!settingsDialog.classList.contains("open")) return;
     if (!caps.settingsOnly) settingsDialog.classList.remove("open");
-    clearInterval(previewTimer);
     setScale(committedScale);
     void preview(null).catch((error) => showError(error.message));
     if (caps.settingsOnly) resetSettings();
@@ -241,6 +281,11 @@ export function mountFolio(
       defaultDocumentZoom = nextDefaultZoom;
     if (typeof committedUiScale === "number") committedScale = committedUiScale;
     if (typeof uiScale === "number") setScale(uiScale);
+    if (!preferencesKnown) {
+      preferencesKnown = true;
+      if (settingsDialog.classList.contains("open")) fillAppearance();
+      showSettingsState();
+    }
     const style = themeRoot.style;
     const colors = {
       bg: "background",
@@ -270,7 +315,8 @@ export function mountFolio(
     themeRoot.dataset.wmScheme = colorScheme;
     style.colorScheme = colorScheme;
   };
-  const viewStateKey = options.stateKey ?? "tether.folio.view.v1";
+  /** Unknown until the service's options arrive, when they come from the service; nothing is stored under a guessed key. */
+  let viewStateKey: string | undefined = options.optionsFromService ? undefined : options.stateKey ?? "tether.folio.view.v1";
   const restoreView = (raw: string | null) => {
     try {
       const saved = JSON.parse(raw || "{}");
@@ -286,12 +332,15 @@ export function mountFolio(
       $("#attention").setAttribute("aria-pressed", String(saved.attention === true));
     } catch { /* Storage is optional. */ }
   };
-  try {
-    const own = localStorage.getItem(viewStateKey);
-    restoreView(own ?? localStorage.getItem("tether.folio.view.v1"));
-    // A new workspace starts with no filters active.
-    if (own === null) activeFilters = [];
-  } catch {}
+  const restoreSavedView = (key: string) => {
+    try {
+      const own = localStorage.getItem(key);
+      restoreView(own ?? localStorage.getItem("tether.folio.view.v1"));
+      // A new workspace starts with no filters active.
+      if (own === null) activeFilters = [];
+    } catch {}
+  };
+  if (viewStateKey) restoreSavedView(viewStateKey);
   const updateFilterStyle = () => {
     if (lifecycle.signal.aborted) return;
     filter.classList.toggle("has-filter", filter.value.length > 0);
@@ -304,6 +353,7 @@ export function mountFolio(
   };
   const persistView = () => {
     updateFilterStyle();
+    if (!viewStateKey) return;
     try {
       localStorage.setItem(
         viewStateKey,
@@ -420,7 +470,8 @@ export function mountFolio(
         ...(body.paths ? { documentIds: body.paths, paths: undefined } : {}),
       };
     }
-    const response = await fetch(api + "/" + endpoint, {
+    // An action that gets no answer says so plainly; it is not retried, since it may have applied.
+    const response = await answered(api + "/" + endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -548,15 +599,18 @@ export function mountFolio(
   };
   const render = () => {
     if (lifecycle.signal.aborted) return;
+    // A restored selection waits for the files; only files that have arrived can show it to be stale.
     const known = new Set(files.map((file) => fileKey(file)));
-    for (const path of selected) if (!known.has(path)) selected.delete(path);
-    $("#active-count").textContent = String(
+    if (loaded) for (const path of selected) if (!known.has(path)) selected.delete(path);
+    $("#active-count").textContent = loaded ? String(
       files.filter((file) => file.view === "active").length,
-    );
+    ) : "";
     const visible = ordered(),
       next: Element[] = [];
     visiblePaths = visible.map((file) => fileKey(file));
-    if (!visible.length) {
+    // Before the files arrive, the list shows only the loading animation, or nothing once loading has failed.
+    if (!loaded) { if (working()) next.push(listProgress); }
+    else if (!visible.length) {
       const empty = document.createElement("p");
       empty.className = "empty";
       empty.textContent = files.some((file) => file.view === view)
@@ -678,8 +732,8 @@ export function mountFolio(
         list.insertBefore(child, list.children[index] ?? null);
     });
     for (const [path, row] of rows) if (!row.isConnected) { rows.delete(path); agentControls.delete(path); }
-    list.inert = !verified;
-    list.setAttribute("aria-busy", String(!verified));
+    list.inert = loaded && !verified;
+    list.setAttribute("aria-busy", String(working()));
     renderControls();
   };
   const agentMenu = createAgentMenu({
@@ -687,11 +741,11 @@ export function mountFolio(
       send: async (id, documentId) => { await agentControls.get(documentId!)?.send(id); },
       queuedSignal: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id && agent.cancellable)?.signalId,
       status: (id, documentId) => files.find(file => file.id === documentId)?.agents.find(agent => agent.agentId === id) as TurnAgent | undefined,
-      cancel: async (id, signalId, documentId) => { await jsonPost('turn-cancel', { agentId: id, signalId, documentId }); await revalidate(); },
+      cancel: async (id, signalId, documentId) => { await jsonPost('turn-cancel', { agentId: id, signalId, documentId }); refreshList(); },
       doubleClickHint: true,
     },
     identity,
-    remove: async (agentId, documentId) => { await jsonPost("agent-remove", { agentId, documentId }); await revalidate(); },
+    remove: async (agentId, documentId) => { await jsonPost("agent-remove", { agentId, documentId }); refreshList(); },
     reach: {
       list: async documentId => {
         const response = await fetch(`${api}/agent-reach?${new URLSearchParams({ documentId: documentId! })}`, { signal: lifecycle.signal });
@@ -704,7 +758,7 @@ export function mountFolio(
     hasGo: (id, documentId) => !!files.find(file => file.id === documentId)?.agents.some(agent => agent.agentId === id),
     saveName: async (id, name, documentId) => {
       await jsonPost("identities/rename", { id, name, documentId });
-      await revalidate();
+      refreshList();
     },
     prompt: async ({ agentId, documentId, additional }) => {
       const query = new URLSearchParams({ documentId: documentId! });
@@ -722,7 +776,7 @@ export function mountFolio(
     notice: setStatus,
   });
   const syncState = () => {
-    try { restoreView(localStorage.getItem(viewStateKey)); } catch {}
+    try { if (viewStateKey) restoreView(localStorage.getItem(viewStateKey)); } catch {}
     savedFilters = savedFilters.map(item => ({ ...item, active: activeFilters?.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) ?? item.active }));
     updateFilterVisibility(); renderFilterBank(); render();
   };
@@ -730,8 +784,9 @@ export function mountFolio(
   const stateChanged = (event: Event) => { const detail = (event as CustomEvent).detail; if (detail.key === viewStateKey && detail.root !== root) syncState(); };
   window.addEventListener("tether-folio-state", stateChanged);
   disposers.push(() => window.removeEventListener("tether-folio-state", stateChanged));
-  let settingsInitialized = false;
   let lastSnapshotContent = "";
+  /** The service a restart asked from; the first files from another one confirm the restart. */
+  let restartingFrom: string | null | undefined;
   const applySnapshot = (snapshot: Snapshot) => {
     if (lifecycle.signal.aborted) return;
     if (
@@ -746,22 +801,32 @@ export function mountFolio(
       snapshot.instanceId !== lastInstance
     )
       lastSequence = -1;
-    if (typeof snapshot.instanceId === "string")
+    if (typeof snapshot.instanceId === "string") {
+      if (restartingFrom !== undefined && snapshot.instanceId !== restartingFrom) {
+        restartingFrom = undefined;
+        setStatus("Service restarted.");
+      }
       lastInstance = snapshot.instanceId;
+    }
     const collision = $("#listener-collision");
     collision.textContent = snapshot.listenerCollision ?? "";
     collision.hidden = !snapshot.listenerCollision;
     if (snapshot.sequence < lastSequence) return;
     lastSequence = snapshot.sequence;
+    listFailure = undefined;
+    showProblem();
+    if (snapshot.retention && !retentionKnown) {
+      retentionKnown = true;
+      retention = snapshot.retention;
+      if (settingsDialog.classList.contains("open")) fillRetention();
+      showSettingsState();
+    }
     const content = JSON.stringify([
       snapshot.files,
       snapshot.filters,
       snapshot.retention, activeFilters,
     ]);
-    if (verified && lastSnapshotContent === content) {
-      freshness.hidden = true;
-      return;
-    }
+    if (verified && lastSnapshotContent === content) return;
     lastSnapshotContent = content;
     files = snapshot.files;
     if (Array.isArray(snapshot.filters)) {
@@ -770,9 +835,21 @@ export function mountFolio(
       renderFilterBank();
     }
     retention = snapshot.retention || retention;
-    verified = true;
-    freshness.hidden = true;
+    verified = loaded = true;
     render();
+  };
+  let serviceOptionsApplied = !options.optionsFromService;
+  /** The service's options for this page; the page's own win. */
+  const applyServiceOptions = (value: FolioPageOptions) => {
+    if (serviceOptionsApplied) return;
+    serviceOptionsApplied = true;
+    const merged = { ...value, ...options };
+    caps = folioCapabilities(merged);
+    installFind(merged.pageFind);
+    viewStateKey = merged.stateKey ?? "tether.folio.view.v1";
+    restoreSavedView(viewStateKey);
+    savedFilters = savedFilters.map(item => ({ ...item, active: activeFilters?.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) ?? item.active }));
+    updateFilterVisibility(); renderFilterBank(); render();
   };
   /** A snapshot the service sent or answered: the files, and with an answer the appearance. */
   const accept = (snapshot: any) => {
@@ -785,20 +862,39 @@ export function mountFolio(
     if (lifecycle.signal.aborted) return;
     if (snapshot.preferences) applyTheme(snapshot.preferences);
     applySnapshot(snapshot);
-    if (caps.settingsOnly && !settingsInitialized) {
-      settingsInitialized = true;
-      resetSettings();
-    }
   };
-  /** Ask for the files after the user changed them here; the socket tells of every other change. */
-  const revalidate = async () => {
-    if (lifecycle.signal.aborted || !viewIsVisible()) return;
-    const response = await answered(api + "/snapshot", {
-      signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(10000)]),
-    });
-    if (!response.ok) throw await responseFailure(response);
-    accept(await response.json());
-  };
+  /**
+   * The files as the service answers for them: on mount when this page's options come from the service, and
+   * after the user changed them here (the socket tells of every other change). A request made while one is
+   * under way runs once after it. A failure that may pass retries on the request terms, then shows.
+   */
+  const listLoop = createReconnectLoop({
+    kind: () => "request",
+    run: async signal => {
+      if (!viewIsVisible()) return;
+      listState = "busy";
+      showWork();
+      const response = await answered(api + "/snapshot", {
+        signal: AbortSignal.any([signal, lifecycle.signal, AbortSignal.timeout(10_000)]),
+      });
+      if (!response.ok) throw await responseFailure(response);
+      const snapshot = await response.json();
+      // Only the service's answer carries this page's options; the socket's files never do.
+      if (snapshot && typeof snapshot === "object") applyServiceOptions(snapshot.options ?? {});
+      accept(snapshot);
+      listState = "idle";
+      showWork();
+    },
+    onError: cause => {
+      if (lifecycle.signal.aborted) return;
+      listState = "failed";
+      listFailure = failure(cause);
+      showProblem();
+      showWork();
+    },
+  });
+  disposers.push(() => listLoop.dispose());
+  const refreshList = () => { if (!lifecycle.signal.aborted && viewIsVisible()) listLoop.refresh(); };
   const renderFilterBank = () => {
     if (lifecycle.signal.aborted) return;
     const bank = $("#filter-bank"),
@@ -899,27 +995,6 @@ export function mountFolio(
       saveFilter();
     }
   });
-  const waitForRestart = async (previous: string | null) => {
-    for (
-      let attempt = 0;
-      attempt < 40 && !lifecycle.signal.aborted;
-      attempt++
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      try {
-        const response = await fetch(api + "/snapshot", {
-          signal: lifecycle.signal,
-        });
-        if (!response.ok) continue;
-        const snapshot = await response.json();
-        if (previous && snapshot.instanceId === previous) continue;
-        applySnapshot(snapshot);
-        setStatus("Service restarted.");
-        return;
-      } catch {}
-    }
-    showError("Service is still restarting. Try reopening Tether shortly.");
-  };
   const saveDownload = async (response: Response) => {
     const blob = await response.blob(),
       url = URL.createObjectURL(blob),
@@ -1021,11 +1096,7 @@ export function mountFolio(
       error.code === "conversation_present" ||
       error.code === "folio_entry_missing"
     ) {
-      try {
-        await revalidate();
-      } catch {
-        connection.wake();
-      }
+      refreshList();
     }
     if (
       path &&
@@ -1044,20 +1115,17 @@ export function mountFolio(
   const openBrowser = (url: string) =>
     options.openBrowser?.(new URL(url, location.href).href);
   const action = async (name: string, path: string, openThreads = false, target?: string) => {
-    if (!verified || busy) {
-      showError(
-        busy
-          ? "Another action is still in progress."
-          : "Reconnecting to Tether. Try again when connected.",
-      );
+    if (busy) {
+      showError("Another action is still in progress.");
       return;
     }
+    // Before the files load, or after access is lost, there is no row to act on.
+    if (!verified) return;
     if (name === "copy-path") {
       try {
         // WebKit only honors the click's activation if the clipboard write starts synchronously,
-        // so the write receives a promise and the snapshot check resolves it afterwards.
+        // so the write receives a promise. The socket keeps the loaded path current.
         const resolvePath = async () => {
-          await revalidate();
           const file = files.find((file) => fileKey(file) === path);
           if (!file?.machine)
             throw new Error(
@@ -1167,7 +1235,7 @@ export function mountFolio(
       selected.clear();
       selectionMode = false;
       persistView();
-      await revalidate();
+      refreshList();
     } catch (cause) {
       if (lifecycle.signal.aborted) return;
       const error = failure(cause);
@@ -1253,7 +1321,7 @@ export function mountFolio(
     try {
       const result = await jsonPost("pick");
       if (!result.cancelled) {
-        await revalidate();
+        refreshList();
         setStatus(
           "Added " +
             result.added +
@@ -1296,13 +1364,7 @@ export function mountFolio(
       appMenu.querySelector<HTMLButtonElement>('button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
     }
   };
-  const resetSettings = () => {
-    if (lifecycle.signal.aborted) return;
-    const mode = $<HTMLSelectElement>("#retention-mode"),
-      days = $<HTMLInputElement>("#retention-days");
-    mode.value = retention.mode;
-    days.value = String(retention.mode === "days" ? retention.days : 30);
-    days.hidden = mode.value !== "days";
+  const fillAppearance = () => {
     settingsDialog.style.setProperty("--wm-ui-scale", String(interfaceScaleFactor(committedScale)));
     settingsScale = committedScale;
     showScale();
@@ -1310,12 +1372,20 @@ export function mountFolio(
     showDefaultZoom();
     noteSizeInput.value = String(noteTextSize);
     showNoteSize();
+  };
+  const fillRetention = () => {
+    const mode = $<HTMLSelectElement>("#retention-mode"),
+      days = $<HTMLInputElement>("#retention-days");
+    mode.value = retention.mode;
+    days.value = String(retention.mode === "days" ? retention.days : 30);
+    days.hidden = mode.value !== "days";
+  };
+  const resetSettings = () => {
+    if (lifecycle.signal.aborted) return;
+    if (preferencesKnown) fillAppearance();
+    if (retentionKnown) fillRetention();
+    showSettingsState();
     settingsDialog.classList.add("open");
-    clearInterval(previewTimer);
-    previewTimer = setInterval(
-      () => void preview(showScale()).catch(() => {}),
-      5000,
-    );
   };
   appMenu.onclick = async (event) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>(
@@ -1346,9 +1416,10 @@ export function mountFolio(
           try {
             const previous = lastInstance;
             await jsonPost("service", { action: name });
+            // The socket drops as the service stops and reconnects to the new one, whose files confirm the restart.
             if (name === "restart") {
+              restartingFrom = previous ?? undefined;
               setStatus("Restarting…");
-              void waitForRestart(previous);
             } else setStatus("Tether stopped.");
           } catch (cause) {
             if (lifecycle.signal.aborted) return;
@@ -1367,7 +1438,7 @@ export function mountFolio(
         throw new Error("Package exceeds 32 MiB.");
       const value = JSON.parse(await file.text());
       const result = await jsonPost("import", { package: value });
-      await revalidate();
+      refreshList();
       if (result.failed?.length)
         showError(
           result.completed.length +
@@ -1402,13 +1473,14 @@ export function mountFolio(
         ? { mode, days: Number($<HTMLInputElement>("#retention-days").value) }
         : { mode };
     if (
+      retentionKnown &&
       mode === "days" &&
       (!Number.isSafeInteger(next.days) || (next.days ?? 0) < 1)
     ) {
       showError("Enter at least one day.");
       return;
     }
-    const deletes = files.some(
+    const deletes = retentionKnown && files.some(
       (file) =>
         file.view === "archive" &&
         (mode === "immediate" ||
@@ -1418,11 +1490,12 @@ export function mountFolio(
     );
     const save = async () => {
       closeConfirm();
-      $<HTMLButtonElement>("#settings-save").disabled = true;
+      savingSettings = true;
+      showSettingsState();
       $("#settings-feedback").textContent = "Saving…";
       try {
-        await jsonPost("settings", { retention: next, confirmed: true });
-        clearInterval(previewTimer);
+        // The archive setting is saved only once the service has said what it is.
+        if (retentionKnown) await jsonPost("settings", { retention: next, confirmed: true });
         await previewQueue.catch(() => {});
         const value = await jsonPost("preferences", {
           uiScale: showScale(),
@@ -1433,9 +1506,10 @@ export function mountFolio(
         defaultDocumentZoom = value.defaultDocumentZoom ?? 100;
         noteTextSize = value.noteTextSize ?? 16;
         committedScale = value.uiScale ?? 1;
+        previewing = null;
         setScale(committedScale);
         if (!caps.settingsOnly) settingsDialog.classList.remove("open");
-        await revalidate();
+        refreshList();
         $("#settings-feedback").textContent = "Preferences saved.";
       } catch (cause) {
         if (lifecycle.signal.aborted) return;
@@ -1443,8 +1517,8 @@ export function mountFolio(
         $("#settings-feedback").textContent = "Could not save preferences.";
         showError(error.message);
       } finally {
-        if (!lifecycle.signal.aborted)
-          $<HTMLButtonElement>("#settings-save").disabled = false;
+        savingSettings = false;
+        if (!lifecycle.signal.aborted) showSettingsState();
       }
     };
     deletes
@@ -1516,57 +1590,94 @@ export function mountFolio(
     $('[data-app-action="restart"]').hidden = true;
     $('[data-app-action="quit"]').hidden = true;
   }
+  /** The loading animation shows wherever the work's result will appear: in the list before files arrive, else beside the tabs. */
+  const showWork = () => {
+    if (lifecycle.signal.aborted) return;
+    headerProgress.hidden = !working() || (!loaded && !caps.settingsOnly);
+    // Settings show it beside what is still loading: the archive setting, until it arrives.
+    if (caps.settingsOnly) $(retentionKnown ? "#settings-title" : "#archive-title").append(headerProgress);
+    if (!loaded) render();
+    else list.setAttribute("aria-busy", String(working()));
+  };
+  /** What stopped, in plain words, then what to do, with one action that tries again. Loaded rows stay usable. */
+  const showProblem = () => {
+    if (lifecycle.signal.aborted) return;
+    const problem = connectionFailure ?? listFailure;
+    freshness.hidden = !problem;
+    if (!problem) { freshness.replaceChildren(); return; }
+    const shown = describeError(problem, "folio");
+    const slow = shown.category === "connection" && socketState === "open" && (problem.cause as Error | undefined)?.name === "TimeoutError";
+    const message = slow ? FOLIO_SLOW_MESSAGE : shown.message;
+    const fix = slow ? (caps.serviceControls ? FOLIO_SLOW_FIX : FOLIO_UNAVAILABLE_FIX) : shown.fix;
+    const stale = loaded && shown.category !== "access" ? " The documents shown may be out of date." : "";
+    freshness.replaceChildren([message + stale, fix].filter(Boolean).join(" "));
+    if (!shown.actions.includes("retry")) return;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = message === CONNECTION_MESSAGE ? "Reconnect" : "Retry";
+    retry.onclick = () => {
+      if (!viewIsVisible()) return;
+      const reconnect = connectionFailure !== undefined, relist = listFailure !== undefined;
+      connectionFailure = listFailure = undefined;
+      showProblem();
+      if (reconnect) connection.wake();
+      if (relist) listLoop.wake();
+    };
+    freshness.append(" ", retry);
+  };
   const receive = (event: ReaderEvent) => {
-    if (event.type === "folio") accept(event.snapshot);
+    if (event.type === "folio") { awaitingFolio = false; accept(event.snapshot); showWork(); }
     else if (event.type === "preferences") applyTheme(event.preferences as Preferences);
     else if (event.type === "updates") { updates?.receive(event.status); setupNotice?.render((event.status as { setupNotice?: SetupNotice | null } | undefined)?.setupNotice); }
     else if (event.type === "error") throw Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
   };
-  const recoveryRetry = document.createElement("button");
-  recoveryRetry.textContent = "Retry";
-  recoveryRetry.hidden = true;
-  freshness.after(recoveryRetry);
-  recoveryRetry.onclick = () => { if (viewIsVisible()) connection.refresh(); };
-  disposers.push(() => recoveryRetry.remove());
   /**
    * The Folio holds a socket open while it is visible. On each connection the service scans its files afresh,
    * so opening or returning to the Folio shows what moved meanwhile; while it stays open the service sends changes.
-   * A hidden Folio closes the socket. A failure other than a lost connection stops until the user looks again.
+   * A hidden Folio closes the socket. A lost connection retries on the live-connection terms, then stops and says so;
+   * any other failure stops at once. Either waits for the user, who retries by looking again or with the action.
+   * The settings page names itself on the socket, so the service drops its scale preview when the socket closes.
    */
+  const eventsUrl = api + "/events" + (caps.settingsOnly ? "?" + new URLSearchParams({ previewOwner }) : "");
   const connection = createReconnectLoop({
     run: async signal => {
       if (!viewIsVisible()) return;
-      await readerEvents(api + "/events", signal, {
-        opened: () => { connection.connected(); recoveryRetry.hidden = true; },
+      socketState = "connecting";
+      awaitingFolio = false;
+      showWork();
+      await readerEvents(eventsUrl, signal, {
+        opened: () => {
+          connection.connected();
+          socketState = "open";
+          awaitingFolio = true;
+          connectionFailure = undefined;
+          showProblem();
+          showWork();
+          if (previewing !== null) void preview(previewing).catch(() => {});
+        },
         receive,
       });
     },
+    onRetrying: () => { socketState = "retrying"; awaitingFolio = false; showWork(); },
     onError: (cause) => {
-      const error = failure(cause);
-      verified = false;
-      recoveryRetry.hidden = false;
-      render();
-      freshness.hidden = false;
-      const shown = describeError(error, "folio");
-      freshness.textContent = shown.detail ? `${shown.message} ${shown.detail}` : shown.message;
-      if (shown.category !== "connection") connection.pause();
+      if (lifecycle.signal.aborted) return;
+      socketState = "stopped";
+      awaitingFolio = false;
+      connectionFailure = failure(cause);
+      if (errorCategory(connectionFailure) === "access") { verified = false; render(); }
+      showProblem();
+      showWork();
     },
   });
-  const wake = () => { if (viewIsVisible()) connection.wake(); };
-  const visibility = () => {
-    if (!viewIsVisible()) {
-      connection.pause();
-      clearInterval(previewTimer);
-      return;
-    }
+  /** The user is looking again: reconnect at once, and finish loading what hasn't loaded. */
+  const wake = () => {
+    if (!viewIsVisible()) return;
     connection.wake();
-    if (settingsDialog.classList.contains("open")) {
-      clearInterval(previewTimer);
-      previewTimer = setInterval(
-        () => void preview(showScale()).catch(() => {}),
-        5000,
-      );
-    }
+    if (!serviceOptionsApplied || listState !== "idle") { listFailure = undefined; showProblem(); listLoop.wake(); }
+  };
+  const visibility = () => {
+    if (!viewIsVisible()) { connection.pause(); listLoop.pause(); return; }
+    wake();
   };
   let hostVisible = viewIsVisible();
   listen(window, "tether-host-state", () => {
@@ -1579,10 +1690,9 @@ export function mountFolio(
   listen(window, "focus", wake);
   listen(document, "visibilitychange", visibility);
   listen(window, "pagehide", (event) => {
-    clearInterval(previewTimer);
-    if (settingsDialog.classList.contains("open")) {
+    if (settingsDialog.classList.contains("open") && previewing !== null) {
       setScale(committedScale);
-      settingsDialog.classList.remove("open");
+      previewing = null;
       void fetch(api + "/preferences-preview", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1590,7 +1700,9 @@ export function mountFolio(
         keepalive: true,
       }).catch(() => {});
     }
+    if (!caps.settingsOnly) settingsDialog.classList.remove("open");
     connection.pause();
+    listLoop.pause();
     if (!event.persisted) {
       connection.dispose();
     }
@@ -1606,12 +1718,12 @@ export function mountFolio(
     document.title = "Tether Settings";
     settingsDialog.removeAttribute("aria-modal");
     settingsDialog.setAttribute("role", "region");
-    settingsDialog.classList.add("open");
+    resetSettings();
   }
 
   return () => {
     lifecycle.abort();
-    if (settingsDialog.classList.contains("open")) {
+    if (previewing !== null) {
       setScale(committedScale);
       void previewQueue
         .catch(() => {})
@@ -1626,7 +1738,6 @@ export function mountFolio(
         .catch(() => {});
     }
     connection.dispose();
-    clearInterval(previewTimer);
     clearTimeout(statusTimer);
     disposers.forEach((dispose) => dispose());
     root.removeEventListener("paste", pasteTextInput);

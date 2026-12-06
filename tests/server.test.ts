@@ -966,13 +966,33 @@ test('appearance preview reaches ordinary readers without persistence and cancel
     expect((await post('preferences', { uiScale: 1.1, railWidth: 410, noteTextSize: 18 })).status).toBe(200);
     expect(await readPreferences()).toMatchObject({ uiScale: 1.1, railWidth: 410, noteTextSize: 18, committedUiScale: 1.1 });
     const saved = await readFile(file.config.preferencesPath, 'utf8');
-    expect((await post('preferences-preview', { owner: 'one', uiScale: 1.5 })).status).toBe(200);
+    // A preview lasts while its owner's settings socket is open; without one, nothing would end it, so it isn't shown.
+    const settingsSocket = (owner: string) => new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(recentsUrl(daemon, folio.location, `api/events?previewOwner=${owner}`).replace(/^http/, 'ws'), { headers: { origin: daemon.origin, cookie: folio.cookie } } as never);
+      socket.onopen = () => resolve(socket); socket.onerror = () => reject(new Error('The settings socket was refused.'));
+    });
+    const settles = async (uiScale: number) => {
+      for (let n = 0; n < 50 && (await readPreferences()).uiScale !== uiScale; n++) await Bun.sleep(20);
+      expect((await readPreferences()).uiScale).toBe(uiScale);
+    };
+    expect(await (await post('preferences-preview', { owner: 'one', uiScale: 1.5 })).json()).toEqual({ previewed: false });
+    expect((await readPreferences()).uiScale).toBe(1.1);
+    const first = await settingsSocket('one');
+    expect(await (await post('preferences-preview', { owner: 'one', uiScale: 1.5 })).json()).toEqual({ previewed: true });
     expect(await readPreferences()).toMatchObject({ uiScale: 1.5, committedUiScale: 1.1 });
     expect(await readFile(file.config.preferencesPath, 'utf8')).toBe(saved);
     expect((await post('preferences', { uiScale: 1.2, owner: 'two' })).status).toBe(200);
     expect(await readPreferences()).toMatchObject({ uiScale: 1.5, committedUiScale: 1.2 });
     expect((await post('preferences-preview', { owner: 'one', uiScale: null })).status).toBe(200);
     expect(await readPreferences()).toMatchObject({ uiScale: 1.2, railWidth: 410, committedUiScale: 1.2 });
+    // A crashed settings page: its preview ends when its last socket closes, and not before.
+    const second = await settingsSocket('one');
+    expect((await post('preferences-preview', { owner: 'one', uiScale: 1.5 })).status).toBe(200);
+    first.close();
+    await Bun.sleep(100);
+    expect((await readPreferences()).uiScale).toBe(1.5);
+    second.close();
+    await settles(1.2);
     expect((await post('preferences-preview', { owner: 'one', uiScale: 9 })).status).toBe(400);
     expect((await post('preferences', { railWidth: 900 })).status).toBe(400);
     expect((await post('preferences', { noteTextSize: 40 })).status).toBe(400);

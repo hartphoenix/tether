@@ -2,6 +2,7 @@ import { mountFolioPage } from "./folio-client";
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { folioHtml, folioTheme, type FolioPageOptions } from "../src/web/folio-page";
+import { FOLIO_SLOW_MESSAGE } from "../src/shared/errors";
 
 function runPage(snapshot: Record<string, unknown>, savedView?: string, settingsOnly = false, hostState?: { visible: boolean; folioRevision?: string }, options: FolioPageOptions = {}) {
   const html = folioHtml({ pickerAvailable: true, settingsOnly, ...options });
@@ -563,4 +564,74 @@ test("only the built-in Tether Dark carries the scoped border token", () => {
   expect(folioHtml({ theme: "tether-dark" })).toContain("--wm-border:#154651");
   expect(folioTheme({ theme: "tether" }).border).toBeUndefined();
   expect(folioHtml({ theme: "tether" })).not.toContain("--wm-border");
+});
+
+test("a list that keeps timing out says Tether is slow, keeps the loaded rows usable, and Retry works", async () => {
+  const file = { id: "notes", path: "/notes.md", name: "Notes", view: "active", hasConversation: true };
+  const { dom } = runPage({ sequence: 1, files: [file] });
+  try {
+    await Bun.sleep(20);
+    const doc = dom.window.document;
+    let snapshots = 0;
+    Object.defineProperty(dom.window, "fetch", { configurable: true, value: async (input: string) => {
+      if (String(input).endsWith("snapshot")) { snapshots++; throw new dom.window.DOMException("The operation timed out.", "TimeoutError"); }
+      return Response.json({ error: { code: "conversation_present", message: "This file now has a conversation." } }, { status: 409 });
+    } });
+    // An action that changes the files asks for them again; that request keeps timing out.
+    doc.querySelector<HTMLButtonElement>(".file")!.click();
+    await Bun.sleep(1_000);
+    expect(doc.querySelector<HTMLElement>("#freshness")!.hidden).toBe(true);
+    await Bun.sleep(7_500);
+    expect(snapshots).toBe(5);
+    const freshness = doc.querySelector<HTMLElement>("#freshness")!;
+    expect(freshness.textContent).toContain(FOLIO_SLOW_MESSAGE);
+    expect(freshness.textContent).toContain("may be out of date");
+    expect(freshness.textContent).toContain("Restart service");
+    expect(doc.querySelector<HTMLElement>("#list")!.inert).toBe(false);
+    Object.defineProperty(dom.window, "fetch", { configurable: true, value: async () => Response.json({ sequence: 9, files: [file] }) });
+    [...freshness.querySelectorAll("button")].find(button => button.textContent === "Retry")!.click();
+    await Bun.sleep(20);
+    expect(freshness.hidden).toBe(true);
+  } finally { dom.window.close(); }
+}, 15_000);
+
+test("Settings can be changed and saved before the list arrives; the archive setting waits for it", async () => {
+  const html = folioHtml({ settingsOnly: true });
+  const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1/r/test/settings" });
+  const posts: string[] = [];
+  class HeldSocket {
+    onopen?: () => void; onmessage?: (message: { data: string }) => void; onclose?: () => void;
+    constructor(readonly url: string) {
+      expect(new URL(url).searchParams.get("previewOwner")).toBeTruthy();
+      // The service says the appearance at once; the files, with the archive setting, never arrive.
+      dom.window.setTimeout(() => { this.onopen?.(); this.onmessage?.({ data: JSON.stringify({ type: "preferences", preferences: { ...folioTheme({}), uiScale: 1.1, committedUiScale: 1.1, noteTextSize: 18, defaultDocumentZoom: 100 } }) }); }, 0);
+    }
+    close() {}
+  }
+  Object.defineProperty(dom.window, "WebSocket", { value: HeldSocket });
+  Object.defineProperty(dom.window, "fetch", { configurable: true, value: async (input: string, init?: RequestInit) => {
+    const endpoint = String(input).split("/api/")[1] ?? "";
+    if (endpoint === "snapshot") return new Promise(() => {});
+    posts.push(endpoint);
+    return Response.json(init?.body ? JSON.parse(String(init.body)) : {});
+  } });
+  mountFolioPage(dom);
+  try {
+    const doc = dom.window.document;
+    await Bun.sleep(20);
+    expect(doc.querySelector<HTMLInputElement>("#ui-scale")!.disabled).toBe(false);
+    expect(doc.querySelector<HTMLInputElement>("#ui-scale")!.value).toBe("110");
+    expect(doc.querySelector<HTMLInputElement>("#note-text-size")!.value).toBe("18");
+    expect(doc.querySelector<HTMLSelectElement>("#retention-mode")!.disabled).toBe(true);
+    expect(doc.querySelector<HTMLElement>("#archive-title .tether-progress")!.hidden).toBe(false);
+    // A change previews once, on change; nothing renews it.
+    const scale = doc.querySelector<HTMLInputElement>("#ui-scale")!;
+    scale.value = "120"; scale.dispatchEvent(new dom.window.Event("input"));
+    await Bun.sleep(20);
+    expect(posts).toEqual(["preferences-preview"]);
+    doc.querySelector<HTMLButtonElement>("#settings-save")!.click();
+    await Bun.sleep(20);
+    expect(posts).toEqual(["preferences-preview", "preferences"]);
+    expect(doc.querySelector("#settings-feedback")?.textContent).toBe("Preferences saved.");
+  } finally { dom.window.close(); }
 });

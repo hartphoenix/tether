@@ -15,7 +15,7 @@ Agent runbook. Run commands under the user's macOS account. Bare `tether` reache
 
 | Symptom | Action |
 | --- | --- |
-| Reader or Folio can't connect | Start Tether with `tether` if you quit it. Otherwise leave the pane open; it reconnects automatically. |
+| Reader or Folio can't connect | While it retries, it shows a small turning ring. If it says Tether isn't responding, start Tether with `tether`, then choose **Reconnect**. |
 | Saved tab fails: port changed, or cookie lost on an unchecked listener | `tether open /absolute/path/doc.md --resume VIEW_ID --host HOST`, with `VIEW_ID` from the tab's `/s/<view-id>/` URL. The user then closes the old tab. |
 | Restored cmux pane shows a native connection error | Start Tether, then reload the failed pane if cmux does not retry it. |
 | cmux action reports a lost connection | Open a cmux terminal, then retry the action. |
@@ -53,7 +53,9 @@ If `startup status` reports `login_job_not_loaded`, the user must allow "tether"
 
 Saved views do not expire. A view holds its document's ID, so it keeps working after a restart or after a move recorded with `tether moved`; Tether keeps no per-tab record in memory. Drafts, conflict bases, positions, zoom and table layouts survive service restarts. A draft that may predate its document being pointed at a different file (Folio's Locate), including one saved by a release before this one, reopens held for review rather than saving into that file; a draft made before a move recovers as usual. Reloading a destroyed renderer restores persisted state; it cannot preserve an editor object or edits that were never saved as a draft.
 
-Readers and Folio show “Reconnecting to Tether” only when Tether can't be reached, and retry that automatically while visible. Returning to a pane or restoring the network retries immediately; a visible pane already backing off may take up to 30 seconds. Use **Retry** to try immediately. A lost-access message requires reopening through an authorized Folio or CLI operation.
+When Tether can't be reached or doesn't answer in time, a visible reader or Folio retries by itself and shows only a small turning ring. A one-time request, such as a reader's first load or the Folio's list, retries four times, waiting 0.5, 1, 2 and then 4 seconds. A dropped connection retries with waits that grow from half a second to 30 seconds. When the retries keep failing, after the fourth retry or five minutes, the page stops and says what is wrong and what to do, with **Retry** or **Reconnect**. Returning to the pane, focusing it or the network coming back tries again at once. A refusal, such as lost access, isn't retried; a lost-access message requires reopening through an authorized Folio or CLI operation.
+
+While the Folio's list is slow or has failed, its settings and the documents it already shows stay usable; it says when those documents may be out of date. A settings page's preview of the interface scale lasts while the page stays connected, and ends when it closes or loses its connection.
 
 When Tether is reachable but can't read the file, the reader says what happened: the file is missing from its saved location, can't be read for lack of permission, no longer a file, or too large. It offers **Retry**, and on macOS **Show in Folder**, which shows the file, or the nearest folder that still exists. While the reader is open, Tether watches the file's folder, so the message clears by itself once the file can be read again, as when a Git checkout recreates its folder; **Retry** checks at once. Any other failure shows its message with **Reload**. A save whose answer was lost is checked against the file before you are asked to retry it.
 

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describeError, errorFacts, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_MESSAGE, UNREACHABLE_CODE } from "../src/shared/errors";
+import { describeError, errorFacts, CONNECTION_FIX, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_FIX, FOLIO_UNAVAILABLE_MESSAGE, UNREACHABLE_CODE } from "../src/shared/errors";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlRequest } from "../src/server/lifecycle";
@@ -32,7 +32,11 @@ test("only an unreachable service reads as a lost connection", () => {
   for (const status of [502, 503, 504]) expect(describeError({ status, message: "Bad Gateway" }).category).toBe("connection");
   expect(describeError({ status: 500, message: "boom" }).category).toBe("unexpected");
   expect(describeError({ status: 503, code: "service_stopping" }, "folio").message).toBe(CONNECTION_MESSAGE);
-  expect(describeError({ status: 500, code: "internal_error", message: "boom" }, "folio")).toMatchObject({ message: FOLIO_UNAVAILABLE_MESSAGE, detail: "boom" });
+  // The Folio's list failure is in plain words with what to do, and names no internal cause.
+  const folio = describeError({ status: 500, code: "internal_error", message: "boom" }, "folio");
+  expect(folio).toMatchObject({ message: FOLIO_UNAVAILABLE_MESSAGE, fix: FOLIO_UNAVAILABLE_FIX, actions: ["retry"] });
+  expect(folio.detail).toBeUndefined();
+  expect(describeError({ code: UNREACHABLE_CODE }).fix).toBe(CONNECTION_FIX);
 });
 
 async function service() {

@@ -13,7 +13,7 @@ export function createSeenReporter(read: () => ReaderSeenMarker | null, send: (m
     if (key === last) return;
     sending = true;
     try { await send({ ...marker, focused: true, visible: true }); last = key; }
-    catch { /* The next visible reader heartbeat retries. */ }
+    catch { /* The next focus or return to view retries. */ }
     finally { sending = false; }
   };
 }

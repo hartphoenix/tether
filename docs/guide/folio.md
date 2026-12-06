@@ -19,6 +19,8 @@ Folio is Tether's document organizer. It keeps active projects together and show
 
 Under **Archive**, **Keep archived conversations** defaults to **Forever**. You can instead choose **For a set number of days** or **Delete immediately**. When an archived entry expires, Tether deletes its conversation and recovery data and leaves the Markdown file alone. Restoring a document to Active cancels its expiry.
 
+Each setting can be changed once Tether has said its current value. The archive setting arrives with the list of documents, so while that list is slow, the other settings can be changed and saved without it.
+
 ## Document actions
 
 Right-click a document in Folio for these actions:

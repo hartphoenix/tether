@@ -125,3 +125,11 @@
 
 .wm-move-dialog input { display: block; width: 100%; margin-top: .6em; }
 .wm-move-dialog form > div { display: flex; justify-content: flex-end; gap: .8em; }
+
+/* The reader's loading animation sits where its notices appear. */
+.wm-progress {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--wm-topbar-height, calc(44px * var(--wm-ui-scale, 1))) + calc(14px * var(--wm-ui-scale, 1)));
+  right: calc(16px * var(--wm-ui-scale, 1));
+}
