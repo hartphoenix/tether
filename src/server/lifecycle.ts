@@ -1,3 +1,5 @@
+import { kickstart, launchdJob } from "./launchd-job";
+import type { ServiceCommand } from "./macos-service";
 import { tetherCommand } from "./command";
 import { viewPathPattern } from "../shared/view-path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -239,9 +241,9 @@ export async function statusDaemon(config = resolveConfig()): Promise<DaemonStat
     const response = await fetch(`${discovery.origin}/control/status`, { headers: await controlHeaders(config), signal: AbortSignal.timeout(500) });
     if (!response.ok) throw new ControlRequestError("control_failed", "Daemon status could not be read.", response.status);
     const payload = await response.json() as Record<string, unknown>;
-    return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined, ...(payload.listenerCollision ? { listenerCollision: payload.listenerCollision } : {}), ...(payload.accountCheck ? { accountCheck: payload.accountCheck as AccountCheck } : {}) };
+    return { running: true, quit: false, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, sessions: typeof payload.sessions === "number" ? payload.sessions : undefined, version: typeof payload.version === "string" ? payload.version : undefined, ...(payload.listenerCollision ? { listenerCollision: payload.listenerCollision } : {}), ...(payload.accountCheck ? { accountCheck: payload.accountCheck as AccountCheck } : {}) };
   } catch (cause) {
-    return { running: true, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, controlIssue: errorDetails(cause) };
+    return { running: true, quit: false, protocol: discovery.protocol, service: SERVICE_ID, instanceId: discovery.instanceId, pid: discovery.pid, origin: discovery.origin, startedAt: discovery.startedAt, controlIssue: errorDetails(cause) };
   }
 }
 
@@ -259,11 +261,37 @@ export async function waitUntilStopped(config: TetherConfig, timeoutMs = 10_000)
   return false;
 }
 
+/** How to reach launchd; tests give a stand-in. */
+export type LaunchdOptions = { launchd?: { command?: ServiceCommand; uid?: number; home?: string } };
+
+/** The service's discovery once one other than `previous` answers, as launchd starts it. */
+async function waitForInstance(config: TetherConfig, previous?: string): Promise<DiscoveryRecord> {
+  for (let waited = 0; waited < 20_000; waited += 100) {
+    const record = await discoverDaemon(config).catch(() => null);
+    if (record && record.instanceId !== previous) return record;
+    await Bun.sleep(100);
+  }
+  throw new ControlRequestError("daemon_start_timeout", "launchd started Tether's job, but the service didn't answer in time.", 503, { outcome: "outcome_unknown", retrySafe: true });
+}
+
+/**
+ * An explicit start, which also ends a quit. A service that runs as a launchd job starts through launchd, which
+ * then owns it; a detached process would leave the job reading as not running. Otherwise it starts detached.
+ */
+export async function startService(config = resolveConfig(), options: LaunchdOptions = {}): Promise<DiscoveryRecord> {
+  const running = await discoverDaemon(config).catch(() => null);
+  const job = running ? undefined : await launchdJob(config, options.launchd);
+  if (!job) return ensureDaemon({ config });
+  await clearDeliberateStop(config);
+  await kickstart(job, false, options.launchd?.command);
+  return waitForInstance(config);
+}
+
 /**
  * Stop the service however it is, then start it: a polite stop first, and when the service doesn't answer,
- * its process is ended. The start is explicit, so it also ends a quit.
+ * its process is ended. The start is explicit, so it also ends a quit, and goes through launchd as `startService` does.
  */
-export async function restartDaemon(config = resolveConfig()): Promise<DiscoveryRecord> {
+export async function restartDaemon(config = resolveConfig(), options: LaunchdOptions = {}): Promise<DiscoveryRecord> {
   const record = await readDiscovery(config);
   if (record && alive(record.pid)) {
     const stopped = await stopDaemon(config).then(() => waitUntilStopped(config, 5_000), () => false);
@@ -274,7 +302,11 @@ export async function restartDaemon(config = resolveConfig()): Promise<Discovery
     }
     await removeStaleRuntime(config);
   }
-  return ensureDaemon({ config });
+  const job = await launchdJob(config, options.launchd);
+  if (!job) return ensureDaemon({ config });
+  await clearDeliberateStop(config);
+  await kickstart(job, true, options.launchd?.command);
+  return waitForInstance(config, record?.instanceId);
 }
 
 /** `deliberate` marks a user-requested stop, so waiting agents exit instead of reconnecting; restarts omit it. */

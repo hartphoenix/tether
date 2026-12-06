@@ -1,3 +1,4 @@
+import { recordLaunchdJob } from "./launchd-job";
 import { registerMacIdentity } from "./macos-identity";
 import { writeFile } from "node:fs/promises";
 import { diagnostic } from "../shared/diagnostics";
@@ -85,6 +86,8 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
     } });
     startupReport = undefined;
     await options.ready?.();
+    // A service launchd started names its job, so explicit starts and restarts go back through launchd.
+    await recordLaunchdJob(config).catch(cause => console.warn(`Tether couldn't record its launchd job: ${(cause as Error).message}`));
     // Setup after a conversion can take a while; the service is already serving.
     void finishStoreUpgrade(config, daemon.port, { background }).then(() => daemon!.updatesChanged()).catch(cause => console.warn(`Tether's setup after converting its data did not finish: ${(cause as Error).message}`));
     if (terminating) await daemon.stop();
