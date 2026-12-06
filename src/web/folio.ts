@@ -15,7 +15,8 @@ import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
 import { createProgress, setProgressStatus } from "./progress";
-import { copyAction, createOutage, noteCommand, noteQuit, serviceCommand, type CauseNotice } from "./service-cause";
+import { createOutage, noteCommand, noteQuit, serviceCommand, type CauseNotice } from "./service-cause";
+import { renderCommand } from "./command-view";
 import { renderRelaunchNotice } from "./relaunch-notice";
 import { contrastRatio } from "../shared/themes";
 
@@ -463,7 +464,7 @@ export function mountFolio(
       true,
       $<HTMLButtonElement>("#check-updates"),
       $<HTMLButtonElement>("#update-package"),
-      serviceCommand,
+      args => { const command = serviceCommand(args); return command ? renderCommand(command) : undefined; },
     );
     disposers.push(() => notice.dispose());
   }
@@ -826,11 +827,7 @@ export function mountFolio(
     }
     const collision = $("#listener-collision");
     collision.textContent = snapshot.listenerCollision ?? "";
-    if (snapshot.listenerCollision && snapshot.listenerCollisionCommand) {
-      const copy = copyAction(snapshot.listenerCollisionCommand), action = document.createElement("button");
-      action.type = "button"; action.textContent = copy.label; action.onclick = copy.run;
-      collision.append(" ", action);
-    }
+    if (snapshot.listenerCollision && snapshot.listenerCollisionCommand) collision.append(renderCommand(snapshot.listenerCollisionCommand));
     collision.hidden = !snapshot.listenerCollision;
     if (snapshot.sequence < lastSequence) return;
     lastSequence = snapshot.sequence;
@@ -1653,9 +1650,9 @@ export function mountFolio(
       freshness.append(" ", action);
     };
     if (outageNotice) {
-      freshness.append([outageNotice.message + stale(false), outageNotice.fix, outageNotice.command].filter(Boolean).join(" "));
+      freshness.append([outageNotice.message + stale(false), outageNotice.fix].filter(Boolean).join(" "));
+      if (outageNotice.command) freshness.append(renderCommand(outageNotice.command));
       if (outageNotice.action) button(outageNotice.action.label, outageNotice.action.run);
-      if (outageNotice.command) { const copy = copyAction(outageNotice.command); button(copy.label, copy.run); }
       return;
     }
     if (!problem) return;
@@ -1666,7 +1663,8 @@ export function mountFolio(
     const fix = slow ? (caps.serviceControls ? FOLIO_SLOW_FIX : FOLIO_UNAVAILABLE_FIX) : shown.fix;
     // When Tether couldn't list them, its doctor can say why; the page names the command in full, to copy.
     const doctor = !slow && fix === FOLIO_UNAVAILABLE_FIX ? serviceCommand("doctor") : undefined;
-    freshness.append([message + stale(shown.category === "access"), fix, ...doctor ? [DOCTOR_FIX, doctor] : []].filter(Boolean).join(" "));
+    freshness.append([message + stale(shown.category === "access"), fix, ...doctor ? [DOCTOR_FIX] : []].filter(Boolean).join(" "));
+    if (doctor) freshness.append(renderCommand(doctor));
     if (slow || shown.actions.includes("retry")) button("Retry", () => {
       const reconnect = connectionFailure !== undefined, relist = listFailure !== undefined;
       connectionFailure = listFailure = undefined;
@@ -1674,7 +1672,6 @@ export function mountFolio(
       if (reconnect) connection.wake();
       if (relist) listLoop.wake();
     });
-    if (doctor) { const copy = copyAction(doctor); button(copy.label, copy.run); }
   };
   const receive = (event: ReaderEvent) => {
     if (event.type === "folio") { awaitingFolio = false; accept(event.snapshot); showWork(); }

@@ -16,7 +16,8 @@ export function createReaderNotice(notice: HTMLElement) {
   /** With actions, the notice stays until replaced and wraps its text beside its buttons. */
   let shown = 0;
   /** Returns this notice's token, which `clearNotice` takes. */
-  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT, actions: readonly NoticeAction[] = []): number {
+  /** `command` shows a command to paste into Terminal (command-view.ts) after the message; the notice then stays. */
+  function setNotice(message: string, timeout = DEFAULT_NOTICE_TIMEOUT, actions: readonly NoticeAction[] = [], command?: HTMLElement): number {
     shown++;
     if (noticeTimer !== undefined) {
       clearTimeout(noticeTimer);
@@ -24,10 +25,11 @@ export function createReaderNotice(notice: HTMLElement) {
     }
     if (destroyed) return shown;
     // A notice that stays until replaced wraps, so its whole message can be read.
-    notice.classList.toggle("tether-notice--compact", compact && !actions.length && timeout > 0);
+    notice.classList.toggle("tether-notice--compact", compact && !actions.length && !command && timeout > 0);
     if (renderRelaunchNotice(notice, message)) return shown;
     notice.textContent = message;
-    if (message && actions.length) {
+    if (message && command) notice.append(command);
+    if (message && (actions.length || command)) {
       for (const action of actions) {
         const button = notice.ownerDocument.createElement("button");
         button.type = "button";

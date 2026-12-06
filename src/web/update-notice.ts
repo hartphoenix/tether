@@ -8,8 +8,8 @@ export type UpdateNotice = {
  * Shared reader and Folio update UI. The service sends update status over the view's socket when the view connects
  * and when it changes; the notice asks only when the user checks by hand.
  */
-/** `serviceCommand` gives a Tether command in full, to paste into Terminal, once the service has said where Tether is. */
-export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement, serviceCommand?: (args: string) => string | undefined): UpdateNotice {
+/** `command` shows a Tether command, in full with its copy button (command-view.ts), once the service has said where Tether is. */
+export function mountUpdateNotice(element: HTMLElement, api: string, reportError?: (message: string) => void, beforeInstall?: () => Promise<void>, reload = true, menuCheck?: HTMLButtonElement, packageButton?: HTMLButtonElement, command?: (args: string) => HTMLElement | undefined): UpdateNotice {
   const lifecycle = new AbortController();
   const listen = (target: EventTarget, type: string, callback: EventListener) => target.addEventListener(type, callback, { signal: lifecycle.signal });
   let popupOpen = false;
@@ -33,12 +33,11 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   let pending = false;
   let installing = false;
   let installTimer: ReturnType<typeof setTimeout> | undefined;
-  const message = (text: string, ...actions: HTMLElement[]) => { element.hidden = false; element.replaceChildren(text, ...actions.flatMap(node => [" ", node])); };
-  /** A command to paste into Terminal, in full since `tether` may not be on PATH, and its Copy button. */
-  const command = (said: string, lead: string, args: string): [string, ...HTMLElement[]] => {
-    const full = serviceCommand?.(args);
-    if (!full) return [said];
-    return [`${said} ${lead} ${full}`, action("Copy", () => { void navigator.clipboard.writeText(full).catch(() => {}); })];
+  const message = (text: string, shown?: HTMLElement) => { element.hidden = false; element.replaceChildren(text, ...shown ? [shown] : []); };
+  /** The message, and a command to paste into Terminal when the page knows it: in full, with its copy button. */
+  const withCommand = (said: string, lead: string, args: string): [string, ...HTMLElement[]] => {
+    const shown = command?.(args);
+    return shown ? [`${said} ${lead}`, shown] : [said];
   };
   const post = async (action: string, tag: string) => {
     const response = await fetch(`${api}/updates/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag }) });
@@ -51,11 +50,12 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
   const action = (label: string, run: () => void) => {
     const node = document.createElement("button"); node.type = "button"; node.textContent = label; node.onclick = run; return node;
   };
-  const show = (text: string, ...actions: HTMLElement[]) => {
+  const show = (text: string | [string, ...HTMLElement[]], ...actions: HTMLElement[]) => {
     clearTimeout(hideTimer);
     if (packageButton) { element.removeAttribute("data-update-popover"); closePopup(); }
     element.hidden = false;
-    element.replaceChildren(document.createTextNode(text));
+    const [said, ...shown] = typeof text === "string" ? [text] : text;
+    element.replaceChildren(document.createTextNode(said), ...shown);
     actions.forEach((node, index) => element.append(index ? " | " : "", node));
   };
   const retry = (label: string) => action(label, () => void check());
@@ -75,7 +75,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
       const hide = () => { element.hidden = true; element.replaceChildren(); };
       if (!state.managed) { hide(); return; }
       const failing = state.checkError && (force || (state.prolongedFailure && !quietFailure));
-      const [failedText, ...failedCopy] = command("The last Tether update failed.", "To see why, paste this command in Terminal:", "doctor");
+      const [failedText, ...failedCommand] = withCommand("The last Tether update failed.", "To see why, paste this command in Terminal:", "doctor");
       const text = state.failed ? `${failedText} `
         : force && state.unavailableReason ? `Tether can't check for updates on this installation. ${state.unavailableReason} `
         : failing ? `${force ? "Couldn't check for updates." : "Tether hasn't been able to check for updates for two days."} ${state.checkError} `
@@ -83,7 +83,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
       if (!text) { hide(); return; }
       element.hidden = false;
       element.replaceChildren(document.createTextNode(text));
-      if (state.failed) element.append(...failedCopy);
+      if (state.failed) element.append(...failedCommand);
       const ok = () => action("OK", () => render(last, false));
       if (!state.failed && failing) element.append(retry(force ? "Try again" : "Check now"), " | ", settle());
       else if (text && force) {
@@ -122,7 +122,7 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
     installing = true;
     message("Installing Tether update…");
     clearTimeout(installTimer);
-    installTimer = setTimeout(() => { if (installing) message(...command("The update is taking longer than expected.", "If Tether doesn't come back, paste this command in Terminal:", "daemon start")); }, 300_000);
+    installTimer = setTimeout(() => { if (installing) message(...withCommand("The update is taking longer than expected.", "If Tether doesn't come back, paste this command in Terminal:", "daemon start")); }, 300_000);
   };
   const stopInstalling = () => { installing = false; clearTimeout(installTimer); };
   let notesRequested = false;
@@ -162,8 +162,8 @@ export function mountUpdateNotice(element: HTMLElement, api: string, reportError
       if (!forceQueued) accept(state, true);
     } catch {
       if (!lifecycle.signal.aborted && !forceQueued) {
-        const [text, ...copy] = command("Couldn't reach Tether to check for updates.", "If Tether is stopped, start it with this command in Terminal:", "daemon start");
-        show(`${text} `, retry("Try again"), ...copy, settle());
+        const [text, ...shown] = withCommand("Couldn't reach Tether to check for updates.", "If Tether is stopped, start it with this command in Terminal:", "daemon start");
+        show([`${text} `, ...shown], retry("Try again"), settle());
       }
     } finally {
       pending = false;

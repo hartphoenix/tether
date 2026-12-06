@@ -1,4 +1,5 @@
 import { iconSvg } from "./icons";
+import { createCopyButton } from "./command-view";
 
 /** What the service sends when a setup step after converting an older store failed (`src/server/setup-notice.ts`). */
 export type SetupNotice = { summary: string; backup: string; prompt: string };
@@ -54,19 +55,9 @@ export function createSetupNotice(api: string) {
     safe.append(icon("shield-check"), line);
 
     const prompt = element("div", "tether-setup-notice-prompt");
-    const copy = iconButton("copy", "Copy prompt", "tether-setup-notice-copy");
     const text = element("pre", "", notice.prompt);
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(notice.prompt);
-        copy.innerHTML = iconSvg("circle-check");
-        copy.title = "Copied";
-        copy.setAttribute("aria-label", "Copied");
-      } catch {
-        // Without clipboard access, select the prompt so the user can copy it.
-        getSelection()?.selectAllChildren(text);
-      }
-    };
+    const copy = createCopyButton(notice.prompt, "Copy prompt", text);
+    copy.classList.add("tether-setup-notice-copy");
     prompt.append(icon("bot", "For your agent"), text, copy);
 
     aside.append(head, safe, element("p", "tether-setup-notice-instruction", "Copy this prompt and paste it to your coding agent."), prompt);

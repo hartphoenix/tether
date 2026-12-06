@@ -14,10 +14,7 @@ let command: string | undefined;
 export function noteCommand(value: string): void { command = value; }
 /** The full command to paste into Terminal, when the service has said where Tether is. */
 export function serviceCommand(args: string): string | undefined { return command && `${command} ${args}`; }
-/** A button that copies a command to paste into Terminal. */
-export function copyAction(text: string): { label: string; run: () => void } {
-  return { label: "Copy", run: () => { void navigator.clipboard.writeText(text).catch(() => {}); } };
-}
+
 /** Paseo's pane names a per-mount channel; through it the page asks why, and asks for Start or Restart. */
 const channel = () => window.__tetherHostState?.service;
 

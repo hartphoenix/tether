@@ -68,7 +68,8 @@ import { documentTabTitle, filenameStem } from "./document-title";
 import { DraftPersistence, recoverDraft } from "./draft-recovery";
 import { createReconnectLoop } from "./reconnect";
 import { setProgressStatus } from "./progress";
-import { copyAction, createOutage, noteCommand, noteQuit, serviceCommand } from "./service-cause";
+import { createOutage, noteCommand, noteQuit, serviceCommand } from "./service-cause";
+import { renderCommand } from "./command-view";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
 import type { ReviewRecord, SessionBootstrap } from "../shared/contracts";
@@ -1415,8 +1416,8 @@ let outageShown = false;
 const outage = createOutage(({ notice, ring }) => {
   outageShown = Boolean(notice);
   chrome.clearNotice(errorNotice);
-  if (notice) errorNotice = chrome.setNotice([notice.message, notice.fix, notice.command].filter(Boolean).join(" "), 0,
-    [...notice.action ? [notice.action] : [], ...notice.command ? [copyAction(notice.command)] : []]);
+  if (notice) errorNotice = chrome.setNotice([notice.message, notice.fix].filter(Boolean).join(" "), 0,
+    notice.action ? [notice.action] : [], notice.command ? renderCommand(notice.command) : undefined);
   if (ring) setProgressStatus(progress, ring);
   progress.hidden = !ring;
 }, () => connection.wake());
@@ -1501,4 +1502,4 @@ updateNotice.setAttribute("aria-live", "polite");
 function mountUpdates(): UpdateNotice { return mountUpdateNotice(updateNotice, new URL("api", location.href).pathname, message => chrome.setNotice(message), async () => {
   if (!initialized || initializing || switching) throw new Error("Wait for the document to finish loading.");
   await persistDraft(true);
-}, false, undefined, updateButton, serviceCommand); }
+}, false, undefined, updateButton, args => { const command = serviceCommand(args); return command ? renderCommand(command) : undefined; }); }

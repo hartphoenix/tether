@@ -16,7 +16,6 @@ import { createWebBundleResponder } from "../src/web/bundle";
 import { folioHtml, folioTheme } from "../src/web/folio-page";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
-import { pastableCommand } from "../src/server/command";
 import { FOLIO_UNAVAILABLE_MESSAGE, QUIT_MESSAGE, QUIT_TERMINAL_FIX, UNRESPONSIVE_MESSAGE } from "../src/shared/errors";
 
 const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
@@ -71,6 +70,19 @@ const paseoHost = async (page: Page) => {
     void host.answer(host.cause).catch(() => {});
   });
   return host;
+};
+/** A command shown to paste into Terminal: monospace, with the app's copy button, which copies exactly what is shown. */
+const commandShown = async (page: Page, scope: import("playwright").Locator, expected: string) => {
+  const command = scope.locator(".tether-command");
+  assert.equal(await command.locator("code").textContent(), expected);
+  assert.match(await command.locator("code").evaluate(node => getComputedStyle(node).fontFamily), /mono|Menlo|SF/i);
+  assert.equal(await command.locator("code").evaluate(node => getComputedStyle(node).whiteSpace), "nowrap");
+  const copy = command.getByRole("button", { name: "Copy command" });
+  if (engineName !== "chromium") return;
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await copy.click();
+  await command.getByRole("button", { name: "Copied" }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
 };
 const step = async (name: string, run: () => Promise<void>) => {
   const started = performance.now();
@@ -187,7 +199,8 @@ async function folioChecks(browser: Browser) {
       const text = await freshness(page).textContent();
       assert(!/SQLITE|listFolio|internal_error/.test(text!), `The message names no internal cause: ${text}`);
       assert(text!.includes(`${FIXTURE_COMMAND} doctor`), "The message names the command in full");
-      assert.deepEqual(await freshness(page).getByRole("button").allTextContents(), ["Retry", "Copy"]);
+      await freshness(page).getByRole("button", { name: "Retry" }).waitFor();
+      await commandShown(page, freshness(page), `${FIXTURE_COMMAND} doctor`);
       await page.waitForTimeout(1500);
       assert.equal(count("snapshot"), 1, "A refusal is not retried");
       await shoot(page, "folio-failed", scheme);
@@ -286,13 +299,9 @@ async function folioChecks(browser: Browser) {
       mode.sockets = "down";
       for (const socket of [...open]) { socket.send(JSON.stringify({ type: "quit" })); socket.close(); }
       await freshness(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
-      assert((await freshness(page).textContent())!.includes(`${QUIT_TERMINAL_FIX} ${FIXTURE_COMMAND} daemon start`));
-      assert.deepEqual(await freshness(page).getByRole("button").allTextContents(), ["Copy"], "No Reconnect, no Start outside Paseo: the command, to copy");
-      if (engineName === "chromium") {
-        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
-        await freshness(page).getByRole("button", { name: "Copy" }).click();
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${FIXTURE_COMMAND} daemon start`);
-      }
+      assert((await freshness(page).textContent())!.includes(QUIT_TERMINAL_FIX));
+      assert.equal(await freshness(page).getByRole("button").count(), 1, "No Reconnect, no Start outside Paseo: only the command's copy button");
+      await commandShown(page, freshness(page), `${FIXTURE_COMMAND} daemon start`);
       await shoot(page, "folio-quit", scheme);
       mode.sockets = "ok";
       await returnTo(page);
@@ -308,8 +317,8 @@ async function folioChecks(browser: Browser) {
       for (const socket of [...open]) socket.send(JSON.stringify({ type: "updates", status: { managed: true, failed: true } }));
       const notice = page.locator("#update-notice");
       await notice.filter({ hasText: `${FIXTURE_COMMAND} doctor` }).waitFor();
-      assert.deepEqual(await notice.getByRole("button").allTextContents(), ["Copy"]);
       await shoot(page, "update-failed", scheme);
+      await commandShown(page, notice, `${FIXTURE_COMMAND} doctor`);
       await page.close();
     });
 
@@ -432,7 +441,16 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
     await step(`${scheme}: a reader told Tether was quit says so; in Paseo, one not answering offers Restart Tether`, async () => {
       const page = await context.newPage();
       let drop = false, live: import("playwright").WebSocketRoute | undefined;
-      await page.routeWebSocket("**/api/events", socket => { if (drop) socket.close(); else { live = socket; socket.connectToServer(); } });
+      // The service's word on where Tether is, as a default installation would say it, so the screenshot shows that path.
+      await page.routeWebSocket("**/api/events", socket => {
+        if (drop) { socket.close(); return; }
+        live = socket;
+        const server = socket.connectToServer();
+        server.onMessage(message => {
+          const event = JSON.parse(String(message));
+          socket.send(JSON.stringify(event.type === "service" ? { ...event, command: FIXTURE_COMMAND } : event));
+        });
+      });
       await page.goto(await launch());
       await page.locator(".ProseMirror").waitFor();
       await progress(page).waitFor({ state: "hidden" });
@@ -441,8 +459,9 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
       live!.send(JSON.stringify({ type: "quit" }));
       await live!.close();
       await notice(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
-      assert.equal(await notice(page).textContent(), `${QUIT_MESSAGE} ${QUIT_TERMINAL_FIX} ${pastableCommand("daemon start")} Copy`);
+      assert((await notice(page).textContent())!.startsWith(`${QUIT_MESSAGE} ${QUIT_TERMINAL_FIX}`));
       await shoot(page, "reader-quit", scheme);
+      await commandShown(page, notice(page), `${FIXTURE_COMMAND} daemon start`);
       await page.close();
 
       const paseo = await context.newPage();

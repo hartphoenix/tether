@@ -1,4 +1,5 @@
 import "./no-system-browser";
+import { pastableCommand } from "../src/server/command";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -67,7 +68,9 @@ try {
   assert.equal(await notice(reader).locator(".tether-setup-notice-instruction").textContent(), "Copy this prompt and paste it to your coding agent.");
   assert.equal(await notice(reader).locator("pre").textContent(), expected.prompt);
   assert.match(expected.prompt, /codex plugin add tether@tether failed: simulated/);
-  assert.match(expected.prompt, /docs\/guide\/agent-setup\.md and .*docs\/guide\/paseo\.md, then run `tether setup`, then reload Tether's plugin in Paseo\./);
+  // The agent may run it where `tether` isn't on PATH, so the prompt names the command in full.
+  assert(expected.prompt.includes(`, then run \`${pastableCommand("setup")}\`, then reload Tether's plugin in Paseo.`), expected.prompt);
+  assert.match(expected.prompt, /docs\/guide\/agent-setup\.md and .*docs\/guide\/paseo\.md, then run/);
   await notice(reader).getByRole("button", { name: "Copy prompt" }).click();
   assert.equal(await reader.evaluate(() => document.documentElement.dataset.copied), expected.prompt);
   await notice(reader).getByRole("button", { name: "Copied" }).waitFor();
