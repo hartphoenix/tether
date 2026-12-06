@@ -14,7 +14,7 @@ import { mountUpdateNotice, type UpdateNotice } from "./update-notice";
 import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
-import { createProgress } from "./progress";
+import { createProgress, setProgressStatus } from "./progress";
 import { renderRelaunchNotice } from "./relaunch-notice";
 import { contrastRatio } from "../shared/themes";
 
@@ -1596,6 +1596,14 @@ export function mountFolio(
   const showWork = () => {
     if (lifecycle.signal.aborted) return;
     headerProgress.hidden = !working() || (!loaded && !caps.settingsOnly);
+    const status = socketState === "retrying" ? "Reconnecting to Tether…"
+      : caps.settingsOnly && !retentionKnown ? "Loading the archive setting…"
+      : !loaded ? "Loading documents…"
+      : listState === "busy" ? "Updating documents…"
+      : socketState === "connecting" ? "Connecting to Tether…"
+      : "Checking files…";
+    setProgressStatus(listProgress, status);
+    setProgressStatus(headerProgress, status);
     // Settings show it beside what is still loading: the archive setting, until it arrives.
     if (caps.settingsOnly) $(retentionKnown ? "#settings-title" : "#archive-title").append(headerProgress);
     if (!loaded) render();

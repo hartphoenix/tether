@@ -33,11 +33,11 @@ export function folioHtml(options: FolioPageOptions = {}): string {
   body{background:var(--bg);color:var(--text)}
   ${options.settingsOnly ? settingsStyles : ""}
   #folio-boot{margin:24px;font:14px/1.5 system-ui}
-  #folio-boot>span{display:block;box-sizing:border-box;width:14px;height:14px;border:2px solid color-mix(in srgb,var(--muted) 25%,transparent);border-top-color:var(--muted);border-radius:50%;animation:folio-boot-turn .9s linear infinite}
+  #folio-boot>span{position:fixed;inset:0;margin:auto;display:block;box-sizing:border-box;width:14px;height:14px;border:2px solid color-mix(in srgb,var(--muted) 25%,transparent);border-top-color:var(--muted);border-radius:50%;animation:folio-boot-turn .9s linear infinite}
   #folio-boot>:not(span){opacity:0;animation:folio-boot-appear .2s 6s forwards}
   #folio-boot.is-failed>span{display:none}
   #folio-boot.is-failed>*{animation:none;opacity:1}
   @keyframes folio-boot-turn{to{rotate:1turn}}
   @keyframes folio-boot-appear{to{opacity:1}}
-  </style></head><body><div id="folio-root"><section id="folio-boot" role="status"><span role="progressbar" aria-label="Loading"></span><p>The Folio didn't load. Reload to try again.</p><a href="" style="color:inherit">Reload Tether</a></section></div><script id="folio-options" type="application/json">${config}</script><script type="module" src="/assets/folio.js"></script></body></html>`;
+  </style></head><body><div id="folio-root"><section id="folio-boot" role="status"><span role="progressbar" aria-label="Loading Folio…" title="Loading Folio…"></span><p>The Folio didn't load. Reload to try again.</p><a href="" style="color:inherit">Reload Tether</a></section></div><script id="folio-options" type="application/json">${config}</script><script type="module" src="/assets/folio.js"></script></body></html>`;
 }

@@ -16,14 +16,14 @@ export const UNREACHABLE_CODE = "transport_unavailable";
 
 /** Shown once reconnecting has stopped (phase B, "Retries"); while it retries, a page shows only its loading animation. */
 export const CONNECTION_MESSAGE = "Tether isn't responding.";
-export const CONNECTION_FIX = "To start it again, type tether in Terminal and press Return, then choose Reconnect. If that doesn't help, type tether doctor in Terminal to find the problem.";
+export const CONNECTION_FIX = "Choose Reconnect. If that doesn't work, Tether may have stopped: open Terminal, type tether and press Return, then choose Reconnect again. If it still doesn't connect, type tether doctor in Terminal to find the problem.";
 export const ACCESS_MESSAGE = "This view no longer has access. Reopen it from Tether.";
 export const UNEXPECTED_MESSAGE = "Tether couldn't display this document.";
 export const FOLIO_UNAVAILABLE_MESSAGE = "Tether couldn't list your documents.";
-export const FOLIO_UNAVAILABLE_FIX = "Choose Retry. If this keeps happening, type tether doctor in Terminal to find the problem.";
+export const FOLIO_UNAVAILABLE_FIX = "Choose Retry. If that doesn't work, type tether doctor in Terminal to find the problem.";
 /** The service answers, but listing the Folio's files outlasted every try. */
 export const FOLIO_SLOW_MESSAGE = "Tether is taking too long to list your documents.";
-export const FOLIO_SLOW_FIX = "Choose Retry. If this keeps happening, choose Restart service in the Folio menu.";
+export const FOLIO_SLOW_FIX = "Choose Retry. If that doesn't work, choose Restart service in the Folio menu, then choose Retry again.";
 
 const connectionCodes = new Set([UNREACHABLE_CODE, "daemon_unavailable", "daemon_unreachable", "service_stopping", "service_stopped", "connector_disconnected"]);
 const conflictCodes = new Set(["stale_revision", "conflict"]);

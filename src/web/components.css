@@ -815,3 +815,6 @@ button.tether-badge { cursor: pointer; }
   .tether-progress { animation: tether-progress-appear 200ms ease-out 400ms forwards, tether-progress-turn 2400ms linear infinite; }
 }
 :is(h1, h2, h3) > .tether-progress { margin-inline-start: .5em; }
+/* A ring standing alone, with nothing else yet to show, centers in the view. */
+.folio-list-progress { position: fixed; inset: 0; margin: auto; }
+.wm-folio-drawer .folio-list-progress, .wm-folio-drawer > .tether-progress { position: absolute; inset: 0; margin: auto; }

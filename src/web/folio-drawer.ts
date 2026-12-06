@@ -38,7 +38,7 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
       button.focus({ preventScroll: true }); return;
     }
     if (!dispose) {
-      drawer.replaceChildren(createProgress('Loading Folio'));
+      drawer.replaceChildren(createProgress('Loading Folio…'));
       optionsLoad.refresh();
       return;
     }
@@ -71,7 +71,7 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.textContent = shown.category === 'connection' ? 'Reconnect' : 'Retry';
-        retry.onclick = () => { drawer.replaceChildren(createProgress('Loading Folio')); optionsLoad.wake(); };
+        retry.onclick = () => { drawer.replaceChildren(createProgress('Loading Folio…')); optionsLoad.wake(); };
         notice.append(' ', retry);
       }
       drawer.replaceChildren(notice);

@@ -67,6 +67,7 @@ import { createThemePicker } from "./themes";
 import { documentTabTitle, filenameStem } from "./document-title";
 import { DraftPersistence, recoverDraft } from "./draft-recovery";
 import { createReconnectLoop } from "./reconnect";
+import { setProgressStatus } from "./progress";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
 import type { ReviewRecord, SessionBootstrap } from "../shared/contracts";
@@ -1402,6 +1403,7 @@ const connection = createReconnectLoop({
   kind: () => initialized ? "connection" : "request",
   run: async signal => {
     if (!viewIsVisible()) return;
+    setProgressStatus(progress, initialized ? "Connecting to Tether…" : "Loading document…");
     progress.hidden = false;
     if (!initialized) await start(signal);
     await readerEvents(apiPath("api/events"), signal, {
@@ -1413,6 +1415,7 @@ const connection = createReconnectLoop({
   onRetrying: () => {
     if (initialized) disconnected = true;
     chrome.clearNotice(errorNotice);
+    setProgressStatus(progress, "Reconnecting to Tether…");
     progress.hidden = false;
   },
   onError: error => {

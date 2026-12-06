@@ -37,6 +37,11 @@ const shoot = async (page: Page, name: string, scheme: string) => {
   await page.waitForTimeout(800); // The loading animation fades in after 400 ms.
   await page.screenshot({ path: join(screenshots, `${name}-${scheme}.png`) });
 };
+/** The ring's one line, on hover and for assistive technology. */
+const statusIs = async (ring: import("playwright").Locator, label: string) => {
+  await ring.and(ring.page().locator(`[title="${label}"]`)).waitFor();
+  assert.equal(await ring.getAttribute("aria-label"), label);
+};
 const step = async (name: string, run: () => Promise<void>) => {
   const started = performance.now();
   await run();
@@ -108,6 +113,7 @@ async function folioChecks(browser: Browser) {
       const page = await context.newPage();
       await page.goto(base);
       await listProgress(page).waitFor();
+      await statusIs(listProgress(page), "Loading documents…");
       assert.equal(await page.locator(".empty").count(), 0, "No 'no documents' claim before the list arrives");
       assert(await freshness(page).isHidden(), "Loading shows no message");
       await shoot(page, "folio-loading", scheme);
@@ -190,6 +196,7 @@ async function folioChecks(browser: Browser) {
       mode.sockets = "down";
       for (const socket of [...open]) socket.close();
       await headerProgress(page).waitFor();
+      await statusIs(headerProgress(page), "Reconnecting to Tether…");
       assert(await freshness(page).isHidden(), "While reconnecting, only the animation shows");
       // A loaded document opens while the Folio reconnects.
       await page.locator(".file").first().click();
@@ -214,6 +221,7 @@ async function folioChecks(browser: Browser) {
       const host = (visible: boolean) => page.evaluate(state => { (window as unknown as { __tetherHostState: unknown }).__tetherHostState = state; dispatchEvent(new Event("tether-host-state")); }, { visible });
       await host(false); await host(true);
       await headerProgress(page).waitFor();
+      await statusIs(headerProgress(page), "Checking files…");
       await page.locator(".file").nth(1).click();
       await page.locator("#status", { hasText: "Opened." }).waitFor();
       await shoot(page, "folio-refreshing", scheme);
@@ -260,6 +268,7 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
       await page.route("**/api/bootstrap", async route => { await releasing; await route.continue(); });
       await page.goto(await launch());
       await progress(page).waitFor();
+      await statusIs(progress(page), "Loading document…");
       assert.equal(await notice(page).textContent(), "", "Loading shows no text");
       await shoot(page, "reader-loading", scheme);
       release();
@@ -297,6 +306,7 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
       await page.route("**/api/events", route => route.abort("connectionrefused"));
       await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
       await progress(page).waitFor();
+      await statusIs(progress(page), "Reconnecting to Tether…");
       await page.waitForTimeout(300);
       assert.equal(await notice(page).textContent(), "", "While reconnecting, only the animation shows");
       await shoot(page, "reader-reconnecting", scheme);

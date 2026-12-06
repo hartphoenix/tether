@@ -6,7 +6,14 @@ export function createProgress(label: string): HTMLSpanElement {
   const node = document.createElement("span");
   node.className = "tether-progress";
   node.setAttribute("role", "progressbar");
-  node.setAttribute("aria-label", label);
-  node.title = label;
+  setProgressStatus(node, label);
   return node;
+}
+
+/** One line saying what the work is, shown on hover and read by assistive technology. */
+export function setProgressStatus(node: HTMLElement, label: string): void {
+  if (node.title === label) return;
+  node.title = label;
+  node.setAttribute("aria-label", label);
+  node.setAttribute("aria-valuetext", label);
 }
