@@ -3,7 +3,8 @@ import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { openRpc, type Connection } from "../shared/contracts";
+import { openRpc, serviceRpc, type Connection } from "../shared/contracts";
+import { ServiceState } from "./service-state";
 import { mountReader, readerDocument, relaunch, savedSession, saveSession, takeLaunch, type ReaderDocument } from "./reader-panels";
 import { useTetherState } from "./state";
 import { themedLaunch } from "./theme-sync";
@@ -22,6 +23,8 @@ type ViewProps = PluginWorkspacePanelProps & { panelId: string; document: Reader
 
 function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewProps) {
   const open = useRpc(openRpc);
+  const serviceRequest = useRpc(serviceRpc);
+  const service = useMemo(() => async (action: "status" | "start" | "restart") => (await serviceRequest({ action, generation: connection.generation })).cause, [serviceRequest, connection.generation]);
   const themeReady = useThemeReport(props);
   const container = useRef<View>(null);
   const handoff = useRef<string | undefined>(undefined);
@@ -57,11 +60,12 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
           return { url: panelLaunch(url) };
         },
         onState: setState,
+        service,
         onOpenBrowser: url => { void openBrowser?.({ url, workspaceId }); },
       });
     }, () => { clearTimeout(timer); if (!disposed) setState("failed"); });
     return () => { disposed = true; clearTimeout(timer); release(); cleanup(); };
-  }, [cacheKey, panelId, workspaceId, attempt, connection.generation, openBrowser]);
+  }, [cacheKey, panelId, workspaceId, attempt, connection.generation, openBrowser, service]);
 
   const openInBrowser = () => {
     if (!openBrowser) return;
@@ -72,7 +76,8 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       {state === "loading" ? <Text style={muted}>Opening {document.name}…</Text> : null}
       {state === "refused" ? <Text style={muted}>{refusedLaunchText}, so {document.name} can't open here.</Text> : null}
-      <View ref={container} style={{ flex: 1, display: state === "failed" || state === "refused" ? "none" : "flex" }} />
+      <View ref={container} style={{ flex: 1, display: state === "ready" || state === "loading" ? "flex" : "none" }} />
+      {state === "quit" || state === "unresponsive" || state === "waiting" ? <ServiceState state={state} theme={theme} service={service} onDone={() => setAttempt(value => value + 1)} /> : null}
       {state === "failed" ? (
         <View style={{ padding: 12, gap: 8 }}>
           <Text style={{ color: theme.colors.foregroundMuted }}>{document.name} couldn't be opened here.</Text>

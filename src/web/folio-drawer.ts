@@ -64,13 +64,15 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
     onError: error => {
       if (destroyed || !opened || dispose) return;
       const shown = describeError(error as ApiFailure, 'folio');
+      // Unreachable: the reader around the drawer says why, when it can; the drawer waits, and loads when reopened.
+      if (shown.category === 'connection') { drawer.replaceChildren(createProgress('Waiting for Tether…')); return; }
       const notice = document.createElement('p');
       notice.className = 'tether-notice';
       notice.textContent = [shown.message, shown.fix].filter(Boolean).join(' ');
       if (shown.actions.includes('retry')) {
         const retry = document.createElement('button');
         retry.type = 'button';
-        retry.textContent = shown.category === 'connection' ? 'Reconnect' : 'Retry';
+        retry.textContent = 'Retry';
         retry.onclick = () => { drawer.replaceChildren(createProgress('Loading Folio…')); optionsLoad.wake(); };
         notice.append(' ', retry);
       }

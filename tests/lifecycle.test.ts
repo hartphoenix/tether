@@ -226,7 +226,17 @@ test("simultaneous source-checkout launchers recover stale state, reuse one daem
   await waitUntil(() => !alive(discovery!.pid));
   daemonPids.delete(discovery!.pid);
   expect(await discoverDaemon(config)).toBeNull();
-}, 30_000);
+  // A quit says so; start ends it, and restart replaces the running service.
+  expect(JSON.parse((await command(["mdreview", "daemon", "status"], env)).stdout).data).toEqual({ running: false, quit: true });
+  const started = JSON.parse((await command(["mdreview", "daemon", "start"], env)).stdout).data;
+  expect(started).toMatchObject({ running: true });
+  daemonPids.add(started.pid);
+  const restarted = JSON.parse((await command(["mdreview", "daemon", "restart"], env)).stdout).data;
+  daemonPids.add(restarted.pid);
+  expect(restarted).toMatchObject({ running: true });
+  expect(restarted.instanceId).not.toBe(started.instanceId);
+  await command(["mdreview", "daemon", "stop"], env);
+}, 60_000);
 
 test("an immediate backup succeeds after a stop whose shutdown takes time", async () => {
   const directory = await mkdtemp("/tmp/tether-slow-stop-");
@@ -288,3 +298,23 @@ test("on macOS every lifecycle control path works with no control token", async 
     expect(await stopDaemon(clientConfig)).toEqual({ running: true, stopping: true });
   } finally { await daemon.stop(); }
 });
+
+test("restart ends a service that runs but doesn't answer, then starts a working one", async () => {
+  const directory = await mkdtemp(join("/tmp", "tether-hung-"));
+  directories.push(directory);
+  const config = resolveConfig({ profile: "hung", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
+  const env = cleanEnvironment({ TETHER_PROFILE: "hung", TETHER_RUNTIME_DIR: config.runtimeDir, TETHER_CONFIG_DIR: config.configDir });
+  await prepareConfig(config);
+  // A stand-in for a hung service: its process lives, and nothing answers at its recorded address.
+  const hung = Bun.spawn(["sleep", "60"]);
+  daemonPids.add(hung.pid);
+  const { writeDiscovery } = await import("../src/server/config");
+  await writeDiscovery(config, { protocol: 1, instanceId: "hung", pid: hung.pid, origin: "http://127.0.0.1:9", startedAt: new Date().toISOString() });
+  const status = await command(["mdreview", "daemon", "status"], env);
+  expect(JSON.parse(status.stdout).error.code).toBe("daemon_unreachable");
+  const restarted = JSON.parse((await command(["mdreview", "daemon", "restart"], env)).stdout);
+  expect(restarted.data).toMatchObject({ running: true });
+  daemonPids.add(restarted.data.pid);
+  expect(alive(hung.pid)).toBe(false);
+  await command(["mdreview", "daemon", "stop"], env);
+}, 60_000);

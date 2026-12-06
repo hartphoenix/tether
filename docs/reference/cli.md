@@ -175,6 +175,8 @@ An agent command prints what [Agent commands](#agent-commands) describes. Every 
 ## Workspace recovery and startup
 
 - `tether daemon stop`: quit the service, and return once it has exited, so the next command can run at once. Agents waiting with `tether wait` stop waiting.
+- `tether daemon start`: start the service, ending a quit. `tether daemon status` reports `quit: true` while the service is stopped because it was quit.
+- `tether daemon restart`: stop the service and start it again. A service that runs but doesn't answer is ended first.
 - `tether resume --inspect`: from a cmux terminal, inspect existing cmux panes, without starting a stopped daemon or navigating.
 - `tether resume`: start the service, attach cmux, and inspect existing Tether panes. Shared shells recover independently; this command does not reload mounted readers or legacy error pages.
 - `tether startup status`: report whether login startup is enabled and loaded, whether the daemon is running, and whether cmux is attached. Starts nothing.

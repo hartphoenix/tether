@@ -20,6 +20,8 @@ const WAIT_ATTEMPTS = 100;
 
 export type DaemonStatus = {
   running: boolean;
+  /** Not running because the user quit it; automatic starts leave it stopped. */
+  quit?: boolean;
   protocol?: number;
   service?: string;
   instanceId?: string;
@@ -230,7 +232,7 @@ async function controlHeaders(config: TetherConfig): Promise<Record<string, stri
 
 export async function statusDaemon(config = resolveConfig()): Promise<DaemonStatus> {
   const discovery = await discoverDaemon(config);
-  if (!discovery) return { running: false };
+  if (!discovery) return { running: false, quit: await deliberatelyStopped(config) };
   try {
     const response = await fetch(`${discovery.origin}/control/status`, { headers: await controlHeaders(config), signal: AbortSignal.timeout(500) });
     if (!response.ok) throw new ControlRequestError("control_failed", "Daemon status could not be read.", response.status);
@@ -253,6 +255,24 @@ export async function waitUntilStopped(config: TetherConfig, timeoutMs = 10_000)
     if (remaining > 0) await Bun.sleep(Math.min(100, remaining));
   }
   return false;
+}
+
+/**
+ * Stop the service however it is, then start it: a polite stop first, and when the service doesn't answer,
+ * its process is ended. The start is explicit, so it also ends a quit.
+ */
+export async function restartDaemon(config = resolveConfig()): Promise<DiscoveryRecord> {
+  const record = await readDiscovery(config);
+  if (record && alive(record.pid)) {
+    const stopped = await stopDaemon(config).then(() => waitUntilStopped(config, 5_000), () => false);
+    if (!stopped && alive(record.pid)) {
+      try { process.kill(record.pid, "SIGTERM"); } catch { /* Already gone. */ }
+      for (let waited = 0; waited < 5_000 && alive(record.pid); waited += 100) await Bun.sleep(100);
+      if (alive(record.pid)) try { process.kill(record.pid, "SIGKILL"); } catch { /* Already gone. */ }
+    }
+    await removeStaleRuntime(config);
+  }
+  return ensureDaemon({ config });
 }
 
 /** `deliberate` marks a user-requested stop, so waiting agents exit instead of reconnecting; restarts omit it. */

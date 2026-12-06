@@ -23,7 +23,8 @@ export function createReaderNotice(notice: HTMLElement) {
       noticeTimer = undefined;
     }
     if (destroyed) return shown;
-    notice.classList.toggle("tether-notice--compact", compact && !actions.length);
+    // A notice that stays until replaced wraps, so its whole message can be read.
+    notice.classList.toggle("tether-notice--compact", compact && !actions.length && timeout > 0);
     if (renderRelaunchNotice(notice, message)) return shown;
     notice.textContent = message;
     if (message && actions.length) {

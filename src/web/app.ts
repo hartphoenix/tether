@@ -68,6 +68,7 @@ import { documentTabTitle, filenameStem } from "./document-title";
 import { DraftPersistence, recoverDraft } from "./draft-recovery";
 import { createReconnectLoop } from "./reconnect";
 import { setProgressStatus } from "./progress";
+import { createOutage, noteQuit } from "./service-cause";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
 import type { ReviewRecord, SessionBootstrap } from "../shared/contracts";
@@ -1351,8 +1352,7 @@ const errorActions: Record<ErrorAction, NoticeAction> = {
 function showFailure(failure: ApiFailure): ReturnType<typeof describeError> {
   const shown = describeError(failure);
   // Before the first load the host's abilities are unknown; only macOS can reveal, and the reader runs on the service's machine.
-  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized && navigator.platform.startsWith("Mac"))
-    .map(action => action === "retry" && shown.category === "connection" ? { label: "Reconnect", run: reconnect } : errorActions[action]);
+  const actions = shown.actions.filter(action => action !== "show-in-folder" || revealAvailable || !initialized && navigator.platform.startsWith("Mac")).map(action => errorActions[action]);
   errorNotice = chrome.setNotice([shown.message, shown.detail, shown.fix].filter(Boolean).join(" "), 0, actions);
   return shown;
 }
@@ -1382,6 +1382,8 @@ async function receive(event: ReaderEvent): Promise<void> {
     const preferences = event.preferences as SessionBootstrap["preferences"];
     themePicker?.update(preferences);
     applyAppearance(preferences);
+  } else if (event.type === "quit") {
+    noteQuit();
   } else if (event.type === "updates") {
     updates?.receive(event.status);
     setupNotice?.render((event.status as { setupNotice?: SetupNotice | null } | undefined)?.setupNotice);
@@ -1399,6 +1401,15 @@ async function receive(event: ReaderEvent): Promise<void> {
  * shows. When the retries keep failing, or the service refuses, the reader stops and says what to do.
  */
 const progress = document.querySelector<HTMLElement>("#progress")!;
+/** While Tether can't be reached: why, when the page or Paseo knows, else the ring alone. */
+let outageShown = false;
+const outage = createOutage(({ notice, ring }) => {
+  outageShown = Boolean(notice);
+  chrome.clearNotice(errorNotice);
+  if (notice) errorNotice = chrome.setNotice([notice.message, notice.fix].filter(Boolean).join(" "), 0, notice.action ? [notice.action] : []);
+  if (ring) setProgressStatus(progress, ring);
+  progress.hidden = !ring;
+}, () => connection.wake());
 const connection = createReconnectLoop({
   kind: () => initialized ? "connection" : "request",
   run: async signal => {
@@ -1408,18 +1419,19 @@ const connection = createReconnectLoop({
     if (!initialized) await start(signal);
     await readerEvents(apiPath("api/events"), signal, {
       // A new subscription starts the watch again; the service says if it still can't.
-      opened: () => { connection.connected(); progress.hidden = true; showUnwatched(undefined); },
+      opened: () => { connection.connected(); outage.connected(); outageShown = false; chrome.clearNotice(errorNotice); progress.hidden = true; showUnwatched(undefined); },
       receive,
     });
   },
   onRetrying: () => {
     if (initialized) disconnected = true;
-    chrome.clearNotice(errorNotice);
-    setProgressStatus(progress, "Reconnecting to Tether…");
-    progress.hidden = false;
+    // A known cause stays on screen while retrying continues, without the ring beside it.
+    if (!outageShown) { setProgressStatus(progress, "Reconnecting to Tether…"); progress.hidden = false; }
+    outage.retrying();
   },
   onError: error => {
     if (initialized) disconnected = true;
+    if (errorCategory(error as ApiFailure) === "connection") { outage.stopped(); return; }
     progress.hidden = true;
     showFailure(error as ApiFailure);
   },

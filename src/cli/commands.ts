@@ -55,6 +55,8 @@ export const commandSpecs: Record<string, CommandSpec> = {
   recents: { name: "recents", usage: "tether recents [--url] [--host auto|browser|cmux|paseo] [--focus|--no-focus]", min: 0, max: 0, flags: { ...focusFlags, "--url": {} } },
   "daemon.status": { name: "daemon.status", usage: "tether daemon status", min: 0, max: 0 },
   "daemon.stop": { name: "daemon.stop", usage: "tether daemon stop", min: 0, max: 0 },
+  "daemon.start": { name: "daemon.start", usage: "tether daemon start", min: 0, max: 0 },
+  "daemon.restart": { name: "daemon.restart", usage: "tether daemon restart", min: 0, max: 0 },
   "cmux.status": { name: "cmux.status", usage: "tether cmux status", min: 0, max: 0 },
   "paseo.chat": { name: "paseo.chat", usage: "tether paseo chat <json-file|->", min: 1, max: 1 },
   "paseo.theme": { name: "paseo.theme", usage: "tether paseo theme <client-id> <theme-id|unknown>", min: 2, max: 2 },

@@ -436,7 +436,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const stopReaderHostTurns = hostTurns.subscribe(() => readerEvents.turnsChanged());
   const turnLifetime = new AbortController();
   let deliberateStop = false;
-  const markDeliberateStop = async () => { await setDeliberateStop(config); deliberateStop = true; turnLifetime.abort(); };
+  const markDeliberateStop = async () => { await setDeliberateStop(config); deliberateStop = true; turnLifetime.abort(); readerEvents.quit(); };
   const stoppingError = () => deliberateStop ? error("service_stopped", "Tether was stopped.", 503) : error("service_stopping", "Tether is restarting.", 503);
   // Launch tickets exist only without the account check, where they set a view's cookie.
   const tickets = new Map<string, { documentId: string; expiresAt: number; target?: HostTarget; resumeId?: string }>();

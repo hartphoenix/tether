@@ -8,7 +8,7 @@ import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlRequest } from "../src/server/lifecycle";
 
-import { CONNECTION_MESSAGE, UNEXPECTED_MESSAGE } from "../src/shared/errors";
+import { UNEXPECTED_MESSAGE } from "../src/shared/errors";
 
 const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
 const directory = await mkdtemp("/tmp/tether-reader-errors-");
@@ -75,19 +75,19 @@ try {
   await shows(page, UNEXPECTED_MESSAGE, ["Reload"]);
   await shoot(page, "unexpected");
 
-  // Only an unanswered request reads as a lost connection. It retries showing only the loading animation,
-  // and after five minutes stops and says so, with Reconnect.
+  // Only an unanswered request reads as a lost connection. It retries showing only the loading animation; after
+  // five minutes, outside Paseo and with no quit announced, the ring stays with no instruction, and returning reconnects.
   socketMode = "drop";
   await page.route("**/api/events", route => route.abort("connectionrefused"));
   await reconnect();
   await page.locator("#progress").waitFor();
-  for (let n = 0; n < 20 && !(await notice(page).textContent())?.includes(CONNECTION_MESSAGE); n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
-  await notice(page).filter({ hasText: CONNECTION_MESSAGE }).waitFor();
-  assert.deepEqual(await notice(page).getByRole("button").allTextContents(), ["Reconnect"]);
+  for (let n = 0; n < 20 && (await page.locator("#progress").getAttribute("title")) !== "Waiting for Tether…"; n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
+  assert.equal(await page.locator("#progress").getAttribute("title"), "Waiting for Tether…");
+  assert.equal(await notice(page).textContent(), "");
   await shoot(page, "connection");
   socketMode = "pass";
   await page.unroute("**/api/events");
-  await notice(page).getByRole("button", { name: "Reconnect" }).click();
+  await reconnect();
   await page.waitForFunction(() => !document.querySelector("#notice")?.textContent, undefined, { timeout: 10_000 });
 
   // A save that landed but whose answer was lost is verified, not reported as failed or as a lost connection.

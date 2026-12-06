@@ -1257,3 +1257,14 @@ describe("readers and the Folio stay quiet", () => {
     second.close();
   });
 });
+
+test("quitting Tether tells every open page, so one that can't reach it afterwards can say why", async () => {
+  const file = await fixture();
+  const daemon = createDaemon({ config: file.config, startupGraceMs: 600_000 });
+  daemons.push(daemon); await daemon.ready;
+  const folio = await exchangeRecents(daemon, file.config);
+  const socket = await readerSocket(daemon, { base: recentsUrl(daemon, folio.location, "."), cookie: folio.cookie });
+  const { stopDaemon } = await import("../src/server/lifecycle");
+  await stopDaemon(file.config, { deliberate: true });
+  expect(await socket.next(event => event.type === "quit")).toEqual({ type: "quit" });
+});
