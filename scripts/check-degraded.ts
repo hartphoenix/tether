@@ -16,6 +16,7 @@ import { createWebBundleResponder } from "../src/web/bundle";
 import { folioHtml, folioTheme } from "../src/web/folio-page";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
+import { pastableCommand } from "../src/server/command";
 import { FOLIO_UNAVAILABLE_MESSAGE, QUIT_MESSAGE, QUIT_TERMINAL_FIX, UNRESPONSIVE_MESSAGE } from "../src/shared/errors";
 
 const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
@@ -87,6 +88,8 @@ let sequence = 1;
 const snapshot = (count = 2) => ({ sequence: ++sequence, instanceId: "fixture", files: files(count), filters: [], retention: { mode: "days", days: 30 } });
 let scheme: "light" | "dark" = "light";
 const preferences = () => ({ ...folioTheme({ theme: scheme === "dark" ? "tether-dark" : "tether" }), uiScale: 1, committedUiScale: 1, noteTextSize: 16, defaultDocumentZoom: 100 });
+/** The command path the fixture service reports, as `pastableCommand()` would for a default installation. */
+const FIXTURE_COMMAND = "~/.local/bin/tether";
 const mode = { snapshot: "ok" as "ok" | "hold" | "error", socketFolio: "ok" as "ok" | "hold" | "error", sockets: "ok" as "ok" | "down" };
 const requests: { path: string; at: number; body?: any }[] = [];
 const held: (() => void)[] = [];
@@ -99,6 +102,8 @@ const assets = await createWebBundleResponder();
 const fixture = Bun.serve({ hostname: "127.0.0.1", port: 0, websocket: {
   open(socket) {
     open.add(socket);
+    // As the service does: first, where the command that starts Tether is.
+    socket.send(JSON.stringify({ type: "service", command: FIXTURE_COMMAND }));
     socket.send(JSON.stringify({ type: "preferences", preferences: preferences() }));
     if (mode.socketFolio === "hold") waiting.add(socket); else sendFolio(socket);
   },
@@ -181,7 +186,8 @@ async function folioChecks(browser: Browser) {
       await freshness(page).filter({ hasText: FOLIO_UNAVAILABLE_MESSAGE }).waitFor();
       const text = await freshness(page).textContent();
       assert(!/SQLITE|listFolio|internal_error/.test(text!), `The message names no internal cause: ${text}`);
-      assert(text!.includes("tether doctor"), "The message says what to do");
+      assert(text!.includes(`${FIXTURE_COMMAND} doctor`), "The message names the command in full");
+      assert.deepEqual(await freshness(page).getByRole("button").allTextContents(), ["Retry", "Copy"]);
       await page.waitForTimeout(1500);
       assert.equal(count("snapshot"), 1, "A refusal is not retried");
       await shoot(page, "folio-failed", scheme);
@@ -280,12 +286,30 @@ async function folioChecks(browser: Browser) {
       mode.sockets = "down";
       for (const socket of [...open]) { socket.send(JSON.stringify({ type: "quit" })); socket.close(); }
       await freshness(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
-      assert((await freshness(page).textContent())!.includes(QUIT_TERMINAL_FIX));
-      assert.equal(await freshness(page).getByRole("button").count(), 0, "No Reconnect, no Start outside Paseo");
+      assert((await freshness(page).textContent())!.includes(`${QUIT_TERMINAL_FIX} ${FIXTURE_COMMAND} daemon start`));
+      assert.deepEqual(await freshness(page).getByRole("button").allTextContents(), ["Copy"], "No Reconnect, no Start outside Paseo: the command, to copy");
+      if (engineName === "chromium") {
+        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
+        await freshness(page).getByRole("button", { name: "Copy" }).click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${FIXTURE_COMMAND} daemon start`);
+      }
       await shoot(page, "folio-quit", scheme);
       mode.sockets = "ok";
       await returnTo(page);
       await freshness(page).waitFor({ state: "hidden" });
+      await page.close();
+    });
+
+    await step(`${scheme}: a failed update names its doctor command in full, to copy`, async () => {
+      reset();
+      const page = await context.newPage();
+      await page.goto(base);
+      await page.locator(".file").nth(1).waitFor();
+      for (const socket of [...open]) socket.send(JSON.stringify({ type: "updates", status: { managed: true, failed: true } }));
+      const notice = page.locator("#update-notice");
+      await notice.filter({ hasText: `${FIXTURE_COMMAND} doctor` }).waitFor();
+      assert.deepEqual(await notice.getByRole("button").allTextContents(), ["Copy"]);
+      await shoot(page, "update-failed", scheme);
       await page.close();
     });
 
@@ -417,8 +441,7 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
       live!.send(JSON.stringify({ type: "quit" }));
       await live!.close();
       await notice(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
-      assert((await notice(page).textContent())!.includes(QUIT_TERMINAL_FIX));
-      assert.equal(await notice(page).getByRole("button").count(), 0);
+      assert.equal(await notice(page).textContent(), `${QUIT_MESSAGE} ${QUIT_TERMINAL_FIX} ${pastableCommand("daemon start")} Copy`);
       await shoot(page, "reader-quit", scheme);
       await page.close();
 

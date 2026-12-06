@@ -1,6 +1,7 @@
 import { isViewPath } from "../shared/view-path";
 import { secureReaderHtml } from "./csp";
 import { listenerCollisionMessage } from "../shared/listener-collision";
+import { pastableCommand } from "./command";
 import { handleMcp } from "./mcp";
 import { hostContactRecorder } from "./host-contacts";
 import { RECOVERY_INVENTORY_LIMIT, RECOVERY_BATCH_SIZE, type RecoveryKey } from "../hosts/recovery";
@@ -339,16 +340,18 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
   const config = options.config ?? resolveConfig();
   const recordHostContact = hostContactRecorder(config);
   const now = options.now ?? Date.now;
-  const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } : {};
+  const listenerNotice = () => options.listenerCollisionPort ? { listenerCollision: listenerCollisionMessage(options.listenerCollisionPort, daemon.port, pastableCommand("setup")), listenerCollisionCommand: pastableCommand("setup") } : {};
   const updates = options.updates ?? new UpdateService({ config, root: process.env.TETHER_INSTALL_ROOT, install: options.update });
   const ticketMs = options.ticketMs ?? DEFAULT_TICKET_MS;
   // Bind before anything holds a resource: a taken port then fails with nothing to undo, so the caller's retry starts clean.
   // Longer than the host turn stream's 15-second heartbeat, so an idle stream is not cut.
   const bunServer = Bun.serve<ReaderSocket, never>({ hostname: LOOPBACK, port: options.port ?? 0, idleTimeout: 60, websocket: {
-    open: socket => { readerEvents.open(socket); previewSocketOpened(socket.data); broadcastUpdates(); },
+    // Each page learns the command that starts Tether while it runs, so it can still say so once Tether stops.
+    open: socket => { socket.send(serviceEvent); readerEvents.open(socket); previewSocketOpened(socket.data); broadcastUpdates(); },
     close: socket => { readerEvents.close(socket); previewSocketClosed(socket.data); },
     message: () => {},
   }, fetch: (request, server) => serveRequest(request, server) });
+  const serviceEvent = JSON.stringify({ type: "service", command: pastableCommand() });
   let privateStore: PrivateStore;
   try { privateStore = options.service?.store ?? new PrivateStore(join(config.configDir, "tether.sqlite"), config); }
   catch (cause) { void bunServer.stop(true); throw cause; }
@@ -2085,7 +2088,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           try { return json(await operationDispatch(pathname, await requestJson(request, false), request.signal)); }
           catch (cause) { const failure = agentFailure(cause); return json({ error: failure.error }, { status: failure.status }); }
         }
-        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: listenerCollisionMessage(options.listenerCollisionPort, daemon.port) } } : {}) });
+        if (pathname === "/control/status" && request.method === "GET") return json({ service: SERVICE_ID, protocol: PROTOCOL_VERSION, instanceId, origin: daemon.origin, pid: process.pid, version: releaseVersion, accountCheck, ...(options.listenerCollisionPort ? { listenerCollision: { code: "listener_port_occupied", previousPort: options.listenerCollisionPort, origin: daemon.origin, message: listenerCollisionMessage(options.listenerCollisionPort, daemon.port, pastableCommand("setup")) } } : {}) });
         if (pathname === "/control/stop" && request.method === "POST") {
           // A deliberate stop tells waiting agents to exit; a takeover restart lets them reconnect.
           const body = await requestJson(request).catch(() => ({} as Record<string, unknown>));
@@ -2245,7 +2248,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<TetherDa
     // A saved address is a preference, not authority to contact its new owner.
     // Restore the same grants on a fresh listener; explicit launches use discovery.
     daemon = createDaemon({ ...configured, port: 0, listenerCollisionPort: port });
-    console.warn(listenerCollisionMessage(port, daemon.port));
+    console.warn(listenerCollisionMessage(port, daemon.port, pastableCommand("setup")));
   }
   try {
     // Complete synchronous listener bookkeeping before async initialization

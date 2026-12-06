@@ -1,3 +1,4 @@
+import { tetherCommand } from "../src/server/command";
 import { expect, test } from "bun:test";
 import { runCli } from "../src/cli/main";
 import { checkToolArguments, removedCommands, verbArguments, verbNamed } from "../src/shared/operations";
@@ -74,7 +75,7 @@ test("a removed or unknown command's refusal carries its outcome and retry safet
 test("every removed command has a CLI case, and a word Tether never had is still unknown", async () => {
   const key = ([first, second]: string[]) => Object.hasOwn(removedCommands, `${first}.${second}`) ? `${first}.${second}` : first!;
   expect([...new Set(cli.map(([args]) => key(args)))].sort()).toEqual(Object.keys(removedCommands).sort());
-  for (const args of [["frobnicate"], ["document", "--help"]]) expect(await cliRefusal(args)).toBe("Tether has no such command. Run tether --help for its commands.");
+  for (const args of [["frobnicate"], ["document", "--help"]]) expect(await cliRefusal(args)).toBe(`Tether has no such command. Run ${tetherCommand("--help")} for its commands.`);
 });
 
 // The brief's named removals (spec "Done when", plus pending, comment, turn wait and skills), each on both surfaces.

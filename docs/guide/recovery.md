@@ -15,7 +15,7 @@ Agent runbook. Run commands under the user's macOS account. Bare `tether` reache
 
 | Symptom | Action |
 | --- | --- |
-| Reader or Folio can't connect | It shows a small turning ring while it retries. If it says Tether is stopped, start it: **Start Tether** in Paseo, or `tether` in Terminal elsewhere. In Paseo, **Restart Tether** appears when Tether runs but doesn't answer. |
+| Reader or Folio can't connect | It shows a small turning ring while it retries. If it says Tether is stopped, start it: **Start Tether** in Paseo; elsewhere, the message shows the command to paste into Terminal, with **Copy**. In Paseo, **Restart Tether** appears when Tether runs but doesn't answer. |
 | Saved tab fails: port changed, or cookie lost on an unchecked listener | `tether open /absolute/path/doc.md --resume VIEW_ID --host HOST`, with `VIEW_ID` from the tab's `/s/<view-id>/` URL. The user then closes the old tab. |
 | Restored cmux pane shows a native connection error | Start Tether, then reload the failed pane if cmux does not retry it. |
 | cmux action reports a lost connection | Open a cmux terminal, then retry the action. |
@@ -55,7 +55,7 @@ Saved views do not expire. A view holds its document's ID, so it keeps working a
 
 When Tether can't be reached or doesn't answer in time, a visible reader or Folio retries by itself and shows only a small turning ring. A one-time request, such as a reader's first load or the Folio's list, retries four times, waiting 0.5, 1, 2 and then 4 seconds. A dropped connection retries with waits that grow from half a second to 30 seconds. When the retries keep failing, after the fourth retry or five minutes, the page stops retrying and says why Tether can't be reached when it knows:
 
-- **Tether is stopped.** A page learns this from Tether as it is quit. In Paseo, **Start Tether** starts it; elsewhere, start it with `tether` in Terminal. The message shows as soon as the connection drops.
+- **Tether is stopped.** A page learns this from Tether as it is quit. In Paseo, **Start Tether** starts it; elsewhere, the message gives the command in full, with **Copy**, since `tether` may not be on your PATH. It also starts by itself at your next login when its login item is on. The message shows as soon as the connection drops.
 - **Tether isn't responding.** Only in Paseo, whose plugin checks `tether daemon status`: Tether runs but doesn't answer. **Restart Tether** restarts it.
 - Otherwise the ring stays, with no instruction.
 

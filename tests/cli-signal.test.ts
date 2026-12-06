@@ -1,3 +1,4 @@
+import { tetherCommand } from "../src/server/command";
 import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -156,7 +157,7 @@ test("group help lists subcommands without launching a service", async () => {
     const result = await runCli([group, "--help"]);
     expect(result).toMatchObject({ exitCode: 0, response: { command: "help", data: { command: group, commands: expect.any(Array) } } });
   }
-  expect((await runCli(["document", "--help"])).response).toMatchObject({ error: { code: "usage", message: "Tether has no such command. Run tether --help for its commands." } });
+  expect((await runCli(["document", "--help"])).response).toMatchObject({ error: { code: "usage", message: `Tether has no such command. Run ${tetherCommand("--help")} for its commands.` } });
   expect((await runCli(["unknown", "--help"])).exitCode).toBe(2);
   expect((await runCli(["document", "--help", "extra"])).exitCode).toBe(2);
 });

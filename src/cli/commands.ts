@@ -1,4 +1,4 @@
-export const usageText = "Usage: tether <command> [arguments] [flags]\nRun `tether <command> --help` for command-specific help. Agent commands also take --agent <id>, when Tether issued you one, and --json for the whole result.";
+export const usageText = `Usage: ${tetherCommand("<command> [arguments] [flags]")}\nRun \`${tetherCommand("<command> --help")}\` for command-specific help. Agent commands also take --agent <id>, when Tether issued you one, and --json for the whole result.`;
 
 export class CliUsageError extends Error {
   constructor(message = usageText) {
@@ -11,6 +11,7 @@ export function usage(message?: string): never {
   throw new CliUsageError(message ? `${message} ${usageText}` : usageText);
 }
 
+import { tetherCommand } from "../server/command";
 import { removedCommand, unknownArgument, verbFlags, verbs, words, type Verb } from "../shared/operations";
 
 type FlagSpec = { value?: true };
@@ -94,7 +95,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
   const spec = commandSpecs[prefix.name];
   if (!spec) {
     const [first = "", second = ""] = argv;
-    throw new CliUsageError(removedCommand(`${first}.${second}`, "cli") ?? removedCommand(first, "cli") ?? "Tether has no such command. Run tether --help for its commands.");
+    throw new CliUsageError(removedCommand(`${first}.${second}`, "cli") ?? removedCommand(first, "cli") ?? `Tether has no such command. Run ${tetherCommand("--help")} for its commands.`);
   }
   const verb = verbs.find(item => item.name === spec.name);
   try {

@@ -154,7 +154,7 @@ test("a manual check always reports progress and its result", async () => {
     menu.click(); await Bun.sleep(0);
     expect(p.notice.textContent).toStartWith("Tether can't check for updates on this installation. This installation has no update trust root.");
     p.offline(); menu.click(); await Bun.sleep(0);
-    expect(p.notice.textContent).toBe("Couldn't reach Tether to check for updates. Run tether to reconnect. Try again | Dismiss");
+    expect(p.notice.textContent).toBe("Couldn't reach Tether to check for updates. Try again | Dismiss");
   } finally { p.dom.window.close(); }
 });
 

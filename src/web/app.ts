@@ -68,7 +68,7 @@ import { documentTabTitle, filenameStem } from "./document-title";
 import { DraftPersistence, recoverDraft } from "./draft-recovery";
 import { createReconnectLoop } from "./reconnect";
 import { setProgressStatus } from "./progress";
-import { createOutage, noteQuit } from "./service-cause";
+import { copyAction, createOutage, noteCommand, noteQuit, serviceCommand } from "./service-cause";
 import { installCmuxFindCompatibility } from "./hosts/cmux-find";
 import { initialReaderSelection } from "./initial-selection";
 import type { ReviewRecord, SessionBootstrap } from "../shared/contracts";
@@ -1389,6 +1389,8 @@ async function receive(event: ReaderEvent): Promise<void> {
     const preferences = event.preferences as SessionBootstrap["preferences"];
     themePicker?.update(preferences);
     applyAppearance(preferences);
+  } else if (event.type === "service") {
+    noteCommand(event.command);
   } else if (event.type === "quit") {
     noteQuit();
   } else if (event.type === "updates") {
@@ -1413,7 +1415,8 @@ let outageShown = false;
 const outage = createOutage(({ notice, ring }) => {
   outageShown = Boolean(notice);
   chrome.clearNotice(errorNotice);
-  if (notice) errorNotice = chrome.setNotice([notice.message, notice.fix].filter(Boolean).join(" "), 0, notice.action ? [notice.action] : []);
+  if (notice) errorNotice = chrome.setNotice([notice.message, notice.fix, notice.command].filter(Boolean).join(" "), 0,
+    [...notice.action ? [notice.action] : [], ...notice.command ? [copyAction(notice.command)] : []]);
   if (ring) setProgressStatus(progress, ring);
   progress.hidden = !ring;
 }, () => connection.wake());
@@ -1498,4 +1501,4 @@ updateNotice.setAttribute("aria-live", "polite");
 function mountUpdates(): UpdateNotice { return mountUpdateNotice(updateNotice, new URL("api", location.href).pathname, message => chrome.setNotice(message), async () => {
   if (!initialized || initializing || switching) throw new Error("Wait for the document to finish loading.");
   await persistDraft(true);
-}, false, undefined, updateButton); }
+}, false, undefined, updateButton, serviceCommand); }

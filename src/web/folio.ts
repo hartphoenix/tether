@@ -15,7 +15,7 @@ import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
 import { createProgress, setProgressStatus } from "./progress";
-import { createOutage, noteQuit, type CauseNotice } from "./service-cause";
+import { copyAction, createOutage, noteCommand, noteQuit, serviceCommand, type CauseNotice } from "./service-cause";
 import { renderRelaunchNotice } from "./relaunch-notice";
 import { contrastRatio } from "../shared/themes";
 
@@ -30,7 +30,7 @@ import type {
 } from "../recents/registry";
 
 import type { FolioSnapshot } from "../recents/service";
-import { FOLIO_SLOW_FIX, FOLIO_SLOW_MESSAGE, FOLIO_UNAVAILABLE_FIX, describeError, errorCategory } from "../shared/errors";
+import { DOCTOR_FIX, FOLIO_SLOW_FIX, FOLIO_SLOW_MESSAGE, FOLIO_UNAVAILABLE_FIX, describeError, errorCategory } from "../shared/errors";
 import { answered, responseFailure } from "./api-error";
 import type { folioTheme } from "./folio-page";
 type Preferences = ReturnType<typeof folioTheme> & {
@@ -41,6 +41,8 @@ type Preferences = ReturnType<typeof folioTheme> & {
 };
 type Snapshot = FolioSnapshot & {
   listenerCollision?: string;
+  /** The setup command the collision notice names, to copy. */
+  listenerCollisionCommand?: string;
   instanceId?: string;
   preferences?: Preferences;
   hostUpdates?: boolean;
@@ -461,6 +463,7 @@ export function mountFolio(
       true,
       $<HTMLButtonElement>("#check-updates"),
       $<HTMLButtonElement>("#update-package"),
+      serviceCommand,
     );
     disposers.push(() => notice.dispose());
   }
@@ -823,6 +826,11 @@ export function mountFolio(
     }
     const collision = $("#listener-collision");
     collision.textContent = snapshot.listenerCollision ?? "";
+    if (snapshot.listenerCollision && snapshot.listenerCollisionCommand) {
+      const copy = copyAction(snapshot.listenerCollisionCommand), action = document.createElement("button");
+      action.type = "button"; action.textContent = copy.label; action.onclick = copy.run;
+      collision.append(" ", action);
+    }
     collision.hidden = !snapshot.listenerCollision;
     if (snapshot.sequence < lastSequence) return;
     lastSequence = snapshot.sequence;
@@ -1645,8 +1653,9 @@ export function mountFolio(
       freshness.append(" ", action);
     };
     if (outageNotice) {
-      freshness.append([outageNotice.message + stale(false), outageNotice.fix].filter(Boolean).join(" "));
+      freshness.append([outageNotice.message + stale(false), outageNotice.fix, outageNotice.command].filter(Boolean).join(" "));
       if (outageNotice.action) button(outageNotice.action.label, outageNotice.action.run);
+      if (outageNotice.command) { const copy = copyAction(outageNotice.command); button(copy.label, copy.run); }
       return;
     }
     if (!problem) return;
@@ -1655,7 +1664,9 @@ export function mountFolio(
     const slow = shown.category === "connection";
     const message = slow ? FOLIO_SLOW_MESSAGE : shown.message;
     const fix = slow ? (caps.serviceControls ? FOLIO_SLOW_FIX : FOLIO_UNAVAILABLE_FIX) : shown.fix;
-    freshness.append([message + stale(shown.category === "access"), fix].filter(Boolean).join(" "));
+    // When Tether couldn't list them, its doctor can say why; the page names the command in full, to copy.
+    const doctor = !slow && fix === FOLIO_UNAVAILABLE_FIX ? serviceCommand("doctor") : undefined;
+    freshness.append([message + stale(shown.category === "access"), fix, ...doctor ? [DOCTOR_FIX, doctor] : []].filter(Boolean).join(" "));
     if (slow || shown.actions.includes("retry")) button("Retry", () => {
       const reconnect = connectionFailure !== undefined, relist = listFailure !== undefined;
       connectionFailure = listFailure = undefined;
@@ -1663,10 +1674,13 @@ export function mountFolio(
       if (reconnect) connection.wake();
       if (relist) listLoop.wake();
     });
+    if (doctor) { const copy = copyAction(doctor); button(copy.label, copy.run); }
   };
   const receive = (event: ReaderEvent) => {
     if (event.type === "folio") { awaitingFolio = false; accept(event.snapshot); showWork(); }
     else if (event.type === "quit") noteQuit();
+    // A failure shown before the command was known gains it now.
+    else if (event.type === "service") { noteCommand(event.command); showProblem(); }
     else if (event.type === "preferences") applyTheme(event.preferences as Preferences);
     else if (event.type === "updates") { updates?.receive(event.status); setupNotice?.render((event.status as { setupNotice?: SetupNotice | null } | undefined)?.setupNotice); }
     else if (event.type === "error") throw Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });

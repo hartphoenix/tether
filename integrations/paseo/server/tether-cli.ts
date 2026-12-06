@@ -60,8 +60,8 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
 const timedOut = "Tether timed out. The command may already have completed; check its result before retrying.";
 
 const messages: Record<string, string> = {
-  daemon_stopped: "Tether was quit. Start Tether to reconnect.",
-  profile_missing: "This Tether profile's folder is missing. Start Tether to create it.",
+  daemon_stopped: "Tether is stopped. Choose Start Tether in Tether's Folio to start it.",
+  profile_missing: "This Tether profile's folder is missing. Choose Start Tether in Tether's Folio to create it.",
   chat_state: "Annotation state changed. Refresh annotations before retrying.",
   usage: "This Tether command is unsupported. Update Tether and reload the plugin.",
   host_not_connected: "Paseo is not connected to Tether. Reopen Folio and try again.",

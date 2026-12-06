@@ -11,4 +11,6 @@ export type ReaderEvent =
   | { type: "folio"; snapshot: unknown }
   | { type: "updates"; status: unknown }
   | { type: "quit" }
+  /** Sent first on every socket: the full path of the command that starts Tether, to paste into Terminal. */
+  | { type: "service"; command: string }
   | { type: "error"; status: number; error: { code?: string; message: string; details?: unknown } };

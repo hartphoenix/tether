@@ -3,11 +3,21 @@ import { QUIT_MESSAGE, QUIT_TERMINAL_FIX, RESTART_ACTION, START_ACTION, UNRESPON
 /** Why Tether can't be reached (requirement change 36), or "running". */
 export type ServiceCause = "running" | "quit" | "unresponsive" | "unknown";
 export type ServiceAction = "start" | "restart";
-export type CauseNotice = { message: string; fix?: string; action?: { label: string; run: () => void } };
+/** `command` is shown after the fix, with a Copy button: the full path, since `tether` may not be on PATH. */
+export type CauseNotice = { message: string; fix?: string; command?: string; action?: { label: string; run: () => void } };
 declare global { interface Window { __tetherService?: { cause?: ServiceCause } } }
 
 /** The service said, as it stopped, that the user quit it. Shared by every view on the page. */
 let quitAnnounced = false;
+/** The command that starts Tether, as the service said while it ran. */
+let command: string | undefined;
+export function noteCommand(value: string): void { command = value; }
+/** The full command to paste into Terminal, when the service has said where Tether is. */
+export function serviceCommand(args: string): string | undefined { return command && `${command} ${args}`; }
+/** A button that copies a command to paste into Terminal. */
+export function copyAction(text: string): { label: string; run: () => void } {
+  return { label: "Copy", run: () => { void navigator.clipboard.writeText(text).catch(() => {}); } };
+}
 /** Paseo's pane names a per-mount channel; through it the page asks why, and asks for Start or Restart. */
 const channel = () => window.__tetherHostState?.service;
 
@@ -21,7 +31,8 @@ export function createOutage(show: (view: { notice?: CauseNotice; ring?: string 
   let asked = false, stopped = false, acting = false;
   const describe = (cause: ServiceCause): CauseNotice | undefined => {
     const host = typeof channel() === "string";
-    if (cause === "quit") return host ? { message: QUIT_MESSAGE, action: { label: START_ACTION, run: () => act("start") } } : { message: QUIT_MESSAGE, fix: QUIT_TERMINAL_FIX };
+    if (cause === "quit") return host ? { message: QUIT_MESSAGE, action: { label: START_ACTION, run: () => act("start") } }
+      : { message: QUIT_MESSAGE, ...(serviceCommand("daemon start") ? { fix: QUIT_TERMINAL_FIX, command: serviceCommand("daemon start") } : {}) };
     if (cause === "unresponsive" && host) return { message: UNRESPONSIVE_MESSAGE, action: { label: RESTART_ACTION, run: () => act("restart") } };
     return undefined;
   };

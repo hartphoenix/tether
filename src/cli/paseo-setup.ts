@@ -1,3 +1,4 @@
+import { tetherCommand } from "../server/command";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { realpath, readFile, writeFile, rename, rm } from "node:fs/promises";
@@ -44,7 +45,7 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
   if (!options.root && !process.env.TETHER_INSTALL_ROOT) throw new Error("Managed Paseo setup requires a packaged Tether installation.");
   // Paseo's plugin list fails, among other causes, while Paseo isn't running; other failures keep their own message.
   const { path, home, command, tether: current } = await pluginInventory({ ...host, cli: host.cli }, options).catch(cause => {
-    throw (cause as { code?: unknown }).code === "host_command_failed" ? new Error("Couldn't reach Paseo; it may not be running. Open Paseo, then run tether setup again.") : cause;
+    throw (cause as { code?: unknown }).code === "host_command_failed" ? new Error(`Couldn't reach Paseo; it may not be running. Open Paseo, then run ${tetherCommand("setup")} again.`) : cause;
   });
   if (current && current.path !== path) throw new Error("An unmanaged Tether plugin is already configured in Paseo; preserved. Review it before replacing it.");
   // An explicit rerun refreshes the bundle but never enables a disabled plugin.
@@ -72,7 +73,7 @@ export async function reloadManagedPaseo(host: HostInventory | undefined, option
   try { inventory = await pluginInventory({ ...host, cli: host.cli }, options); }
   catch { return "Paseo: not running. Tether's plugin loads the new code when Paseo next starts."; }
   const { managed, command } = inventory;
-  if (!managed) return "Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.";
+  if (!managed) return `Paseo: Tether's plugin isn't in Paseo. Run ${tetherCommand("setup")} to add it.`;
   if (!turnedOn(managed)) return "Paseo: Tether's plugin is turned off; left as it is.";
   await command("reload", "tether");
   return "Paseo: reloaded Tether's plugin.";

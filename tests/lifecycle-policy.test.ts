@@ -1,3 +1,4 @@
+import { tetherCommand } from "../src/server/command";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -71,7 +72,7 @@ test("a start refused because its store's conversion failed leaves a quit in pla
     await setDeliberateStop(config);
     await expect(ensureDaemon({ config })).rejects.toMatchObject({ code: "store_needs_conversion" });
     expect(await deliberatelyStopped(config)).toBe(true);
-    await expect(ensureDaemon({ config, automatic: true })).rejects.toMatchObject({ code: "daemon_stopped", message: "Tether was quit. Run tether to resume." });
+    await expect(ensureDaemon({ config, automatic: true })).rejects.toMatchObject({ code: "daemon_stopped", message: `Tether is stopped. Start it with ${tetherCommand("daemon start")}. If its login item is on, it also starts again by itself when you next log in.` });
     // Without a quit, the refused start leaves none.
     await clearDeliberateStop(config);
     await expect(ensureDaemon({ config })).rejects.toMatchObject({ code: "store_needs_conversion" });

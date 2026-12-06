@@ -1,3 +1,4 @@
+import { pastableCommand, tetherCommand } from "../src/server/command";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readdir, readFile, writeFile, symlink, rm, chmod } from "node:fs/promises";
 import { join } from "node:path";
@@ -73,9 +74,9 @@ test("after converting an older store, Paseo's copy of this installation's plugi
   // Paseo's daemon isn't running: its plugin list fails.
   expect(await reloadManagedPaseo(host, options)).toBe("Paseo: not running. Tether's plugin loads the new code when Paseo next starts.");
   plugins = [];
-  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.");
+  expect(await reloadManagedPaseo(host, options)).toBe(`Paseo: Tether's plugin isn't in Paseo. Run ${tetherCommand("setup")} to add it.`);
   plugins = [{ id: "tether", path: "/personal/plugin", enabled: true, status: "running" }];
-  expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin isn't in Paseo. Run tether setup to add it.");
+  expect(await reloadManagedPaseo(host, options)).toBe(`Paseo: Tether's plugin isn't in Paseo. Run ${tetherCommand("setup")} to add it.`);
   plugins = [{ id: "tether", path, enabled: false, status: "disabled" }];
   expect(await reloadManagedPaseo(host, options)).toBe("Paseo: Tether's plugin is turned off; left as it is.");
   expect(calls.some(args => args[1] === "reload")).toBe(false);
@@ -217,7 +218,7 @@ test("saved-port collision reports the same notice to status and Folio", async (
   await daemon.ready;
   try {
     const headers = { authorization: `Bearer ${await readControlToken(config)}`, "content-type": "application/json" };
-    const notice = `Port 45000 was in use, so Tether started on port ${daemon.port}. Agents can't reach Tether until you run tether setup.`;
+    const notice = `Port 45000 was in use, so Tether started on port ${daemon.port}. Agents can't reach Tether until you run ${pastableCommand("setup")}.`;
     const status = await fetch(`${daemon.origin}/control/status`, { headers }).then(r => r.json());
     expect(status.listenerCollision.message).toBe(notice);
     const folio = await fetch(`${daemon.origin}/control/folio/list`, { method: "POST", headers, body: "{}" }).then(r => r.json());

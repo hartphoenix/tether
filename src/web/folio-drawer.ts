@@ -5,7 +5,8 @@ import type { FolioOptions } from './folio';
 import { createReconnectLoop } from './reconnect';
 import { createProgress } from './progress';
 import { answered, responseFailure, type ApiFailure } from './api-error';
-import { describeError } from '../shared/errors';
+import { describeError, DOCTOR_FIX } from '../shared/errors';
+import { copyAction, serviceCommand } from './service-cause';
 
 /** The reader supplies only placement; all Folio behavior lives in mountFolio. */
 export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: string) => void, currentDocumentId: string | undefined, persistWidth: (width: number) => Promise<unknown>, onError: (error: unknown) => void) {
@@ -68,13 +69,19 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
       if (shown.category === 'connection') { drawer.replaceChildren(createProgress('Waiting for Tether…')); return; }
       const notice = document.createElement('p');
       notice.className = 'tether-notice';
-      notice.textContent = [shown.message, shown.fix].filter(Boolean).join(' ');
+      const doctor = serviceCommand('doctor');
+      notice.textContent = [shown.message, shown.fix, ...doctor ? [DOCTOR_FIX, doctor] : []].filter(Boolean).join(' ');
       if (shown.actions.includes('retry')) {
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.textContent = 'Retry';
         retry.onclick = () => { drawer.replaceChildren(createProgress('Loading Folio…')); optionsLoad.wake(); };
         notice.append(' ', retry);
+      }
+      if (doctor) {
+        const copy = copyAction(doctor), button = document.createElement('button');
+        button.type = 'button'; button.textContent = copy.label; button.onclick = copy.run;
+        notice.append(' ', button);
       }
       drawer.replaceChildren(notice);
     },

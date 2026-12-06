@@ -1,3 +1,4 @@
+import { tetherCommand } from "./command";
 import { viewPathPattern } from "../shared/view-path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,7 +21,7 @@ const WAIT_ATTEMPTS = 100;
 
 export type DaemonStatus = {
   running: boolean;
-  /** Not running because the user quit it; automatic starts leave it stopped. */
+  /** Not running, and automatic starts leave it so: the user quit it, or its profile folder is missing. */
   quit?: boolean;
   protocol?: number;
   service?: string;
@@ -129,12 +130,12 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   const config = options.config ?? resolveConfig();
   // A missing profile was removed or never made; only an explicit command creates one.
   if (options.automatic && !await exists(config.configDir)) {
-    throw new ControlRequestError("profile_missing", "This Tether profile's folder is missing, so Tether wasn't started. Run tether to create it.", 503, { outcome: "not_applied" });
+    throw new ControlRequestError("profile_missing", `This Tether profile's folder is missing, so Tether wasn't started. To create it and start Tether, run ${tetherCommand("daemon start")}`, 503, { outcome: "not_applied" });
   }
   await prepareConfig(config);
   const validate = async () => {
     options.signal?.throwIfAborted();
-    if (options.automatic && await deliberatelyStopped(config)) throw new ControlRequestError("daemon_stopped", "Tether was quit. Run tether to resume.", 503);
+    if (options.automatic && await deliberatelyStopped(config)) throw new ControlRequestError("daemon_stopped", `Tether is stopped. Start it with ${tetherCommand("daemon start")}. If its login item is on, it also starts again by itself when you next log in.`, 503);
   };
   await validate();
   const reuse = async (record: DiscoveryRecord) => { await validate(); return record; };
@@ -232,7 +233,8 @@ async function controlHeaders(config: TetherConfig): Promise<Record<string, stri
 
 export async function statusDaemon(config = resolveConfig()): Promise<DaemonStatus> {
   const discovery = await discoverDaemon(config);
-  if (!discovery) return { running: false, quit: await deliberatelyStopped(config) };
+  // Stopped so that nothing starts it by itself: quit, or its profile folder is gone, which only an explicit start recreates.
+  if (!discovery) return { running: false, quit: !await exists(config.configDir) || await deliberatelyStopped(config) };
   try {
     const response = await fetch(`${discovery.origin}/control/status`, { headers: await controlHeaders(config), signal: AbortSignal.timeout(500) });
     if (!response.ok) throw new ControlRequestError("control_failed", "Daemon status could not be read.", response.status);

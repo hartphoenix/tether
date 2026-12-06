@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
+import { tetherCommand } from "../server/command";
 import { isSessionIdentity, sessionHost } from "../hosts/routes/local";
 import { agentError, errorFacts, type ErrorFacts } from "../shared/errors";
 import { diagnosticText, errorDetails, operationError } from "../shared/diagnostics";
@@ -315,9 +316,9 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (command === "restore") return { response: success(command, await restoreState(requiredFlag(parsed, "--source"), requiredFlag(parsed, "--directory"))), exitCode: 0 };
     if (command === "uninstall") {
       if (!process.env.TETHER_INSTALL_ROOT) throw new ControlRequestError("source_checkout", "This command removes a managed installation, not a source checkout.", 400);
-      if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before uninstalling: tether daemon stop", 409);
+      if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", `Save your work and quit Tether before uninstalling: ${tetherCommand("daemon stop")}`, 409);
       const startup = await disableStartup(config);
-      if (!startup.unloaded) throw new Error("The login startup job could not be unloaded; installation was preserved. Retry: tether startup disable");
+      if (!startup.unloaded) throw new Error(`The login startup job could not be unloaded; installation was preserved. Retry: ${tetherCommand("startup disable")}`);
       completed.push({ step: "login_item_removed" });
       const root = dirname(dirname(runtimeRoot()));
       const installation = JSON.parse(await readFile(resolve(root, "install.json"), "utf8"));
@@ -353,7 +354,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
           : await new UpdateService({ config, root: runtimeRoot() }).status(true);
         return { response: success(command, checked), exitCode: 0 };
       }
-      if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Save your work and quit Tether before updating: tether daemon stop", 409);
+      if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", `Save your work and quit Tether before updating: ${tetherCommand("daemon stop")}`, 409);
       const root = runtimeRoot();
       await readUpdateTrust(root);
       const output = resolve(config.configDir, "..", `backup-before-update-${Date.now()}`);
@@ -361,7 +362,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       completed.push({ step: "backup_created", path: backup.directory });
       const version = optionalFlag(parsed, "--version");
       const log = await installVerifiedRelease(root, config, version);
-      return { response: success(command, { backup, message: log, next: "Run tether to start the updated release." }), exitCode: 0 };
+      return { response: success(command, { backup, message: log, next: `Start the updated release: ${tetherCommand("daemon start")}` }), exitCode: 0 };
     }
     const bundleOptions = (port?: number): BundleOptions => ({ ...dependencies.harnessSetup, ...(port ? { port } : {}),
       skip: (dependencies.env ?? process.env).TETHER_SETUP_SKIP?.split(",").filter(Boolean) ?? dependencies.harnessSetup?.skip });
@@ -417,7 +418,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
       if (firstRun) await writeUpdateState(config, { releaseNotesShown: (await releaseNotesDocument(config))?.version ?? null });
       const release = await readFile(resolve(runtimeRoot(), "release.json"), "utf8").then(JSON.parse).catch(() => null);
       const trusted = Boolean(process.env.TETHER_INSTALL_ROOT) && await Promise.all(["update-root.json", "update-trust.json"].map(name => readFile(resolve(runtimeRoot(), name), "utf8").then(JSON.parse))).then(() => true, () => false);
-      const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? "Signed update channel configured. Run tether update --check to verify current service availability." : "This source checkout or local package has no configured signed update channel." };
+      const updates = { configured: trusted, version: release?.version ?? null, next: trusted ? `Signed update channel configured. Run ${tetherCommand("update --check")} to verify current service availability.` : "This source checkout or local package has no configured signed update channel." };
       return { response: success(command, { path: guide, bundle: outcomes, report: bundleReport([...outcomes, ...setupOutcomes]), defaultProfile, hostPreference: selectedHost, updates,
         next: reloadLine }), exitCode: 0 };
     }
@@ -545,7 +546,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     if (argv[0] === "daemon" && argv[1] === "stop") {
       const result = await stopDaemon(config, { deliberate: true });
       if (result.stopping && !await waitUntilStopped(config)) {
-        throw new ControlRequestError("daemon_still_stopping", "Tether is still stopping. Check with tether daemon status.", 503, { outcome: "applied", retrySafe: true });
+        throw new ControlRequestError("daemon_still_stopping", `Tether is still stopping. Check with ${tetherCommand("daemon status")}.`, 503, { outcome: "applied", retrySafe: true });
       }
       return { response: success(command, { running: false, stopping: false }), exitCode: 0 };
     }
