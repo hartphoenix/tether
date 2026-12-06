@@ -1223,6 +1223,8 @@ describe("readers and the Folio stay quiet", () => {
     const { documentId } = await daemon.service.open(file.path);
     await controlRecentsAdd(file.config, file.path, { host: "browser" });
     const db = daemon.service.store.db;
+    // Only a retention in days gives an archived document an expiry; the default keeps it forever.
+    db.query("INSERT OR REPLACE INTO settings(key,value) VALUES ('archive_retention', ?)").run(JSON.stringify({ mode: "days", days: 1 }));
     db.query("UPDATE documents SET active=0, archived_at=1, expires_at=2 WHERE id=?").run(documentId);
     const exists = () => !!db.query("SELECT 1 FROM documents WHERE id=?").get(documentId);
     await Bun.sleep(700);
