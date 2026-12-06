@@ -38,13 +38,16 @@ function agentRows(load: (input: { generation: string; agentId: string }) => Pro
 
 /**
  * A Go in the chat. Its agent's name, icon and color come from Tether over the plugin's live connection, as the Go
- * menu's badge does; nothing is listed to draw it. Its agent menu loads that agent's documents when it opens.
+ * menu's badge does, and its document's title comes with the Go; nothing is listed to draw it. Its agent menu loads
+ * that agent's documents when it opens.
  */
 function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>) {
   const paseo = usePaseo(), open = useRpc(openRpc), documents = useRpc(agentDocumentsRpc), action = useRpc(agentMenuRpc);
   const [error, setError] = useState("");
   const generation = useTetherState(state => state.connection?.generation);
   const shownRole = useTetherState(state => JSON.stringify(state.goAgents?.[`paseo:${agentId}`] ?? null));
+  // A Go from an older Tether carries no title: the chip names the file until its menu loads the document's row.
+  const [loaded, setLoaded] = useState<{ document: string; title: string }>();
   const ref = useRef<View>(null), turnRef = useRef<View>(null), data = item.data, desktop = isDesktop();
   useEffect(() => {
     const root = turnRef.current as unknown as HTMLElement | null;
@@ -72,7 +75,8 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     button.setAttribute('aria-label', `Open Tether document: ${data.path}`);
     const role = JSON.parse(shownRole) as GoAgent | null;
     const label = document.createElement('span'); label.className = 'tether-turn-label';
-    const documentName = (data.path.split('/').pop() ?? data.path).replace(/\.(md|markdown)$/i, '');
+    const loadedTitle = loaded?.document === (data.documentId ?? data.path) ? loaded.title : undefined;
+    const documentName = data.title ?? loadedTitle ?? (data.path.split('/').pop() ?? data.path).replace(/\.(md|markdown)$/i, '');
     const agentName = document.createElement('strong'); agentName.textContent = role?.name ?? 'Agent';
     const documentLabel = document.createElement('strong'); documentLabel.textContent = documentName;
     label.append(agentName, ' → ', documentLabel);
@@ -98,6 +102,7 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
         if (getState().connection?.generation !== expectedGeneration || !workspaceId) throw new Error('Tether connection changed. Reopen the agent menu.');
         const row = rows.find(row => data.documentId ? row.documentId === data.documentId : row.path === data.path);
         const own = row?.agents?.find(role => role.receiverId === `paseo:${agentId}`);
+        if (row && !data.title) setLoaded({ document: data.documentId ?? data.path, title: row.name });
         if (!row || !own) throw new Error('This agent no longer has a Go on this document.');
         openGoAgentMenu({ role: own, row, rows: [row], x, y, ownChat: true,
           action: input => {
@@ -111,7 +116,7 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
     }) : () => {};
     root.replaceChildren(button);
     return () => { off(); root.replaceChildren(); release(); };
-  }, [desktop, shownRole, data.path, data.documentId, data.requests?.join('\u0000'), agentId, generation]);
+  }, [desktop, shownRole, loaded, data.title, data.path, data.documentId, data.requests?.join('\u0000'), agentId, generation]);
   return <View ref={turnRef} style={{ gap: 6 }}>
     {!!data.annotations && (desktop ? <SubmittedAnnotations text={data.annotations} /> : <Text selectable style={{ color: theme.colors.foreground }}>{data.annotations}</Text>)}
     {desktop ? <View ref={ref} /> : <Pressable accessibilityRole="button" accessibilityLabel={`Open Tether document: ${data.path}`} onPress={() => { void reveal(); }}
@@ -124,7 +129,7 @@ function TurnChip({ agentId, item, theme }: PluginTimelineItemProps<TurnMessage>
 }
 export function registerTurnChip(client: PluginClientContext): () => void {
   const renderer = client.addTimelineRenderer({ kind: "turn", version: 1,
-    schema: z.object({ path: z.string(), documentId: z.string().optional(), signalId: z.string().optional(), requests: z.array(z.string()).optional(), annotations: z.string() }), Component: TurnChip });
+    schema: z.object({ path: z.string(), documentId: z.string().optional(), signalId: z.string().optional(), title: z.string().optional(), requests: z.array(z.string()).optional(), annotations: z.string() }), Component: TurnChip });
   const transformer = client.addTimelineTransformer({ id: "turn", query: { itemType: "user_message" }, transform: ({ item }) => {
     const data = parseTurnMessage(item.text);
     return data ? { items: [{ type: "plugin", kind: "turn", version: 1, data }] } : undefined;

@@ -26,3 +26,9 @@ test("the chip reads the human's request from the review the Go carries", () => 
   expect(parseTurnMessage('<tether-review>{"threads":[]}</tether-review>\n\n<tether-turn path="/a.md" />')).toEqual({ annotations: "", path: "/a.md" });
   expect(parseTurnMessage('<tether-review>not json</tether-review>\n\n<tether-turn path="/a.md" />')).toEqual({ annotations: "", path: "/a.md" });
 });
+
+test("a Go carries its document's title for the chat; one from an older Tether has none", () => {
+  expect(parseTurnMessage('<tether-turn path="/a.md" document-id="doc" signal-id="signal" agent="Sol" title="Design &amp; &quot;plan&quot;" />'))
+    .toEqual({ annotations: "", path: "/a.md", documentId: "doc", signalId: "signal", title: 'Design & "plan"' });
+  expect(parseTurnMessage('<tether-turn path="/a.md" document-id="doc" signal-id="signal" agent="Sol" />')?.title).toBeUndefined();
+});

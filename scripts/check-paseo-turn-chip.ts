@@ -16,6 +16,7 @@ const captured = captureTurnAnnotations(store,{host:'host',agent:'agent'},'signa
 const entry = `
 import React from ${JSON.stringify(resolve('node_modules/react/index.js'))};
 import { createRoot } from ${JSON.stringify(resolve('node_modules/react-dom/client.js'))};
+import { flushSync } from ${JSON.stringify(resolve('node_modules/react-dom/index.js'))};
 import { registerTurnChip } from ${JSON.stringify(resolve('integrations/paseo/client/turn-chip.tsx'))};
 import { setState } from ${JSON.stringify(resolve('integrations/paseo/client/state.ts'))};
 import { startSubmittedAnnotations } from ${JSON.stringify(resolve('integrations/paseo/chat/submitted-ui.ts'))};
@@ -43,7 +44,8 @@ window.fixture = {
  calls,
  render(text) {
   const item = transformer.transform({item:{text}}).items[0];
-  root.render(React.createElement(renderer.Component,{agentId:'agent',item,theme:{colors:{foreground:'var(--colors-foreground)',border:'var(--colors-border)'}}}));
+  // Rendered at once, effects included, so a check never reads the chip the previous item left.
+  flushSync(()=>root.render(React.createElement(renderer.Component,{agentId:'agent',item,theme:{colors:{foreground:'var(--colors-foreground)',border:'var(--colors-border)'}}})));
  },
  names(agentName){role={...role,name:agentName};setState({goAgents:goAgents()});},
  role(){role={...role,name:'Reviewer',icon:'cake-slice',colorSlot:5};setState({goAgents:goAgents()});},
@@ -82,7 +84,8 @@ try {
    await page.evaluate(({wire,annotations})=>{(window as any).fixture.render(wire);document.querySelector('#native [data-message-text]')!.textContent=annotations;},{wire:captured.text,annotations:captured.annotations!});
    const chip=page.getByRole('button',{name:'Open Tether document: /docs/design.md',exact:true});
    await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
-   // The chip names its document by file, and draws its agent from what Tether sent: it lists nothing.
+   // A Go from an older Tether carries no title: the chip names the file until its menu loads the row. Its agent
+   // comes from what Tether sent: it lists nothing.
    assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Builder → design');
    assert.deepEqual(await chip.locator(':scope > span:last-child strong').allTextContents(),['Builder','design']);
    assert.equal(await page.locator('#chip [data-tether-submitted] strong').textContent(),'selected');
@@ -166,6 +169,13 @@ try {
    await page.evaluate(wire=>(window as any).fixture.render(wire),captured.text);
    await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
    assert.equal(await page.locator('#chip .tether-turn-card, #chip .tether-turn-request').count(),0);
+   // A Go carries its document's title, which the chip shows without listing anything.
+   const lists = await page.evaluate(()=>(window as any).fixture.lists());
+   await page.evaluate(wire=>(window as any).fixture.render(wire),`<tether-turn path="/docs/design.md" document-id="${doc}" signal-id="signal-titled" agent="Builder" title="Design &amp; build plan" />`);
+   await page.locator('#chip').getByText('Design & build plan',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>(window as any).fixture.lists()),lists,'A carried title needs no list');
+   await page.evaluate(wire=>(window as any).fixture.render(wire),captured.text);
+   await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
    // Mounting chips and Folio changes list nothing; opening one chip's menu lists that agent's documents once,
    // and menus opened together share the one load.
    await page.evaluate(wire=>{(window as any).fixture.renderMany(wire,4);for(let n=0;n<5;n++)(window as any).fixture.bump();},captured.text);
@@ -181,11 +191,13 @@ try {
    assert(await page.evaluate(()=>(window as any).fixture.calls.some((call: {name:string;input:Record<string,unknown>})=>call.name==='tether.open'&&call.input.documentId==='00000000-0000-4000-8000-000000000001'&&call.input.workspaceId==='workspace')));
    await chip.click({button:'right'});
    await page.getByRole('menuitem',{name:'Rename agent…'}).waitFor();
+   // The menu's load gave the older Go its title.
+   await chip.getByText('Design',{exact:true}).waitFor();
    assert.equal(await page.getByRole('menuitem', {name:'Go to agent chat'}).count(),0);
    await page.keyboard.press('Escape');
    await page.evaluate(()=>(window as any).fixture.role());
    await chip.locator('[aria-label="Reviewer"]').waitFor();
-   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer → design');
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer → Design');
    assert.equal(await chip.evaluate(button=>button.style.getPropertyValue('--tether-turn-color')),'var(--tether-agent-5)');
    // Disposing native message decoration must not remove the Go item's shared styles.
    await page.evaluate(()=>(window as any).fixture.stopNative());
