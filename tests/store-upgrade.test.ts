@@ -152,9 +152,9 @@ Codex: codex plugin add tether@tether failed: simulated refusal
 
 Tether and my documents work. The conversion's backup is in ${notice.backup}; don't delete it, and don't run the conversion again.
 
-Read ${join(root, "install/current/docs/guide/agent-setup.md")}, then run \`tether setup\`.
+Read ${join(root, "install/current/docs/guide/agent-setup.md")}, then run \`${join(root, "install/current/tether")} setup\`.
 
-You're done when \`tether doctor\` says everything Tether installs is in place.`);
+You're done when \`${join(root, "install/current/tether")} doctor\` says everything Tether installs is in place.`);
   expect(setupNotice({ ...record!, dismissed: true } as never, "0.2.0")).toBeNull();
 });
 
