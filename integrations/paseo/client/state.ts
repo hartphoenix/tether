@@ -133,7 +133,8 @@ export function acceptBatch(batch: PumpBatch): void {
 /** The plugin server stopped answering; `stopped` once retries have given up and only Reconnect or a person's action resumes. */
 export function disconnect(stopped = false): void {
   waiting.length = 0;
-  setState({ connection: null, folio: null, folioRevision: undefined, notices: {}, goAgents: {}, status: stopped
+  // Which agents have documents is kept: their Go menus stay, and say that Tether can't be reached when opened.
+  setState({ connection: null, folio: null, folioRevision: undefined, notices: {}, status: stopped
     ? { connected: false, tether: null, error: "Paseo's Tether plugin stopped answering. Reconnect; if that doesn't help, restart Paseo.", stopped: true }
     : { connected: false, tether: null, error: "Connection interrupted. Retrying…" } });
 }

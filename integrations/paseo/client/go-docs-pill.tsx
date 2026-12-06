@@ -45,8 +45,8 @@ export function startGoDocuments(client: PluginClientContext): () => void {
   const role = (id: string): GoAgent | undefined => getState().goAgents[`paseo:${id}`];
   /** Asks for the same agent while one load runs share it; the plugin server retries a failure that may pass by itself. */
   const load = (id: string, entry: Entry): Promise<Loaded> => {
-    const generation = getState().connection?.generation;
-    if (!generation || !getState().status.connected) return Promise.reject(new Error('Tether isn’t connected. Wait a moment, then try again.'));
+    const { connection, status } = getState(), generation = connection?.generation;
+    if (!generation || !status.connected) return Promise.reject(new Error(status.error ? `Tether isn’t connected: ${status.error}` : 'Tether isn’t connected. Wait a moment, then try again.'));
     return entry.loading ??= client.rpc(agentDocumentsRpc, { generation, agentId: id })
       .then(({ rows, revealFiles }) => ({ rows, revealFiles, generation }))
       .finally(() => { entry.loading = undefined; });
@@ -144,10 +144,10 @@ export function startGoDocuments(client: PluginClientContext): () => void {
     return <View ref={ref} />;
   };
 
-  /** Show, update or hide one chat's Go menu from what Tether last said; no request. */
+  /** Show, update or hide one chat's Go menu from what Tether last said; no request. It stays while Tether can't be reached, and says so when opened. */
   const present = (id: string, entry: Entry) => {
-    const state = getState(), owned = role(id);
-    const visible = !!owned && !!state.connection && state.status.connected;
+    const owned = role(id);
+    const visible = !!owned;
     const presentation = { title: owned?.name ?? 'Documents', label: owned?.name ?? 'Documents', visible };
     const key = JSON.stringify(presentation);
     if (entry.presentation === key) return;

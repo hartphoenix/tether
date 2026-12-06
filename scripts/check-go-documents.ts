@@ -56,7 +56,7 @@ const annotation = registerComposerPill(client, {id:'tether-annotations',workspa
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({goAgents:{},folioRevision:++revision});},fail(on){failing=on;},stop };
+window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({goAgents:{},folioRevision:++revision});},fail(on){failing=on;},offline(on){setState({status:on?{connected:false,tether:'daemon',error:'Tether could not be reached. Check the connection in plugin settings.'}:{connected:true,tether:'daemon',error:null}});},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -99,6 +99,12 @@ try {
       await page.locator('.tether-go-docs .file-row').first().waitFor();
       assert.deepEqual((await listed()).map((c: any) => c.input), [{ generation: 'generation', agentId: 'agent' }, { generation: 'generation', agentId: 'agent' }]);
       await pill.click();
+      // With Tether unreachable the pill stays, and opening it says why.
+      await page.evaluate(() => (window as any).fixture.offline(true));
+      await pill.click();
+      await page.getByRole('alert').filter({ hasText: 'Tether isn’t connected: Tether could not be reached.' }).waitFor();
+      await pill.click();
+      await page.evaluate(() => (window as any).fixture.offline(false));
       await pill.click();
       assert.equal(await page.locator('.tether-go-docs .file-row').count(), 2);
       assert.equal(await page.locator('.tether-go-docs .folio-threads:visible').count(), 2);
