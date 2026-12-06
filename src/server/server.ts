@@ -1439,6 +1439,14 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
     if (apiPath === "/agent-chat" && (request.method === "GET" || request.method === "POST")) {
       const body = request.method === "POST" ? await requestJson(request) : Object.fromEntries(new URL(request.url).searchParams);
       const roleId = validAgentId(body.roleId);
+      // An agent in a cmux terminal: «Go to agent chat» brings its surface to the front, through the bridge's cmux adapter.
+      const cmuxRole = hostTurns.subscriptions().find(s => s.documentId === document.id && s.agentId === roleId && s.owner === "local" && s.hostId === LOCAL_HOSTS.cmux);
+      if (cmuxRole) {
+        const recipientId = cmuxRole.recipientId ?? cmuxRole.agentId;
+        if (request.method === "GET") return json({ available: await localTurns.canFocus(recipientId) });
+        await localTurns.focus(recipientId);
+        return json({ focused: true });
+      }
       const receiver = agentChatReceiver(document.id, roleId);
       const available = target?.host === PASEO_HOST && !!target.workspaceId && !!receiver && target.hostId === receiver.hostId && pullQueue.supportsAgentChat(PASEO_HOST, receiver.hostId);
       if (request.method === "GET") return json({ available });

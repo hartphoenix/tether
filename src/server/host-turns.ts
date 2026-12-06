@@ -234,7 +234,12 @@ export class HostTurns {
     this.db.transaction(() => {
       // The Gos whose undelivered requests this one carries aren't owed again.
       for (const id of signal.forwards ?? []) { const earlier = this.signal(id); if (earlier) { earlier.forwarded = true; this.saveSignal(earlier); } }
-      for (const earlier of this.invitationsOf(signal.documentId, signal.agentId)) if (earlier.state === "pending") this.retire(earlier, GO_REASONS.replaced);
+      for (const earlier of this.invitationsOf(signal.documentId, signal.agentId)) {
+        if (earlier.state !== "pending") continue;
+        // A press over a Go held by unsent text asks to send that text with it (requirement change 37).
+        if (earlier.wait?.input === "draft") signal.withDraft = true;
+        this.retire(earlier, GO_REASONS.replaced);
+      }
       if (capture) signal.text = capture(signal);
       this.saveSignal(signal);
       this.db.query("UPDATE registrations SET invitation_id=? WHERE document_id=? AND participant_id=?").run(signal.signalId, signal.documentId, signal.agentId);

@@ -923,6 +923,44 @@ test("a failed paste or stranded draft reports uncertain delivery without a seco
   expect(calls.filter(command => command.includes("paste"))).toHaveLength(1);
 });
 
+test("a Go the person asked to send with unsent text is pasted after it and submitted once, as one message", async () => {
+  const calls: string[][] = [];
+  const host = await detected(async command => {
+    calls.push(command);
+    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
+    if (command.includes("identify")) return ok(identity);
+    if (command.includes("rpc")) return ok({ state: "empty", lifecycle: "idle" });
+    return { exitCode: 0, stdout: "OK", stderr: "" };
+  });
+  calls.length = 0;
+  await host.typeLine({ workspaceId: ids.workspace, surfaceId: ids.source }, "tether-turn: x", { afterDraft: true });
+  const pastes = calls.filter(command => command.includes("paste"));
+  expect(pastes).toHaveLength(1);
+  expect(pastes[0]!.slice(-3)).toEqual(["--submit", "--", " tether-turn: x"]);
+  // The draft is accepted only when the person asked; a dialog never is.
+  const draft = { agent: true, terminal: true, state: "draft", draft_length: 3, lifecycle: "idle", blocks_typing: false, waiting_on_human: false };
+  expect(promptAcceptsTyping(draft).ok).toBe(false);
+  expect(promptAcceptsTyping(draft, { afterDraft: true })).toEqual({ ok: true });
+  expect(promptAcceptsTyping({ ...draft, state: "dialog" }, { afterDraft: true }).ok).toBe(false);
+  expect(promptAcceptsTyping({ ...draft, lifecycle: "running" }, { afterDraft: true }).ok).toBe(false);
+});
+
+test("Go to agent chat focuses the agent's surface in its own window", async () => {
+  const calls: string[][] = [];
+  const host = await detected(async command => {
+    calls.push(command);
+    if (command.includes("--version")) return { exitCode: 0, stdout: versionOutput, stderr: "" };
+    if (command.includes("identify")) return ok(identity);
+    if (command.includes("tree")) return ok(tree());
+    return ok({});
+  });
+  calls.length = 0;
+  await host.focusAgentSurface({ workspaceId: ids.workspace, surfaceId: ids.source });
+  const focus = calls.find(command => command.includes("focus-panel"))!;
+  expect(focus).toEqual(expect.arrayContaining(["--panel", ids.source, "--workspace", ids.workspace, "--window", ids.window]));
+  await expect(host.focusAgentSurface({ workspaceId: ids.otherWorkspace, surfaceId: ids.source })).rejects.toMatchObject({ code: "invalid_target" });
+});
+
 test("typing is allowed only for an idle agent at an empty prompt with nothing open", () => {
   const ready = { agent: true, terminal: true, state: "empty", lifecycle: "idle", blocks_typing: false, waiting_on_human: false };
   expect(promptAcceptsTyping(ready)).toEqual({ ok: true });

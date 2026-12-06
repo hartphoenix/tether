@@ -14,11 +14,13 @@ import { placeOverlay } from './overlay';
 export type TurnAgent = { agentId: string; /** How Go reaches the agent. */ delivery?: 'paseo' | 'cmux' | 'pull'; state: 'ready' | 'busy' | 'underway' | 'failed' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; cancellable?: boolean };
 export type TurnPress = { signalId: string; agentId: string; state?: TurnAgent['state']; reason?: string };
 
+/** A cmux Go held by unsent text in a Codex prompt (requirement change 37); a second press sends it with that text. */
+export const GO_DRAFT_STATUS = "The agent's chat window has unsent text in the input field. Double-click Go to send it.";
 /** Why a Go in flight has not reached the agent yet, when its host says. */
 function turnWaitStatus(agent: TurnAgent): string {
   const parts = [];
   if (agent.wait?.agentWorking) parts.push('The agent is working.');
-  if (agent.wait?.input === 'draft') parts.push("Text is in the agent's input; send or clear it.");
+  if (agent.wait?.input === 'draft') parts.push(GO_DRAFT_STATUS);
   if (agent.wait?.input === 'dialog') parts.push("Agent's window is waiting for your response.");
   return parts.join(' ');
 }
@@ -125,17 +127,20 @@ export function createTurnControls(options: {
       item.append(note);
       current.note = note;
     }
+    // A compact button, or a Go held by unsent text, opens the agent menu on a click and presses on a double-click.
+    const menuFirst = () => !!key && !!options.agentMenu && (options.compact === true || current.agent?.wait?.input === 'draft');
     button.addEventListener('click', event => {
-      if (options.compact && key && options.agentMenu) {
+      if (menuFirst()) {
         event.stopPropagation();
         if (event.detail < 2 && current.agent) {
           button.focus({ preventScroll: true });
           const rect = button.getBoundingClientRect();
-          options.agentMenu(current.agent.agentId, rect.right + 8, rect.top);
+          options.agentMenu?.(current.agent.agentId, rect.right + 8, rect.top);
         }
       } else void press(current);
     });
-    if (options.compact && key) button.addEventListener('dblclick', event => {
+    if (key) button.addEventListener('dblclick', event => {
+      if (!menuFirst()) return;
       event.preventDefault(); event.stopPropagation();
       dismissAgentOverlay();
       void press(current);

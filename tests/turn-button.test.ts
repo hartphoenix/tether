@@ -7,7 +7,7 @@ test("a Go underway says what holds it when the host says, and otherwise only th
   const underway = { agentId: "codex:sol", state: "underway" as const };
   expect(turnStatus(underway)).toBe("Go underway");
   expect(turnStatus({ ...underway, reason: "Held until the cmux agent is idle" })).toBe("Held until the cmux agent is idle");
-  expect(turnStatus({ ...underway, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. Text is in the agent's input; send or clear it.");
+  expect(turnStatus({ ...underway, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. The agent's chat window has unsent text in the input field. Double-click Go to send it.");
   expect(turnStatus({ ...underway, wait: { input: "dialog" } })).toBe("Agent's window is waiting for your response.");
   expect(turnStatus({ agentId: "codex:sol", state: "busy" })).toBe("busy");
   expect(turnStatus({ agentId: "codex:sol", state: "failed", reason: "Paseo didn't deliver the Go." })).toBe("Go failed: Paseo didn't deliver the Go.");
@@ -135,23 +135,29 @@ test('a Go not yet delivered offers cancellation in its context menu', async () 
         cancel: async (_id, signalId) => { cancelled = signalId; },
       },
     });
-    const controls = createTurnControls({ identity, notice() {}, request: async () => { sends++; throw Error('Unexpected send'); }, agentMenu: menu.open });
+    const controls = createTurnControls({ identity, notice() {}, request: async () => { sends++; return { signalId: 'with-draft', agentId: 'codex:sol', state: 'underway' }; }, agentMenu: menu.open });
     document.body.append(controls.root);
     controls.update([{ agentId: 'codex:sol', state: 'underway', delivery: 'cmux', signalId: 'queued-signal', cancellable: true, wait: { agentWorking: true, input: 'draft' } }]);
     const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
     expect(button.disabled).toBe(false);
-    expect(button.getAttribute('aria-label')).toContain("Text is in the agent's input");
+    expect(button.getAttribute('aria-label')).toContain("unsent text in the input field");
     button.focus();
     expect(document.querySelector('.wm-turn-hint')?.textContent).toContain('The agent is working.');
     expect(button.hasAttribute('title')).toBe(false);
-    button.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true }));
-    expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain("Text is in the agent's input");
-    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Cancel queued turn');
+    // A click on the held Go opens its popover instead of pressing; it offers Cancel.
+    button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(sends).toBe(0);
+    expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain("Double-click Go to send it.");
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Cancel');
     expect(cancel?.disabled).toBe(false);
     cancel!.click();
     await Promise.resolve();
     expect(cancelled).toBe('queued-signal');
     expect(sends).toBe(0);
+    // A double-click presses again, which sends the Go with the unsent text.
+    button.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+    await Promise.resolve();
+    expect(sends).toBe(1);
   } finally {
     keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
     dom.window.close();

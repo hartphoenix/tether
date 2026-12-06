@@ -68,7 +68,7 @@ export const SAFE_TYPED_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
 
 /** What a bridge may do with a redeemed ticket; the bridge never chooses text or target. */
 export type DeliveryTicket =
-  | { kind: "cmux-send"; workspaceId: string; surfaceId: string; agent: "claude" | "codex"; text: string; via: "message" | "type" };
+  | { kind: "cmux-send"; workspaceId: string; surfaceId: string; agent: "claude" | "codex"; text: string; via: "message" | "type"; afterDraft?: true };
 /**
  * A bridge reports whether delivery could have started; only then may it have arrived. `refused`:
  * the host can't take this text at all (too large, or a NUL), so sending it again can't succeed.
@@ -87,6 +87,8 @@ export type LocalTurnOptions = {
   sendReady(): Promise<boolean>;
   /** cmux bridge reports only a known input blocker, never draft contents. */
   inputBlocker?(target: { workspaceId: string; surfaceId: string }): Promise<"draft" | "dialog" | undefined>;
+  /** Brings an agent's cmux surface to the front, through the bridge's cmux adapter (`focusSurface`). */
+  focus?(target: { workspaceId: string; surfaceId: string }): Promise<void>;
   /** Queues a Go line on a Codex thread (`codex queue`). Throws DeliveryError on refusal or failure. */
   codexQueue?(threadId: string, text: string): Promise<void>;
   /** Whether the Codex process is a client of Codex's shared daemon, so a queued line reaches its loaded thread. */
@@ -241,6 +243,15 @@ export class LocalTurnDelivery {
     this.tickets.set(id, { value, expiresAt: Date.now() + TICKET_MS, redeemed: false });
     return id;
   }
+  /** Whether «Go to agent chat» can show this agent: it runs in a cmux surface Tether knows. */
+  async canFocus(recipientId: string): Promise<boolean> {
+    return !!this.options.focus && !!await cmuxSession(this.options.hookDir, recipientId, this.options.alive);
+  }
+  async focus(recipientId: string): Promise<void> {
+    const session = this.options.focus && await cmuxSession(this.options.hookDir, recipientId, this.options.alive);
+    if (!session) throw Object.assign(new Error("No cmux surface runs this agent."), { code: "agent_chat_unavailable", status: 409 });
+    await this.options.focus!({ workspaceId: session.workspaceId, surfaceId: session.surfaceId });
+  }
   redeemRequest(ticket: unknown, kind: unknown): DeliveryTicket {
     if (kind !== "cmux-send") throw Object.assign(new Error("Unknown delivery kind."), { code: "invalid_request", status: 400 });
     return this.redeem(ticket, kind);
@@ -383,7 +394,9 @@ export class LocalTurnDelivery {
     const queue = codex && !!this.options.codexQueue && await (this.options.codexReady?.(session.pid) ?? Promise.resolve(false));
     const route = this.route(recipient(signal), signal.hostId, queue) as PushRoute;
     const blocker = await this.inputBlocker(session);
-    const input = blocker === "dialog" || (codex && !queue && blocker === "draft") ? blocker : undefined;
+    // Unsent text holds a Go until the person presses again, which sends the Go after that text (requirement change 37).
+    const afterDraft = codex && !queue && blocker === "draft" && signal.withDraft === true;
+    const input = blocker === "dialog" || (codex && !queue && blocker === "draft" && !afterDraft) ? blocker : undefined;
     const wait = { ...(!session.idle && blocker !== "dialog" ? { agentWorking: true } : {}), ...(input ? { input } : {}) };
     if (!session.idle || input) return this.note(signal, !session.idle ? "Held until the cmux agent is idle" : "Held until the agent input is clear", wait);
     if ((this.retryAt.get(signal.signalId) ?? 0) > Date.now()) return this.note(signal, signal.reason ?? "Waiting for the agent to be ready");
@@ -395,7 +408,7 @@ export class LocalTurnDelivery {
     if (current?.state !== "pending") return;
     try { this.turns.update("local", signal.hostId, token(), signal.signalId, "claim", { position: { surfaceId: session.surfaceId }, carries: route.abilities.carries }); }
     catch { return; }
-    const attempt = route.attempt({ session, signal, options: this.options, issue: value => this.issue(value) });
+    const attempt = route.attempt({ session, signal, options: this.options, issue: value => this.issue(afterDraft && value.kind === "cmux-send" && value.via === "type" ? { ...value, afterDraft: true } : value) });
     const id = attempt.ticket;
     try { await attempt.send(); }
     catch (cause) {

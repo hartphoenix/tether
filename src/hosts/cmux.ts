@@ -450,6 +450,16 @@ export class CmuxHostAdapter implements HostAdapter {
     return { id };
   }
 
+  /** Bring an agent's terminal surface to the front, as «Go to agent chat» asks. */
+  async focusAgentSurface(target: { workspaceId: string; surfaceId: string }): Promise<void> {
+    if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
+    if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
+    const tree = await this.runJson<CmuxTree>(["--json", "--id-format", "uuids", "tree", "--all"], undefined, true);
+    const window = asArray<CmuxWindow>(tree.windows).find(item => asArray<CmuxWorkspace>(item.workspaces).some(workspace => stringField(workspace, "id")?.toLowerCase() === target.workspaceId.toLowerCase()));
+    if (!window) throw new CmuxHostError("invalid_target", "cmux no longer shows the agent's workspace.");
+    await this.focusSurface(target.surfaceId, { ...this.targetIdentity(), windowId: requireUuid(stringField(window, "id"), "window ID"), workspaceId: target.workspaceId });
+  }
+
   /** cmux's screen-read state of an agent's prompt area (cmux ≥ 0.65.2): whether typing could disturb input. */
   async inputState(target: { workspaceId: string; surfaceId: string }): Promise<Record<string, unknown>> {
     if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
@@ -457,15 +467,18 @@ export class CmuxHostAdapter implements HostAdapter {
     return this.runJson(["rpc", "surface.input_state", JSON.stringify({ workspace_id: target.workspaceId, surface_id: target.surfaceId })], target);
   }
 
-  /** Paste and submit one Tether-built line. A stranded draft is uncertain, never resent. */
-  async typeLine(target: { workspaceId: string; surfaceId: string }, text: string): Promise<void> {
+  /**
+   * Paste and submit one Tether-built line. A stranded draft is uncertain, never resent. `afterDraft` pastes it
+   * after the unsent text already in the prompt, a space between, and submits both as one message.
+   */
+  async typeLine(target: { workspaceId: string; surfaceId: string }, text: string, options: { afterDraft?: boolean } = {}): Promise<void> {
     if (!supportedBuild(this.build)) throw new CmuxHostError("unsupported_version", this.unsupportedBuildMessage());
     if (![target.workspaceId, target.surfaceId].every(id => UUID_PATTERN.test(id))) throw new CmuxHostError("invalid_target", "A cmux workspace and surface are required.");
     if (!SAFE_LINE.test(text)) throw new CmuxHostError("invalid_target", "Only a Tether turn line can be typed.");
     const scope = ["--workspace", target.workspaceId, "--surface", target.surfaceId];
     // One agent-aware paste avoids Codex treating a rapid stream of keystrokes and Enter as
     // a paste burst. The bridge already checked for an empty idle prompt; cmux checks again.
-    try { await this.runVoid(["paste", ...scope, "--submit", "--", text], target); }
+    try { await this.runVoid(["paste", ...scope, "--submit", "--", options.afterDraft ? ` ${text}` : text], target); }
     catch (cause) { throw Object.assign(cause as Error, { typed: true }); }
     await Bun.sleep(300);
     try {
@@ -907,10 +920,11 @@ const SAFE_LINE = /^[A-Za-z0-9][A-Za-z0-9 :.-]{0,399}$/;
  * Whether cmux's input state shows an idle agent at an empty prompt with nothing open. Anything
  * else, including an unrecognized prompt, refuses, so the press waits for pull instead of typing.
  */
-export function promptAcceptsTyping(state: Record<string, unknown>): { ok: true } | { ok: false; reason: string } {
+export function promptAcceptsTyping(state: Record<string, unknown>, options: { afterDraft?: boolean } = {}): { ok: true } | { ok: false; reason: string } {
   if (state.agent !== true || state.terminal !== true) return { ok: false, reason: "cmux does not show an agent in this terminal" };
   if (state.waiting_on_human !== false || state.blocks_typing !== false || state.state === "dialog") return { ok: false, reason: "the agent is waiting on a dialog" };
-  if (state.state !== "empty") return { ok: false, reason: state.state === "draft" ? "the agent's prompt holds a draft" : "cmux does not recognize the agent's prompt" };
+  // A Go the person asked to send with the unsent text types after it.
+  if (state.state !== "empty" && !(options.afterDraft && state.state === "draft")) return { ok: false, reason: state.state === "draft" ? "the agent's prompt holds a draft" : "cmux does not recognize the agent's prompt" };
   if (state.lifecycle !== "idle") return { ok: false, reason: "the agent is not idle" };
   return { ok: true };
 }

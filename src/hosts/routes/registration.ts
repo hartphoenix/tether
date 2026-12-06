@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { TetherConfig } from "../../server/config";
 import type { HostSignal, HostTurns } from "../../server/host-turns";
-import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker } from "../cmux-bridge";
+import { prepareCmuxBridgeRestart, sendThroughCmuxBridge, cmuxBridgeHealthy, cmuxInputBlocker, focusCmuxSurface } from "../cmux-bridge";
 import { codexCapabilityKey, codexOnDaemon, queueCodexTurn } from "./codex-runtime";
 import { LocalTurnDelivery, LOCAL_HOSTS, cmuxSession, deliveryOf, type LocalTurnOptions } from "./local";
 import { PaseoRoute } from "./paseo";
@@ -22,7 +22,7 @@ export function registerTurnRoutes(turns: HostTurns, config: TetherConfig, optio
   const codexReady = options.localTurns?.codexReady ?? ((pid: number) => codexOnDaemon(pid));
   const local = new LocalTurnDelivery(turns, {
     hookDir, bridgeRecord: config.cmuxBridgePath, send: ticket => sendThroughCmuxBridge(config, ticket), sendReady: () => cmuxBridgeHealthy(config),
-    inputBlocker: target => cmuxInputBlocker(config, target), codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
+    inputBlocker: target => cmuxInputBlocker(config, target), focus: target => focusCmuxSurface(config, target), codexQueue: (threadId, text) => queueCodexTurn(threadId, text),
     codexReady, capabilityKey: codexCapabilityKey, ...options.localTurns,
   });
   const paseo = new PaseoRoute(turns, capture);
