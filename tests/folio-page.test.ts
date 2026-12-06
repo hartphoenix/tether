@@ -635,3 +635,23 @@ test("Settings can be changed and saved before the list arrives; the archive set
     expect(doc.querySelector("#settings-feedback")?.textContent).toBe("Preferences saved.");
   } finally { dom.window.close(); }
 });
+
+test("view changes made before the service's options arrive are kept and saved under the arriving key", async () => {
+  const html = folioHtml({});
+  const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1/r/test/" });
+  dom.window.localStorage.setItem("workspace-key", JSON.stringify({ sort: "name" }));
+  let answer!: (response: Response) => void;
+  Object.defineProperty(dom.window, "WebSocket", { value: class { close() {} } });
+  Object.defineProperty(dom.window, "fetch", { configurable: true, value: async (input: string) =>
+    String(input).endsWith("snapshot") ? new Promise<Response>(resolve => { answer = resolve; }) : Response.json({}) });
+  mountFolioPage(dom);
+  try {
+    const sort = dom.window.document.querySelector<HTMLSelectElement>("#sort")!;
+    await Bun.sleep(10);
+    sort.value = "modified"; sort.dispatchEvent(new dom.window.Event("change"));
+    answer(Response.json({ sequence: 1, files: [], options: { stateKey: "workspace-key" } }));
+    await Bun.sleep(10);
+    expect(sort.value).toBe("modified");
+    expect(JSON.parse(dom.window.localStorage.getItem("workspace-key")!).sort).toBe("modified");
+  } finally { dom.window.close(); }
+});

@@ -317,6 +317,8 @@ export function mountFolio(
   };
   /** Unknown until the service's options arrive, when they come from the service; nothing is stored under a guessed key. */
   let viewStateKey: string | undefined = options.optionsFromService ? undefined : options.stateKey ?? "tether.folio.view.v1";
+  /** The person changed the view before the key arrived: their changes win over the saved view, and are saved once it does. */
+  let viewChangedEarly = false;
   const restoreView = (raw: string | null) => {
     try {
       const saved = JSON.parse(raw || "{}");
@@ -353,7 +355,7 @@ export function mountFolio(
   };
   const persistView = () => {
     updateFilterStyle();
-    if (!viewStateKey) return;
+    if (!viewStateKey) { viewChangedEarly = true; return; }
     try {
       localStorage.setItem(
         viewStateKey,
@@ -847,7 +849,7 @@ export function mountFolio(
     caps = folioCapabilities(merged);
     installFind(merged.pageFind);
     viewStateKey = merged.stateKey ?? "tether.folio.view.v1";
-    restoreSavedView(viewStateKey);
+    if (viewChangedEarly) persistView(); else restoreSavedView(viewStateKey);
     savedFilters = savedFilters.map(item => ({ ...item, active: activeFilters?.some(text => text.toLocaleLowerCase() === item.text.toLocaleLowerCase()) ?? item.active }));
     updateFilterVisibility(); renderFilterBank(); render();
   };
