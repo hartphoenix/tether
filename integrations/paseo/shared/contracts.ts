@@ -88,6 +88,15 @@ export const pumpRpc = defineRpc({
 /** A person acted (Reconnect, or a Paseo view became visible or focused): restart connections that stopped retrying. */
 export const reconnectRpc = defineRpc({ name: "tether.reconnect", input: z.object({}), output: z.object({ restarted: z.boolean() }) });
 
+/** Why a view can't reach Tether (requirement change 36), or "running". */
+export type ServiceCause = "running" | "quit" | "unresponsive" | "unknown";
+/** A view that can't reach Tether asks why, once per outage; Start and Restart are the person's own actions. */
+export const serviceRpc = defineRpc({
+  name: "tether.service",
+  input: z.object({ action: z.enum(["status", "start", "restart"]), generation: z.string().max(128).optional() }),
+  output: z.object({ cause: z.enum(["running", "quit", "unresponsive", "unknown"]) }),
+});
+
 /** Resolve immediately before navigation, never when the user queues the intent. */
 export const agentChatRpc = defineRpc({
   name: "tether.agent-chat",

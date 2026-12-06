@@ -809,6 +809,14 @@ button.tether-badge { cursor: pointer; }
   animation: tether-progress-appear 200ms ease-out 400ms forwards, tether-progress-turn 900ms linear infinite;
 }
 .tether-progress[hidden] { display: none; }
+/* A ring standing alone, centered in the view, is larger and stronger so it can be found at a glance. */
+:is(.wm-progress, .folio-list-progress, .wm-folio-drawer > .tether-progress) {
+  inline-size: calc(24px * var(--wm-ui-scale, 1));
+  block-size: calc(24px * var(--wm-ui-scale, 1));
+  border-width: calc(3px * var(--wm-ui-scale, 1));
+  border-color: color-mix(in srgb, var(--tether-muted) 35%, transparent);
+  border-top-color: var(--tether-muted);
+}
 @keyframes tether-progress-appear { to { opacity: 1; } }
 @keyframes tether-progress-turn { to { rotate: 1turn; } }
 @media (prefers-reduced-motion: reduce) {
@@ -818,3 +826,30 @@ button.tether-badge { cursor: pointer; }
 /* A ring standing alone, with nothing else yet to show, centers in the view. */
 .folio-list-progress { position: fixed; inset: 0; margin: auto; }
 .wm-folio-drawer .folio-list-progress, .wm-folio-drawer > .tether-progress { position: absolute; inset: 0; margin: auto; }
+/* A Go held by unsent text (go-draft-alert.ts): its reason, with buttons, above the Go button. */
+.wm-go-alert {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  gap: calc(10px * var(--wm-ui-scale, 1));
+  inline-size: min(calc(300px * var(--wm-ui-scale, 1)), calc(100vw - 16px));
+  box-sizing: border-box;
+  padding: calc(12px * var(--wm-ui-scale, 1));
+  font: calc(13px * var(--wm-ui-scale, 1))/1.45 var(--tether-ui-font, system-ui);
+}
+.wm-go-alert p { margin: 0; }
+.wm-go-alert-actions { display: flex; flex-wrap: wrap; gap: calc(8px * var(--wm-ui-scale, 1)); justify-content: flex-end; }
+/* A command to paste into Terminal (command-view.ts): monospace, like inline code, on one line with its copy button. */
+.tether-command {
+  display: flex; align-items: center; gap: calc(4px * var(--wm-ui-scale, 1));
+  max-inline-size: 100%; margin-block: calc(6px * var(--wm-ui-scale, 1)) calc(2px * var(--wm-ui-scale, 1));
+}
+.tether-command code {
+  min-inline-size: 0; overflow-x: auto; white-space: nowrap;
+  padding: calc(3px * var(--wm-ui-scale, 1)) calc(7px * var(--wm-ui-scale, 1));
+  border: 1px solid var(--tether-line); border-radius: calc(4px * var(--wm-ui-scale, 1));
+  background: var(--wm-color-inline-area, var(--tether-low)); color: var(--wm-color-inline-code, var(--tether-text));
+  font: calc(11.5px * var(--wm-ui-scale, 1))/1.5 var(--wm-font-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.tether-command .tether-copy-button { flex: none; inline-size: calc(26px * var(--wm-ui-scale, 1)); block-size: calc(26px * var(--wm-ui-scale, 1)); padding: 0; border: 0; }
+.tether-command .tether-copy-button svg { inline-size: calc(15px * var(--wm-ui-scale, 1)); block-size: calc(15px * var(--wm-ui-scale, 1)); }

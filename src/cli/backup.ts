@@ -1,3 +1,4 @@
+import { tetherCommand } from "../server/command";
 import { Database } from "bun:sqlite";
 import { mkdir, readdir, readFile, writeFile, lstat, chmod } from "node:fs/promises";
 import { dirname, join, resolve, relative } from "node:path";
@@ -22,7 +23,7 @@ export async function backupState(config: TetherConfig, output: string, alreadyL
   if (!relative(config.configDir, directory).startsWith("..")) throw new Error("Put backups outside the live configuration directory.");
   const lock = alreadyLocked ? null : await acquireStartupLock(config);
   try {
-    if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", "Quit Tether before backup: tether daemon stop", 409);
+    if ((await statusDaemon(config)).running) throw new ControlRequestError("service_running", `Quit Tether before backup: ${tetherCommand("daemon stop")}`, 409);
     const databasePath = join(config.configDir, "tether.sqlite");
     if (!(await lstat(databasePath)).isFile()) throw new Error("No private database to back up.");
     const db = new Database(databasePath, { readonly: true });

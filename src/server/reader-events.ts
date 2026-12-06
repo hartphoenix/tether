@@ -66,6 +66,8 @@ export class ReaderEvents {
   folioChanged(snapshot: unknown): void {
     for (const peer of this.peers.values()) if (peer.socket.data.documentId === undefined) this.send(peer, [{ type: "folio", snapshot }]);
   }
+  /** Tether is being quit: told at once, ahead of anything queued, since the sockets close next. */
+  quit(): void { for (const peer of this.peers.values()) peer.socket.send(JSON.stringify({ type: "quit" })); }
   updatesChanged(status: unknown): void { for (const peer of this.peers.values()) this.send(peer, [{ type: "updates", status }]); }
 
   /**

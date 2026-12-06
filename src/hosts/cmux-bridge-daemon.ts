@@ -280,11 +280,12 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request, 
       const target = { workspaceId: String(ticket.workspaceId), surfaceId: String(ticket.surfaceId) };
       await requireSupportedCmux();
       if (ticket.via === "type") {
-        // Typed only at an empty, idle prompt; `cmux send` itself also refuses over a draft or dialog.
+        // Typed only at an empty, idle prompt, or after unsent text when the person asked; never over a dialog.
         await serialized(target.workspaceId, async () => {
-          const ready = promptAcceptsTyping(await host.inputState(target));
+          const afterDraft = ticket.afterDraft === true;
+          const ready = promptAcceptsTyping(await host.inputState(target), { afterDraft });
           if (!ready.ok) throw new BridgeServiceError("not_typed", `Not typed: ${ready.reason}.`, 409);
-          try { await host.typeLine(target, ticket.text as string); }
+          try { await host.typeLine(target, ticket.text as string, { afterDraft }); }
           catch (cause) { typed = (cause as { typed?: unknown }).typed === true; throw cause; }
         });
       } else {
@@ -295,6 +296,22 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request, 
     } catch (cause) {
       const error = issue(cause);
       return json({ error: { code: error.code, message: diagnosticText(error.message), typingStarted: typed } }, error.status);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/focus") {
+    try {
+      if (!await currentDaemon()) throw new BridgeServiceError("bridge_relaunch_required", "The Tether daemon instance changed.", 503);
+      const body = object(await request.json());
+      if (!body || Object.keys(body).some(key => !["workspaceId", "surfaceId"].includes(key)) ||
+        !UUID.test(String(body.workspaceId ?? "")) || !UUID.test(String(body.surfaceId ?? ""))) {
+        throw new BridgeServiceError("invalid_request", "A cmux workspace and surface are required.", 400);
+      }
+      await requireSupportedCmux();
+      await host.focusAgentSurface({ workspaceId: String(body.workspaceId), surfaceId: String(body.surfaceId) });
+      return json({ focused: true });
+    } catch (cause) {
+      const error = issue(cause);
+      return json({ error: { code: error.code, message: diagnosticText(error.message) } }, error.status);
     }
   }
   if (request.method === "POST" && url.pathname === "/input-state") {

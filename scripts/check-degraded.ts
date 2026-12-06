@@ -16,7 +16,7 @@ import { createWebBundleResponder } from "../src/web/bundle";
 import { folioHtml, folioTheme } from "../src/web/folio-page";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
-import { CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_MESSAGE } from "../src/shared/errors";
+import { FOLIO_UNAVAILABLE_MESSAGE, QUIT_MESSAGE, QUIT_TERMINAL_FIX, UNRESPONSIVE_MESSAGE } from "../src/shared/errors";
 
 const screenshots = process.argv.includes("--screenshots") ? process.argv[process.argv.indexOf("--screenshots") + 1] : undefined;
 // As in the Folio module check, each engine runs in its own process.
@@ -36,11 +36,53 @@ const shoot = async (page: Page, name: string, scheme: string) => {
   if (!screenshots || engineName !== "chromium") return;
   await page.waitForTimeout(800); // The loading animation fades in after 400 ms.
   await page.screenshot({ path: join(screenshots, `${name}-${scheme}.png`) });
+  // A close-up of the ring, where one shows, so its size and contrast can be judged.
+  const ring = await page.evaluate(() => {
+    const node = [...document.querySelectorAll<HTMLElement>(".tether-progress")].find(item => !item.closest("[hidden]") && item.getBoundingClientRect().width > 0 && getComputedStyle(item).opacity !== "0");
+    const box = node?.getBoundingClientRect();
+    return box && { x: box.x + box.width / 2, y: box.y + box.height / 2, width: innerWidth, height: innerHeight };
+  });
+  if (!ring) return;
+  const size = 120, x = Math.max(0, Math.min(ring.width - size, ring.x - size / 2)), y = Math.max(0, Math.min(ring.height - size, ring.y - size / 2));
+  await page.screenshot({ path: join(screenshots, `${name}-ring-${scheme}.png`), clip: { x, y, width: size, height: size } });
 };
 /** The ring's one line, on hover and for assistive technology. */
 const statusIs = async (ring: import("playwright").Locator, label: string) => {
   await ring.and(ring.page().locator(`[title="${label}"]`)).waitFor();
   assert.equal(await ring.getAttribute("aria-label"), label);
+};
+/** Returning to the page: the person's action, which reconnects at once. */
+const returnTo = (page: Page) => page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+/**
+ * A stand-in for Paseo's pane: it names a service channel in the page's host state and answers the page's requests
+ * with the cause the check sets, as the plugin does after `tether daemon status`, `start` or `restart`.
+ */
+const paseoHost = async (page: Page) => {
+  const host = { cause: "unknown" as string, requests: [] as string[], answer: async (cause: string) => {
+    host.cause = cause;
+    await page.evaluate(value => { (window as unknown as { __tetherService: unknown }).__tetherService = { cause: value }; dispatchEvent(new Event("tether-service")); }, cause);
+  } };
+  await page.addInitScript(() => { (window as unknown as { __tetherHostState: unknown }).__tetherHostState = { visible: true, service: "tether:service:check:" }; });
+  page.on("console", message => {
+    const text = message.text();
+    if (!text.startsWith("tether:service:check:")) return;
+    host.requests.push(text.slice("tether:service:check:".length));
+    void host.answer(host.cause).catch(() => {});
+  });
+  return host;
+};
+/** A command shown to paste into Terminal: monospace, with the app's copy button, which copies exactly what is shown. */
+const commandShown = async (page: Page, scope: import("playwright").Locator, expected: string) => {
+  const command = scope.locator(".tether-command");
+  assert.equal(await command.locator("code").textContent(), expected);
+  assert.match(await command.locator("code").evaluate(node => getComputedStyle(node).fontFamily), /mono|Menlo|SF/i);
+  assert.equal(await command.locator("code").evaluate(node => getComputedStyle(node).whiteSpace), "nowrap");
+  const copy = command.getByRole("button", { name: "Copy command" });
+  if (engineName !== "chromium") return;
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await copy.click();
+  await command.getByRole("button", { name: "Copied" }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
 };
 const step = async (name: string, run: () => Promise<void>) => {
   const started = performance.now();
@@ -58,6 +100,8 @@ let sequence = 1;
 const snapshot = (count = 2) => ({ sequence: ++sequence, instanceId: "fixture", files: files(count), filters: [], retention: { mode: "days", days: 30 } });
 let scheme: "light" | "dark" = "light";
 const preferences = () => ({ ...folioTheme({ theme: scheme === "dark" ? "tether-dark" : "tether" }), uiScale: 1, committedUiScale: 1, noteTextSize: 16, defaultDocumentZoom: 100 });
+/** The command path the fixture service reports, as `pastableCommand()` would for a default installation. */
+const FIXTURE_COMMAND = "~/.local/bin/tether";
 const mode = { snapshot: "ok" as "ok" | "hold" | "error", socketFolio: "ok" as "ok" | "hold" | "error", sockets: "ok" as "ok" | "down" };
 const requests: { path: string; at: number; body?: any }[] = [];
 const held: (() => void)[] = [];
@@ -70,6 +114,8 @@ const assets = await createWebBundleResponder();
 const fixture = Bun.serve({ hostname: "127.0.0.1", port: 0, websocket: {
   open(socket) {
     open.add(socket);
+    // As the service does: first, where the command that starts Tether is.
+    socket.send(JSON.stringify({ type: "service", command: FIXTURE_COMMAND }));
     socket.send(JSON.stringify({ type: "preferences", preferences: preferences() }));
     if (mode.socketFolio === "hold") waiting.add(socket); else sendFolio(socket);
   },
@@ -152,7 +198,9 @@ async function folioChecks(browser: Browser) {
       await freshness(page).filter({ hasText: FOLIO_UNAVAILABLE_MESSAGE }).waitFor();
       const text = await freshness(page).textContent();
       assert(!/SQLITE|listFolio|internal_error/.test(text!), `The message names no internal cause: ${text}`);
-      assert(text!.includes("tether doctor"), "The message says what to do");
+      assert(text!.includes(`${FIXTURE_COMMAND} doctor`), "The message names the command in full");
+      await freshness(page).getByRole("button", { name: "Retry" }).waitFor();
+      await commandShown(page, freshness(page), `${FIXTURE_COMMAND} doctor`);
       await page.waitForTimeout(1500);
       assert.equal(count("snapshot"), 1, "A refusal is not retried");
       await shoot(page, "folio-failed", scheme);
@@ -164,7 +212,7 @@ async function folioChecks(browser: Browser) {
     });
 
     // The retry timings need no second scheme.
-    if (scheme === "light") await step(`${scheme}: an unreachable list retries four times with growing waits, then stops and says so`, async () => {
+    if (scheme === "light") await step(`${scheme}: an unreachable list retries four times with growing waits, then waits without instruction`, async () => {
       reset(); mode.socketFolio = "hold";
       const page = await context.newPage();
       const attempts: number[] = [];
@@ -173,7 +221,8 @@ async function folioChecks(browser: Browser) {
       await listProgress(page).waitFor();
       await page.waitForTimeout(2_000);
       assert(await freshness(page).isHidden(), "While retrying, only the animation shows");
-      await freshness(page).filter({ hasText: CONNECTION_MESSAGE }).waitFor({ timeout: 15_000 });
+      await statusIs(listProgress(page), "Waiting for Tether…");
+      assert(await freshness(page).isHidden(), "Outside Paseo, a cause it can't tell gives no instruction");
       assert.equal(attempts.length, 5, "One request and four retries");
       const waits = attempts.slice(1).map((at, index) => at - attempts[index]!);
       [500, 1_000, 2_000, 4_000].forEach((expected, index) => assert(waits[index]! >= expected - 50, `Retry ${index + 1} waited ${Math.round(waits[index]!)} ms`));
@@ -181,13 +230,13 @@ async function folioChecks(browser: Browser) {
       assert.equal(attempts.length, 5, "It stops after the fourth retry");
       await page.unroute("**/api/snapshot");
       mode.socketFolio = "ok";
-      await freshness(page).getByRole("button", { name: "Reconnect" }).click();
+      await returnTo(page);
       await page.locator(".file").nth(1).waitFor();
       await freshness(page).waitFor({ state: "hidden" });
       await page.close();
     });
 
-    await step(`${scheme}: a dropped connection keeps the rows usable, retries for five minutes, then says so`, async () => {
+    await step(`${scheme}: a dropped connection keeps the rows usable, retries for five minutes, then waits without instruction`, async () => {
       reset();
       const page = await context.newPage();
       await page.clock.install();
@@ -202,17 +251,16 @@ async function folioChecks(browser: Browser) {
       await page.locator(".file").first().click();
       await page.locator("#status", { hasText: "Opened." }).waitFor();
       await shoot(page, "folio-reconnecting", scheme);
-      for (let n = 0; n < 20 && await freshness(page).isHidden(); n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
-      const text = await freshness(page).textContent();
-      assert(text!.startsWith(CONNECTION_MESSAGE) && text!.includes("may be out of date"), text!);
+      for (let n = 0; n < 20 && (await headerProgress(page).getAttribute("title")) !== "Waiting for Tether…"; n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
+      await statusIs(headerProgress(page), "Waiting for Tether…");
+      assert(await freshness(page).isHidden(), "Outside Paseo, a cause it can't tell gives no instruction");
       assert(!await page.locator("#list").evaluate(element => (element as HTMLElement).inert), "Rows stay usable after the connection stops");
-      await headerProgress(page).waitFor({ state: "hidden" });
-      await shoot(page, "folio-disconnected", scheme);
+      await shoot(page, "folio-waiting", scheme);
       const tries = count("events");
       await page.clock.fastForward(120_000); await page.waitForTimeout(150);
-      assert.equal(count("events"), tries, "Stopped: no more reconnecting until the user acts");
+      assert.equal(count("events"), tries, "Stopped: no more reconnecting until the user returns");
       mode.sockets = "ok";
-      await freshness(page).getByRole("button", { name: "Reconnect" }).click();
+      await returnTo(page);
       await freshness(page).waitFor({ state: "hidden" });
       await headerProgress(page).waitFor({ state: "hidden" });
 
@@ -240,6 +288,77 @@ async function folioChecks(browser: Browser) {
       mode.socketFolio = "ok";
       await freshness(page).getByRole("button", { name: "Retry" }).click();
       await freshness(page).waitFor({ state: "hidden" });
+      await page.close();
+    });
+
+    await step(`${scheme}: a Folio told Tether was quit says so at once, with the Terminal step and no button`, async () => {
+      reset();
+      const page = await context.newPage();
+      await page.goto(base);
+      await page.locator(".file").nth(1).waitFor();
+      mode.sockets = "down";
+      for (const socket of [...open]) { socket.send(JSON.stringify({ type: "quit" })); socket.close(); }
+      await freshness(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
+      assert((await freshness(page).textContent())!.includes(QUIT_TERMINAL_FIX));
+      assert.equal(await freshness(page).getByRole("button").count(), 1, "No Reconnect, no Start outside Paseo: only the command's copy button");
+      await commandShown(page, freshness(page), `${FIXTURE_COMMAND} daemon start`);
+      await shoot(page, "folio-quit", scheme);
+      mode.sockets = "ok";
+      await returnTo(page);
+      await freshness(page).waitFor({ state: "hidden" });
+      await page.close();
+    });
+
+    await step(`${scheme}: a failed update names its doctor command in full, to copy`, async () => {
+      reset();
+      const page = await context.newPage();
+      await page.goto(base);
+      await page.locator(".file").nth(1).waitFor();
+      for (const socket of [...open]) socket.send(JSON.stringify({ type: "updates", status: { managed: true, failed: true } }));
+      const notice = page.locator("#update-notice");
+      await notice.filter({ hasText: `${FIXTURE_COMMAND} doctor` }).waitFor();
+      await shoot(page, "update-failed", scheme);
+      await commandShown(page, notice, `${FIXTURE_COMMAND} doctor`);
+      await page.close();
+    });
+
+    await step(`${scheme}: in Paseo, a quit Tether offers Start Tether, and one not answering offers Restart Tether`, async () => {
+      reset();
+      const page = await context.newPage();
+      const host = await paseoHost(page);
+      await page.clock.install();
+      await page.goto(base);
+      await page.locator(".file").nth(1).waitFor();
+      // Quit: the first failure asks why, and the answer shows at once.
+      host.cause = "quit";
+      mode.sockets = "down";
+      for (const socket of [...open]) socket.close();
+      await freshness(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
+      assert(!(await freshness(page).textContent())!.includes("Terminal"), "Paseo starts Tether itself");
+      await shoot(page, "folio-paseo-quit", scheme);
+      // Let the retry waits grow past several seconds, so a prompt reconnect can only come from Start itself.
+      for (let n = 0; n < 5; n++) { await page.clock.fastForward(4_000); await page.waitForTimeout(100); }
+      mode.sockets = "ok";
+      host.cause = "running";
+      await freshness(page).getByRole("button", { name: "Start Tether" }).click();
+      await freshness(page).waitFor({ state: "hidden", timeout: 1_500 });
+      await headerProgress(page).waitFor({ state: "hidden", timeout: 1_500 });
+      assert.deepEqual(host.requests, ["status", "start"]);
+      // Not answering: shown only once retrying stops.
+      host.cause = "unresponsive";
+      mode.sockets = "down";
+      for (const socket of [...open]) socket.close();
+      await headerProgress(page).waitFor();
+      await page.waitForTimeout(300);
+      assert(await freshness(page).isHidden(), "A service that may be busy is not called unresponsive while retrying");
+      for (let n = 0; n < 20 && await freshness(page).isHidden(); n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
+      await freshness(page).filter({ hasText: UNRESPONSIVE_MESSAGE }).waitFor();
+      await shoot(page, "folio-paseo-unresponsive", scheme);
+      mode.sockets = "ok";
+      host.cause = "running";
+      await freshness(page).getByRole("button", { name: "Restart Tether" }).click();
+      await freshness(page).waitFor({ state: "hidden" });
+      assert.deepEqual(host.requests.slice(2), ["status", "status", "restart"]);
       await page.close();
     });
   } finally {
@@ -277,24 +396,23 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
       await page.close();
     });
 
-    await step(`${scheme}: the reader's unreachable first load retries four times, then says what to do`, async () => {
+    await step(`${scheme}: the reader's unreachable first load retries four times, then waits without instruction`, async () => {
       const page = await context.newPage();
       const attempts: number[] = [];
       await page.route("**/api/bootstrap", route => { attempts.push(performance.now()); return route.abort("connectionrefused"); });
       await page.goto(await launch());
-      await notice(page).filter({ hasText: CONNECTION_MESSAGE }).waitFor({ timeout: 15_000 });
+      await page.locator('#progress[title="Waiting for Tether…"]').waitFor({ timeout: 15_000 });
       assert.equal(attempts.length, 5);
-      assert.deepEqual(await notice(page).getByRole("button").allTextContents(), ["Reconnect"]);
-      await progress(page).waitFor({ state: "hidden" });
-      await shoot(page, "reader-failed", scheme);
+      assert.equal(await notice(page).textContent(), "", "Outside Paseo, a cause it can't tell gives no instruction");
+      await shoot(page, "reader-waiting", scheme);
       await page.unroute("**/api/bootstrap");
-      await notice(page).getByRole("button", { name: "Reconnect" }).click();
+      await returnTo(page);
       await page.locator(".ProseMirror").waitFor();
       await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
       await page.close();
     });
 
-    await step(`${scheme}: the reader's dropped connection retries for five minutes, then says so; Reconnect works`, async () => {
+    await step(`${scheme}: the reader's dropped connection retries for five minutes, then waits; returning reconnects`, async () => {
       const page = await context.newPage();
       let drop = false;
       await page.routeWebSocket("**/api/events", socket => { if (drop) socket.close(); else socket.connectToServer(); });
@@ -310,16 +428,64 @@ async function readerChecks(browser: Browser, daemon: Awaited<ReturnType<typeof 
       await page.waitForTimeout(300);
       assert.equal(await notice(page).textContent(), "", "While reconnecting, only the animation shows");
       await shoot(page, "reader-reconnecting", scheme);
-      for (let n = 0; n < 20 && !(await notice(page).textContent())?.includes(CONNECTION_MESSAGE); n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
-      assert((await notice(page).textContent())!.includes(CONNECTION_MESSAGE));
-      await progress(page).waitFor({ state: "hidden" });
-      await shoot(page, "reader-disconnected", scheme);
+      for (let n = 0; n < 20 && (await progress(page).getAttribute("title")) !== "Waiting for Tether…"; n++) { await page.clock.fastForward(30_000); await page.waitForTimeout(150); }
+      await statusIs(progress(page), "Waiting for Tether…");
+      assert.equal(await notice(page).textContent(), "");
       drop = false;
       await page.unroute("**/api/events");
-      await notice(page).getByRole("button", { name: "Reconnect" }).click();
-      await page.waitForFunction(() => !document.querySelector("#notice")?.textContent);
+      await returnTo(page);
       await progress(page).waitFor({ state: "hidden" });
       await page.close();
+    });
+
+    await step(`${scheme}: a reader told Tether was quit says so; in Paseo, one not answering offers Restart Tether`, async () => {
+      const page = await context.newPage();
+      let drop = false, live: import("playwright").WebSocketRoute | undefined;
+      // The service's word on where Tether is, as a default installation would say it, so the screenshot shows that path.
+      await page.routeWebSocket("**/api/events", socket => {
+        if (drop) { socket.close(); return; }
+        live = socket;
+        const server = socket.connectToServer();
+        server.onMessage(message => {
+          const event = JSON.parse(String(message));
+          socket.send(JSON.stringify(event.type === "service" ? { ...event, command: FIXTURE_COMMAND } : event));
+        });
+      });
+      await page.goto(await launch());
+      await page.locator(".ProseMirror").waitFor();
+      await progress(page).waitFor({ state: "hidden" });
+      drop = true;
+      await page.route("**/api/events", route => route.abort("connectionrefused"));
+      live!.send(JSON.stringify({ type: "quit" }));
+      await live!.close();
+      await notice(page).filter({ hasText: QUIT_MESSAGE }).waitFor();
+      assert((await notice(page).textContent())!.startsWith(`${QUIT_MESSAGE} ${QUIT_TERMINAL_FIX}`));
+      await shoot(page, "reader-quit", scheme);
+      await commandShown(page, notice(page), `${FIXTURE_COMMAND} daemon start`);
+      await page.close();
+
+      const paseo = await context.newPage();
+      const host = await paseoHost(paseo);
+      drop = false;
+      await paseo.routeWebSocket("**/api/events", socket => { if (drop) socket.close(); else socket.connectToServer(); });
+      await paseo.clock.install();
+      await paseo.goto(await launch());
+      await paseo.locator(".ProseMirror").waitFor();
+      drop = true;
+      host.cause = "unresponsive";
+      await paseo.route("**/api/events", route => route.abort("connectionrefused"));
+      await returnTo(paseo);
+      for (let n = 0; n < 20 && !(await notice(paseo).textContent())?.includes(UNRESPONSIVE_MESSAGE); n++) { await paseo.clock.fastForward(30_000); await paseo.waitForTimeout(150); }
+      assert.deepEqual(await notice(paseo).getByRole("button").allTextContents(), ["Restart Tether"]);
+      await shoot(paseo, "reader-paseo-unresponsive", scheme);
+      drop = false;
+      await paseo.unroute("**/api/events");
+      host.cause = "running";
+      await notice(paseo).getByRole("button", { name: "Restart Tether" }).click();
+      await paseo.waitForFunction(() => !document.querySelector("#notice")?.textContent);
+      await progress(paseo).waitFor({ state: "hidden" });
+      assert.deepEqual(host.requests, ["status", "status", "restart"]);
+      await paseo.close();
     });
   } finally { await context.close(); }
 }

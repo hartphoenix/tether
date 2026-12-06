@@ -4,6 +4,7 @@ import { identityColor, identityName, type IdentityLookup } from './identities';
 import { bindAgentMenu, dismissAgentOverlay } from './agent-menu';
 import { createNoteWindow } from './note-window';
 import { placeOverlay } from './overlay';
+import { dismissDraftAlert, openDraftAlert } from './go-draft-alert';
 
 /**
  * One agent on a document. `busy`: its host reports it running a turn, and no Go of this
@@ -14,11 +15,13 @@ import { placeOverlay } from './overlay';
 export type TurnAgent = { agentId: string; /** How Go reaches the agent. */ delivery?: 'paseo' | 'cmux' | 'pull'; state: 'ready' | 'busy' | 'underway' | 'failed' | 'unavailable'; reason?: string; wait?: { agentWorking?: boolean; input?: 'draft' | 'dialog' }; signalId?: string; cancellable?: boolean };
 export type TurnPress = { signalId: string; agentId: string; state?: TurnAgent['state']; reason?: string };
 
+/** A cmux Go held by unsent text in a Codex prompt (requirement change 37); a second press sends it with that text. */
+export const GO_DRAFT_STATUS = "The agent's chat window has unsent text in the input field. Double-click Go to send it.";
 /** Why a Go in flight has not reached the agent yet, when its host says. */
 function turnWaitStatus(agent: TurnAgent): string {
   const parts = [];
   if (agent.wait?.agentWorking) parts.push('The agent is working.');
-  if (agent.wait?.input === 'draft') parts.push("Text is in the agent's input; send or clear it.");
+  if (agent.wait?.input === 'draft') parts.push(GO_DRAFT_STATUS);
   if (agent.wait?.input === 'dialog') parts.push("Agent's window is waiting for your response.");
   return parts.join(' ');
 }
@@ -50,6 +53,8 @@ export function createTurnControls(options: {
   /** The document's title, shown in an agent's slot until the agent names itself. */
   documentLabel?: () => string;
   agentMenu?: (agentId: string, x: number, y: number) => void;
+  /** What the alert of a Go held by unsent text offers (requirement change 37). */
+  held?: { cancel(agentId: string, signalId: string): Promise<void>; chat?: { available(agentId: string): Promise<boolean>; open(agentId: string): Promise<void> } };
   copyAssignment?: (agent?: TurnAgent, additional?: boolean) => Promise<void>;
 }) {
   const root = document.createElement('div');
@@ -125,8 +130,18 @@ export function createTurnControls(options: {
       item.append(note);
       current.note = note;
     }
+    // A Go held by unsent text opens its alert on a click, apart from the Go menu, and presses on a double-click.
+    const heldByDraft = () => !!key && !!options.held && current.agent?.wait?.input === 'draft' && !!current.agent.signalId;
     button.addEventListener('click', event => {
-      if (options.compact && key && options.agentMenu) {
+      if (heldByDraft()) {
+        event.stopPropagation();
+        if (event.detail < 2 && current.agent) {
+          const { agentId, signalId } = current.agent;
+          const held = options.held!;
+          openDraftAlert({ origin: button, message: GO_DRAFT_STATUS, notice: options.notice,
+            cancel: () => held.cancel(agentId, signalId!), ...(held.chat ? { chat: { available: () => held.chat!.available(agentId), open: () => held.chat!.open(agentId) } } : {}) });
+        }
+      } else if (options.compact && key && options.agentMenu) {
         event.stopPropagation();
         if (event.detail < 2 && current.agent) {
           button.focus({ preventScroll: true });
@@ -135,9 +150,11 @@ export function createTurnControls(options: {
         }
       } else void press(current);
     });
-    if (options.compact && key) button.addEventListener('dblclick', event => {
+    if (key) button.addEventListener('dblclick', event => {
+      if (!options.compact && !heldByDraft()) return;
       event.preventDefault(); event.stopPropagation();
       dismissAgentOverlay();
+      dismissDraftAlert();
       void press(current);
     });
     if (key && options.agentMenu) for (const target of [caption, button]) bindAgentMenu(target, (x, y) => {

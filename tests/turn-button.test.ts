@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { createAgentMenu, openAgentMenu } from "../src/web/agent-menu";
-import { createTurnControls, turnStatus } from "../src/web/turn-button";
+import { createTurnControls, GO_DRAFT_STATUS, turnStatus } from "../src/web/turn-button";
 
 test("a Go underway says what holds it when the host says, and otherwise only that it is underway", () => {
   const underway = { agentId: "codex:sol", state: "underway" as const };
   expect(turnStatus(underway)).toBe("Go underway");
   expect(turnStatus({ ...underway, reason: "Held until the cmux agent is idle" })).toBe("Held until the cmux agent is idle");
-  expect(turnStatus({ ...underway, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. Text is in the agent's input; send or clear it.");
+  expect(turnStatus({ ...underway, wait: { agentWorking: true, input: "draft" } })).toBe("The agent is working. The agent's chat window has unsent text in the input field. Double-click Go to send it.");
   expect(turnStatus({ ...underway, wait: { input: "dialog" } })).toBe("Agent's window is waiting for your response.");
   expect(turnStatus({ agentId: "codex:sol", state: "busy" })).toBe("busy");
   expect(turnStatus({ agentId: "codex:sol", state: "failed", reason: "Paseo didn't deliver the Go." })).toBe("Go failed: Paseo didn't deliver the Go.");
@@ -119,7 +119,7 @@ test('compact dots open menus immediately, double-click sends once, and names st
   }
 });
 
-test('a Go not yet delivered offers cancellation in its context menu', async () => {
+test('a Go held by unsent text: its context menu is unchanged, a click opens its own alert, a double-click presses', async () => {
   const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
   const keys = ['window', 'document', 'Event', 'innerWidth', 'innerHeight', 'requestAnimationFrame'] as const;
   const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
@@ -135,23 +135,47 @@ test('a Go not yet delivered offers cancellation in its context menu', async () 
         cancel: async (_id, signalId) => { cancelled = signalId; },
       },
     });
-    const controls = createTurnControls({ identity, notice() {}, request: async () => { sends++; throw Error('Unexpected send'); }, agentMenu: menu.open });
+    let alertCancelled = '', chats = 0;
+    const controls = createTurnControls({ identity, notice() {}, request: async () => { sends++; return { signalId: 'with-draft', agentId: 'codex:sol', state: 'underway' }; }, agentMenu: menu.open,
+      held: { cancel: async (_id, signalId) => { alertCancelled = signalId; }, chat: { available: async () => true, open: async () => { chats++; } } } });
     document.body.append(controls.root);
     controls.update([{ agentId: 'codex:sol', state: 'underway', delivery: 'cmux', signalId: 'queued-signal', cancellable: true, wait: { agentWorking: true, input: 'draft' } }]);
     const button = controls.root.querySelector<HTMLButtonElement>('.wm-turn-agent:not([hidden]) button')!;
     expect(button.disabled).toBe(false);
-    expect(button.getAttribute('aria-label')).toContain("Text is in the agent's input");
+    expect(button.getAttribute('aria-label')).toContain("unsent text in the input field");
     button.focus();
     expect(document.querySelector('.wm-turn-hint')?.textContent).toContain('The agent is working.');
     expect(button.hasAttribute('title')).toBe(false);
+    // The Go menu opens as before, by context menu, and still offers cancellation.
     button.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true }));
-    expect(document.querySelector('.wm-agent-menu .tether-menu-heading')?.textContent).toContain("Text is in the agent's input");
     const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Cancel queued turn');
     expect(cancel?.disabled).toBe(false);
     cancel!.click();
     await Promise.resolve();
     expect(cancelled).toBe('queued-signal');
+    // A click on the held Go opens its alert, apart from the menu, and presses nothing.
+    button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(sends).toBe(0);
+    expect(document.querySelector('.wm-agent-menu')).toBeNull();
+    const alert = document.querySelector<HTMLElement>('.wm-go-alert')!;
+    expect(alert.getAttribute('role')).toBe('alertdialog');
+    expect(alert.querySelector('p')?.textContent).toBe(GO_DRAFT_STATUS);
+    await Bun.sleep(0);
+    const buttons = [...alert.querySelectorAll<HTMLButtonElement>('button.tether-button')].filter(item => !item.hidden);
+    expect(buttons.map(item => item.textContent)).toEqual(['Cancel', 'Go to agent chat']);
+    buttons[1]!.click();
+    await Promise.resolve();
+    expect(chats).toBe(1);
+    expect(document.querySelector('.wm-go-alert')).toBeNull();
+    button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 }));
+    document.querySelector<HTMLButtonElement>('.wm-go-alert button')!.click();
+    await Promise.resolve();
+    expect(alertCancelled).toBe('queued-signal');
+    expect(sends).toBe(0);
+    // A double-click presses again, which sends the Go with the unsent text.
+    button.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+    await Promise.resolve();
+    expect(sends).toBe(1);
   } finally {
     keys.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
     dom.window.close();

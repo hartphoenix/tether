@@ -1,4 +1,5 @@
 // The notice the reader and the Folio show when a setup step after a conversion failed (see store-upgrade.ts).
+import { pastableCommand } from "./command";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { readStoreUpgrade, writeStoreUpgrade, type StoreUpgrade } from "../storage/conversion";
@@ -21,7 +22,8 @@ export function setupNotice(record: StoreUpgrade | null, version: string | null)
   const root = runtimeRoot();
   const guides = process.env.TETHER_INSTALL_ROOT ? join(dirname(dirname(root)), "current/docs/guide") : join(root, "docs/guide");
   const read = [...hosts.length ? ["agent-setup.md"] : [], ...paseo ? ["paseo.md"] : []].map(name => tilde(join(guides, name)));
-  const fix = [...hosts.length ? ["run `tether setup`"] : [], ...paseo ? ["reload Tether's plugin in Paseo"] : []].join(", then ");
+  // The agent runs these in a shell where `tether` may not be on PATH: the full path always works.
+  const fix = [...hosts.length ? [`run \`${pastableCommand("setup")}\``] : [], ...paseo ? ["reload Tether's plugin in Paseo"] : []].join(", then ");
   const prompt = `Tether updated${version ? ` to ${version}` : ""} and converted its data from the earlier version. It then tried to ${action}, which failed:
 
 ${failures.map(failure => failure.message).join("\n")}
@@ -30,7 +32,7 @@ Tether and my documents work. The conversion's backup is in ${tilde(backup)}; do
 
 Read ${and(read)}, then ${fix}.
 
-You're done when \`tether doctor\` says everything Tether installs is in place.`;
+You're done when \`${pastableCommand("doctor")}\` says everything Tether installs is in place.`;
   return { summary: `Tether updated, but couldn't ${action}.`, backup: tilde(backup), prompt };
 }
 

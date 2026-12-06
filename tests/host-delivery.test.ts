@@ -24,7 +24,8 @@ async function fixture() {
   await writeFile(path, "# Garden editor\n\nReview this.\n");
   await mkdir(hooks);
   const config = resolveConfig({ profile: "test", runtimeDir: join(directory, "runtime"), configDir: join(directory, "config") });
-  const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string }[] = [], tickets: string[] = [];
+  const sent: { target: { workspaceId: string; surfaceId: string }; text: string; via?: string; agent?: string; afterDraft?: boolean }[] = [], tickets: string[] = [];
+  const focused: { workspaceId: string; surfaceId: string }[] = [];
   const queued: { threadId: string; text: string }[] = [];
   let bridge = true, alive = true, codexDaemon = true, refuse: DeliveryError | undefined, holdTickets = false;
   let blocker: "draft" | "dialog" | undefined;
@@ -45,10 +46,11 @@ async function fixture() {
       if (holdTickets) throw new DeliveryError("held by the test", false);
       const value = await redeem(ticket, "cmux-send");
       if (refuse) throw refuse;
-      sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text, via: value.via, agent: value.agent });
+      sent.push({ target: { workspaceId: value.workspaceId, surfaceId: value.surfaceId }, text: value.text, via: value.via, agent: value.agent, ...(value.afterDraft ? { afterDraft: true } : {}) });
     },
     codexReady: async (pid: number) => { queueChecks++; return pid === 4242 && codexDaemon; },
     codexQueue: async (threadId, text) => { if (refuse) throw refuse; queued.push({ threadId, text }); },
+    focus: async target => { focused.push(target); },
   } });
   await daemon.ready;
   const run = async (args: string[], env: Record<string, string>) => (await runCli(args, { config, env })).response as any;
@@ -72,12 +74,15 @@ async function fixture() {
     return {
       prompt: async (query = "") => { const response = await get(`api/turn-prompt${query}`); return { status: response.status, ...(await response.json() as any) }; },
       turns: async () => (await (await get("api/turns")).json() as any).agents as any[],
+      cancel: async (agentId: string, signalId: string) => (await post("api/turn-cancel", { agentId, signalId })).ok,
+      chatAvailable: async (roleId: string) => (await (await get(`api/agent-chat?${new URLSearchParams({ roleId })}`)).json() as any).available,
+      openChat: async (roleId: string) => (await post("api/agent-chat", { roleId })).ok,
       press: async (agentId: string, request?: string) => { const response = await post("api/turn", { agentId, operationId: crypto.randomUUID(), ...(request === undefined ? {} : { request }) }); expect(response.ok).toBe(true); return await response.json() as any; },
       /** The reader subscribes, as it does when it opens or returns to view. */
       subscribe: async () => { const socket = await readerSocket(daemon, { base, cookie }); await socket.next(event => event.type === "turns"); socket.close(); },
     };
   }
-  return { directory, path, config, daemon, agents, hook, reader, sent, tickets, redeem, grant, queued,
+  return { directory, path, config, daemon, agents, hook, reader, sent, tickets, redeem, grant, queued, focused,
     setCodexDaemon: (value: boolean) => { codexDaemon = value; capability++; },
     setInputBlocker: (value?: "draft" | "dialog") => { blocker = value; },
     observations: () => observations,
@@ -226,6 +231,38 @@ test("embedded Codex reports busy and draft together, waits for input clearance 
     await r.subscribe();
     await until(() => f.sent.length === 1);
     expect(f.observations()).toBeLessThan(8);
+  } finally { await f.close(); }
+});
+
+test("a Go held by unsent text: Cancel cancels it, Go to agent chat focuses the agent, and a second press sends it after the text as one message", async () => {
+  const f = await fixture();
+  const codexHook = (lifecycle: string) => writeFile(join(f.directory, "cmuxterm", "codex-hook-sessions.json"), JSON.stringify({ activeSessionsBySurface: { [SURFACE]: { sessionId: "thread" } },
+    sessions: { thread: { sessionId: "thread", surfaceId: SURFACE, workspaceId: WORKSPACE, agentLifecycle: lifecycle, updatedAt: Date.now() / 1000 - 5, pid: 4242, pidStartSeconds: 1_700_000_000 } } }));
+  try {
+    f.setCodexDaemon(false);
+    f.setInputBlocker("draft");
+    await codexHook("idle");
+    const r = await f.reader(CMUX);
+    await f.agents.cmuxCodex("thread")(["join", handoffOf((await r.prompt()).prompt)]);
+    // Go to agent chat brings the agent's cmux surface to the front.
+    expect(await r.chatAvailable("codex:thread")).toBe(true);
+    expect(await r.openChat("codex:thread")).toBe(true);
+    expect(f.focused).toEqual([{ workspaceId: WORKSPACE, surfaceId: SURFACE }]);
+    // The first press is held by the unsent text; Cancel cancels it and nothing is sent.
+    const first = await r.press("codex:thread");
+    await until(async () => (await r.turns())[0]?.wait?.input === "draft");
+    expect(await r.cancel("codex:thread", first.signalId)).toBe(true);
+    await until(async () => (await r.turns())[0]?.state !== "underway");
+    expect(f.sent).toHaveLength(0);
+    // Pressed, held, then pressed again (the reader's double-click): typed after the text, and sent once.
+    await r.press("codex:thread");
+    await until(async () => (await r.turns())[0]?.wait?.input === "draft");
+    expect(f.sent).toHaveLength(0);
+    await r.press("codex:thread");
+    await until(() => f.sent.length === 1);
+    expect(f.sent[0]).toMatchObject({ via: "type", agent: "codex", afterDraft: true, target: { workspaceId: WORKSPACE, surfaceId: SURFACE } });
+    await Bun.sleep(100);
+    expect(f.sent).toHaveLength(1);
   } finally { await f.close(); }
 });
 

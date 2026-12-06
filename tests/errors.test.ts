@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describeError, errorFacts, CONNECTION_FIX, CONNECTION_MESSAGE, FOLIO_UNAVAILABLE_FIX, FOLIO_UNAVAILABLE_MESSAGE, UNREACHABLE_CODE } from "../src/shared/errors";
+import { describeError, errorFacts, FOLIO_UNAVAILABLE_FIX, FOLIO_UNAVAILABLE_MESSAGE, UNREACHABLE_CODE } from "../src/shared/errors";
 import { startDaemon } from "../src/server/server";
 import { resolveConfig } from "../src/server/config";
 import { controlRequest } from "../src/server/lifecycle";
@@ -21,7 +21,8 @@ test("errors say whether the change applied and whether a retry is safe", () => 
 });
 
 test("only an unreachable service reads as a lost connection", () => {
-  expect(describeError({ code: UNREACHABLE_CODE })).toMatchObject({ category: "connection", message: CONNECTION_MESSAGE });
+  // A page asks why Tether can't be reached instead (service-cause.ts); the table offers nothing to say or do.
+  expect(describeError({ code: UNREACHABLE_CODE })).toEqual({ category: "connection", message: "", actions: [] });
   expect(describeError({ status: 404, code: "file_missing" })).toMatchObject({ category: "file", actions: ["retry", "show-in-folder"] });
   // Permission on the file is a file problem, not the view losing access.
   expect(describeError({ status: 403, code: "file_access_denied" }).category).toBe("file");
@@ -31,12 +32,11 @@ test("only an unreachable service reads as a lost connection", () => {
   // A gateway in front of Tether answers without Tether's code while the service is down.
   for (const status of [502, 503, 504]) expect(describeError({ status, message: "Bad Gateway" }).category).toBe("connection");
   expect(describeError({ status: 500, message: "boom" }).category).toBe("unexpected");
-  expect(describeError({ status: 503, code: "service_stopping" }, "folio").message).toBe(CONNECTION_MESSAGE);
+  expect(describeError({ status: 503, code: "service_stopping" }, "folio").category).toBe("connection");
   // The Folio's list failure is in plain words with what to do, and names no internal cause.
   const folio = describeError({ status: 500, code: "internal_error", message: "boom" }, "folio");
   expect(folio).toMatchObject({ message: FOLIO_UNAVAILABLE_MESSAGE, fix: FOLIO_UNAVAILABLE_FIX, actions: ["retry"] });
   expect(folio.detail).toBeUndefined();
-  expect(describeError({ code: UNREACHABLE_CODE }).fix).toBe(CONNECTION_FIX);
 });
 
 async function service() {

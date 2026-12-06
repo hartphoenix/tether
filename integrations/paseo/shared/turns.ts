@@ -19,6 +19,8 @@ export type HostSignal = HostSubscription & {
   resent?: number;
   /** Optional observed blockers for a pending press. Hosts may omit this. */
   wait?: { agentWorking?: boolean; input?: "draft" | "dialog" };
+  /** Pressed again while unsent text in the agent's prompt held the earlier Go: typed after that text, and sent with it. */
+  withDraft?: true;
   /** A handoff sends a prompt without granting a Go registration. */
   handoff?: boolean;
   create?: { workspaceId: string; templateId?: string };

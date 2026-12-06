@@ -5,7 +5,9 @@ import type { FolioOptions } from './folio';
 import { createReconnectLoop } from './reconnect';
 import { createProgress } from './progress';
 import { answered, responseFailure, type ApiFailure } from './api-error';
-import { describeError } from '../shared/errors';
+import { describeError, DOCTOR_FIX } from '../shared/errors';
+import { serviceCommand } from './service-cause';
+import { renderCommand } from './command-view';
 
 /** The reader supplies only placement; all Folio behavior lives in mountFolio. */
 export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: string) => void, currentDocumentId: string | undefined, persistWidth: (width: number) => Promise<unknown>, onError: (error: unknown) => void) {
@@ -64,16 +66,20 @@ export function mountFolioDrawer(button: HTMLButtonElement, openBrowser: (url: s
     onError: error => {
       if (destroyed || !opened || dispose) return;
       const shown = describeError(error as ApiFailure, 'folio');
+      // Unreachable: the reader around the drawer says why, when it can; the drawer waits, and loads when reopened.
+      if (shown.category === 'connection') { drawer.replaceChildren(createProgress('Waiting for Tether…')); return; }
       const notice = document.createElement('p');
       notice.className = 'tether-notice';
-      notice.textContent = [shown.message, shown.fix].filter(Boolean).join(' ');
+      const doctor = serviceCommand('doctor');
+      notice.textContent = [shown.message, shown.fix, ...doctor ? [DOCTOR_FIX] : []].filter(Boolean).join(' ');
       if (shown.actions.includes('retry')) {
         const retry = document.createElement('button');
         retry.type = 'button';
-        retry.textContent = shown.category === 'connection' ? 'Reconnect' : 'Retry';
+        retry.textContent = 'Retry';
         retry.onclick = () => { drawer.replaceChildren(createProgress('Loading Folio…')); optionsLoad.wake(); };
         notice.append(' ', retry);
       }
+      if (doctor) notice.append(renderCommand(doctor));
       drawer.replaceChildren(notice);
     },
   });

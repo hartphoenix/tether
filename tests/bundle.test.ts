@@ -1,3 +1,4 @@
+import { tetherCommand } from "../src/server/command";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, chmod, lstat, stat, readlink, symlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -87,7 +88,7 @@ test("setup adds Paseo's plugin only while Paseo runs, names the fix when it doe
   try {
     const options: BundleOptions = { ...f.options, installRoot, skip: ["login_item"], hosts: async () => [{ id: "paseo", cli, version: "0.19.0", installed: true, active: false, connected: false }] };
     const paseo = async () => (await reconcileBundle(f.config, "setup", options)).outcomes.find(outcome => outcome.part === "paseo_plugin");
-    expect(await paseo()).toEqual({ part: "paseo_plugin", state: "failed", message: "Paseo: Couldn't reach Paseo; it may not be running. Open Paseo, then run tether setup again." });
+    expect(await paseo()).toEqual({ part: "paseo_plugin", state: "failed", message: `Paseo: Couldn't reach Paseo; it may not be running. Open Paseo, then run ${tetherCommand("setup")} again.` });
     await writeFile(join(bin, "running"), "");
     expect(await paseo()).toMatchObject({ state: "changed", message: "Added the Tether plugin to Paseo. Tested with Paseo 0.18.2 and 0.19.1; detected 0.19.0. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether." });
     expect(await paseo()).toMatchObject({ state: "ok" });
@@ -113,7 +114,7 @@ test("setup repairs each thing doctor names", async () => {
   for (const [part, state, breakIt] of breakages) {
     await breakIt();
     const { differences } = await f.doctor();
-    expect(differences.find(item => item.part === part), `${part} ${state}`).toMatchObject({ state, message: expect.stringContaining("Run tether setup") });
+    expect(differences.find(item => item.part === part), `${part} ${state}`).toMatchObject({ state, message: expect.stringContaining(`Run ${tetherCommand("setup")}`) });
     await reconcileBundle(f.config, "setup", f.options);
     expect((await f.doctor()).differences, `${part} ${state} after setup`).toEqual([]);
   }
@@ -144,7 +145,7 @@ test("doctor reports available, set up, connected and differing host states", as
   await writeFile(join(f.config.configDir, "host-contacts.json"), JSON.stringify({ claude: "2026-11-18T12:00:00.000Z" }));
   expect(await hostStates()).toEqual({ claude: "connected", codex: "set_up" });
   f.hosts.state.claude.enabled = false;
-  expect((await f.doctor()).hosts.find(item => item.host === "claude")).toMatchObject({ state: "differs", differences: ["Claude Code: The Tether plugin is turned off. Run tether setup to fix it."] });
+  expect((await f.doctor()).hosts.find(item => item.host === "claude")).toMatchObject({ state: "differs", differences: [`Claude Code: The Tether plugin is turned off. Run ${tetherCommand("setup")} to fix it.`] });
 });
 
 test("doctor and uninstall read a signed-in Codex's plugin without waiting on its remote catalog", async () => {
@@ -236,7 +237,7 @@ test("a Codex connected the older way moves to the plugin, and one without plugi
   await writeFile(toml, 'model = "test"\n[mcp_servers.tether]\nurl = "http://127.0.0.1:1/mcp"\n[mcp_servers.other]\nurl = "https://example.com"\n');
   await mkdir(f.config.configDir, { recursive: true });
   await writeFile(join(f.config.configDir, "harness-plugins.json"), '{"codex":"direct"}');
-  expect((await f.doctor()).differences.find(item => item.part === "codex_plugin")?.message).toBe("Codex: Tether is connected the older way, without its plugin. Run tether setup to fix it.");
+  expect((await f.doctor()).differences.find(item => item.part === "codex_plugin")?.message).toBe(`Codex: Tether is connected the older way, without its plugin. Run ${tetherCommand("setup")} to fix it.`);
   // An update leaves an older connection alone.
   await reconcileBundle(f.config, "update", f.options);
   expect(f.hosts.state.codex.installed).toBe(false);
@@ -248,7 +249,7 @@ test("a Codex connected the older way moves to the plugin, and one without plugi
   const g = await fakeHome();
   g.hosts.state.codex.plugins = false; g.hosts.state.codex.cliVersion = "0.150.0";
   const { outcomes } = await reconcileBundle(g.config, "setup", g.options);
-  expect(outcomes.find(outcome => outcome.part === "codex_plugin")).toMatchObject({ state: "failed", message: `Codex: This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.` });
+  expect(outcomes.find(outcome => outcome.part === "codex_plugin")).toMatchObject({ state: "failed", message: `Codex: This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run ${tetherCommand("setup")}.` });
   expect(g.hosts.state.claude.installed).toBe(true);
   expect(await Bun.file(join(g.config.configDir, "harness-plugins.json")).json()).toEqual({ claude: "plugin" });
 

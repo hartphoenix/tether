@@ -26,8 +26,15 @@ type BrowserRegistration = { browserId: string; workspaceId: string; webContents
 declare const window: { paseoDesktop?: { browser?: { registerAttachedBrowser?: (input: BrowserRegistration) => unknown } } } | undefined;
 
 type Container = { appendChild(guest: Guest): unknown };
-/** "refused": Tether sent a ticket launch, so the view says why and does not retry. */
-export type FolioViewState = "loading" | "ready" | "failed" | "refused";
+/**
+ * "refused": Tether sent a ticket launch, so the view says why and does not retry.
+ * When loading stops failing, the view says why Tether can't be reached (requirement change 36): "quit" offers
+ * Start Tether, "unresponsive" offers Restart Tether, and "waiting" keeps the ring, with no instruction, until the
+ * pane is shown again. "failed" is any other failure, with Tether running.
+ */
+export type FolioViewState = "loading" | "ready" | "failed" | "refused" | "quit" | "unresponsive" | "waiting";
+export type ServiceAction = "status" | "start" | "restart";
+type ServiceCause = "running" | "quit" | "unresponsive" | "unknown";
 /** Begins each panel's refusal text. */
 export const refusedLaunchText = "Tether in Paseo needs a current Tether on macOS";
 /** Folio sessions live under `/r/`, reader sessions under `/s/`. */
@@ -50,6 +57,8 @@ type MountOptions = {
   loadTimeoutMs?: number;
   /** Waits before each automatic retry of a failed load; phase B's one-shot terms unless a test shortens them. */
   retryDelaysMs?: readonly number[];
+  /** Asks the plugin why Tether can't be reached, or starts or restarts it; also answers the loaded page's requests. */
+  service?: (action: ServiceAction) => Promise<ServiceCause>;
 };
 const isSessionPath = (path: string, kind: ViewKind) => isViewPath(path, kind === "reader" ? "document" : "recents");
 
@@ -177,11 +186,23 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     let stopWriter = () => {};
     // Reader pages ask for Paseo's theme on this per-mount channel; only Tether's own page receives it.
     const themeChannel = kind === "reader" ? `tether:paseo-theme:${crypto.randomUUID()}:` : undefined;
+    // The page asks why Tether can't be reached, and for Start or Restart, on this per-mount channel.
+    const serviceChannel = options.service ? `tether:service:${crypto.randomUUID()}:` : undefined;
+    let serviceRequest: Promise<void> | undefined;
+    const answerService = (action: ServiceAction) => {
+      // Identical work never stacks: a request while one runs joins it.
+      serviceRequest ??= options.service!(action).catch((): ServiceCause => "unknown").then(cause => {
+        serviceRequest = undefined;
+        if (!live() || !guest?.executeJavaScript) return;
+        try { void guest.executeJavaScript(`window.__tetherService = ${JSON.stringify({ cause })}; window.dispatchEvent(new Event("tether-service"));`).catch(() => {}); }
+        catch { /* A destroyed guest has no page to tell. */ }
+      });
+    };
     const sendHostState = () => {
       if (!live() || !domReady || !finalUrl || !guest?.executeJavaScript) return;
       // Only whether the panel shows the page, and Paseo's theme for a reader. The page hears of changes over its own socket.
       const writer = themeChannel ? paseoThemeWriter() : undefined;
-      const payload = JSON.stringify({ visible, ...(writer ? { paseoTheme: { channel: themeChannel, writer } } : {}) });
+      const payload = JSON.stringify({ visible, ...(writer ? { paseoTheme: { channel: themeChannel, writer } } : {}), ...(serviceChannel ? { service: serviceChannel } : {}) });
       if (payload === lastHostState) return;
       lastHostState = payload;
       const retryOnNextState = () => { if (lastHostState === payload) lastHostState = ""; };
@@ -209,10 +230,16 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       // obtain new authority.
       retrySession = committedUrl ?? cached ?? directUrl;
       stop();
-      // A hidden pane retries when shown again; after the last retry the failure shows with its manual retry.
+      // A hidden pane retries when shown again; after the last retry the view says why Tether can't be reached.
       retryPending = retries < retryDelays.length;
-      options.onState(retryPending ? "loading" : "failed");
-      scheduleRetry();
+      if (retryPending) { options.onState("loading"); scheduleRetry(); return; }
+      if (!options.service) { options.onState("failed"); return; }
+      void options.service("status").catch((): ServiceCause => "unknown").then(cause => {
+        if (disposed || stopAttempt !== stop) return;
+        // Can't tell: keep waiting, and try again when the pane is shown again.
+        if (cause === "unknown") { retries = 0; retryPending = true; options.onState("waiting"); return; }
+        options.onState(cause === "running" ? "failed" : cause);
+      });
     };
     const refuse = () => {
       if (!live()) return;
@@ -270,6 +297,11 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
             // bypassing Paseo's mutable menu gate; never retry an uncertain insertion.
             try { void Promise.resolve(guest?.paste?.()).catch(() => {}); }
             catch { /* A destroyed guest cannot accept a paste. */ }
+            return;
+          }
+          if (live() && domReady && committedUrl === finalUrl && serviceChannel && event.message?.startsWith(serviceChannel)) {
+            const action = event.message.slice(serviceChannel.length);
+            if (action === "status" || action === "start" || action === "restart") answerService(action);
             return;
           }
           if (live() && domReady && committedUrl === finalUrl && themeChannel && event.message?.startsWith(themeChannel)) {

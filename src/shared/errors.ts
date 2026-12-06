@@ -14,13 +14,23 @@ export type Failure = { status?: number; code?: string; message?: string };
 /** A request that never reached the service, or whose answer never arrived. */
 export const UNREACHABLE_CODE = "transport_unavailable";
 
-/** Shown once reconnecting has stopped (phase B, "Retries"); while it retries, a page shows only its loading animation. */
-export const CONNECTION_MESSAGE = "Tether isn't responding.";
-export const CONNECTION_FIX = "Choose Reconnect. If that doesn't work, Tether may have stopped: open Terminal, type tether and press Return, then choose Reconnect again. If it still doesn't connect, type tether doctor in Terminal to find the problem.";
+/**
+ * When Tether can't be reached, a page says why only when it knows (requirement change 36). In Paseo the plugin
+ * asks `tether daemon status` and offers Start or Restart; elsewhere only a quit is known, from the service as it
+ * stops, and the fix is in Terminal. Otherwise the page keeps its loading animation and says nothing.
+ */
+export const QUIT_MESSAGE = "Tether is stopped.";
+/** Outside Paseo: the command follows, with a Copy button. */
+export const QUIT_TERMINAL_FIX = "It starts again by itself when you next log in, if its login item is on. To start it now, open Terminal, paste this command and press Return:";
+export const UNRESPONSIVE_MESSAGE = "Tether isn't responding.";
+export const START_ACTION = "Start Tether";
+export const RESTART_ACTION = "Restart Tether";
 export const ACCESS_MESSAGE = "This view no longer has access. Reopen it from Tether.";
 export const UNEXPECTED_MESSAGE = "Tether couldn't display this document.";
 export const FOLIO_UNAVAILABLE_MESSAGE = "Tether couldn't list your documents.";
-export const FOLIO_UNAVAILABLE_FIX = "Choose Retry. If that doesn't work, type tether doctor in Terminal to find the problem.";
+export const FOLIO_UNAVAILABLE_FIX = "Choose Retry.";
+/** Follows a fix when the page knows the command; the command follows it, with a Copy button. */
+export const DOCTOR_FIX = "If that doesn't work, paste this command in Terminal to find the problem:";
 /** The service answers, but listing the Folio's files outlasted every try. */
 export const FOLIO_SLOW_MESSAGE = "Tether is taking too long to list your documents.";
 export const FOLIO_SLOW_FIX = "Choose Retry. If that doesn't work, choose Restart service in the Folio menu, then choose Retry again.";
@@ -55,7 +65,8 @@ export function errorCategory(failure: Failure): ErrorCategory {
  */
 export function describeError(failure: Failure, subject: "document" | "folio" = "document"): { category: ErrorCategory; message: string; detail?: string; fix?: string; actions: ErrorAction[] } {
   const category = errorCategory(failure);
-  if (category === "connection") return { category, message: CONNECTION_MESSAGE, fix: CONNECTION_FIX, actions: ["retry"] };
+  // A page asks why Tether can't be reached instead (see QUIT_MESSAGE); there is nothing to say here.
+  if (category === "connection") return { category, message: "", actions: [] };
   if (category === "access") return { category, message: ACCESS_MESSAGE, actions: [] };
   if (category === "file") return { category, message: fileMessages[failure.code!]!, actions: ["retry", "show-in-folder"] };
   if (category === "conflict") return { category, message: failure.message ?? "", actions: [] };

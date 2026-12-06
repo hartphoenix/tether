@@ -275,6 +275,12 @@ export async function cmuxInputBlocker(config: TetherConfig, target: { workspace
   throw new CmuxBridgeError("invalid_response", "The cmux bridge returned an invalid input state.", 502);
 }
 
+/** Bring an agent's cmux surface to the front. */
+export async function focusCmuxSurface(config: TetherConfig, target: { workspaceId: string; surfaceId: string }): Promise<void> {
+  const response = await bridgeRequest(config, "/focus", target);
+  if (!response.ok) throw await bridgeIssue(response, "Could not show the agent's terminal.");
+}
+
 export async function stopCmuxBridge(config: TetherConfig): Promise<void> {
   const current = await readCmuxBridge(config);
   if (!current) return;

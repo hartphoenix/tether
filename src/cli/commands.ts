@@ -1,4 +1,4 @@
-export const usageText = "Usage: tether <command> [arguments] [flags]\nRun `tether <command> --help` for command-specific help. Agent commands also take --agent <id>, when Tether issued you one, and --json for the whole result.";
+export const usageText = `Usage: ${tetherCommand("<command> [arguments] [flags]")}\nRun \`${tetherCommand("<command> --help")}\` for command-specific help. Agent commands also take --agent <id>, when Tether issued you one, and --json for the whole result.`;
 
 export class CliUsageError extends Error {
   constructor(message = usageText) {
@@ -11,6 +11,7 @@ export function usage(message?: string): never {
   throw new CliUsageError(message ? `${message} ${usageText}` : usageText);
 }
 
+import { tetherCommand } from "../server/command";
 import { removedCommand, unknownArgument, verbFlags, verbs, words, type Verb } from "../shared/operations";
 
 type FlagSpec = { value?: true };
@@ -55,6 +56,8 @@ export const commandSpecs: Record<string, CommandSpec> = {
   recents: { name: "recents", usage: "tether recents [--url] [--host auto|browser|cmux|paseo] [--focus|--no-focus]", min: 0, max: 0, flags: { ...focusFlags, "--url": {} } },
   "daemon.status": { name: "daemon.status", usage: "tether daemon status", min: 0, max: 0 },
   "daemon.stop": { name: "daemon.stop", usage: "tether daemon stop", min: 0, max: 0 },
+  "daemon.start": { name: "daemon.start", usage: "tether daemon start", min: 0, max: 0 },
+  "daemon.restart": { name: "daemon.restart", usage: "tether daemon restart", min: 0, max: 0 },
   "cmux.status": { name: "cmux.status", usage: "tether cmux status", min: 0, max: 0 },
   "paseo.chat": { name: "paseo.chat", usage: "tether paseo chat <json-file|->", min: 1, max: 1 },
   "paseo.theme": { name: "paseo.theme", usage: "tether paseo theme <client-id> <theme-id|unknown>", min: 2, max: 2 },
@@ -92,7 +95,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
   const spec = commandSpecs[prefix.name];
   if (!spec) {
     const [first = "", second = ""] = argv;
-    throw new CliUsageError(removedCommand(`${first}.${second}`, "cli") ?? removedCommand(first, "cli") ?? "Tether has no such command. Run tether --help for its commands.");
+    throw new CliUsageError(removedCommand(`${first}.${second}`, "cli") ?? removedCommand(first, "cli") ?? `Tether has no such command. Run ${tetherCommand("--help")} for its commands.`);
   }
   const verb = verbs.find(item => item.name === spec.name);
   try {

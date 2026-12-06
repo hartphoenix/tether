@@ -11,7 +11,7 @@ export interface ChromeControlsOptions {
 }
 
 export interface ChromeControls {
-  setNotice(message: string, timeout?: number, actions?: readonly NoticeAction[]): number;
+  setNotice(message: string, timeout?: number, actions?: readonly NoticeAction[], command?: HTMLElement): number;
   clearNotice(token: number): void;
   setZoom(scale: number): void;
   getZoom(): number;

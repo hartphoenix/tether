@@ -96,13 +96,15 @@ echo "Installed Tether: $destination"
 case ":$PATH:" in *":$bin_directory:"*) ;; *) echo "To use tether in this shell: export PATH=\"$bin_directory:\$PATH\"" ;; esac
 # An update's report, including the Paseo plugin's reload, came from update-agent-skills.js above.
 if [ "$first_install" = 0 ]; then exit 0; fi
+# Commands this script names: by name when the command directory is on PATH, in full otherwise.
+case ":$PATH:" in *":$bin_directory:"*) setup_command="tether setup" ;; *) setup_command="$bin_directory/tether setup" ;; esac
 # Setup reports what it changed; one failed part never stops the rest or this installation.
 setup_output=$("$install_root/current/tether" setup) || true
 "$destination/runtime/bun" --no-env-file -e '
 const [raw, guideFile] = process.argv.slice(1);
 let result; try { result = JSON.parse(raw.trim().split("\n").at(-1)); } catch {}
 if (result?.ok) { console.log(["", ...result.data.report, "", result.data.next].join("\n")); await Bun.write(guideFile, result.data.path); }
-else console.log(`\nSetup did not finish: ${result?.error?.message ?? "it gave no result"}\nRun tether setup to finish.`);' "$setup_output" "$scratch/guide"
+else console.log(`\nSetup did not finish: ${result?.error?.message ?? "it gave no result"}\nTo finish, run: ${process.argv[3]}`);' "$setup_output" "$scratch/guide" "$setup_command"
 if [ "$open_guide" = 1 ] && [ -s "$scratch/guide" ]; then
   "$install_root/current/tether" open "$(cat "$scratch/guide")" >/dev/null 2>&1 || echo "Open the guide: $(cat "$scratch/guide")"
 fi

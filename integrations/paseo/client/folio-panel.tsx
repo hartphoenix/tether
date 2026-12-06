@@ -4,9 +4,10 @@ import { themedLaunch, intentBrowserUrl } from "./theme-sync";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useTetherSettings } from "./use-tether-settings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { ackRpc, folioViewRpc, type TetherSettings } from "../shared/contracts";
+import { ackRpc, folioViewRpc, serviceRpc, type TetherSettings } from "../shared/contracts";
+import { ServiceState } from "./service-state";
 import { FolioList } from "./folio-list";
 import { lendOpener, useTetherState } from "./state";
 import { isDesktop } from "./web";
@@ -14,6 +15,8 @@ import { folioViewKey, mountFolioWebview, refusedLaunchText, type FolioViewState
 
 function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorkspacePanelProps & { settings: TetherSettings; cacheKey: string; generation: string }) {
   const launch = useRpc(folioViewRpc);
+  const serviceRequest = useRpc(serviceRpc);
+  const service = useMemo(() => async (action: "status" | "start" | "restart") => (await serviceRequest({ action, generation })).cause, [serviceRequest, generation]);
   const [attempt, setAttempt] = useState(0);
   const themeReady = useThemeReport(props);
   const container = useRef<View>(null);
@@ -38,16 +41,18 @@ function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorks
           return { ...result, url: url.href };
         },
         onState: setState,
+        service,
         onOpenBrowser: url => { void props.navigation?.openBrowser?.({ url, workspaceId }); },
       });
     }, () => { clearTimeout(timer); if (!disposed) setState("failed"); });
     return () => { disposed = true; clearTimeout(timer); cleanup(); };
-  }, [cacheKey, workspaceId, tetherPath, profile, launch, attempt, generation]);
+  }, [cacheKey, workspaceId, tetherPath, profile, launch, attempt, generation, service]);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       {state === "loading" ? <Text style={{ color: theme.colors.foregroundMuted, padding: 12 }}>Loading Folio…</Text> : null}
-      <View ref={container} style={{ flex: 1, display: state === "failed" || state === "refused" ? "none" : "flex" }} />
+      <View ref={container} style={{ flex: 1, display: state === "ready" || state === "loading" ? "flex" : "none" }} />
+      {state === "quit" || state === "unresponsive" || state === "waiting" ? <ServiceState state={state} theme={theme} service={service} onDone={() => setAttempt(value => value + 1)} /> : null}
       {state === "refused" ? <>
         <Text style={{ color: theme.colors.foregroundMuted, padding: 10 }}>{refusedLaunchText}, so the full Folio can't open here.</Text>
         <FolioList {...props} />

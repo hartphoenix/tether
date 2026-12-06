@@ -542,3 +542,23 @@ test("a failed load retries on its own while showing that it is loading, then st
   expect(view.states).toHaveLength(6);
   view.dispose();
 });
+
+test("a load that keeps failing asks why Tether can't be reached, and each cause has its state", async () => {
+  const expected = { quit: "quit", unresponsive: "unresponsive", unknown: "waiting", running: "failed" } as const;
+  for (const [cause, state] of Object.entries(expected)) {
+    const asked: string[] = [];
+    const view = mount({ cacheKey: `cause-${cause}`, launch: async () => { throw new Error("Tether didn't answer"); },
+      service: async action => { asked.push(action); return cause as keyof typeof expected; } });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(view.states.at(-1)).toBe(state);
+    expect(asked).toEqual(["status"]);
+    view.dispose();
+  }
+});
+
+test("a status check that fails reads as can't tell, so the view waits", async () => {
+  const view = mount({ cacheKey: "cause-throws", launch: async () => { throw new Error("Tether didn't answer"); }, service: async () => { throw new Error("plugin gone"); } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(view.states.at(-1)).toBe("waiting");
+  view.dispose();
+});

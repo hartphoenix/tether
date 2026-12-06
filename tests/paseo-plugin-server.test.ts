@@ -173,3 +173,44 @@ test("while settings aren't ready, a pump that already has that state waits for 
   expect((await waiting).connection).not.toBeNull();
   await server.cleanup();
 });
+
+test("the service RPC names each cause from a stand-in tether, and Start and Restart run their commands", async () => {
+  const { mkdtemp, writeFile, readFile, rm, chmod } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const directory = await mkdtemp("/tmp/tether-service-rpc-");
+  try {
+    const tether = join(directory, "tether");
+    // `daemon status` answers from the state file; `daemon start` and `restart` leave it running.
+    await writeFile(tether, `#!/bin/sh
+dir=$(dirname "$0"); echo "$*" >> "$dir/calls"
+answer() { echo "{\\"protocol\\":1,\\"ok\\":true,\\"command\\":\\"daemon.$1\\",\\"data\\":$2}"; }
+case "$2" in start|restart) echo running > "$dir/state"; answer "$2" '{"running":true}'; exit 0;; esac
+case "$(cat "$dir/state")" in
+  quit) answer status '{"running":false,"quit":true}';;
+  stopped) answer status '{"running":false,"quit":false}';;
+  busy) answer status '{"running":true,"controlIssue":{"code":"control_failed"}}';;
+  hung) echo '{"protocol":1,"ok":false,"command":"daemon.status","error":{"code":"daemon_unreachable","message":"x"}}'; exit 1;;
+  running) answer status '{"running":true}';;
+  *) echo 'not json';;
+esac
+`);
+    await chmod(tether, 0o755);
+    const server = setup(async () => ({ status: "ready", values: { ...values, tetherPath: tether } }));
+    const { connection } = await server.pump();
+    const cause = async (state: string, action = "status") => {
+      await writeFile(join(directory, "state"), state);
+      return (await server.call("service", { action, generation: connection.generation })).cause;
+    };
+    expect(await cause("quit")).toBe("quit");
+    expect(await cause("hung")).toBe("unresponsive");
+    expect(await cause("busy")).toBe("unresponsive");
+    expect(await cause("running")).toBe("running");
+    // A stopped service that wasn't quit, or an answer that can't be read, can't be told from a passing outage.
+    expect(await cause("stopped")).toBe("unknown");
+    expect(await cause("broken")).toBe("unknown");
+    await writeFile(join(directory, "calls"), "");
+    expect(await cause("quit", "start")).toBe("running");
+    expect(await cause("hung", "restart")).toBe("running");
+    expect((await readFile(join(directory, "calls"), "utf8")).trim().split("\n")).toEqual(["daemon start", "daemon status", "daemon restart", "daemon status"]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

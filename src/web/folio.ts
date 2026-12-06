@@ -15,6 +15,8 @@ import { createSetupNotice, type SetupNotice } from "./setup-notice";
 import { readerEvents, type ReaderEvent } from "./reader-events";
 import { createReconnectLoop } from "./reconnect";
 import { createProgress, setProgressStatus } from "./progress";
+import { createOutage, noteCommand, noteQuit, serviceCommand, type CauseNotice } from "./service-cause";
+import { renderCommand } from "./command-view";
 import { renderRelaunchNotice } from "./relaunch-notice";
 import { contrastRatio } from "../shared/themes";
 
@@ -29,7 +31,7 @@ import type {
 } from "../recents/registry";
 
 import type { FolioSnapshot } from "../recents/service";
-import { CONNECTION_MESSAGE, FOLIO_SLOW_FIX, FOLIO_SLOW_MESSAGE, FOLIO_UNAVAILABLE_FIX, describeError, errorCategory } from "../shared/errors";
+import { DOCTOR_FIX, FOLIO_SLOW_FIX, FOLIO_SLOW_MESSAGE, FOLIO_UNAVAILABLE_FIX, describeError, errorCategory } from "../shared/errors";
 import { answered, responseFailure } from "./api-error";
 import type { folioTheme } from "./folio-page";
 type Preferences = ReturnType<typeof folioTheme> & {
@@ -40,6 +42,8 @@ type Preferences = ReturnType<typeof folioTheme> & {
 };
 type Snapshot = FolioSnapshot & {
   listenerCollision?: string;
+  /** The setup command the collision notice names, to copy. */
+  listenerCollisionCommand?: string;
   instanceId?: string;
   preferences?: Preferences;
   hostUpdates?: boolean;
@@ -200,7 +204,10 @@ export function mountFolio(
   let listState: "idle" | "busy" | "failed" = "idle";
   /** Why the files or the socket stopped trying; shown until they succeed or the user retries. */
   let listFailure: ActionError | undefined, connectionFailure: ActionError | undefined;
-  const working = () => listState === "busy" || socketState === "connecting" || socketState === "retrying" || awaitingFolio;
+  /** While Tether can't be reached: why, when the page or Paseo knows (shown as a notice), else the ring's status line. */
+  let outageNotice: CauseNotice | undefined, outageRing: string | undefined;
+  // A known cause stays on screen while retrying continues, without the ring beside it.
+  const working = () => !outageNotice && (outageRing !== undefined || listState === "busy" || socketState === "connecting" || socketState === "retrying" || awaitingFolio);
   const listProgress = createProgress("Loading documents");
   listProgress.classList.add("folio-list-progress");
   const headerProgress = createProgress("Loading");
@@ -457,6 +464,7 @@ export function mountFolio(
       true,
       $<HTMLButtonElement>("#check-updates"),
       $<HTMLButtonElement>("#update-package"),
+      args => { const command = serviceCommand(args); return command ? renderCommand(command) : undefined; },
     );
     disposers.push(() => notice.dispose());
   }
@@ -717,6 +725,13 @@ export function mountFolio(
               return result;
             },
             agentMenu: (id, x, y) => agentMenu.open(id, x, y, file.id),
+            held: {
+              cancel: async (agentId, signalId) => { await jsonPost("turn-cancel", { agentId, signalId, documentId: file.id }); refreshList(); },
+              chat: {
+                available: async roleId => (await (await fetch(`${api}/agent-chat?${new URLSearchParams({ roleId, documentId: file.id })}`, { signal: lifecycle.signal })).json()).available === true,
+                open: async roleId => { await jsonPost("agent-chat", { roleId, documentId: file.id }); },
+              },
+            },
             notice: setStatus,
           });
           agentControls.set(file.id, controls);
@@ -812,6 +827,7 @@ export function mountFolio(
     }
     const collision = $("#listener-collision");
     collision.textContent = snapshot.listenerCollision ?? "";
+    if (snapshot.listenerCollision && snapshot.listenerCollisionCommand) collision.append(renderCommand(snapshot.listenerCollisionCommand));
     collision.hidden = !snapshot.listenerCollision;
     if (snapshot.sequence < lastSequence) return;
     lastSequence = snapshot.sequence;
@@ -890,7 +906,11 @@ export function mountFolio(
     onError: cause => {
       if (lifecycle.signal.aborted) return;
       listState = "failed";
-      listFailure = failure(cause);
+      const error = failure(cause);
+      // Unreachable is an outage; a list that timed out while the socket is open is a slow Tether.
+      const slow = (error.cause as Error | undefined)?.name === "TimeoutError" && socketState === "open";
+      if (errorCategory(error) === "connection" && !slow) outage.stopped();
+      else listFailure = error;
       showProblem();
       showWork();
     },
@@ -1596,12 +1616,12 @@ export function mountFolio(
   const showWork = () => {
     if (lifecycle.signal.aborted) return;
     headerProgress.hidden = !working() || (!loaded && !caps.settingsOnly);
-    const status = socketState === "retrying" ? "Reconnecting to Tether…"
+    const status = outageRing ?? (socketState === "retrying" ? "Reconnecting to Tether…"
       : caps.settingsOnly && !retentionKnown ? "Loading the archive setting…"
       : !loaded ? "Loading documents…"
       : listState === "busy" ? "Updating documents…"
       : socketState === "connecting" ? "Connecting to Tether…"
-      : "Checking files…";
+      : "Checking files…");
     setProgressStatus(listProgress, status);
     setProgressStatus(headerProgress, status);
     // Settings show it beside what is still loading: the archive setting, until it arrives.
@@ -1610,33 +1630,54 @@ export function mountFolio(
     else list.setAttribute("aria-busy", String(working()));
   };
   /** What stopped, in plain words, then what to do, with one action that tries again. Loaded rows stay usable. */
+  const outage = createOutage(view => {
+    outageNotice = view.notice; outageRing = view.ring;
+    showProblem(); showWork();
+  }, () => { connection.wake(); if (listState === "failed") listLoop.wake(); });
+  disposers.push(() => outage.dispose());
+  /** What stopped, in plain words, then what to do, with one action. Loaded rows stay usable. */
   const showProblem = () => {
     if (lifecycle.signal.aborted) return;
     const problem = connectionFailure ?? listFailure;
-    freshness.hidden = !problem;
-    if (!problem) { freshness.replaceChildren(); return; }
+    freshness.hidden = !outageNotice && !problem;
+    freshness.replaceChildren();
+    const stale = (access: boolean) => loaded && !access ? " The documents shown may be out of date." : "";
+    const button = (label: string, run: () => void) => {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.textContent = label;
+      action.onclick = () => { if (viewIsVisible()) run(); };
+      freshness.append(" ", action);
+    };
+    if (outageNotice) {
+      freshness.append([outageNotice.message + stale(false), outageNotice.fix].filter(Boolean).join(" "));
+      if (outageNotice.command) freshness.append(renderCommand(outageNotice.command));
+      if (outageNotice.action) button(outageNotice.action.label, outageNotice.action.run);
+      return;
+    }
+    if (!problem) return;
     const shown = describeError(problem, "folio");
-    const slow = shown.category === "connection" && socketState === "open" && (problem.cause as Error | undefined)?.name === "TimeoutError";
+    // A connection failure reaches here only as a list that timed out while Tether otherwise answers.
+    const slow = shown.category === "connection";
     const message = slow ? FOLIO_SLOW_MESSAGE : shown.message;
     const fix = slow ? (caps.serviceControls ? FOLIO_SLOW_FIX : FOLIO_UNAVAILABLE_FIX) : shown.fix;
-    const stale = loaded && shown.category !== "access" ? " The documents shown may be out of date." : "";
-    freshness.replaceChildren([message + stale, fix].filter(Boolean).join(" "));
-    if (!shown.actions.includes("retry")) return;
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.textContent = message === CONNECTION_MESSAGE ? "Reconnect" : "Retry";
-    retry.onclick = () => {
-      if (!viewIsVisible()) return;
+    // When Tether couldn't list them, its doctor can say why; the page names the command in full, to copy.
+    const doctor = !slow && fix === FOLIO_UNAVAILABLE_FIX ? serviceCommand("doctor") : undefined;
+    freshness.append([message + stale(shown.category === "access"), fix, ...doctor ? [DOCTOR_FIX] : []].filter(Boolean).join(" "));
+    if (doctor) freshness.append(renderCommand(doctor));
+    if (slow || shown.actions.includes("retry")) button("Retry", () => {
       const reconnect = connectionFailure !== undefined, relist = listFailure !== undefined;
       connectionFailure = listFailure = undefined;
       showProblem();
       if (reconnect) connection.wake();
       if (relist) listLoop.wake();
-    };
-    freshness.append(" ", retry);
+    });
   };
   const receive = (event: ReaderEvent) => {
     if (event.type === "folio") { awaitingFolio = false; accept(event.snapshot); showWork(); }
+    else if (event.type === "quit") noteQuit();
+    // A failure shown before the command was known gains it now.
+    else if (event.type === "service") { noteCommand(event.command); showProblem(); }
     else if (event.type === "preferences") applyTheme(event.preferences as Preferences);
     else if (event.type === "updates") { updates?.receive(event.status); setupNotice?.render((event.status as { setupNotice?: SetupNotice | null } | undefined)?.setupNotice); }
     else if (event.type === "error") throw Object.assign(new Error(event.error.message), { status: event.status, code: event.error.code, details: event.error.details });
@@ -1661,6 +1702,8 @@ export function mountFolio(
           socketState = "open";
           awaitingFolio = true;
           connectionFailure = undefined;
+          outage.connected();
+          outageNotice = outageRing = undefined;
           showProblem();
           showWork();
           if (previewing !== null) void preview(previewing).catch(() => {});
@@ -1668,11 +1711,12 @@ export function mountFolio(
         receive,
       });
     },
-    onRetrying: () => { socketState = "retrying"; awaitingFolio = false; showWork(); },
+    onRetrying: () => { socketState = "retrying"; awaitingFolio = false; showWork(); outage.retrying(); },
     onError: (cause) => {
       if (lifecycle.signal.aborted) return;
       socketState = "stopped";
       awaitingFolio = false;
+      if (errorCategory(failure(cause)) === "connection") { showWork(); outage.stopped(); return; }
       connectionFailure = failure(cause);
       if (errorCategory(connectionFailure) === "access") { verified = false; render(); }
       showProblem();

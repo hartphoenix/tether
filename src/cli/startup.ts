@@ -1,3 +1,4 @@
+import { tetherCommand } from "../server/command";
 import { lstat, mkdir, readFile, rename, unlink, writeFile, rm, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
@@ -26,7 +27,7 @@ export async function cmuxStartupStatus(config: TetherConfig, options: StartupOp
   const wired = name === "bash" ? !!files[0]?.wired && !!files.slice(1).find(file => file.exists)?.wired : files.some(file => file.wired);
   const disabled = await exists(join(config.configDir, "startup-disabled"));
   const issue = disabled ? "cmux_startup_disabled" : !installed ? "cmux_hook_missing" : !wired ? "cmux_hook_not_wired" : undefined;
-  return { installed, wired, disabled, files, hook: cmuxHookPath(config), shellLine: hookLine(config), ...(issue ? { issue: { code: issue, message: disabled ? "Automatic startup is explicitly disabled." : "Automatic cmux attachment is not activated. Run tether cmux setup with permission to configure the shell." } } : {}) };
+  return { installed, wired, disabled, files, hook: cmuxHookPath(config), shellLine: hookLine(config), ...(issue ? { issue: { code: issue, message: disabled ? "Automatic startup is explicitly disabled." : `Automatic cmux attachment is not activated. Run ${tetherCommand("cmux setup")} with permission to configure the shell.` } } : {}) };
 }
 
 /** Explicit cmux-only provisioning for packaged installations and source checkouts.
@@ -54,7 +55,7 @@ export async function startupStatus(config: TetherConfig, options: StartupOption
   const loaded = (await command(["/bin/launchctl", "print", managed ? jobTarget(config) : `gui/${process.getuid!()}/${startupLabel(config)}`])).code === 0;
   const [daemon, cmux] = await Promise.all([statusDaemon(config), cmuxBridgeStatus(config)]);
   // If the Tether background item is disabled, launchd may skip the login job.
-  const issue = enabled && !loaded ? { code: "login_job_not_loaded", message: "Login startup is enabled but macOS did not load it. In System Settings > General > Login Items & Extensions > Allow in the Background, turn on \"tether\", then run `tether startup enable`." } : undefined;
+  const issue = enabled && !loaded ? { code: "login_job_not_loaded", message: `Login startup is enabled but macOS did not load it. In System Settings > General > Login Items & Extensions > Allow in the Background, turn on "tether", then run \`${tetherCommand("startup enable")}\`.` } : undefined;
   return { integration: await cmuxStartupStatus(config, options), enabled, loaded, registration, ...(issue ? { issue } : {}), plist, log: startupLogPath(config), hook: cmuxHookPath(config), hookInstalled: await exists(cmuxHookPath(config)), shellLine: hookLine(config),
     daemon: { running: daemon.running, pid: daemon.pid }, cmux: { attached: cmux.callbackPlacementReady, ...(cmux.issue ? { issue: cmux.issue } : {}) } };
 }

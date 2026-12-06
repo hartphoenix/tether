@@ -1,3 +1,4 @@
+import { tetherCommand } from "../server/command";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { locations, run, json, atomicWrite, type HarnessSetupOptions } from "./harness-config";
@@ -86,7 +87,7 @@ async function compare(directory: string, expected: Map<string, string>, exact: 
 
 export async function savedListenerPort(config: TetherConfig): Promise<number> {
   const port = (await json(join(config.runtimeDir, "listener.json")))?.port;
-  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("Tether hasn't recorded its port yet. Start Tether, then run tether setup.");
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error(`Tether hasn't recorded its port yet. Start Tether with ${tetherCommand("daemon start")}, then run ${tetherCommand("setup")}.`);
   return port;
 }
 
@@ -196,7 +197,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
           const unsupported = await command(codex, ["plugin", "add", "--help"], paths.env).then(() => null, (cause: Error) => cause);
           if (unsupported) {
             const version = await command(codex, ["--version"], paths.env).then(out => /^codex-cli (\d+\.\d+\.\d+)/m.exec(out)?.[1], () => undefined);
-            if (version && !versionAtLeast(version, CODEX_PLUGIN_VERSION)) throw new Error(`This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run tether setup.`);
+            if (version && !versionAtLeast(version, CODEX_PLUGIN_VERSION)) throw new Error(`This Codex can't install plugins. Update Codex to ${CODEX_PLUGIN_VERSION} or later, then run ${tetherCommand("setup")}.`);
             throw unsupported;
           }
           const direct = receipt.codex === "direct";
@@ -255,7 +256,7 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
 }
 
 const stateMessage = (name: string, check: Exclude<Check, { ok: true }>) =>
-  check.state === "could_not_check" ? `${name}: could not check. ${check.reason}` : `${name}: ${check.reason} Run tether setup to fix it.`;
+  check.state === "could_not_check" ? `${name}: could not check. ${check.reason}` : `${name}: ${check.reason} Run ${tetherCommand("setup")} to fix it.`;
 const partName: Record<string, string> = {
   claude_plugin_files: "Claude Code plugin files", codex_plugin_files: "Codex plugin files", claude_plugin: "Claude Code",
   claude_permission: "Claude Code permission", codex_plugin: "Codex", paseo_plugin: "Paseo", login_item: "Starting at login", guide: "Guide",

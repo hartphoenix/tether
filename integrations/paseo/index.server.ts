@@ -5,7 +5,8 @@ import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { ProcessPool } from "./server/process-pool";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
-import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, reconnectRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, reconnectRpc, serviceRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { serviceAction, serviceCause } from "./server/service";
 import { platformRevealsFiles } from "../../src/shared/reveal";
 
 export default function contribute(server: PluginServerContext) {
@@ -127,6 +128,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pinRpc, input => operate(input, async ({ hub }) => { await hub.pin(input.documentId ? `id:${input.documentId}` : input.path!, input.pinned); return { pinned: input.pinned }; }));
   server.handle(themeRpc, input => operate(input, ({ hub }) => hub.theme(input.clientId, input.theme)));
   server.handle(folioViewRpc, input => operate(input, ({ hub }) => hub.folioView(input.workspaceId)));
+  server.handle(serviceRpc, input => operate(input, async session => {
+    const run = createTetherRunner({ binary: () => resolveTether(session.connection.tetherPath), profile: () => session.connection.profile, signal: session.controller.signal, pool, timeoutMs: 60_000 });
+    const cause = input.action === "status" ? await serviceCause(run) : await serviceAction(run, input.action);
+    // A started or restarted Tether: connections that stopped retrying start again.
+    if (cause === "running" && input.action !== "status") { session.hub.reconnect(); session.turns.reconnect(); }
+    return { cause };
+  }));
 
   registerChat(server, async input => {
     await loaded;
