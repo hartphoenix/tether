@@ -137,6 +137,10 @@ test("Folio registrations, reader attention and execution-time chat resolution s
     expect(membership).toHaveLength(2);
     expect(new Set(membership.flatMap((file: any) => file.agents.map((agent: any) => agent.agentId)))).toEqual(new Set(["paseo:old"]));
     expect(membership.every((file: any) => file.agents.every((agent: any) => agent.receiverId === "paseo:new"))).toBe(true);
+    // The plugin's wait names the Paseo agents with documents, so a chat shows its Go menu without listing the Folio.
+    const goAgents = (await control("hosts/paseo/wait", { timeoutMs: 0 })).data.goAgents;
+    expect(Object.keys(goAgents)).toEqual(["paseo:new"]);
+    expect(goAgents["paseo:new"]).toMatchObject({ agentId: "paseo:old", receiverId: "paseo:new" });
     expect((await cli(["folio", "list", "--role-id", "paseo:old"])).data.files).toHaveLength(2);
     expect((await cli(["leave", other], "new")).ok).toBe(true);
     expect((await cli(["folio", "list", "--role-id", "paseo:old"])).data.files).toHaveLength(1);

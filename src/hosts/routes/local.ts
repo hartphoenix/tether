@@ -6,7 +6,7 @@ import { PullRoute } from "./pull";
 import { receiptOf, type Receipt, type TurnRoute } from "../turn-route";
 import { watch, type FSWatcher } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { carriedReview, type HostSignal, type HostTurns } from "../../server/host-turns";
 
 import { LOCAL_HOSTS, LOCAL_HOST_IDS, isLocalHost, type LocalHostId } from "./local-target";
@@ -79,6 +79,8 @@ export class DeliveryError extends Error {
 
 export type LocalTurnOptions = {
   hookDir: string;
+  /** The cmux bridge's record, rewritten whenever the bridge starts, follows a new service or regains cmux: a held Go's news that it can send. */
+  bridgeRecord?: string;
   /** Asks the cmux bridge to redeem a send ticket. Throws DeliveryError on refusal or failure. */
   send(ticket: string): Promise<void>;
   /** Whether the cmux bridge can send now; a press waits for pull otherwise. */
@@ -91,8 +93,6 @@ export type LocalTurnOptions = {
   codexReady?(pid: number): Promise<boolean>;
   /** Whether the hook-recorded agent process still runs. */
   alive?(pid: number, startedAt: number): Promise<boolean>;
-  /** How often to look again while a cmux Go is unsettled: its agent may become idle, clear its input or exit. */
-  pollMs?: number;
   /** Cheap runtime capability generation; changes invalidate readiness observations. */
   capabilityKey?(): Promise<string>;
   /** Cheap liveness only; actual delivery always validates the recorded start time. */
@@ -123,8 +123,8 @@ export class LocalTurnDelivery {
   private again = false;
   /** Each host's snapshot as of the last pass, reread only after the turns changed. */
   private snapshots?: Map<LocalHostId, ReturnType<HostTurns["snapshot"]>>;
-  /** Whether a cmux Go is unsettled, so the next pass is due on a timer rather than on an event. */
-  private underway = false;
+  /** When the last pass began: a send retry due by then was looked at, and needs no timer. */
+  private passStartedAt = 0;
   /** Whether each cmux agent was last reported running, so an unchanged report isn't made again. */
   private readonly reported = new Map<string, boolean>();
   private readonly tickets = new Map<string, { value: DeliveryTicket; expiresAt: number; redeemed: boolean }>();
@@ -151,10 +151,21 @@ export class LocalTurnDelivery {
         if (name && !/^(claude|codex)-hook-sessions\.json$/.test(String(name))) return;
         void this.hooksChanged();
       });
-      this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); });
+      // A failed watcher is re-armed by the next pass, which runs now.
+      this.hookWatcher.on("error", () => { this.hookWatcher?.close(); this.hookWatcher = undefined; this.observations.clear(); void this.drive(); });
     } catch { return this.hooksArmed; /* Hooks may be installed after this service starts. */ }
     // A newly armed watcher also reports writes made just before it: stamp what is about to be read.
     return this.hooksArmed = this.stampHooks().then(stamp => { this.hookStamp = stamp; });
+  }
+  private bridgeWatcher?: FSWatcher;
+  /** While a cmux Go is held, the bridge record's rewrite is the news that the bridge can send again. */
+  private observeBridge(): void {
+    const record = this.options.bridgeRecord;
+    if (!record || this.bridgeWatcher || this.stopped) return;
+    try {
+      this.bridgeWatcher = watch(dirname(record), (_event, name) => { if (!name || String(name) === basename(record)) void this.drive(); });
+      this.bridgeWatcher.on("error", () => { this.bridgeWatcher?.close(); this.bridgeWatcher = undefined; });
+    } catch { /* The folder appears with the first bridge; a reader subscribe or hook event still drives a pass. */ }
   }
   private async hooksChanged(): Promise<void> {
     const stamp = await this.stampHooks();
@@ -162,6 +173,8 @@ export class LocalTurnDelivery {
     this.hookStamp = stamp;
     this.hookGeneration++;
     this.observations.clear();
+    // A hook write is the only news of the agent's input too: look at it afresh.
+    this.observedInput.clear();
     void this.drive();
   }
   private async observation(id: string): Promise<{ session?: CmuxSession; valid: boolean; queue: boolean }> {
@@ -199,8 +212,9 @@ export class LocalTurnDelivery {
   }
 
   /**
-   * Passes run when the turns change, when cmux's hooks record something, and when a reader subscribes. A timer
-   * runs only while a cmux Go is unsettled. The connection to the local hosts lasts until the service stops.
+   * Passes run when the turns change, when cmux's hooks record something, and when a reader subscribes. No timer
+   * looks for change: the one timer fires once, when a failed send may be retried. The connection to the local
+   * hosts lasts until the service stops.
    */
   start(): void {
     for (const hostId of LOCAL_HOST_IDS) this.turns.lease("local", hostId, this.instance);
@@ -210,12 +224,15 @@ export class LocalTurnDelivery {
   stop(): void {
     this.stopped = true;
     clearTimeout(this.timer); this.off?.();
-    this.hookWatcher?.close(); this.observations.clear();
+    this.hookWatcher?.close(); this.bridgeWatcher?.close(); this.observations.clear();
     for (const hostId of LOCAL_HOST_IDS) this.turns.release("local", hostId, this.token(hostId));
   }
-  /** A reader subscribed: look at each cmux agent afresh, since one may have exited while nobody looked. */
+  /**
+   * A reader subscribed: look at each cmux agent afresh, since one may have exited, or its input cleared,
+   * while nobody looked.
+   */
   recheck(): Promise<void> {
-    this.observations.clear();
+    this.observations.clear(); this.observedInput.clear();
     return this.drive();
   }
   private issue(value: DeliveryTicket): string {
@@ -244,12 +261,24 @@ export class LocalTurnDelivery {
     if (this.driving) { this.again = true; return this.driving; }
     clearTimeout(this.timer);
     this.driving = (async () => {
-      do { this.again = false; await this.pass().catch(() => {}); } while (this.again && !this.stopped);
+      do { this.again = false; this.passStartedAt = Date.now(); await this.pass().catch(() => {}); } while (this.again && !this.stopped);
     })().finally(() => {
       this.driving = undefined;
-      if (this.underway && !this.stopped) this.timer = setTimeout(() => void this.drive(), this.options.pollMs ?? 1000);
+      this.scheduleRetry();
     });
     return this.driving;
+  }
+
+  /** A failed send may be retried at its retry time, which no event announces: one pass then, at the earliest. */
+  private scheduleRetry(): void {
+    clearTimeout(this.timer); this.timer = undefined;
+    if (this.stopped) return;
+    let next = Infinity;
+    for (const [id, at] of this.retryAt) {
+      if (at <= this.passStartedAt || this.turns.signal(id)?.state !== "pending") this.retryAt.delete(id);
+      else next = Math.min(next, at);
+    }
+    if (next < Infinity) this.timer = setTimeout(() => void this.drive(), Math.max(0, next - Date.now()));
   }
 
   private snapshot(hostId: LocalHostId): ReturnType<HostTurns["snapshot"]> {
@@ -278,7 +307,7 @@ export class LocalTurnDelivery {
 
   private async pass(): Promise<void> {
     const relevant = this.snapshot(LOCAL_HOSTS.cmux).subscriptions;
-    this.underway = this.snapshot(LOCAL_HOSTS.cmux).signals.some(signal => !signal.handoff);
+    const underway = this.snapshot(LOCAL_HOSTS.cmux).signals.some(signal => !signal.handoff);
     if (relevant.length && this.options.capabilityKey) {
       const key = await this.options.capabilityKey();
       if (key !== this.capability) { this.capability = key; this.observations.clear(); }
@@ -286,7 +315,12 @@ export class LocalTurnDelivery {
     const ids = new Set(relevant.map(recipient));
     for (const id of this.observations.keys()) if (!ids.has(id)) this.observations.delete(id);
     for (const id of this.reported.keys()) if (!ids.has(id)) this.reported.delete(id);
-    if (!relevant.length) { this.hookWatcher?.close(); this.hookWatcher = undefined; }
+    // A cmux Go underway waits for its agent's hooks to report it idle: keep the watcher while one exists.
+    if (underway) { await this.observeHooks(); this.observeBridge(); }
+    else {
+      this.bridgeWatcher?.close(); this.bridgeWatcher = undefined;
+      if (!relevant.length) { this.hookWatcher?.close(); this.hookWatcher = undefined; }
+    }
     for (const hostId of LOCAL_HOST_IDS) {
       for (const s of this.snapshot(hostId).subscriptions) {
         const reason = await this.unavailable(hostId, recipient(s), s.documentId).catch(() => "Agent delivery could not be checked");

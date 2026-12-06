@@ -43,12 +43,22 @@ async function synchronizeHost(host: HostAdapter, entries: RecentEntry[], target
 /** An operation that waits or runs longer than this is logged to the service's stderr. */
 const SLOW_OPERATION_MS = 5_000;
 
+/** List work that identical requests share: it stops once every caller's signal has aborted. */
+type SharedList = { promise: Promise<FolioSnapshot>; callers: number; stop: AbortController };
+
+/** Identical list requests have the same key, whatever the order of their options. */
+function listKey(options: ListFolioOptions, expire: boolean): string {
+  const entries = Object.entries(options).filter(([, value]) => value !== undefined).sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([entries, expire]);
+}
+
 export class RecentsService {
   private tail = Promise.resolve();
   private hostTail: Promise<unknown> = Promise.resolve();
   private sequence = 0;
   private cached?: FolioSnapshot;
   private waitingPageSnapshot?: Promise<FolioSnapshot>;
+  private readonly lists = new Map<string, SharedList>();
   private readonly subscribers = new Set<RecentsSubscriber>();
   private readonly folioSubscribers = new Set<FolioSubscriber>();
 
@@ -95,9 +105,9 @@ export class RecentsService {
     }
   }
 
-  private async folioSnapshotAt(sequence: number, options: ListFolioOptions = {}): Promise<FolioSnapshot> {
+  private async folioSnapshotAt(sequence: number, options: ListFolioOptions = {}, signal?: AbortSignal): Promise<FolioSnapshot> {
     const [files, retention] = await Promise.all([
-      this.registry.listFolio({ ...options, view: options.view ?? "all" }),
+      this.registry.listFolio({ ...options, view: options.view ?? "all" }, signal),
       this.registry.getRetention(),
     ]);
     const snapshot = { sequence, files, retention, filters: await this.registry.getFilters() };
@@ -123,13 +133,44 @@ export class RecentsService {
     return this.queued("snapshot", () => this.snapshotNow());
   }
 
-  folioSnapshot(options: ListFolioOptions = {}): Promise<FolioSnapshot> {
-    return this.queued("folioSnapshot", async () => {
-      if (this.sequence >= Number.MAX_SAFE_INTEGER) throw new Error("The Folio snapshot sequence is exhausted.");
-      const previous = this.cached;
-      const snapshot = await this.folioSnapshotAt(++this.sequence, options);
-      if (this.cached === snapshot) this.publishIfChanged(previous, snapshot);
-      return snapshot;
+  /**
+   * A list request's snapshot. Identical requests under way at the same time share one computation, a
+   * running one included: every change made through this queue finished before it started. A caller
+   * whose signal aborts is rejected; once every caller has gone, the shared work walks nothing if it
+   * hasn't started, and stops between documents if it has. With `expire`, expired archive entries are
+   * removed first, in the same operation.
+   */
+  folioSnapshot(options: ListFolioOptions = {}, { signal, expire = false }: { signal?: AbortSignal; expire?: boolean } = {}): Promise<FolioSnapshot> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const key = listKey(options, expire);
+    let work = this.lists.get(key);
+    if (!work) {
+      const stop = new AbortController();
+      const promise = this.queued("folioSnapshot", async () => {
+        stop.signal.throwIfAborted();
+        // As on every Folio read, a failed expiry only leaves the documents for the next.
+        if (expire) await this.expireNow().catch(() => {});
+        if (this.sequence >= Number.MAX_SAFE_INTEGER) throw new Error("The Folio snapshot sequence is exhausted.");
+        const previous = this.cached;
+        const snapshot = await this.folioSnapshotAt(++this.sequence, options, stop.signal);
+        if (this.cached === snapshot) this.publishIfChanged(previous, snapshot);
+        return snapshot;
+      }).finally(() => { if (this.lists.get(key)?.stop === stop) this.lists.delete(key); });
+      work = { promise, callers: 0, stop };
+      this.lists.set(key, work);
+    }
+    work.callers++;
+    if (!signal) return work.promise;
+    const shared = work;
+    return new Promise<FolioSnapshot>((resolve, reject) => {
+      const leave = () => {
+        reject(signal.reason);
+        if (--shared.callers > 0) return;
+        shared.stop.abort(signal.reason);
+        if (this.lists.get(key) === shared) this.lists.delete(key);
+      };
+      signal.addEventListener("abort", leave, { once: true });
+      shared.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
     });
   }
 
@@ -271,17 +312,21 @@ export class RecentsService {
     return this.mutateAndSync("setRetention", () => this.registry.setRetention(retention), target);
   }
 
-  expire(target?: HostTarget): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.queued("expire", async () => {
-      const result = await this.registry.expire();
-      if (result.deleted.length) {
-        const snapshot = await this.snapshotNow();
-        this.publish(snapshot);
-        await this.publishFolio(snapshot.sequence);
-        return { ...result, entries: snapshot.files.map(({ path, createdAt }) => ({ path, createdAt })), hostSynchronized: false, hostSyncStatus: "skipped" };
-      }
-      return { ...result, entries: await this.registry.list(), hostSynchronized: false, hostSyncStatus: "skipped" };
-    });
+  /** Remove expired archive entries. Host launchers are not synchronized. */
+  expire(): Promise<FolioMutationResult & Omit<SyncRecentsResult, "entries">> {
+    return this.queued("expire", async () => ({ ...await this.expireNow(), hostSynchronized: false, hostSyncStatus: "skipped" as const }));
+  }
+
+  /** Walks the documents only to publish a removal; with nothing removed, it reads no file. */
+  private async expireNow(): Promise<FolioMutationResult> {
+    if ((await this.registry.getRetention()).mode === "forever") return { deleted: [] };
+    const result = await this.registry.expire();
+    if (result.deleted.length) {
+      const snapshot = await this.snapshotNow();
+      this.publish(snapshot);
+      await this.publishFolio(snapshot.sequence);
+    }
+    return result;
   }
 
   subscribe(subscriber: RecentsSubscriber): () => void {

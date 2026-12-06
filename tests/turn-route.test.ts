@@ -1,5 +1,5 @@
 import { goDatabase } from "./go-store";
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ async function fixture(id: string) {
   const db = goDatabase([["doc", "/doc.md", "machine"]]), turns = new HostTurns(db);
   const recipientId = id === "paseo" ? "paseo:agent" : id === "cmux-claude" || id === "pull" ? "claude:agent" : "codex:agent";
   const hostId = id === "paseo" ? "paseo-host" : id === "pull" ? "tether:terminal" : "tether:cmux";
-  let idle = true, blocker: "draft" | "dialog" | undefined, failures = false;
+  let idle = true, blocker: "draft" | "dialog" | undefined, failure: DeliveryError | undefined;
   const sends: Array<DeliveryTicket | { threadId: string; text: string }> = [];
   const hook = async () => writeFile(join(dir, `${recipientId.split(":")[0]}-hook-sessions.json`), JSON.stringify({ sessions: { agent: {
     sessionId: "agent", workspaceId: "11111111-1111-1111-1111-111111111111", surfaceId: "22222222-2222-2222-2222-222222222222",
@@ -23,15 +23,17 @@ async function fixture(id: string) {
   await hook();
   const local = new LocalTurnDelivery(turns, { hookDir: dir, alive: async () => true, probe: () => true,
     sendReady: async () => true, inputBlocker: async () => blocker, codexReady: async () => id === "codex-queue",
-    send: async ticket => { sends.push(local.redeem(ticket, "cmux-send")); if (failures) throw new DeliveryError("lost confirmation", true); },
-    codexQueue: async (threadId, text) => { sends.push({ threadId, text }); if (failures) throw new DeliveryError("lost confirmation", true); },
+    send: async ticket => { sends.push(local.redeem(ticket, "cmux-send")); if (failure) throw failure; },
+    codexQueue: async (threadId, text) => { sends.push({ threadId, text }); if (failure) throw failure; },
   });
   turns.register({ documentId: "doc", path: "/doc.md", machineId: "machine", agentId: "role", recipientId, hostId, owner: "local" });
   const route: TurnRoute = id === "paseo" ? new PaseoRoute(turns) : local.route(recipientId, hostId, id === "codex-queue");
   const lease = () => turns.lease("local", hostId, "fake-plugin");
   return { turns, local, route, recipientId, hostId, sends, lease,
     signal: (review?: string) => turns.prepare("doc", "role", "press", review),
-    setFailure: () => { failures = true; },
+    /** A lost answer by default; `false`: the host proves nothing reached the agent. */
+    setFailure: (typingStarted = true) => { failure = new DeliveryError(typingStarted ? "lost confirmation" : "not typed", typingStarted); },
+    clearFailure: () => { failure = undefined; },
     setBusy: async () => { idle = false; await hook(); },
     setBlocker: (value: "draft" | "dialog") => { blocker = value; },
     close: async () => {
@@ -108,6 +110,47 @@ for (const id of ["cmux-claude", "codex-queue", "cmux-type"]) {
     } finally { await blocked.close(); }
   });
 }
+
+test("a send that never reached the agent is retried once at its retry time, by a single timer and no tick", async () => {
+  const f = await fixture("cmux-claude");
+  // Record the timers of a second to a minute (the route's range; the Go store's two-hour expiry passes through); run them by hand.
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  const timers = new Map<unknown, { ms: number; run: () => void }>();
+  globalThis.setTimeout = ((run: () => void, ms = 0, ...rest: unknown[]) => {
+    if (ms < 1000 || ms > 60_000) return realSet(run, ms, ...rest);
+    const handle = realSet(() => {}, 0);
+    timers.set(handle, { ms, run });
+    return handle;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((handle: unknown) => { timers.delete(handle); realClear(handle as ReturnType<typeof setTimeout>); }) as typeof clearTimeout;
+  const until = async (check: () => boolean) => { const end = Date.now() + 3000; while (!check()) { if (Date.now() > end) throw new Error("condition not reached"); await Bun.sleep(5); } };
+  try {
+    f.setFailure(false);
+    f.local.start();
+    const signal = f.turns.enqueue(f.signal());
+    await until(() => f.turns.signal(signal.signalId)?.reason?.startsWith("Not sent through") === true);
+    await Bun.sleep(50);
+    expect(f.turns.signal(signal.signalId)?.state).toBe("pending");
+    expect(f.sends).toHaveLength(1);
+    // One timer, due when the retry is: nothing else looks while the Go waits.
+    expect([...timers.values()].map(timer => timer.ms)).toEqual([expect.any(Number)]);
+    const [handle, timer] = [...timers][0]!;
+    expect(timer.ms).toBeGreaterThan(9_000); expect(timer.ms).toBeLessThanOrEqual(10_000);
+    f.clearFailure();
+    await Bun.sleep(200);
+    expect(f.sends).toHaveLength(1);
+    // At its retry time the Go is sent, and no timer remains.
+    setSystemTime(new Date(Date.now() + 10_001));
+    timers.delete(handle); timer.run();
+    await until(() => f.turns.signal(signal.signalId)?.state === "sent");
+    expect(f.sends).toHaveLength(2);
+    await Bun.sleep(50);
+    expect(timers.size).toBe(0);
+  } finally {
+    globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; setSystemTime();
+    await f.close();
+  }
+});
 
 test("Paseo reads the plugin's claim without sending or reclaiming", async () => {
   const f = await fixture("paseo");

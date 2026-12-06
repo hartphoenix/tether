@@ -518,3 +518,36 @@ esac
   expect(await Bun.file(evaluations).exists()).toBe(false);
   expect(await readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8")).not.toContain("recovery:");
 }, 10_000);
+
+test("bridge exits as soon as cmux's socket is replaced, without waiting on a timer", async () => {
+  const { config } = await fixture("socket-replaced");
+  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  daemons.push(daemon); await daemon.ready;
+  const bin = join(config.runtimeDir, "bin"); await mkdir(bin);
+  const socket = join(bin, "cmux.sock"); await writeFile(socket, "");
+  const window = "11111111-1111-4111-8111-111111111111", workspace = "22222222-2222-4222-8222-222222222222", surface = "33333333-3333-4333-8333-333333333333";
+  const executable = join(bin, "cmux");
+  await writeFile(executable, `#!/bin/sh
+case "$*" in
+  *--version*) echo 'cmux ${MINIMUM_CMUX_VERSION} (${SUPPORTED_CMUX_BUILD}) [${SUPPORTED_CMUX_COMMIT}]' ;;
+  *identify*) echo '{"caller":{"window_id":"${window}","workspace_id":"${workspace}","surface_id":"${surface}","surface_type":"terminal"}}' ;;
+  *tree*) echo '{"windows":[]}' ;;
+  *events*) exec /bin/sleep 60 ;;
+  *ping*) echo PONG ;;
+  *) echo '{}' ;;
+esac
+`);
+  await chmod(executable, 0o700);
+  bridgeConfigs.push(config);
+  await startCmuxBridge(config, {
+    PATH: `${bin}:/usr/bin:/bin`, TMPDIR: process.env.TMPDIR,
+    CMUX_SOCKET_PATH: socket, CMUX_SOCKET_CAPABILITY: "in-memory-only",
+    CMUX_WORKSPACE_ID: workspace, CMUX_SURFACE_ID: surface,
+  }, { cmuxVersion: MINIMUM_CMUX_VERSION, cmuxBuild: SUPPORTED_CMUX_BUILD, cmuxCommit: SUPPORTED_CMUX_COMMIT });
+  expect(await readCmuxBridge(config)).not.toBeNull();
+  // A new cmux process recreates its socket at the same path.
+  await rm(socket); await Bun.sleep(5); await writeFile(socket, "");
+  const deadline = Date.now() + 3000;
+  while (await readCmuxBridge(config)) { if (Date.now() > deadline) throw new Error("bridge still running"); await Bun.sleep(20); }
+  expect(await readFile(join(config.runtimeDir, "cmux-bridge.log"), "utf8")).toContain("exited: cmux relaunched");
+}, 10_000);

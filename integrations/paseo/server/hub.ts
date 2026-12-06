@@ -1,5 +1,7 @@
 import { localTransport, type LibraryTransport } from "./transport";
-import type { Connection, FolioEntry, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
+import type { Connection, FolioEntry, GoAgent, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
+import { RECONNECT_GIVE_UP_MS, reconnectDelay, withRetries } from "../shared/retry";
+import { TetherError, transientTether } from "./errors";
 import { folioEntrySchema, folioViewSchema, type FolioView } from "../shared/contracts";
 import type { TetherRunner } from "./tether-cli";
 
@@ -17,7 +19,7 @@ type TetherIntent = {
   target?: Record<string, string>;
   expiresAt: number;
 };
-export type WaitBatch = { cursor: number; folio: number; intents: TetherIntent[]; instanceId: string };
+export type WaitBatch = { cursor: number; folio: number; intents: TetherIntent[]; instanceId: string; goAgents?: Record<string, GoAgent> };
 
 /** The Paseo lookup the hub needs, supplied from a handler context. */
 export type PaseoLookup = {
@@ -37,6 +39,8 @@ export type HubOptions = {
   /** Whether readers open as plugin panels; read on every pump. */
   readerPanels?: () => boolean;
   agentChatHost?: () => string | undefined;
+  /** Whether the Go connection stopped retrying; clients then offer Reconnect as for the wait. */
+  goStopped?: () => boolean;
   /** Verified local identity, independent of the turn adapter's connection state. */
   readerHost?: () => Promise<string>;
 };
@@ -48,8 +52,14 @@ export type HubOptions = {
  */
 type Held = { intent: Intent; leaseUntil: number; freshUntil: number; notices: Map<string, Announced> };
 type Announced = { path?: string; documentId?: string; machineId?: string; at: number };
-/** One `folio list --view all` run for agent documents, at the Folio revision it started from. */
-type AgentFolio = { revision: number; rows: Promise<FolioEntry[]>; settled: boolean };
+
+const GO_STOPPED = "Tether's Go connection to Paseo stopped after failing for five minutes. Reconnect to try again.";
+
+/** A failed documents list, said plainly with what to do; the Go menu shows it beside its retry. */
+function agentDocumentsError(cause: unknown): Error {
+  if (cause instanceof TetherError && transientTether(cause)) return new TetherError(cause.code, "Tether didn't answer in time. Try again; if it keeps happening, restart Tether.");
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
 
 function fileName(path: string): string {
   return path.split("/").pop()?.replace(/\.(md|markdown)$/i, "") ?? path;
@@ -90,10 +100,11 @@ export class Hub {
   private folioVersion = -1;
   private instanceId: string | null = null;
   private folio: FolioEntry[] | null = null;
-  private agentFolio?: AgentFolio;
-  /** The one list queued behind a running one, shared by everyone who asked after it started. */
-  private agentFolioNext?: Promise<FolioEntry[]>;
-  /** Each client's last reported theme; a re-send of the same theme changes nothing. */
+  /** Which Paseo agents have documents, as Tether's wait last said. */
+  private goAgents: Record<string, GoAgent> = {};
+  /** Each agent's documents list under way; asks for the same agent while it runs share it. */
+  private readonly agentLists = new Map<string, Promise<FolioEntry[]>>();
+  /** Each client's last reported theme, sent to Tether once, and again only after Tether restarts. */
   private readonly themes = new Map<string, string | null>();
   private readonly held = new Map<string, Held>();
   private readonly notices = new Map<string, Announced>();
@@ -114,6 +125,13 @@ export class Hub {
     if (this.running || this.stopped) return;
     this.running = true;
     void this.loop();
+  }
+
+  /** A person acted: restart the wait if it stopped retrying. Returns whether it restarted. */
+  reconnect(): boolean {
+    if (this.running || this.stopped) return false;
+    this.start();
+    return true;
   }
 
   stop(): void {
@@ -138,25 +156,31 @@ export class Hub {
   }
 
   private setStatus(next: HubStatus): void {
-    if (next.connected === this.status.connected && next.error === this.status.error && next.tether === this.status.tether) return;
+    if (next.connected === this.status.connected && next.error === this.status.error && next.tether === this.status.tether && !!next.stopped === !!this.status.stopped) return;
     this.status = next;
     this.changed();
   }
 
+  /** Tether's wait, reconnecting on phase B's terms: growing waits, and after five minutes of failure it stops until `reconnect`. */
   private async loop(): Promise<void> {
-    let backoff = 1_000;
+    let attempt = 0, failingSince = 0;
     while (this.running) {
       try {
         await this.pullOnce();
-        backoff = 1_000;
+        attempt = 0; failingSince = 0;
       } catch (cause) {
         if (this.stopped) break;
         // A Tether release older than the Paseo channel rejects `tether paseo` as unknown.
         const outdated = (cause as { code?: unknown }).code === "usage";
         const error = outdated ? "This Tether version doesn't support Paseo. Update Tether, or set a newer tether command in settings." : cause instanceof Error ? cause.message : String(cause);
+        failingSince ||= this.now();
+        if (this.now() - failingSince >= RECONNECT_GIVE_UP_MS) {
+          this.running = false;
+          this.setStatus({ connected: false, tether: this.status.tether, error, stopped: true });
+          break;
+        }
         this.setStatus({ connected: false, tether: this.status.tether, error });
-        await this.sleep(backoff);
-        backoff = Math.min(backoff * 2, 30_000);
+        await this.sleep(reconnectDelay(attempt++));
       }
     }
   }
@@ -167,7 +191,8 @@ export class Hub {
     const batch = await this.transport.pull(this.cursor, this.folioVersion, this.options.waitSeconds ?? 20, this.agentChatUntil > this.now() ? this.options.agentChatHost?.() : undefined);
     this.assertActive();
     if (batch.instanceId !== this.instanceId) {
-      // A restarted daemon numbers intents and Folio versions from scratch.
+      // A restarted daemon numbers intents and Folio versions from scratch, and has forgotten the clients' themes.
+      if (this.instanceId !== null) void this.resendThemes();
       this.instanceId = batch.instanceId;
       this.cursor = 0;
       this.folioVersion = -1;
@@ -206,6 +231,10 @@ export class Hub {
       this.changed();
     }
     this.cursor = Math.max(this.cursor, batch.cursor);
+    if (batch.goAgents && JSON.stringify(batch.goAgents) !== JSON.stringify(this.goAgents)) {
+      this.goAgents = batch.goAgents;
+      this.changed();
+    }
     for (let index = 0; index < acknowledged.length; index += 256) {
       await this.transport.acknowledge(acknowledged.slice(index, index + 256));
       this.assertActive();
@@ -270,7 +299,8 @@ export class Hub {
     let expired = false;
     const deadline = setTimeout(() => { expired = true; this.wake(); }, this.options.pumpMs ?? 25_000);
     try {
-      while (this.running && !expired && this.revision <= revision && !(executor && this.offerable().some(held => held.intent.kind !== "agent-chat" || agentChat))) {
+      // A wait that stopped retrying still long-polls clients, so they see its failure without asking again.
+      while (!this.stopped && !expired && this.revision <= revision && !(executor && this.offerable().some(held => held.intent.kind !== "agent-chat" || agentChat))) {
         // Wake early for a lease that lapses before the deadline.
         const lapses = executor ? [...this.held.values()].map(held => held.leaseUntil - this.now()).filter(ms => ms > 0) : [];
         await this.nextChange(lapses.length ? Math.min(...lapses) : undefined);
@@ -287,26 +317,24 @@ export class Hub {
       notices: this.options.buttons?.() === false ? {} : Object.fromEntries([...this.notices].map(([workspaceId, notice]) => [workspaceId, this.notice(notice)])),
       buttons: this.options.buttons?.() !== false,
       readerPanels: this.options.readerPanels?.() === true,
-      status: this.status,
+      status: this.status.stopped || !this.options.goStopped?.() ? this.status : { ...this.status, stopped: true, error: this.status.error ?? GO_STOPPED },
+      goAgents: this.goAgents,
     };
   }
 
-  /** Reuse the Folio change stream; include archived registrations in the badge. */
-  async agentDocuments(agentId: string): Promise<FolioEntry[]> {
-    return (await this.agentRows()).filter(row => row.agents?.some(agent => agent.receiverId === `paseo:${agentId}`));
-  }
-
-  /** Lists never overlap: a newer revision waits for the running list, then one follow-up serves all who asked. */
-  private agentRows(): Promise<FolioEntry[]> {
+  /**
+   * One agent's documents, archived ones included, through a query for that agent alone. Asks for the same agent while one runs
+   * share it; a failure that may pass by itself is retried on phase B's terms.
+   */
+  agentDocuments(agentId: string): Promise<FolioEntry[]> {
     this.assertActive();
-    const current = this.agentFolio;
-    if (current?.revision === this.folioRevision) return current.rows;
-    if (current && !current.settled) {
-      return this.agentFolioNext ??= current.rows.then(() => {}, () => {}).then(() => { this.agentFolioNext = undefined; return this.agentRows(); });
+    let rows = this.agentLists.get(agentId);
+    if (!rows) {
+      rows = withRetries(() => this.transport.list("all", `paseo:${agentId}`), transientTether, this.sleep)
+        .then(data => { this.assertActive(); return folioEntries(data.files); }, cause => { throw agentDocumentsError(cause); })
+        .finally(() => this.agentLists.delete(agentId));
+      this.agentLists.set(agentId, rows);
     }
-    const rows = this.transport.list("all").then(data => { this.assertActive(); return folioEntries(data.files); });
-    const run: AgentFolio = this.agentFolio = { revision: this.folioRevision, rows, settled: false };
-    void rows.then(() => { run.settled = true; }, () => { run.settled = true; if (this.agentFolio === run) this.agentFolio = undefined; });
     return rows;
   }
 
@@ -350,14 +378,22 @@ export class Hub {
     return receiver;
   }
 
+  /** A client's theme reaches Tether only when it changes; Tether learns it again after a restart from `resendThemes`. */
   async theme(clientId: string, theme: string | null): Promise<{ updated: boolean }> {
     this.assertActive();
-    await this.transport.theme(clientId, theme);
     if (this.themes.has(clientId) && this.themes.get(clientId) === theme) return { updated: true };
+    await this.transport.theme(clientId, theme);
     this.themes.set(clientId, theme);
-    this.folioRevision += 1;
-    this.changed();
     return { updated: true };
+  }
+
+  /** A theme whose re-send keeps failing is forgotten, so the client's next report sends it. */
+  private async resendThemes(): Promise<void> {
+    for (const [clientId, theme] of [...this.themes]) {
+      await withRetries(() => this.transport.theme(clientId, theme), transientTether, this.sleep)
+        .catch(() => { if (this.themes.get(clientId) === theme) this.themes.delete(clientId); });
+      if (this.stopped) return;
+    }
   }
 
   async pin(path: string, pinned: boolean): Promise<void> {

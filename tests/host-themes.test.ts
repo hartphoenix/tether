@@ -83,13 +83,14 @@ test('theme reports deduplicate mounts, serialize changes, and retry failures', 
 });
 
 
-test('a fresh reporting mount reasserts a delivered theme but shares in-flight work', async () => {
+test('a delivered theme is not sent again by a remount; a changed one is', async () => {
   clearThemeReports();
   const sent: string[] = [];
   await reportTheme('client-host-profile', 'tether', async () => { sent.push('first'); });
-  const refresh = () => reportTheme('client-host-profile', 'tether', async () => { sent.push('remount'); }, true);
-  await Promise.all([refresh(), refresh()]);
-  expect(sent).toEqual(['first', 'remount']);
-  await reportTheme('other-client', 'tether', async () => { sent.push('other'); }, true);
-  expect(sent).toEqual(['first', 'remount', 'other']);
+  const remount = () => reportTheme('client-host-profile', 'tether', async () => { sent.push('remount'); });
+  await Promise.all([remount(), remount()]);
+  expect(sent).toEqual(['first']);
+  await reportTheme('client-host-profile', 'tether-dark', async () => { sent.push('changed'); });
+  await reportTheme('other-client', 'tether', async () => { sent.push('other'); });
+  expect(sent).toEqual(['first', 'changed', 'other']);
 });

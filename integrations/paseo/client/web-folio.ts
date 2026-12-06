@@ -3,6 +3,7 @@ import { observePaneVisibility } from "./view-visibility";
 import { nativePasteScript } from "./native-paste";
 import { paseoThemeWriter, setPaseoTheme, subscribePaseoThemeWriter } from "./paseo-theme";
 import type { FolioView } from "../shared/contracts";
+import { RETRY_DELAYS_MS } from "../shared/retry";
 import { RefusedLaunch, refuseTicketLaunch } from "./theme-sync";
 
 // Experimental desktop adapter: Paseo has no public embedded-browser component.
@@ -47,6 +48,8 @@ type MountOptions = {
   fresh?: boolean;
   launchTimeoutMs?: number;
   loadTimeoutMs?: number;
+  /** Waits before each automatic retry of a failed load; phase B's one-shot terms unless a test shortens them. */
+  retryDelaysMs?: readonly number[];
 };
 const isSessionPath = (path: string, kind: ViewKind) => isViewPath(path, kind === "reader" ? "document" : "recents");
 
@@ -127,7 +130,9 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
   let disposed = false;
   let stopAttempt = () => {};
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let retryDelay = 500;
+  /** Automatic retries spent on this load; after the last, the failure shows with its manual retry. */
+  let retries = 0;
+  const retryDelays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
   let paneVisible = true;
   let retryPending = false;
   let retrySession: string | undefined;
@@ -137,8 +142,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
     retryTimer = setTimeout(() => {
       retryPending = false;
       begin(retrySession);
-    }, retryDelay);
-    retryDelay = Math.min(30_000, retryDelay * 2);
+    }, retryDelays[retries++]);
   };
   const stopPaneVisibility = observePaneVisibility(container, value => {
     paneVisible = value;
@@ -205,8 +209,9 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
       // obtain new authority.
       retrySession = committedUrl ?? cached ?? directUrl;
       stop();
-      options.onState("failed");
-      retryPending = true;
+      // A hidden pane retries when shown again; after the last retry the failure shows with its manual retry.
+      retryPending = retries < retryDelays.length;
+      options.onState(retryPending ? "loading" : "failed");
       scheduleRetry();
     };
     const refuse = () => {
@@ -235,7 +240,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         const ready = () => {
           if (!live() || !domReady || !finalUrl) return;
           clearTimeout(timer);
-          retryDelay = 500;
+          retries = 0;
           retryPending = false;
           sessions.set(options.cacheKey, finalUrl);
           committedUrl = finalUrl;

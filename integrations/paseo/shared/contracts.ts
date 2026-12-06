@@ -48,10 +48,16 @@ export type Intent = z.infer<typeof intentSchema>;
 export const noticeSchema = z.object({ path: z.string().optional(), name: z.string(), documentId: z.string().uuid().optional(), machineId: z.string().optional() });
 export type Notice = z.infer<typeof noticeSchema>;
 
+/** A role registered on some document, as a chat's Go menu shows it before its documents load. */
+export const goAgentSchema = z.object({ agentId: idSchema, receiverId: idSchema, name: z.string(), icon: z.string().nullable(), colorSlot: z.number().nullable() });
+export type GoAgent = z.infer<typeof goAgentSchema>;
+
 export const statusSchema = z.object({
   connected: z.boolean(),
   tether: z.string().nullable(),
   error: z.string().nullable(),
+  /** The connection stopped retrying after failing for five minutes; it waits for Reconnect or a person's next action. */
+  stopped: z.boolean().optional(),
 });
 export type HubStatus = z.infer<typeof statusSchema>;
 
@@ -67,6 +73,8 @@ export const pumpBatchSchema = z.object({
   /** Whether readers open as plugin panels instead of browser tabs. */
   readerPanels: z.boolean().optional(),
   status: statusSchema,
+  /** Paseo agents (`paseo:<id>`) that have documents, with the role their Go menu shows. */
+  goAgents: z.record(z.string(), goAgentSchema).optional(),
 });
 export type PumpBatch = z.infer<typeof pumpBatchSchema>;
 
@@ -76,6 +84,9 @@ export const pumpRpc = defineRpc({
   input: z.object({ revision: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER), executor: z.boolean(), agentChat: z.boolean().optional(), generation: z.string().max(128).nullable().optional() }),
   output: pumpBatchSchema,
 });
+
+/** A person acted (Reconnect, or a Paseo view became visible or focused): restart connections that stopped retrying. */
+export const reconnectRpc = defineRpc({ name: "tether.reconnect", input: z.object({}), output: z.object({ restarted: z.boolean() }) });
 
 /** Resolve immediately before navigation, never when the user queues the intent. */
 export const agentChatRpc = defineRpc({

@@ -5,7 +5,7 @@ import type { TurnAgent, TurnPress } from '../../../src/web/turn-button';
 import type { FolioEntry } from '../shared/contracts';
 
 export type GoRole = NonNullable<FolioEntry['agents']>[number];
-export function goBadge(role: GoRole): HTMLElement {
+export function goBadge(role: Pick<GoRole, 'name' | 'icon' | 'colorSlot'>): HTMLElement {
   const badge = document.createElement('span');
   badge.className = 'tether-go-docs-badge';
   badge.style.color = role.colorSlot ? agentColor(role.colorSlot) : 'var(--tether-muted)';

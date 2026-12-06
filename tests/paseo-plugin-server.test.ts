@@ -160,3 +160,16 @@ test("document menu RPC accepts only the retained Folio actions with UUID scope"
   await expect(server.call('document-menu', { ...input, action: 'trash' })).rejects.toThrow();
   await expect(server.call('document-menu', { ...input, action: 'archive' })).rejects.toThrow('settings changed');
 });
+
+test("while settings aren't ready, a pump that already has that state waits for a settings change instead of returning at once", async () => {
+  const server = setup(async () => ({ status: "invalid" }));
+  const first = await server.pump();
+  expect(first.connection).toBeNull();
+  let answered = false;
+  const waiting = server.pump(null, first.revision).then(batch => { answered = true; return batch; });
+  await Bun.sleep(50);
+  expect(answered).toBe(false);
+  server.update({ status: "ready", values });
+  expect((await waiting).connection).not.toBeNull();
+  await server.cleanup();
+});

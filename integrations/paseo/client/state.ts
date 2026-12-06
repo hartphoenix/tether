@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Connection, FolioEntry, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
+import type { Connection, FolioEntry, GoAgent, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
 import { RefusedLaunch } from "./theme-sync";
 
 export type Delivery = Intent & { generation: string; source: string };
@@ -15,6 +15,8 @@ export type TetherState = {
   /** Readers open as plugin panels instead of browser tabs. */
   readerPanels: boolean;
   status: HubStatus;
+  /** Paseo agents (`paseo:<id>`) that have documents; a chat shows its Go menu only for these. */
+  goAgents: Readonly<Record<string, GoAgent>>;
   /** Shared by every Folio panel, so Folio reads the same in every workspace. */
   query: string;
   scope: FolioScope;
@@ -27,6 +29,7 @@ let state: TetherState = {
   buttons: true,
   readerPanels: false,
   status: { connected: false, tether: null, error: null },
+  goAgents: {},
   query: "",
   scope: "project",
 };
@@ -124,10 +127,14 @@ export function sourceKey(): string {
 
 export function acceptBatch(batch: PumpBatch): void {
   if (state.connection?.generation !== batch.connection?.generation || state.status.tether !== batch.status.tether) waiting.length = 0;
-  setState({ connection: batch.connection, folio: batch.folio, folioRevision: batch.folioRevision, notices: batch.notices, buttons: batch.buttons, readerPanels: batch.readerPanels === true, status: batch.status });
+  setState({ connection: batch.connection, folio: batch.folio, folioRevision: batch.folioRevision, notices: batch.notices, buttons: batch.buttons, readerPanels: batch.readerPanels === true, status: batch.status, goAgents: batch.goAgents ?? {} });
 }
 
-export function disconnect(): void {
+/** The plugin server stopped answering; `stopped` once retries have given up and only Reconnect or a person's action resumes. */
+export function disconnect(stopped = false): void {
   waiting.length = 0;
-  setState({ connection: null, folio: null, folioRevision: undefined, notices: {}, status: { connected: false, tether: null, error: "Connection interrupted. Retrying…" } });
+  // Which agents have documents is kept: their Go menus stay, and say that Tether can't be reached when opened.
+  setState({ connection: null, folio: null, folioRevision: undefined, notices: {}, status: stopped
+    ? { connected: false, tether: null, error: "Paseo's Tether plugin stopped answering. Reconnect; if that doesn't help, restart Paseo.", stopped: true }
+    : { connected: false, tether: null, error: "Connection interrupted. Retrying…" } });
 }

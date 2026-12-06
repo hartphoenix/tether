@@ -8,6 +8,11 @@ import { queuedBatch, stripBatchCarrier } from './queue';
 import type { LocalBatch } from './model';
 import { startChatUi, type UiChat } from './ui';
 import { startSubmittedAnnotations } from './submitted-ui';
+import { RECONNECT_GIVE_UP_MS, RETRY_DELAYS_MS, reconnectDelay } from '../shared/retry';
+
+/** Shown on a chat whose notes Tether hasn't recorded, or whose updates stopped; the next click or focus tries again. */
+const UNSAVED = 'Tether didn’t answer, so these notes aren’t saved yet. Click the chat to try again.';
+const UNREACHABLE = 'Tether stopped answering, so notes may be out of date. Click the chat to reconnect.';
 
 export function startChatAnnotations(client: PluginClientContext, getGeneration: () => string | null, collections: CollectionHost, getStorageScope: () => string | null = () => 'default') {
   if (typeof document === 'undefined' || !(globalThis as { paseoDesktop?: unknown }).paseoDesktop) { collections.dispose(); return () => {}; }
@@ -101,13 +106,16 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     const native = natives.get(chat), generation = getGeneration(), scope = storageScope;
     if (stopped || !native || !generation || reconciling.has(chat)) return;
     reconciling.add(chat);
+    // Retried on phase B's terms; after the last retry it waits for the person's next click, focus or visible page (`scan`).
     void (async () => {
-      let delay = 500;
-      while (!stopped && generation === getGeneration() && scope === getStorageScope() && chat.controller.pending) {
+      for (let attempt = 0; !stopped && generation === getGeneration() && scope === getStorageScope() && chat.controller.pending; attempt++) {
         try { await chat.controller.reconcile(() => client.rpc(reconcileRpc, { generation, host: chat.host, agent: chat.agent }), native.client, chat.agent); } catch { /* Local work stays pending; native sending never waits. */ }
         if (stopped || generation !== getGeneration() || scope !== getStorageScope() || !chat.controller.pending) break;
-        await delayRetry(delay); delay = Math.min(30_000, delay * 2);
+        const delay = RETRY_DELAYS_MS[attempt];
+        if (delay === undefined) { chat.notice = UNSAVED; update(); break; }
+        await delayRetry(delay);
       }
+      if (chat.notice === UNSAVED && !chat.controller.pending) { chat.notice = ''; update(); }
     })().finally(() => reconciling.delete(chat));
   };
   const watches = new Map<Chat, { generation: string; scope: string | null }>();
@@ -119,9 +127,10 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     if (!generation || previous?.generation === generation && previous.scope === storageScope) return;
     const owner = { generation, scope: storageScope };
     watches.set(chat, owner);
+    // A live connection: it reconnects with growing waits, and after five minutes of failure stops until the next `scan`.
     void (async () => {
       let after: string | undefined;
-      let delay = 500;
+      let attempt = 0, failingSince = 0;
       while (!stopped && getGeneration() === generation && getStorageScope() === owner.scope && (!document.hidden && chat.input.isConnected || chat.controller.pending)) {
         try {
           const state = await client.rpc(chatRpc, { generation, host: chat.host, agent: chat.agent, operation: { kind: "wait", after } });
@@ -130,13 +139,15 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
             await chat.refresh();
           }
           after = state.revision;
-          delay = 500;
+          attempt = 0; failingSince = 0;
+          if (chat.notice === UNREACHABLE) { chat.notice = ''; update(); }
           // Old daemons without invalidation must not create a tight RPC loop.
           if (!after) break;
         } catch {
           if (stopped || generation !== getGeneration() || owner.scope !== getStorageScope() || document.hidden && !chat.controller.pending) return;
-          await delayRetry(delay);
-          delay = Math.min(30_000, delay * 2);
+          failingSince ||= Date.now();
+          if (Date.now() - failingSince >= RECONNECT_GIVE_UP_MS) { chat.notice = UNREACHABLE; update(); return; }
+          await delayRetry(reconnectDelay(attempt++));
         }
       }
     })().finally(() => { if (watches.get(chat) === owner) watches.delete(chat); });

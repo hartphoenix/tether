@@ -62,14 +62,15 @@ export function intentBrowserUrl(intent: Intent): string {
   return themedLaunch(intent.url);
 }
 
-const reports = new Map<string, { theme: string | null; promise: Promise<unknown>; settled: boolean }>();
-export function reportTheme(connection: string, theme: string | null, send: () => Promise<unknown>, refresh = false): Promise<unknown> {
+const reports = new Map<string, { theme: string | null; promise: Promise<unknown> }>();
+/** Sends a connection's theme once: a report of the same theme joins the last one, and a failed one is forgotten so the next sends. */
+export function reportTheme(connection: string, theme: string | null, send: () => Promise<unknown>): Promise<unknown> {
   const previous = reports.get(connection);
-  if (previous?.theme === theme && (!refresh || !previous.settled)) return previous.promise;
+  if (previous?.theme === theme) return previous.promise;
   const promise = (previous?.promise.catch(() => {}) ?? Promise.resolve()).then(send);
-  const report = { theme, promise, settled: false };
+  const report = { theme, promise };
   reports.set(connection, report);
-  void promise.then(() => { report.settled = true; }, () => { if (reports.get(connection) === report) reports.delete(connection); });
+  void promise.catch(() => { if (reports.get(connection) === report) reports.delete(connection); });
   return promise;
 }
 export function clearThemeReports(): void { reports.clear(); }

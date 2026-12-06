@@ -424,7 +424,7 @@ test("does not synchronize host launchers during an unchanged expiry check", asy
     openView: async () => {}, openExternal: async () => {}, recentsChanged: async () => { syncCalls++; },
   };
   const service = new RecentsService(new RecentsRegistry({ path: join(directory, "recent-files.json"), database: store.db }), host);
-  expect(await service.expire()).toMatchObject({ deleted: [], entries: [], hostSynchronized: false });
+  expect(await service.expire()).toMatchObject({ deleted: [], hostSynchronized: false, hostSyncStatus: "skipped" });
   expect(syncCalls).toBe(0);
   store.close();
 });

@@ -5,6 +5,7 @@ import { diagnosticText, errorDetails } from "../shared/diagnostics";
 import { PROTOCOL_VERSION, SERVICE_ID } from "../shared/contracts";
 import { createCmuxHost, observedInputBlocker, promptAcceptsTyping, isSupportedCmuxVersion, MINIMUM_CMUX_VERSION } from "./cmux";
 import { fingerprintCmuxSocket, removeCmuxBridge, writeCmuxBridge } from "./cmux-bridge";
+import { bridgeLiveness, watchFiles } from "./cmux-bridge-liveness";
 import { prepareConfig, readControlToken, readDiscovery, resolveConfig } from "../server/config";
 import { checkAccounts } from "../server/account-check";
 import { connectionAccountGate } from "../server/connection-owner";
@@ -352,7 +353,8 @@ async function shutdown(reason = "stop requested"): Promise<void> {
   await logBridge("exited", reason);
   const deadline = setTimeout(() => process.exit(1), 10_000);
   deadline.unref();
-  clearInterval(timer);
+  liveness.stop();
+  unwatchFiles();
   eventAbort.abort();
   server.stop(true);
   await eventTask?.catch(() => {});
@@ -376,30 +378,19 @@ async function sameHost(): Promise<boolean> {
 function relaunched(): boolean {
   return existsSync(process.env.CMUX_SOCKET_PATH!) && fingerprintCmuxSocket(process.env.CMUX_SOCKET_PATH!) !== cmuxSocketFingerprint;
 }
-const RECONNECT_WINDOW_MS = 5 * 60_000;
-let disconnectedAt = 0;
-let nextProbeAt = 0;
-let failures = 0;
-let eventsActive = false;
-let checkingDaemon = false;
-const timer = setInterval(async () => {
-  if (checkingDaemon || stopped) return;
-  checkingDaemon = true;
-  try {
-    if (relaunched()) { await shutdown("cmux relaunched"); return; }
-    if (!eventsActive) {
-      if (Date.now() < nextProbeAt) return;
-      if (await sameHost()) { failures = 0; disconnectedAt = 0; watch(); }
-      else {
-        disconnectedAt ||= Date.now();
-        nextProbeAt = Date.now() + Math.min(60_000, 10_000 * 2 ** Math.min(failures++, 3));
-        if (Date.now() - disconnectedAt >= RECONNECT_WINDOW_MS) { await shutdown("cmux reconnect deadline expired; fresh terminal authority required"); return; }
-      }
-    }
-    await currentDaemon();
-  } catch { /* Retry later; service gaps keep this cmux session's authority. */ }
-  finally { checkingDaemon = false; }
-}, 10_000);
+// The stream only signals cmux exit. Recovery runs on attach and service change; probing panes on every
+// focus or selection event competes with the user's own clicks.
+let watchedBefore = false;
+const liveness = bridgeLiveness({
+  relaunched, sameHost, currentDaemon, shutdown,
+  watchEvents: () => {
+    // Regaining cmux rewrites the record, which tells the service that a held Go can now be sent.
+    if (watchedBefore) void publishRecord().catch(() => {});
+    watchedBefore = true;
+    return eventTask = host.watchRecovery(() => {}, eventAbort.signal);
+  },
+});
+let unwatchFiles = () => {};
 
 const bridgeStartedAt = new Date().toISOString();
 let publication = Promise.resolve();
@@ -425,20 +416,10 @@ await publishRecord();
 published = true;
 await logBridge("attached", JSON.stringify({ daemonInstanceId: discovery.instanceId }));
 // The bridge lives exactly as long as this cmux process. Event streams can end
-// while cmux stays up (sleep, idle); the timer re-watches once cmux answers.
+// while cmux stays up (sleep, idle); the bridge re-watches once cmux answers.
+// A new socket or a new discovery record is checked when its file changes.
 // Fresh authority after cmux exits comes from the next cmux terminal.
-function watch(): void {
-  if (stopped || eventsActive) return;
-  eventsActive = true;
-  // The stream only signals cmux exit. Recovery runs on attach and service
-  // change; probing panes on every focus or selection event competes with the
-  // user's own clicks.
-  eventTask = host.watchRecovery(() => {}, eventAbort.signal);
-  void eventTask.catch(async () => {
-    eventsActive = false;
-    if (!stopped && relaunched()) await shutdown("cmux relaunched");
-  });
-}
-watch();
+liveness.start();
+if (!stopped) unwatchFiles = watchFiles([config.discoveryPath, process.env.CMUX_SOCKET_PATH!], () => void liveness.check());
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => void shutdown(signal));
 await closed;
