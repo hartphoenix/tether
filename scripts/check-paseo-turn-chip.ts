@@ -34,7 +34,9 @@ window.fixtureRpc = async (name,input) => {
 };
 registerTurnChip({addTimelineRenderer(value){renderer=value;return()=>{};},addTimelineTransformer(value){transformer=value;return()=>{};}});
 const root = createRoot(document.getElementById('chip'));
-const state = {connection:{generation:'generation',tetherPath:'/tether',profile:'test'},folioRevision:revision,status:{connected:true,tether:'daemon',error:null}};
+// The agents with Go documents, as Tether sends them over the plugin's live connection.
+const goAgents = () => ({'paseo:agent':{agentId:role.agentId,receiverId:role.receiverId,name:role.name,icon:role.icon,colorSlot:role.colorSlot}});
+const state = {connection:{generation:'generation',tetherPath:'/tether',profile:'test'},folioRevision:revision,status:{connected:true,tether:'daemon',error:null},goAgents:goAgents()};
 setState(state);
 const decorator = startSubmittedAnnotations(); let nativeStopped = false;
 window.fixture = {
@@ -43,9 +45,16 @@ window.fixture = {
   const item = transformer.transform({item:{text}}).items[0];
   root.render(React.createElement(renderer.Component,{agentId:'agent',item,theme:{colors:{foreground:'var(--colors-foreground)',border:'var(--colors-border)'}}}));
  },
- names(agentName,documentName){role={...role,name:agentName};title=documentName;setState({folioRevision:++revision});},
- role(){role={...role,name:'Reviewer',icon:'cake-slice',colorSlot:5};setState({folioRevision:++revision});},
- missing(){hidden=true;setState({folioRevision:++revision});},
+ names(agentName){role={...role,name:agentName};setState({goAgents:goAgents()});},
+ role(){role={...role,name:'Reviewer',icon:'cake-slice',colorSlot:5};setState({goAgents:goAgents()});},
+ missing(){hidden=true;setState({goAgents:{}});},
+ // K more chips for the same agent, in their own roots.
+ renderMany(text,count){
+  for(let index=0;index<count;index++){const mount=document.createElement('div');mount.className='extra-chip';document.body.append(mount);
+   const item=transformer.transform({item:{text}}).items[0];createRoot(mount).render(React.createElement(renderer.Component,{agentId:'agent',item,theme:{colors:{foreground:'var(--colors-foreground)',border:'var(--colors-border)'}}}));}
+ },
+ bump(){setState({folioRevision:++revision});},
+ lists(){return calls.filter(call=>call.name==='tether.agent-documents').length;},
  stopNative(){decorator.dispose();nativeStopped=true;},
  stop(){root.unmount();if(!nativeStopped)decorator.dispose();},
 };
@@ -73,8 +82,9 @@ try {
    await page.evaluate(({wire,annotations})=>{(window as any).fixture.render(wire);document.querySelector('#native [data-message-text]')!.textContent=annotations;},{wire:captured.text,annotations:captured.annotations!});
    const chip=page.getByRole('button',{name:'Open Tether document: /docs/design.md',exact:true});
    await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
-   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Builder → Design');
-   assert.deepEqual(await chip.locator(':scope > span:last-child strong').allTextContents(),['Builder','Design']);
+   // The chip names its document by file, and draws its agent from what Tether sent: it lists nothing.
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Builder → design');
+   assert.deepEqual(await chip.locator(':scope > span:last-child strong').allTextContents(),['Builder','design']);
    assert.equal(await page.locator('#chip [data-tether-submitted] strong').textContent(),'selected');
    assert.equal(await page.locator('#chip .tether-submitted-feedback').textContent(),'Feedback on the passage.');
    assert(!await page.locator('#chip').innerText().then(text=>text.includes('<chat-selection')));
@@ -105,11 +115,10 @@ try {
     assert((await chip.locator('strong').evaluateAll(nodes=>nodes.map(node=>Number(getComputedStyle(node).fontWeight)))).every(weight=>weight>=600),`${theme}: both names must render bold`);
     if(screenshots&&name==='chromium')await page.screenshot({path:join(screenshots,`${theme}-go-annotation.png`)});
     const agentName = 'Research coordinator with a very long registered agent name';
-    const documentName = "A detailed system design, implementation plan, and coordination guide across many projects";
-    await page.evaluate(({agentName,documentName}) => (window as any).fixture.names(agentName,documentName), {agentName,documentName});
+    await page.evaluate(agentName => (window as any).fixture.names(agentName), agentName);
     await chip.getByText(agentName,{exact:true}).waitFor();
-    assert.deepEqual(await chip.locator('strong').allTextContents(),[agentName,documentName]);
-    for (const width of [640,360,220,160,96]) {
+    assert.deepEqual(await chip.locator('strong').allTextContents(),[agentName,'design']);
+    for (const width of [360,220,160,96]) {
       await page.locator('#chip').evaluate((el,width) => { (el as HTMLElement).style.width = width+'px'; (el as HTMLElement).style.marginLeft = 'auto'; },width);
       const layout = await chip.evaluate(button => {
         const label = button.querySelector<HTMLElement>('.tether-turn-label')!, badge = button.querySelector<HTMLElement>('.tether-go-docs-badge')!;
@@ -124,7 +133,7 @@ try {
       if(screenshots&&name==='chromium'&&width===220)await page.screenshot({path:join(screenshots,`${theme}-long-go-chip.png`)});
     }
     await page.locator('#chip').evaluate(el => { (el as HTMLElement).style.width = ''; (el as HTMLElement).style.marginLeft = ''; });
-    await page.evaluate(() => (window as any).fixture.names('Builder','Design'));
+    await page.evaluate(() => (window as any).fixture.names('Builder'));
     await chip.getByText('Builder',{exact:true}).waitFor();
 
    }
@@ -157,6 +166,17 @@ try {
    await page.evaluate(wire=>(window as any).fixture.render(wire),captured.text);
    await chip.locator('.tether-go-docs-badge[aria-label="Builder"]').waitFor();
    assert.equal(await page.locator('#chip .tether-turn-card, #chip .tether-turn-request').count(),0);
+   // Mounting chips and Folio changes list nothing; opening one chip's menu lists that agent's documents once,
+   // and menus opened together share the one load.
+   await page.evaluate(wire=>{(window as any).fixture.renderMany(wire,4);for(let n=0;n<5;n++)(window as any).fixture.bump();},captured.text);
+   await page.locator('.extra-chip .tether-go-docs-badge').nth(3).waitFor();
+   await page.waitForTimeout(100);
+   assert.equal(await page.evaluate(()=>(window as any).fixture.lists()),0,'No chip lists documents to draw itself');
+   await page.evaluate(()=>{for(const button of [...document.querySelectorAll<HTMLButtonElement>('.extra-chip button')].slice(0,2))button.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:20,clientY:20}));});
+   await page.getByRole('menuitem',{name:'Rename agent…'}).first().waitFor();
+   assert.equal(await page.evaluate(()=>(window as any).fixture.lists()),1,'Two menus opened together share one load');
+   await page.keyboard.press('Escape');
+   await page.evaluate(()=>{for(const mount of document.querySelectorAll('.extra-chip'))mount.remove();});
    await chip.click();
    assert(await page.evaluate(()=>(window as any).fixture.calls.some((call: {name:string;input:Record<string,unknown>})=>call.name==='tether.open'&&call.input.documentId==='00000000-0000-4000-8000-000000000001'&&call.input.workspaceId==='workspace')));
    await chip.click({button:'right'});
@@ -165,7 +185,7 @@ try {
    await page.keyboard.press('Escape');
    await page.evaluate(()=>(window as any).fixture.role());
    await chip.locator('[aria-label="Reviewer"]').waitFor();
-   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer → Design');
+   assert.equal(await chip.locator(':scope > span:last-child').textContent(),'Reviewer → design');
    assert.equal(await chip.evaluate(button=>button.style.getPropertyValue('--tether-turn-color')),'var(--tether-agent-5)');
    // Disposing native message decoration must not remove the Go item's shared styles.
    await page.evaluate(()=>(window as any).fixture.stopNative());
