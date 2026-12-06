@@ -1,4 +1,4 @@
-import { recordLaunchdJob } from "./launchd-job";
+import { recordLaunchdJob, relaunch } from "./launchd-job";
 import { registerMacIdentity } from "./macos-identity";
 import { writeFile } from "node:fs/promises";
 import { diagnostic } from "../shared/diagnostics";
@@ -43,7 +43,9 @@ export async function completeManagedUpdate(config: TetherConfig, root: string, 
   // The installer can switch successfully before a later bookkeeping failure.
   next = await realpath(join(dirname(dirname(root)), "current")).catch(() => root);
   // Never fall back to an old executable after a new one has opened the database.
-  await (dependencies.launch ?? ensureDaemon)({ config, signal: dependencies.signal, command: [join(next, "runtime/bun"), "--no-env-file", join(next, "lib/daemon.js")], env: { ...process.env, TETHER_INSTALL_ROOT: next } });
+  const start = () => (dependencies.launch ?? ensureDaemon)({ config, signal: dependencies.signal, command: [join(next, "runtime/bun"), "--no-env-file", join(next, "lib/daemon.js")], env: { ...process.env, TETHER_INSTALL_ROOT: next } });
+  // A login item's job runs `current`, now the new release: launchd starts it and owns it.
+  await (dependencies.launch ? start() : relaunch(config, start));
 }
 
 export async function runDaemon(options: { config?: TetherConfig; background?: boolean; ready?: () => Promise<void> } = {}): Promise<void> {
@@ -97,7 +99,7 @@ export async function runDaemon(options: { config?: TetherConfig; background?: b
     if (!terminating && update) {
       await completeManagedUpdate(config, runtimeRoot(), update, { signal: abort.signal });
     } else if (!terminating && restarting) {
-      await ensureDaemon({ config, signal: abort.signal });
+      await relaunch(config, () => ensureDaemon({ config, signal: abort.signal }));
     }
   } catch (cause) {
     if (startupReport) await writeFile(startupReport, JSON.stringify(diagnostic(cause)), { flag: "wx", mode: 0o600 }).catch(() => {});

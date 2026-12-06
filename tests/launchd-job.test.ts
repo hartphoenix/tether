@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { prepareConfig, resolveConfig, type TetherConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { restartDaemon, startService, statusDaemon } from "../src/server/lifecycle";
-import { currentLaunchdLabel, launchdJob, recordLaunchdJob } from "../src/server/launchd-job";
+import { currentLaunchdLabel, launchdJob, recordLaunchdJob, relaunch, sourceServiceLabel } from "../src/server/launchd-job";
+import { managedStartupLabel, startupLabel } from "../src/server/startup-assets";
 import type { ServiceCommand } from "../src/server/macos-service";
 
 const cleanup: Array<() => unknown> = [];
@@ -78,9 +79,12 @@ test("a job launchd no longer knows is bootstrapped from its plist, else dropped
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
   const calls: string[][] = [];
   const bootstraps: ServiceCommand = async args => { calls.push(args.slice(1)); return { code: args[1] === "bootstrap" ? 0 : 113, stdout: "", stderr: "" }; };
+  await mkdir(join(home, "Library/LaunchAgents"), { recursive: true });
+  await writeFile(join(home, "Library/LaunchAgents", `${label}.plist`), "<plist/>");
   expect(await launchdJob(config, { command: bootstraps, uid: 501, home })).toEqual({ label, target: `gui/501/${label}` });
   expect(calls[1]).toEqual(["bootstrap", "gui/501", join(home, "Library/LaunchAgents", `${label}.plist`)]);
   const unknown = launchctl(config, new Set());
+  await rm(join(home, "Library/LaunchAgents", `${label}.plist`));
   expect(await launchdJob(config, { command: unknown.command, uid: 501, home })).toBeUndefined();
   expect(await readFile(join(config.configDir, "launchd-job.json"), "utf8").catch(() => null)).toBeNull();
 });
@@ -90,4 +94,51 @@ test("status always says whether Tether is quit", async () => {
   expect(await statusDaemon(config)).toEqual({ running: false, quit: false });
   await serve(config);
   expect(await statusDaemon(config)).toMatchObject({ running: true, quit: false });
+});
+
+test("without a record, a service started before it recorded one is found by the login item setup made, else the legacy plist", async () => {
+  const { config, home } = await scratch();
+  const loaded = (labels: string[]) => { const calls: string[][] = []; const command: ServiceCommand = async args => { calls.push(args.slice(1)); return { code: args[1] === "print" && labels.some(label => args.at(-1)!.endsWith(`/${label}`)) ? 0 : 113, stdout: "", stderr: "" }; }; return { command, calls }; };
+  const managed = loaded([managedStartupLabel(config)]);
+  expect((await launchdJob(config, { command: managed.command, uid: 501, home }))?.label).toBe(managedStartupLabel(config));
+  // No job loaded and no plist: nothing is bootstrapped, and the start is a plain one.
+  const none = loaded([]);
+  expect(await launchdJob(config, { command: none.command, uid: 501, home })).toBeUndefined();
+  expect(none.calls.some(call => call[0] === "bootstrap")).toBe(false);
+  // A legacy login plist that isn't loaded is bootstrapped.
+  await mkdir(join(home, "Library/LaunchAgents"), { recursive: true });
+  await writeFile(join(home, "Library/LaunchAgents", `${startupLabel(config)}.plist`), "<plist/>");
+  const legacy: string[][] = [];
+  const bootstraps: ServiceCommand = async args => { legacy.push(args.slice(1)); return { code: args[1] === "bootstrap" ? 0 : 113, stdout: "", stderr: "" }; };
+  expect((await launchdJob(config, { command: bootstraps, uid: 501, home }))?.label).toBe(startupLabel(config));
+  expect(legacy.filter(call => call[0] === "bootstrap")).toEqual([["bootstrap", "gui/501", join(home, "Library/LaunchAgents", `${startupLabel(config)}.plist`)]]);
+});
+
+test("a source-checkout service is taken by its profile's label only for that profile's default folder", async () => {
+  const { config } = await scratch();
+  const source = (wanted: TetherConfig): ServiceCommand => async args => ({ code: args[1] === "print" && args.at(-1)!.endsWith(`/${sourceServiceLabel(wanted)}`) ? 0 : 113, stdout: "", stderr: "" });
+  // A scratch profile in its own folder never matches a service by profile name alone.
+  expect(await launchdJob(config, { command: source(config), uid: 501 })).toBeUndefined();
+  const usual = resolveConfig({ profile: `launchd-source-${crypto.randomUUID().slice(0, 8)}` });
+  expect((await launchdJob(usual, { command: source(usual), uid: 501 }))?.label).toBe(sourceServiceLabel(usual));
+});
+
+test("the service's own Restart and an update's relaunch go through launchd when it is a job, detached only without one", async () => {
+  const { config, label } = await scratch();
+  await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
+  const calls: string[][] = [];
+  let kick = 0;
+  const command: ServiceCommand = async args => { calls.push(args.slice(1)); return { code: args[1] === "kickstart" ? kick : 0, stdout: "", stderr: "" }; };
+  let detached = 0;
+  await relaunch(config, async () => { detached++; }, { command, uid: 501 });
+  expect(calls.at(-1)).toEqual(["kickstart", "-k", `gui/501/${label}`]);
+  expect(detached).toBe(0);
+  // launchd refuses: the service starts on its own rather than not at all.
+  kick = 1;
+  await relaunch(config, async () => { detached++; }, { command, uid: 501 });
+  expect(detached).toBe(1);
+  // No job at all.
+  const fresh = await scratch();
+  await relaunch(fresh.config, async () => { detached++; }, { command: async () => ({ code: 113, stdout: "", stderr: "" }), uid: 501, home: fresh.home });
+  expect(detached).toBe(2);
 });

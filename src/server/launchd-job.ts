@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { serviceCommand, type ServiceCommand } from "./macos-service";
-import type { TetherConfig } from "./config";
+import { defaultConfigRoot, type TetherConfig } from "./config";
+import { managedStartupLabel, startupLabel } from "./startup-assets";
 
 /**
  * The launchd job this profile's service runs in, when it runs in one: the packaged login item, a legacy
@@ -27,21 +29,35 @@ export async function recordLaunchdJob(config: TetherConfig, env: NodeJS.Process
   if (label) await writeFile(recordPath(config), JSON.stringify({ label }) + "\n", { mode: 0o600 });
 }
 
+/** A source checkout's service for this profile (`scripts/install-headless.ts`). */
+export const sourceServiceLabel = (config: TetherConfig) => `org.tether.source.service.${config.profile}.agent`;
+
 /**
- * The recorded job, made ready to start: loaded already, or bootstrapped from its plist in ~/Library/LaunchAgents.
- * Undefined when there is none, or launchd no longer knows it: the record is then dropped.
+ * The service's job, made ready to start: the one it recorded; or, for a service started before it recorded
+ * one, the login item setup made (packaged, then legacy) or this profile's source-checkout service. A job
+ * launchd has loaded is used as it is; one whose plist is in ~/Library/LaunchAgents is bootstrapped first.
+ * Undefined when there is none: a recorded job launchd no longer knows is then dropped.
  */
 export async function launchdJob(config: TetherConfig, options: { command?: ServiceCommand; uid?: number; home?: string } = {}): Promise<LaunchdJob | undefined> {
   if (process.platform !== "darwin" && !options.command) return undefined;
   const command = options.command ?? serviceCommand;
-  let label: unknown;
-  try { label = JSON.parse(await readFile(recordPath(config), "utf8")).label; } catch { return undefined; }
-  if (typeof label !== "string" || !TETHER_LABEL.test(label)) return undefined;
-  const domain = `gui/${options.uid ?? process.getuid!()}`, target = `${domain}/${label}`;
-  if ((await command(["/bin/launchctl", "print", target])).code === 0) return { label, target };
-  const plist = join(options.home ?? homedir(), "Library/LaunchAgents", `${label}.plist`);
-  if ((await command(["/bin/launchctl", "bootstrap", domain, plist])).code === 0) return { label, target };
-  await rm(recordPath(config), { force: true });
+  let recorded: unknown;
+  try { recorded = JSON.parse(await readFile(recordPath(config), "utf8")).label; } catch { /* None recorded. */ }
+  // Login items' labels carry a hash of the config folder; a source service's names only the profile, so it is
+  // taken only for the profile's default folder, where such a service keeps its data.
+  const ownsSource = config.configDir === resolve(defaultConfigRoot(), config.profile);
+  const labels = typeof recorded === "string" && TETHER_LABEL.test(recorded) ? [recorded]
+    : [managedStartupLabel(config), startupLabel(config), ...ownsSource ? [sourceServiceLabel(config)] : []];
+  const domain = `gui/${options.uid ?? process.getuid!()}`;
+  for (const label of labels) {
+    const target = `${domain}/${label}`;
+    if ((await command(["/bin/launchctl", "print", target])).code === 0) return { label, target };
+  }
+  for (const label of labels) {
+    const plist = join(options.home ?? homedir(), "Library/LaunchAgents", `${label}.plist`);
+    if (existsSync(plist) && (await command(["/bin/launchctl", "bootstrap", domain, plist])).code === 0) return { label, target: `${domain}/${label}` };
+  }
+  if (recorded !== undefined) await rm(recordPath(config), { force: true });
   return undefined;
 }
 
@@ -49,4 +65,15 @@ export async function launchdJob(config: TetherConfig, options: { command?: Serv
 export async function kickstart(job: LaunchdJob, restart: boolean, command: ServiceCommand = serviceCommand): Promise<void> {
   const result = await command(["/bin/launchctl", "kickstart", ...restart ? ["-k"] : [], job.target]);
   if (result.code !== 0) throw new Error(`launchd could not start ${job.label}: ${(result.stderr || result.stdout).trim() || `exit ${result.code}`}`);
+}
+
+/**
+ * Start the service again from inside it, as its Restart and an update do once it has stopped serving. As a
+ * launchd job, launchd restarts the job, ending this process, so it owns the new one; otherwise `detached` starts it.
+ */
+export async function relaunch(config: TetherConfig, detached: () => Promise<unknown>, options: { command?: ServiceCommand; uid?: number; home?: string } = {}): Promise<void> {
+  const job = await launchdJob(config, options).catch(() => undefined);
+  if (!job) { await detached(); return; }
+  try { await kickstart(job, true, options.command); }
+  catch { await detached(); }
 }
