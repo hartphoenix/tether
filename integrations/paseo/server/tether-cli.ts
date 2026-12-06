@@ -57,6 +57,8 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
   return env;
 }
 
+const timedOut = "Tether timed out. The command may already have completed; check its result before retrying.";
+
 const messages: Record<string, string> = {
   daemon_stopped: "Tether was quit. Start Tether to reconnect.",
   profile_missing: "This Tether profile's folder is missing. Start Tether to create it.",
@@ -69,6 +71,8 @@ const messages: Record<string, string> = {
   path_not_found: "The document could not be found. Check its location.",
   permission_denied: "Tether cannot access this document. Check file permissions.",
   tether_failed: "Tether could not complete the command. Check daemon status and plugin settings.",
+  // The CLI's own request to the service timed out or was cut off.
+  transport_unavailable: timedOut,
 };
 
 export type RunnerOptions = {
@@ -91,7 +95,7 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
     const cancel = () => controller.abort();
     options.signal?.addEventListener("abort", cancel, { once: true });
     if (options.signal?.aborted) cancel();
-    const timer = setTimeout(() => { failure = new TetherError("tether_timeout", "Tether timed out. The command may already have completed; check its result before retrying."); controller.abort(); }, options.timeoutMs ?? 45_000);
+    const timer = setTimeout(() => { failure = new TetherError("tether_timeout", timedOut); controller.abort(); }, options.timeoutMs ?? 45_000);
     const { signal } = controller;
     let release: (() => void) | undefined;
     try {

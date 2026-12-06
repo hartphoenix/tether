@@ -40,6 +40,9 @@ async function synchronizeHost(host: HostAdapter, entries: RecentEntry[], target
  * and publication share one queue. Host work uses a separate ordered queue,
  * so a slow launcher never blocks durable mutations or snapshot reads.
  */
+/** An operation that waits or runs longer than this is logged to the service's stderr. */
+const SLOW_OPERATION_MS = 5_000;
+
 export class RecentsService {
   private tail = Promise.resolve();
   private hostTail: Promise<unknown> = Promise.resolve();
@@ -52,15 +55,23 @@ export class RecentsService {
   constructor(
     private readonly registry: RecentsRegistry,
     private readonly host: HostAdapter,
+    private readonly now: () => number = () => performance.now(),
   ) {}
 
-  private async queued<T>(operation: () => Promise<T>): Promise<T> {
+  private async queued<T>(name: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.tail;
     let release!: () => void;
     this.tail = new Promise<void>((resolve) => { release = resolve; });
+    const asked = this.now();
     await previous.catch(() => {});
+    const started = this.now();
     try { return await operation(); }
-    finally { release(); }
+    finally {
+      release();
+      // A stalled queue otherwise leaves no trace of which operation held it.
+      const waited = started - asked, ran = this.now() - started;
+      if (waited > SLOW_OPERATION_MS || ran > SLOW_OPERATION_MS) console.warn(`Recents queue: ${name} waited ${Math.round(waited)} ms and ran ${Math.round(ran)} ms.`);
+    }
   }
 
   private async snapshotNow(): Promise<RecentsSnapshot> {
@@ -109,11 +120,11 @@ export class RecentsService {
   }
 
   snapshot(): Promise<RecentsSnapshot> {
-    return this.queued(() => this.snapshotNow());
+    return this.queued("snapshot", () => this.snapshotNow());
   }
 
   folioSnapshot(options: ListFolioOptions = {}): Promise<FolioSnapshot> {
-    return this.queued(async () => {
+    return this.queued("folioSnapshot", async () => {
       if (this.sequence >= Number.MAX_SAFE_INTEGER) throw new Error("The Folio snapshot sequence is exhausted.");
       const previous = this.cached;
       const snapshot = await this.folioSnapshotAt(++this.sequence, options);
@@ -128,7 +139,7 @@ export class RecentsService {
    * computation that started after it arrived.
    */
   pageFolioSnapshot(): Promise<FolioSnapshot> {
-    return this.waitingPageSnapshot ??= this.queued(async () => {
+    return this.waitingPageSnapshot ??= this.queued("pageFolioSnapshot", async () => {
       this.waitingPageSnapshot = undefined;
       const previous = this.cached;
       const snapshot = await this.folioSnapshotAt(++this.sequence);
@@ -146,7 +157,7 @@ export class RecentsService {
 
   /** Publish fresh attention/activity metadata after a conversation mutation. */
   refresh(options: ListFolioOptions = {}): Promise<FolioSnapshot> {
-    return this.queued(async () => {
+    return this.queued("refresh", async () => {
       if (this.sequence >= Number.MAX_SAFE_INTEGER) throw new Error("The Folio snapshot sequence is exhausted.");
       const snapshot = await this.folioSnapshotAt(++this.sequence, options);
       for (const subscriber of [...this.folioSubscribers]) {
@@ -157,11 +168,11 @@ export class RecentsService {
   }
 
   files(): Promise<RecentFile[]> {
-    return this.queued(() => this.registry.files());
+    return this.queued("files", () => this.registry.files());
   }
 
   changeFilter(action: "save" | "set-active" | "delete", text: string, active?: boolean): Promise<FolioSnapshot> {
-    return this.queued(async () => {
+    return this.queued("changeFilter", async () => {
       if (this.sequence >= Number.MAX_SAFE_INTEGER) throw new Error("The Folio snapshot sequence is exhausted.");
       await this.registry.changeFilter(action, text, active);
       const snapshot = await this.folioSnapshotAt(++this.sequence);
@@ -173,11 +184,11 @@ export class RecentsService {
   }
 
   paths(): Promise<string[]> {
-    return this.queued(() => this.registry.paths());
+    return this.queued("paths", () => this.registry.paths());
   }
 
-  private async mutateAndSync<T extends object>(operation: () => Promise<T>, target?: HostTarget): Promise<T & SyncRecentsResult> {
-    const pending = await this.queued(async () => {
+  private async mutateAndSync<T extends object>(name: string, operation: () => Promise<T>, target?: HostTarget): Promise<T & SyncRecentsResult> {
+    const pending = await this.queued(name, async () => {
       const result = await operation();
       const snapshot = await this.snapshotNow();
       this.publish(snapshot);
@@ -197,36 +208,36 @@ export class RecentsService {
 
   /** Retry only host synchronization, using the current registry snapshot. */
   async retryHostSync(target?: HostTarget): Promise<SyncRecentsResult> {
-    const pending = await this.queued(async () => ({ sync: this.enqueueHost(await this.snapshotNow(), target) }));
+    const pending = await this.queued("retryHostSync", async () => ({ sync: this.enqueueHost(await this.snapshotNow(), target) }));
     return pending.sync;
   }
 
   record(path: string, target?: HostTarget): Promise<RecordRecentResult> {
-    return this.mutateAndSync(async () => ({ entry: await this.registry.add(path) }), target);
+    return this.mutateAndSync("record", async () => ({ entry: await this.registry.add(path) }), target);
   }
 
   recordDocument(documentId: string, target?: HostTarget): Promise<RecordRecentResult> {
-    return this.mutateAndSync(async () => ({ entry: await this.registry.recordDocument(documentId) }), target);
+    return this.mutateAndSync("recordDocument", async () => ({ entry: await this.registry.recordDocument(documentId) }), target);
   }
 
   recordMany(paths: string[], target?: HostTarget): Promise<RecordRecentsResult> {
-    return this.mutateAndSync(async () => ({ added: await this.registry.addMany(paths) }), target);
+    return this.mutateAndSync("recordMany", async () => ({ added: await this.registry.addMany(paths) }), target);
   }
 
   remove(path: string, target?: HostTarget): Promise<SyncRecentsResult> {
-    return this.mutateAndSync(async () => { await this.registry.remove(path); return {}; }, target);
+    return this.mutateAndSync("remove", async () => { await this.registry.remove(path); return {}; }, target);
   }
 
   archive(paths: DocumentReference[], target?: HostTarget): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.mutateAndSync(() => this.registry.archive(paths), target);
+    return this.mutateAndSync("archive", () => this.registry.archive(paths), target);
   }
 
   restore(paths: DocumentReference[], target?: HostTarget): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.mutateAndSync(() => this.registry.restore(paths), target);
+    return this.mutateAndSync("restore", () => this.registry.restore(paths), target);
   }
 
   setPinned(paths: DocumentReference[], pinned: boolean): Promise<FolioMutationResult> {
-    return this.queued(async () => {
+    return this.queued("setPinned", async () => {
       const result = await this.registry.setPinned(paths, pinned);
       const snapshot = await this.snapshotNow();
       this.publish(snapshot);
@@ -236,15 +247,15 @@ export class RecentsService {
   }
 
   clearUnpinned(target?: HostTarget): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.mutateAndSync(() => this.registry.clearUnpinned(), target);
+    return this.mutateAndSync("clearUnpinned", () => this.registry.clearUnpinned(), target);
   }
 
   delete(paths: DocumentReference[], target?: HostTarget, onlyWithoutConversation = false): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.mutateAndSync(() => this.registry.delete(paths, onlyWithoutConversation), target);
+    return this.mutateAndSync("delete", () => this.registry.delete(paths, onlyWithoutConversation), target);
   }
 
   deleteConversation(paths: DocumentReference[]): Promise<void> {
-    return this.queued(async () => {
+    return this.queued("deleteConversation", async () => {
       await this.registry.deleteConversation(paths);
       const snapshot = await this.snapshotNow();
       this.publish(snapshot);
@@ -253,15 +264,15 @@ export class RecentsService {
   }
 
   getRetention(): Promise<FolioRetention> {
-    return this.queued(() => this.registry.getRetention());
+    return this.queued("getRetention", () => this.registry.getRetention());
   }
 
   setRetention(retention: FolioRetention, target?: HostTarget): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.mutateAndSync(() => this.registry.setRetention(retention), target);
+    return this.mutateAndSync("setRetention", () => this.registry.setRetention(retention), target);
   }
 
   expire(target?: HostTarget): Promise<FolioMutationResult & SyncRecentsResult> {
-    return this.queued(async () => {
+    return this.queued("expire", async () => {
       const result = await this.registry.expire();
       if (result.deleted.length) {
         const snapshot = await this.snapshotNow();

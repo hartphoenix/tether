@@ -48,6 +48,8 @@ export type HubOptions = {
  */
 type Held = { intent: Intent; leaseUntil: number; freshUntil: number; notices: Map<string, Announced> };
 type Announced = { path?: string; documentId?: string; machineId?: string; at: number };
+/** One `folio list --view all` run for agent documents, at the Folio revision it started from. */
+type AgentFolio = { revision: number; rows: Promise<FolioEntry[]>; settled: boolean };
 
 function fileName(path: string): string {
   return path.split("/").pop()?.replace(/\.(md|markdown)$/i, "") ?? path;
@@ -88,7 +90,11 @@ export class Hub {
   private folioVersion = -1;
   private instanceId: string | null = null;
   private folio: FolioEntry[] | null = null;
-  private agentFolio?: { revision: number; rows: Promise<FolioEntry[]> };
+  private agentFolio?: AgentFolio;
+  /** The one list queued behind a running one, shared by everyone who asked after it started. */
+  private agentFolioNext?: Promise<FolioEntry[]>;
+  /** Each client's last reported theme; a re-send of the same theme changes nothing. */
+  private readonly themes = new Map<string, string | null>();
   private readonly held = new Map<string, Held>();
   private readonly notices = new Map<string, Announced>();
   private readonly waiters = new Set<() => void>();
@@ -287,13 +293,21 @@ export class Hub {
 
   /** Reuse the Folio change stream; include archived registrations in the badge. */
   async agentDocuments(agentId: string): Promise<FolioEntry[]> {
+    return (await this.agentRows()).filter(row => row.agents?.some(agent => agent.receiverId === `paseo:${agentId}`));
+  }
+
+  /** Lists never overlap: a newer revision waits for the running list, then one follow-up serves all who asked. */
+  private agentRows(): Promise<FolioEntry[]> {
     this.assertActive();
-    if (!this.agentFolio || this.agentFolio.revision !== this.folioRevision) {
-      const rows = this.transport.list("all").then(data => { this.assertActive(); return folioEntries(data.files); });
-      const cached = this.agentFolio = { revision: this.folioRevision, rows };
-      void rows.catch(() => { if (this.agentFolio === cached) this.agentFolio = undefined; });
+    const current = this.agentFolio;
+    if (current?.revision === this.folioRevision) return current.rows;
+    if (current && !current.settled) {
+      return this.agentFolioNext ??= current.rows.then(() => {}, () => {}).then(() => { this.agentFolioNext = undefined; return this.agentRows(); });
     }
-    return (await this.agentFolio.rows).filter(row => row.agents?.some(agent => agent.receiverId === `paseo:${agentId}`));
+    const rows = this.transport.list("all").then(data => { this.assertActive(); return folioEntries(data.files); });
+    const run: AgentFolio = this.agentFolio = { revision: this.folioRevision, rows, settled: false };
+    void rows.then(() => { run.settled = true; }, () => { run.settled = true; if (this.agentFolio === run) this.agentFolio = undefined; });
+    return rows;
   }
 
   async ack(ids: string[]): Promise<number> {
@@ -339,6 +353,8 @@ export class Hub {
   async theme(clientId: string, theme: string | null): Promise<{ updated: boolean }> {
     this.assertActive();
     await this.transport.theme(clientId, theme);
+    if (this.themes.has(clientId) && this.themes.get(clientId) === theme) return { updated: true };
+    this.themes.set(clientId, theme);
     this.folioRevision += 1;
     this.changed();
     return { updated: true };
