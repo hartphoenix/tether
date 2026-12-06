@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { RecentsService } from "../src/recents/service";
 import type { RecentsRegistry, FolioEntry } from "../src/recents/registry";
 import type { HostAdapter } from "../src/hosts/host-adapter";
@@ -45,4 +45,23 @@ test("a Folio page's ask sees a file lost since the last snapshot, without waiti
   const later = service.pageFolioSnapshot();
   expect((await running).sequence).toBeLessThan((await later).sequence);
   expect(scans).toBe(4);
+});
+
+test("an operation that waits or runs past about 5 s is logged with its name and both durations", async () => {
+  let clock = 0;
+  const registry = {
+    listFolio: async () => { clock += 6_000; return [] as FolioEntry[]; },
+    getRetention: async () => { clock += 100; return { mode: 'forever' }; }, getFilters: async () => [],
+  } as unknown as RecentsRegistry;
+  const service = new RecentsService(registry, {} as HostAdapter, () => clock);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await service.getRetention();
+    expect(warn).not.toHaveBeenCalled();
+    await Promise.all([service.pageFolioSnapshot(), service.getRetention()]);
+    expect(warn.mock.calls.map(call => call[0])).toEqual([
+      "Recents queue: pageFolioSnapshot waited 0 ms and ran 6100 ms.",
+      "Recents queue: getRetention waited 6100 ms and ran 100 ms.",
+    ]);
+  } finally { warn.mockRestore(); }
 });

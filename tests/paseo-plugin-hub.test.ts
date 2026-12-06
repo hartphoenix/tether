@@ -424,6 +424,59 @@ test('agent documents include archived registrations, follow receivers, and inva
   } finally { hub.stop(); }
 });
 
+test('a theme re-sent unchanged leaves the Folio revision alone; a changed one raises it', async () => {
+  const tether = fakeTether();
+  const hub = new Hub({ run: tether.run, pumpMs: 10 });
+  const revision = async () => (await hub.pump(-1, false)).folioRevision;
+  await hub.theme('client', 'paseo-dark');
+  const first = await revision();
+  await hub.theme('client', 'paseo-dark');
+  expect(await revision()).toBe(first);
+  // The re-send still reaches Tether, which may have restarted and forgotten it.
+  expect(tether.calls.filter(args => args[1] === 'theme')).toHaveLength(2);
+  await hub.theme('client', 'paseo-light');
+  expect(await revision()).toBe(first! + 1);
+  await hub.theme('other-client', 'paseo-light');
+  expect(await revision()).toBe(first! + 2);
+  await hub.theme('other-client', null);
+  expect(await revision()).toBe(first! + 3);
+  await hub.theme('other-client', null);
+  expect(await revision()).toBe(first! + 3);
+  hub.stop();
+});
+
+test('overlapping agent-document asks share one list; a newer revision waits and gets one follow-up', async () => {
+  const role = { agentId: 'role', receiverId: 'paseo:a', name: 'Builder', icon: 'flame', colorSlot: 1, state: 'ready' };
+  const releases: Array<(outcome: 'ok' | 'fail') => void> = [];
+  let lists = 0;
+  const run = async (args: string[]) => {
+    if (args[0] !== 'folio') return {};
+    lists++;
+    const outcome = await new Promise<'ok' | 'fail'>(resolve => releases.push(resolve));
+    if (outcome === 'fail') throw new TetherError('transport_unavailable', 'timed out');
+    return { files: [{ ...entry('/w/a.md', 1), agents: [role] }] };
+  };
+  const hub = new Hub({ run, pumpMs: 10 });
+  const first = [hub.agentDocuments('a'), hub.agentDocuments('a')].map(ask => ask.catch(error => error));
+  await settle();
+  expect(lists).toBe(1);
+  await hub.theme('client', 'one');
+  const later = [hub.agentDocuments('a'), hub.agentDocuments('b')];
+  await hub.theme('client', 'two');
+  later.push(hub.agentDocuments('a'));
+  await settle();
+  expect(lists).toBe(1);
+  // The running list fails; its callers see the failure, and the follow-up still runs once for everyone after.
+  releases.shift()!('fail');
+  expect((await Promise.all(first)).map(error => error.code)).toEqual(['transport_unavailable', 'transport_unavailable']);
+  await settle();
+  expect(lists).toBe(2);
+  releases.shift()!('ok');
+  expect((await Promise.all(later)).map(rows => rows.length)).toEqual([1, 0, 1]);
+  expect(await hub.agentDocuments('a')).toHaveLength(1);
+  expect(lists).toBe(2);
+  hub.stop();
+});
 
 test('threads badge keeps workspace routing and requests the reader threads target', async () => {
   const calls: string[][] = [];

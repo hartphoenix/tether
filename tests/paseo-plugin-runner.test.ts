@@ -90,6 +90,12 @@ test("errors never forward raw stderr, arbitrary codes, structured messages or i
   }
 });
 
+test("the CLI timing out on the service reads as a timeout, not a generic failure", async () => {
+  const { binary } = await fixture(`console.log(JSON.stringify({protocol:1,ok:false,error:{code:'transport_unavailable',message:'Daemon request interrupted or timed out.'}}));`);
+  const error = await createTetherRunner({ binary: () => binary, profile: () => "test" })([]).catch(error => error);
+  expect(error).toMatchObject({ code: "transport_unavailable", message: "Tether timed out. The command may already have completed; check its result before retrying." });
+});
+
 test("the CLI's refusal of an older plugin reaches the user as the CLI words it", async () => {
   const { binary } = await fixture(`console.log(JSON.stringify({protocol:1,ok:false,error:{code:'usage',message:${JSON.stringify(PASEO_PLUGIN_RELOAD)}}}));`);
   const error = await createTetherRunner({ binary: () => binary, profile: () => "test" })([]).catch(error => error);
