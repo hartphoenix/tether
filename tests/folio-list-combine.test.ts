@@ -125,14 +125,30 @@ test("the control route combines identical lists, walks once per list, and drops
     await writeFile(path, `# Document ${index}\n`);
     await daemon.service.open(path);
   }
+  // Each step waits on what the service did, never on time: concurrent requests reach it in no fixed order.
+  let changed = () => {};
+  const until = (done: () => boolean) => new Promise<void>(resolve => {
+    const check = () => { if (done()) { changed = () => {}; resolve(); } };
+    changed = check; check();
+  });
   const original = RecentsRegistry.prototype.listFolio;
   let walks = 0, gate: Promise<void> | undefined;
   const spy = spyOn(RecentsRegistry.prototype, "listFolio").mockImplementation(async function (this: RecentsRegistry, ...args) {
-    walks++;
+    walks++; changed();
     await gate;
     return original.apply(this, args);
   });
   cleanup.push(() => spy.mockRestore());
+  /** The list requests the service received: their view, the caller's signal, and the service's answer. */
+  const received: { view?: string; signal?: AbortSignal; answer: Promise<unknown> }[] = [];
+  const snapshot = RecentsService.prototype.folioSnapshot;
+  const service = spyOn(RecentsService.prototype, "folioSnapshot").mockImplementation(function (this: RecentsService, ...args) {
+    const answer = snapshot.apply(this, args);
+    received.push({ view: args[0]?.view, signal: args[1]?.signal, answer: answer.catch(() => {}) });
+    changed();
+    return answer;
+  });
+  cleanup.push(() => service.mockRestore());
   const list = (body: Record<string, unknown>, signal?: AbortSignal) => controlRequest<{ files: unknown[] }>(config, "/control/folio/list", body, { signal });
 
   expect((await list({ view: "all" })).files).toHaveLength(DOCUMENTS);
@@ -141,23 +157,30 @@ test("the control route combines identical lists, walks once per list, and drops
   walks = 0;
   let release!: () => void;
   gate = new Promise(resolve => { release = resolve; });
+  received.length = 0;
   const ten = Array.from({ length: 10 }, () => list({ view: "all" }));
-  await Bun.sleep(200);
+  // All ten have joined before the shared walk may finish.
+  await until(() => received.length === 10);
   release();
   for (const result of await Promise.all(ten)) expect(result.files).toHaveLength(DOCUMENTS);
   expect(walks).toBe(1);
 
   walks = 0;
   gate = new Promise(resolve => { release = resolve; });
+  received.length = 0;
   const running = list({ view: "all" });
+  // The list ahead is walking, held, before the one whose caller will leave is sent, so that one waits in the queue.
+  await until(() => walks === 1);
   const caller = new AbortController();
   const abandoned = list({ view: "active" }, caller.signal);
-  await Bun.sleep(200);
+  await until(() => received.some(request => request.view === "active"));
+  const queued = received.find(request => request.view === "active")!;
   caller.abort();
   await expect(abandoned).rejects.toBeDefined();
-  await Bun.sleep(200);
+  // The service has seen its caller go.
+  if (!queued.signal!.aborted) await new Promise(resolve => queued.signal!.addEventListener("abort", resolve, { once: true }));
   release();
   await running;
-  await Bun.sleep(50);
+  await queued.answer;
   expect(walks).toBe(1);
 });
