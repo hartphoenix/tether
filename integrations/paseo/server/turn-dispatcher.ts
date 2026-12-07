@@ -48,12 +48,21 @@ export async function findTurnInput(agent: TurnAgentHandle, signal: HostSignal):
   return "unknown";
 }
 
+/** Reconciles that run at once, each asking Paseo for an agent and possibly telling Tether. */
+const CONCURRENT = 4;
+
 /** A plugin-owned event consumer. No timer invokes a model or repeats a send. */
 export class TurnDispatcher {
   private snapshot: TurnSnapshot = { revision: -1, subscriptions: [], signals: [] };
   private watchers = new Map<string, () => void>();
   private active = new Map<string, Promise<void>>();
   private rerun = new Set<string>();
+  /** Each agent's own entries in the last snapshot: a new snapshot wakes only agents whose entries changed. */
+  private entries = new Map<string, string>();
+  /** Agents waiting for a free reconcile; at most `CONCURRENT` run at once, so K agents never mean K connections at once. */
+  private waiting = new Set<string>();
+  /** The availability last reported for each agent on this connection; for an agent with no Go in flight, an unchanged one isn't sent again. */
+  private reported = new Map<string, string>();
   constructor(private host: TurnHost, private transport: TurnTransport, private token: () => string, private lifetime: AbortSignal,
     private recoveryDelays = [250, 1000, 2000, 4000], private onFailure: () => void = () => {}) {}
   update(snapshot: TurnSnapshot): void {
@@ -61,17 +70,25 @@ export class TurnDispatcher {
     this.snapshot = snapshot;
     const agents = new Set([...snapshot.subscriptions, ...snapshot.signals].map(s => s.recipientId ?? s.agentId));
     for (const [id, off] of this.watchers) if (!agents.has(id)) { off(); this.watchers.delete(id); }
+    const entries = new Map([...agents].map(id => [id, JSON.stringify([
+      snapshot.subscriptions.filter(s => (s.recipientId ?? s.agentId) === id), snapshot.signals.filter(s => (s.recipientId ?? s.agentId) === id)])]));
     for (const id of agents) {
+      // Paseo's own news of an agent arrives through its watcher; Tether's snapshot matters to an agent only where it changed.
+      const changed = this.entries.get(id) !== entries.get(id);
       if (!snapshot.signals.some(s => s.create && s.agentId === id) && !this.watchers.has(id)) this.watchers.set(id, this.host.agent(id.slice(6)).subscribe(() => this.wake(id)));
-      this.wake(id);
+      if (changed) this.wake(id);
     }
+    this.entries = entries;
   }
   wake(agentId: string): void {
     if (this.lifetime.aborted) return;
     if (this.active.has(agentId)) { this.rerun.add(agentId); return; }
+    if (this.active.size >= CONCURRENT) { this.waiting.add(agentId); return; }
+    this.waiting.delete(agentId);
     const task = this.reconcile(agentId).catch(() => { if (!this.lifetime.aborted) this.onFailure(); }).finally(() => {
       this.active.delete(agentId);
       if (this.rerun.delete(agentId)) this.wake(agentId);
+      for (const next of [...this.waiting]) { if (this.active.size >= CONCURRENT) break; this.wake(next); }
     });
     this.active.set(agentId, task);
   }
@@ -132,11 +149,17 @@ export class TurnDispatcher {
     const agent = this.host.agent(agentId.slice(6));
     const initial = (await agent.refresh())?.agent;
     const reason = unavailable(initial);
-    // The host's report of the agent: completion and busy are decided from it in Tether.
-    await this.transport.command({ action: "availability", hostId: this.host.hostId, token: this.token(), agentId, ...(reason ? { reason } : {}),
+    // The host's report of the agent: completion and busy are decided from it in Tether. With a Go in flight every report
+    // counts (an idle report settles the turn); without one, an unchanged report isn't sent again.
+    const availability = { agentId, ...(reason ? { reason } : {}),
       // A turn waiting on a permission prompt has not finished.
       ...(initial && !initial.archivedAt ? { running: initial.status === "running" || !!initial.pendingPermissions?.length,
-        ...(initial.status !== "running" && initial.lastError ? { error: PASEO_REASONS.turnFailed } : {}) } : {}) });
+        ...(initial.status !== "running" && initial.lastError ? { error: PASEO_REASONS.turnFailed } : {}) } : {}) };
+    const key = JSON.stringify(availability);
+    if (signals.length || this.reported.get(agentId) !== key) {
+      await this.transport.command({ action: "availability", hostId: this.host.hostId, token: this.token(), ...availability });
+      this.reported.set(agentId, key);
+    }
     if (reason) {
       // A missing agent can't take any Go; one waiting on a permission prompt holds them.
       if (gone(initial)) for (const signal of signals) if (this.current(signal)) await this.receipt(signal, "failed", { reason });
@@ -179,8 +202,8 @@ export class TurnDispatcher {
       }
     }
   }
-  async settled(): Promise<void> { await Promise.all([...this.active.values()]); }
-  stop(): void { for (const off of this.watchers.values()) off(); this.watchers.clear(); }
+  async settled(): Promise<void> { while (this.active.size) await Promise.all([...this.active.values()]); }
+  stop(): void { for (const off of this.watchers.values()) off(); this.watchers.clear(); this.waiting.clear(); }
 }
 
 export { delay as waitForTurnConnection };

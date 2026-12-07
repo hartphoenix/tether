@@ -359,3 +359,52 @@ test('new agent creation precedes its first handoff send and does not replay on 
     expect(f.sends).toHaveLength(1);
   } finally { f.close(); }
 });
+
+test("K agents: startup reconciles each once, a few at a time; a snapshot change reconciles only the agents it touches", async () => {
+  const K = 40;
+  const db = goDatabase([["doc", "/document.md", "file-machine"], ["other-doc", "/other.md", "file-machine"]]), service = new HostTurns(db), lifetime = new AbortController();
+  let refreshes = 0, inFlight = 0, most = 0;
+  const touched = new Set<string>();
+  const handle = (id: string): TurnAgentHandle => ({
+    refresh: async () => { refreshes++; touched.add(id); most = Math.max(most, ++inFlight); await Bun.sleep(2); inFlight--; return { agent: { status: "idle", pendingPermissions: [] } }; },
+    subscribe: () => () => {}, send: async () => {},
+    timeline: { refetch: async () => ({ entries: [], epoch: "e", endCursor: { epoch: "e", seq: 0 }, startCursor: { epoch: "e", seq: 0 }, hasOlder: false, hasNewer: false }) },
+  });
+  for (let index = 0; index < K; index++) service.register({ documentId: "doc", path: "/document.md", machineId: "file-machine", hostId: "host", owner: "owner", agentId: `paseo:agent-${index}` });
+  const lease = service.lease("owner", "host", "instance");
+  let commands = 0;
+  const transport: TurnTransport = {
+    command: async input => {
+      commands++;
+      if (input.action === "availability") {
+        service.availability("owner", "host", lease.token, input.agentId as string, input.reason as string | undefined);
+        if (typeof input.running === "boolean") service.activity("owner", "host", lease.token, input.agentId as string, input.running);
+        return;
+      }
+      return service.update("owner", "host", lease.token, input.signalId as string, input.action as any, input);
+    }, events: async () => {},
+  };
+  const dispatcher = new TurnDispatcher({ hostId: "host", home: "/nonexistent-tether-test", agent: handle, disconnected: () => () => {}, close: async () => {} },
+    transport, () => lease.token, lifetime.signal, [1, 1]);
+  const off = service.subscribe(() => dispatcher.update(service.snapshot("owner", "host")));
+  const settle = async () => { for (let i = 0; i < 10; i++) { await dispatcher.settled(); await Promise.resolve(); } };
+  try {
+    dispatcher.update(service.snapshot("owner", "host"));
+    await settle();
+    // Startup: each agent once, and never all at once.
+    expect(refreshes).toBe(K);
+    expect(most).toBeLessThanOrEqual(4);
+    refreshes = 0; commands = 0; touched.clear();
+    // A change elsewhere in Tether (another document registered, as an open or a Folio change brings): no agent's entries change.
+    service.register({ documentId: "other-doc", path: "/other.md", machineId: "file-machine", hostId: "host", owner: "elsewhere", agentId: "codex:other" });
+    dispatcher.update(service.snapshot("owner", "host"));
+    await settle();
+    expect(refreshes).toBe(0);
+    expect(commands).toBe(0);
+    // A Go to one agent reconciles that agent alone, through its few states, whatever K is.
+    service.enqueue(service.prepare("doc", "paseo:agent-7", "go"));
+    await settle();
+    expect([...touched]).toEqual(["agent-7"]);
+    expect(refreshes).toBeLessThan(10);
+  } finally { lifetime.abort(); dispatcher.stop(); off(); db.close(); }
+});
