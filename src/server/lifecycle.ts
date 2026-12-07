@@ -2,7 +2,7 @@ import { kickstart, launchdJob } from "./launchd-job";
 import type { ServiceCommand } from "./macos-service";
 import { tetherCommand } from "./command";
 import { viewPathPattern } from "../shared/view-path";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { diagnostic, errorDetails, operationError } from "../shared/diagnostics";
 import { errorFacts } from "../shared/errors";
@@ -65,6 +65,8 @@ export type EnsureDaemonOptions = {
   command?: string[];
   env?: NodeJS.ProcessEnv;
   spawn?: (command: string[], env: NodeJS.ProcessEnv) => Promise<void> | void;
+  /** How to reach launchd; tests give a stand-in. */
+  launchd?: { command?: ServiceCommand; uid?: number; home?: string };
   now?: () => number;
   waitAttempts?: number;
 };
@@ -146,7 +148,22 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   if (!options.automatic) await clearDeliberateStop(config);
   const existing = await discoverDaemon(config);
   if (existing) return reuse(existing);
+  // A service that runs as a launchd job starts through launchd, which keeps one instance and owns it. A client
+  // that finds it down while a restart is under way, such as Paseo's waiting plugin, joins launchd's start instead
+  // of racing it with a detached one. A start with its own command (an update's new release, tests) is its own.
+  const startDetached = () => startDetachedDaemon(options, config, validate, reuse, quit);
+  if (!options.command && !options.spawn) {
+    const job = await launchdJob(config, options.launchd).catch(() => undefined);
+    if (job) {
+      try { await kickstart(job, false, options.launchd?.command); }
+      catch { return startDetached(); }
+      return reuse(await waitForInstance(config));
+    }
+  }
+  return startDetached();
+}
 
+async function startDetachedDaemon(options: EnsureDaemonOptions, config: TetherConfig, validate: () => Promise<void>, reuse: (record: DiscoveryRecord) => Promise<DiscoveryRecord>, quit: boolean): Promise<DiscoveryRecord> {
   let lock: Awaited<ReturnType<typeof acquireStartupLock>> | null = null;
   for (let index = 0; !lock; index++) {
     await validate();
@@ -279,12 +296,7 @@ async function waitForInstance(config: TetherConfig, previous?: string): Promise
  * then owns it; a detached process would leave the job reading as not running. Otherwise it starts detached.
  */
 export async function startService(config = resolveConfig(), options: LaunchdOptions = {}): Promise<DiscoveryRecord> {
-  const running = await discoverDaemon(config).catch(() => null);
-  const job = running ? undefined : await launchdJob(config, options.launchd);
-  if (!job) return ensureDaemon({ config });
-  await clearDeliberateStop(config);
-  await kickstart(job, false, options.launchd?.command);
-  return waitForInstance(config);
+  return ensureDaemon({ config, launchd: options.launchd });
 }
 
 /**
@@ -293,20 +305,45 @@ export async function startService(config = resolveConfig(), options: LaunchdOpt
  */
 export async function restartDaemon(config = resolveConfig(), options: LaunchdOptions = {}): Promise<DiscoveryRecord> {
   const record = await readDiscovery(config);
+  const job = await launchdJob(config, options.launchd);
   if (record && alive(record.pid)) {
-    const stopped = await stopDaemon(config).then(() => waitUntilStopped(config, 5_000), () => false);
-    if (!stopped && alive(record.pid)) {
+    if (job?.pid === record.pid) {
+      // launchd's own process: launchd ends it and starts the job again, leaving no gap for another start.
+      await clearDeliberateStop(config);
+      await kickstart(job, true, options.launchd?.command);
+      return waitForInstance(config, record.instanceId);
+    }
+    const gone = await stopDaemon(config).then(() => instanceGone(config, record.instanceId, 5_000), () => false);
+    if (!gone && alive(record.pid)) {
       try { process.kill(record.pid, "SIGTERM"); } catch { /* Already gone. */ }
       for (let waited = 0; waited < 5_000 && alive(record.pid); waited += 100) await Bun.sleep(100);
       if (alive(record.pid)) try { process.kill(record.pid, "SIGKILL"); } catch { /* Already gone. */ }
     }
-    await removeStaleRuntime(config);
+    await removeDiscoveryOf(config, record.instanceId);
+    // A client that asked while it stopped, such as Paseo's plugin, may have started it again through launchd: that is the restart.
+    const started = await discoverDaemon(config).catch(() => null);
+    if (started && started.instanceId !== record.instanceId) return started;
   }
-  const job = await launchdJob(config, options.launchd);
   if (!job) return ensureDaemon({ config });
   await clearDeliberateStop(config);
   await kickstart(job, true, options.launchd?.command);
   return waitForInstance(config, record?.instanceId);
+}
+
+/** Whether the instance has stopped publishing itself, whatever started since. */
+async function instanceGone(config: TetherConfig, instanceId: string, timeoutMs: number): Promise<boolean> {
+  for (let waited = 0; waited < timeoutMs; waited += 100) {
+    if ((await readDiscovery(config).catch(() => null))?.instanceId !== instanceId) return true;
+    await Bun.sleep(100);
+  }
+  return false;
+}
+
+/** Remove a stopped instance's discovery record, and never a newer instance's. */
+async function removeDiscoveryOf(config: TetherConfig, instanceId: string): Promise<void> {
+  const lock = await acquireStartupLock(config);
+  try { if ((await readDiscovery(config).catch(() => null))?.instanceId === instanceId) await unlink(config.discoveryPath).catch(() => {}); }
+  finally { await lock.release(); }
 }
 
 /** `deliberate` marks a user-requested stop, so waiting agents exit instead of reconnecting; restarts omit it. */

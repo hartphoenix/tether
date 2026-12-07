@@ -52,6 +52,11 @@ function listKey(options: ListFolioOptions, expire: boolean): string {
   return JSON.stringify([entries, expire]);
 }
 
+/** Two snapshots show the same Folio: the same files, filters and retention, whatever their sequence. */
+function sameFolio(a: FolioSnapshot, b: FolioSnapshot): boolean {
+  return JSON.stringify([a.files, a.filters, a.retention]) === JSON.stringify([b.files, b.filters, b.retention]);
+}
+
 export class RecentsService {
   private tail = Promise.resolve();
   private hostTail: Promise<unknown> = Promise.resolve();
@@ -190,17 +195,23 @@ export class RecentsService {
   }
 
   private publishIfChanged(previous: FolioSnapshot | undefined, snapshot: FolioSnapshot): void {
-    if (!previous || JSON.stringify([previous.files, previous.filters, previous.retention]) === JSON.stringify([snapshot.files, snapshot.filters, snapshot.retention])) return;
+    if (!previous || sameFolio(previous, snapshot)) return;
     for (const subscriber of [...this.folioSubscribers]) {
       try { subscriber(snapshot); } catch { /* A dead subscriber cannot stop reconciliation. */ }
     }
   }
 
-  /** Publish fresh attention/activity metadata after a conversation mutation. */
+  /**
+   * Publish fresh attention, activity and agent state after a change that may show in the Folio. Only a Folio that
+   * changed is published: an agent update that shows nowhere in it, as Paseo sends while its agents work, reaches no
+   * page and makes no Paseo plugin list the Folio again.
+   */
   refresh(options: ListFolioOptions = {}): Promise<FolioSnapshot> {
     return this.queued("refresh", async () => {
       if (this.sequence >= Number.MAX_SAFE_INTEGER) throw new Error("The Folio snapshot sequence is exhausted.");
+      const previous = this.cached;
       const snapshot = await this.folioSnapshotAt(++this.sequence, options);
+      if (!Object.keys(options).length && previous && sameFolio(previous, snapshot)) return snapshot;
       for (const subscriber of [...this.folioSubscribers]) {
         try { subscriber(snapshot); } catch { /* a dead view must not fail refresh */ }
       }
