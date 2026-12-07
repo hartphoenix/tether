@@ -65,3 +65,23 @@ test("an operation that waits or runs past about 5 s is logged with its name and
     ]);
   } finally { warn.mockRestore(); }
 });
+
+test("a refresh after a change that shows nowhere in the Folio publishes nothing; one that shows publishes once", async () => {
+  let files = [{ id: 'one', name: 'Plan', agents: [{ agentId: 'sol', state: 'ready' }] }] as unknown as FolioEntry[];
+  const registry = {
+    listFolio: async () => files.map(file => structuredClone(file)),
+    getRetention: async () => ({ mode: 'forever' }), getFilters: async () => [],
+  } as unknown as RecentsRegistry;
+  const service = new RecentsService(registry, {} as HostAdapter);
+  const published: number[] = [];
+  service.subscribeFolio(snapshot => published.push(snapshot.sequence));
+  // The first refresh has nothing to compare with, so it publishes.
+  await service.refresh();
+  expect(published).toHaveLength(1);
+  // An agent update that leaves every row as it was, as Paseo sends while its agents work.
+  for (let n = 0; n < 5; n++) await service.refresh();
+  expect(published).toHaveLength(1);
+  files = [{ id: 'one', name: 'Plan', agents: [{ agentId: 'sol', state: 'busy' }] }] as unknown as FolioEntry[];
+  await service.refresh();
+  expect(published).toHaveLength(2);
+});

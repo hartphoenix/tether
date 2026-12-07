@@ -12,7 +12,8 @@ import { managedStartupLabel, startupLabel } from "./startup-assets";
  * records it, so `tether daemon start` and `restart` can go through launchd, which then owns the new process,
  * even while the service is down. A job that no longer exists is ignored, and the start is a plain one.
  */
-export type LaunchdJob = { label: string; target: string };
+/** `pid`: the process launchd runs for the job, when it runs one. */
+export type LaunchdJob = { label: string; target: string; pid?: number };
 const recordPath = (config: TetherConfig) => join(config.configDir, "launchd-job.json");
 const TETHER_LABEL = /^(?:local|org)\.tether\.[A-Za-z0-9._-]+$/;
 
@@ -50,8 +51,9 @@ export async function launchdJob(config: TetherConfig, options: { command?: Serv
     : [managedStartupLabel(config), startupLabel(config), ...ownsSource ? [sourceServiceLabel(config)] : []];
   const domain = `gui/${options.uid ?? process.getuid!()}`;
   for (const label of labels) {
-    const target = `${domain}/${label}`;
-    if ((await command(["/bin/launchctl", "print", target])).code === 0) return { label, target };
+    const target = `${domain}/${label}`, printed = await command(["/bin/launchctl", "print", target]);
+    const pid = Number(/^\s*pid = (\d+)$/m.exec(printed.stdout)?.[1]);
+    if (printed.code === 0) return { label, target, ...Number.isSafeInteger(pid) && pid > 0 ? { pid } : {} };
   }
   for (const label of labels) {
     const plist = join(options.home ?? homedir(), "Library/LaunchAgents", `${label}.plist`);

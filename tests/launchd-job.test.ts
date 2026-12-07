@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { prepareConfig, resolveConfig, type TetherConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
-import { restartDaemon, startService, statusDaemon } from "../src/server/lifecycle";
+import { discoverDaemon, ensureDaemon, restartDaemon, startService, statusDaemon } from "../src/server/lifecycle";
 import { currentLaunchdLabel, launchdJob, recordLaunchdJob, relaunch, sourceServiceLabel } from "../src/server/launchd-job";
 import { managedStartupLabel, startupLabel } from "../src/server/startup-assets";
 import type { ServiceCommand } from "../src/server/macos-service";
@@ -141,4 +141,50 @@ test("the service's own Restart and an update's relaunch go through launchd when
   const fresh = await scratch();
   await relaunch(fresh.config, async () => { detached++; }, { command: async () => ({ code: 113, stdout: "", stderr: "" }), uid: 501, home: fresh.home });
   expect(detached).toBe(2);
+});
+
+test("a client that finds the service down during a restart joins launchd's start: one instance, nothing detached", async () => {
+  const { config, label } = await scratch();
+  let current: TetherDaemon | undefined;
+  await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
+  current = await serve(config);
+  const calls: string[][] = [];
+  // launchd runs one instance of a job: kickstart starts it if it isn't running, and -k replaces it.
+  const command: ServiceCommand = async args => {
+    calls.push(args.slice(1));
+    if (args[1] === "print") return { code: 0, stdout: "", stderr: "" };
+    if (args[1] === "kickstart") {
+      const restart = args.includes("-k"), running = current && await discoverDaemon(config).catch(() => null);
+      if (!running || restart) { if (running) await current!.stop(); current = await serve(config); }
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "" };
+  };
+  const launchd = { command, uid: 501 };
+  const [restarted, joined] = await Promise.all([
+    restartDaemon(config, { launchd }),
+    // Paseo's plugin, asking while the restart is under way.
+    (async () => { while (await discoverDaemon(config).catch(() => null)) await Bun.sleep(5); return ensureDaemon({ config, automatic: true, launchd }); })(),
+  ]);
+  // The plugin's start was the restart: launchd started the job once, and the restart took that instance.
+  expect(joined.instanceId).toBe(restarted.instanceId);
+  expect(calls.filter(call => call[0] === "kickstart")).toEqual([["kickstart", `gui/501/${label}`]]);
+  expect((await discoverDaemon(config))!.instanceId).toBe(restarted.instanceId);
+});
+
+test("restarting launchd's own process is launchd's kickstart -k alone, with no gap for another start", async () => {
+  const { config, label } = await scratch();
+  const first = await serve(config);
+  await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
+  const calls: string[][] = [];
+  const command: ServiceCommand = async args => {
+    calls.push(args.slice(1));
+    if (args[1] === "print") return { code: 0, stdout: `\tstate = running\n\tpid = ${process.pid}\n`, stderr: "" };
+    await first.stop(); await serve(config);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const restarted = await restartDaemon(config, { launchd: { command, uid: 501 } });
+  expect(calls.map(call => call[0])).toEqual(["print", "kickstart"]);
+  expect(calls[1]).toEqual(["kickstart", "-k", `gui/501/${label}`]);
+  expect(restarted.instanceId).not.toBe(first.instanceId);
 });
