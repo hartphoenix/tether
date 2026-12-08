@@ -33,6 +33,7 @@ function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorks
       cleanup = mountFolioWebview(container.current, {
         cacheKey,
         workspaceId,
+        serverId: props.host.id,
         launch: async () => {
           await themeReady.current;
           const result = await launch({ workspaceId, tetherPath, profile, generation });
@@ -46,7 +47,7 @@ function EmbeddedFolio({ settings, cacheKey, generation, ...props }: PluginWorks
       });
     }, () => { clearTimeout(timer); if (!disposed) setState("failed"); });
     return () => { disposed = true; clearTimeout(timer); cleanup(); };
-  }, [cacheKey, workspaceId, tetherPath, profile, launch, attempt, generation, service]);
+  }, [cacheKey, workspaceId, props.host.id, tetherPath, profile, launch, attempt, generation, service]);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
