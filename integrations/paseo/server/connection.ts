@@ -69,13 +69,16 @@ export class TetherConnection {
   readonly instance = crypto.randomUUID();
   /** A person acted while Tether was quit: the next attempt starts it, as a person's CLI command did. */
   private startNext = false;
+  /** A `--start` under way: a person's request waits for it, however long the start takes, rather than reading as stopped. */
+  private starting = false;
 
   constructor(private readonly run: TetherRunner, private readonly lifetime: AbortSignal, private readonly options: {
     hostId: () => Promise<string>;
     now?: () => number;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-    /** A composer's wait; tests shorten it. */
+    /** A composer's wait, and how long a person's action waits for a connection under way; tests shorten them. */
     chatWaitMs?: number;
+    actionWaitMs?: number;
   }) {
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms, signal) => new Promise(resolve => {
@@ -134,7 +137,8 @@ export class TetherConnection {
 
   private async loop(): Promise<void> {
     let attempt = 0, failingSince = 0;
-    this.setStatus({ ...this.status, stopped: false });
+    // Trying again: connecting, until this attempt says otherwise.
+    this.setStatus({ connected: false, error: null, stopped: false });
     while (!this.lifetime.aborted) {
       let opened = false;
       try {
@@ -164,7 +168,11 @@ export class TetherConnection {
     this.endpoint = undefined;
     const start = this.startNext;
     this.startNext = false;
-    const found = await this.run(["paseo", "turn-connection", ...(start ? ["--start"] : [])]) as { origin?: unknown; credentialPath?: unknown };
+    // Starting: the stale «Tether is stopped» gives way to connecting while the start runs.
+    if (start) { this.starting = true; this.setStatus({ connected: false, error: null, stopped: false }); }
+    let found: { origin?: unknown; credentialPath?: unknown };
+    try { found = await this.run(["paseo", "turn-connection", ...(start ? ["--start"] : [])]) as typeof found; }
+    finally { if (start) { this.starting = false; for (const listener of [...this.listeners.status]) listener(this.status); } }
     const origin = typeof found?.origin === "string" ? new URL(found.origin) : undefined;
     if (!origin || origin.origin !== found.origin || origin.protocol !== "http:" || origin.hostname !== "127.0.0.1") throw unreachable();
     const endpoint: Endpoint = { origin: origin.origin, ...(typeof found.credentialPath === "string" ? { token: await readCredential(found.credentialPath).catch(() => { throw unreachable(); }) } : {}) };
@@ -234,17 +242,19 @@ export class TetherConnection {
 
   /**
    * The connected endpoint, waiting briefly for a connection under way. A person's action (`person`) also starts a stopped
-   * connection, and a quit Tether, as their CLI command did; automatic callers wait without either.
+   * connection, and a quit Tether or a missing profile, as their CLI command did; `reconnect` (a chat write) only restarts a
+   * stopped connection; automatic callers wait without either.
    */
-  async ready(options: { person?: boolean; signal?: AbortSignal } = {}): Promise<Endpoint> {
+  async ready(options: { person?: boolean; reconnect?: boolean; signal?: AbortSignal } = {}): Promise<Endpoint> {
     if (!this.endpoint) {
-      if (options.person) {
-        if (this.status.error?.code === "daemon_stopped") this.startNext = true;
-        this.reconnect();
-      }
+      if (options.person && ["daemon_stopped", "profile_missing"].includes(this.status.error?.code ?? "")) this.startNext = true;
+      if (options.person || options.reconnect) this.reconnect();
       await new Promise<void>(resolve => {
         const check = () => { if (this.endpoint || !this.running) finish(); };
-        const timer = setTimeout(() => finish(), ACTION_WAIT_MS);
+        let timer: ReturnType<typeof setTimeout>;
+        const wait = this.options.actionWaitMs ?? ACTION_WAIT_MS;
+        const lapse = () => { if (this.starting) timer = setTimeout(lapse, wait); else finish(); };
+        timer = setTimeout(lapse, wait);
         const finish = () => {
           clearTimeout(timer); this.listeners.status.delete(check);
           this.lifetime.removeEventListener("abort", finish); options.signal?.removeEventListener("abort", finish); resolve();
@@ -261,7 +271,7 @@ export class TetherConnection {
   }
 
   /** One command to the service; its failures carry the codes the CLI's did. */
-  async request<T = unknown>(path: string, body: unknown, options: { timeoutMs?: number; signal?: AbortSignal; person?: boolean } = {}): Promise<T> {
+  async request<T = unknown>(path: string, body: unknown, options: { timeoutMs?: number; signal?: AbortSignal; person?: boolean; reconnect?: boolean } = {}): Promise<T> {
     const endpoint = await this.ready(options);
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 45_000);
     let response: Response;

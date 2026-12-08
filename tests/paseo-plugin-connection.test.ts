@@ -305,8 +305,13 @@ test("two plugin instances on one service each keep their own agent-chat host, w
   expect(a.announced).toEqual(["host-a"]);
   expect(b.announced).toEqual(["host-b"]);
   // Opening the stream from a page is refused.
-  const page = await fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=x&plugin=${PASEO_PLUGIN_VERSION}&instance=page`, { headers: { origin: "https://example.com" } });
-  expect(page.status).toBe(403);
+  const stream = (headers: Record<string, string>) => fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=x&plugin=${PASEO_PLUGIN_VERSION}&instance=page`, { headers });
+  for (const headers of [{ origin: "https://example.com" }, { origin: daemon.origin }, { "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }] as Record<string, string>[]) expect((await stream(headers)).status).toBe(403);
+  for (const headers of [{ "sec-fetch-site": "none" }, { "sec-fetch-site": "same-origin" }]) {
+    const allowed = await stream(headers);
+    expect(allowed.status).toBe(200);
+    await allowed.body?.cancel();
+  }
 }, 20_000);
 
 test("a refused stream stops at once, and a new stream drops the last one's Go snapshot", async () => {
@@ -331,4 +336,38 @@ test("a refused stream stops at once, and a new stream drops the last one's Go s
   const fresh: unknown[] = [];
   tether.on("turns", value => fresh.push(value));
   expect(fresh).toEqual([]);
+});
+
+test("a person's action creates a missing profile, waits out a slow start without reading as stopped, and a chat write reconnects", async () => {
+  for (const code of ["daemon_stopped", "profile_missing"]) {
+    const service = fakeService();
+    const runs: string[][] = [];
+    const statuses: Array<string | null> = [];
+    const tether = connection(async args => {
+      runs.push(args);
+      if (!args.includes("--start")) throw new TetherError(code, "x");
+      await Bun.sleep(120); // Longer than the action's wait below.
+      return { origin: service.origin };
+    }, { sleep: async () => {}, actionWaitMs: 30 });
+    tether.on("status", status => statuses.push(status.error?.code ?? null));
+    tether.start();
+    await until(() => tether.current().stopped);
+    // Automatic requests never start it.
+    expect(await tether.request("/control/hosts/paseo/ack", { ids: [] }).catch(error => error.code)).toBe(code);
+    expect(await tether.request("/control/hosts/paseo/launch", {}, { person: true })).toEqual({ ok: true });
+    expect(runs).toEqual([["paseo", "turn-connection"], ["paseo", "turn-connection", "--start"]]);
+    // While it started, the connection said nothing of the stop.
+    expect(statuses.slice(statuses.indexOf(code) + 1)).not.toContain(code);
+  }
+  // A connection that gave up after an outage: a chat write restarts it without starting a quit Tether.
+  const service = fakeService({ answer: () => Response.json({ drafts: [], submission: null, revision: "r2" }) });
+  let down = true, clock = 0;
+  const runs: string[][] = [];
+  const tether = connection(async args => { runs.push(args); if (down) throw new TetherError("daemon_unreachable", "x"); return { origin: service.origin }; },
+    { now: () => clock, sleep: async ms => { clock += ms; } });
+  tether.start();
+  await until(() => tether.current().stopped);
+  down = false;
+  expect(await runChat(tether, { generation: "g", host: "h", agent: "a", operation: { kind: "remove", id: "d1" } } as any)).toMatchObject({ revision: "r2" });
+  expect(runs.some(args => args.includes("--start"))).toBe(false);
 });

@@ -30,5 +30,6 @@ export async function runChat(tether: TetherConnection, input: ChatRequest): Pro
     if (!await tether.waitForChat(input.host, input.agent, input.operation.after)) return { revision: input.operation.after, drafts: [], submission: null };
     return tether.request("/control/chat", { ...input, operation: { kind: "read" } }, { timeoutMs: 30_000 });
   }
-  return tether.request("/control/chat", input, { timeoutMs: 30_000 });
+  // A save or send is a person's: it restarts a connection that gave up retrying (it never starts a quit Tether, as before).
+  return tether.request("/control/chat", input, { timeoutMs: 30_000, ...(input.operation.kind === "read" ? {} : { reconnect: true }) });
 }

@@ -2026,7 +2026,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           // The plugin and the service ship together: an older plugin is told to reload, as the CLI tells it.
           if (url.searchParams.get("plugin") !== PASEO_PLUGIN_VERSION) return error("usage", PASEO_PLUGIN_RELOAD, 409);
           // Opening the stream changes state (Paseo listening, the Go lease), so a page can't open it, as it can't POST.
-          if (request.headers.has("origin") || request.headers.get("sec-fetch-site") === "cross-site") return error("origin_mismatch", "The Paseo plugin's event stream can't be opened from a page.", 403);
+          const site = request.headers.get("sec-fetch-site");
+          if (request.headers.has("origin") || site !== null && site !== "same-origin" && site !== "none") return error("origin_mismatch", "The Paseo plugin's event stream can't be opened from a page.", 403);
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
           const plugin = turnIdentifier(url.searchParams.get("instance"), "plugin instance");
           expiryAllowed = true;
