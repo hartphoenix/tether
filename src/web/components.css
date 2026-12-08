@@ -718,10 +718,12 @@ button.tether-badge { cursor: pointer; }
 .tether-folio.tether-go-docs {
   --wm-ui-scale: 1; --bg: var(--tether-bg); --text: var(--tether-text); --muted: var(--tether-muted);
   --line: var(--tether-line); --panel: var(--tether-surface); --hover: var(--tether-hover);
-  width: min(280px, calc(100vw - 48px)); max-width: 100%; overflow: clip;
+  width: min(280px, calc(100vw - 48px)); max-width: 100%;
+  /* Paseo 0.20 popovers are a bounded canvas (440 px) that clips without scrolling, so the list scrolls itself. */
+  box-sizing: border-box; max-height: min(440px, calc(100vh - 32px)); overflow-x: clip; overflow-y: auto; overscroll-behavior: contain;
   padding: var(--folio-gutter); margin: 0; background: transparent;
 }
-/* The host scroll surface owns height; its content padding must not add a second gutter. */
+/* The host's content padding, where it adds one, must not add a second gutter. */
 .tether-go-docs-host div:has(> .tether-go-docs),
 .tether-go-docs-host div:has(> div > .tether-go-docs) { padding: 0; }
 .tether-go-docs > .file-row:first-child { margin-top: 0; }

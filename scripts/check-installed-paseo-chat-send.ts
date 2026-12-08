@@ -14,12 +14,13 @@ if (!selected) {
   process.exit(0);
 }
 const { source, ids } = await installedPaseo(process.argv.slice(2).find(a => !a.startsWith('--')));
-function moduleId(signature: string) {
-  const matches = source.split('\n__d(').filter(body => body.includes(signature));
+// Matched by shape, not minified names, which change between Paseo builds.
+function moduleId(signature: string | RegExp) {
+  const matches = source.split('\n__d(').filter(body => typeof signature === 'string' ? body.includes(signature) : signature.test(body));
   assert.equal(matches.length, 1, `Installed boundary changed: ${signature}`);
   return Number(/},(\d+),\[[\d,]*\]\);\s*$/.exec(matches[0])![1]);
 }
-const editor = moduleId('getText:()=>{const t=b.current,n=t?.value??I.current');
+const editor = moduleId(/getText:\(\)=>\{const \w+=\w+\.current,\w+=\w+\?\.value\?\?\w+\.current/);
 const actions = moduleId('e.dispatchComposerAgentMessage=async function');
 // Both native Send and Queue must still read the live editor ref.
 assert.match(source, /getText\(\)\?\?\w+\.current;.*?value:\w+,attachments:/);

@@ -1,4 +1,5 @@
 import "./no-system-browser";
+import { chatCss } from '../integrations/paseo/chat/style';
 import { installedPaseo } from './fixtures/installed-paseo';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
@@ -63,8 +64,10 @@ try {
                   (hovered || pressed || open) && composerPillStyles.bodyActive], testID: id },
                 React.createElement(View, { style: { width: 16, height: 16 } }, React.createElement(View)), React.createElement('span', null, '2'))),
             React.createElement(TooltipContent, null, React.createElement('span', null, title))));
-        r(ids.reactDOM).createRoot(document.querySelector('#root')).render(React.createElement(React.Fragment, null,
-          pill('annotations', 'Annotations'), pill('unrelated', 'Other host pill')));
+        // From Paseo 0.20, menus and tooltips need the app's action registry above them.
+        const withActions = (child: unknown) => { if (ids.actions === undefined) return child; const A = r(ids.actions), scopes = A.createActionScopeStore(); return React.createElement(A.ActionRegistryProvider, { actions: A.createActionRegistry({ scopes }), scopes }, child); };
+        r(ids.reactDOM).createRoot(document.querySelector('#root')).render(withActions(React.createElement(React.Fragment, null,
+          pill('annotations', 'Annotations'), pill('unrelated', 'Other host pill'))));
       }, ids);
       phase('baseline tooltip and legacy focus');
       const pill = page.getByTestId('annotations');
@@ -125,9 +128,10 @@ try {
           ], {open:async()=>{},send:async()=>({}),menu:()=>{},notice:()=>{}}); }, []);
           return React.createElement(r(ids.view).View, null, React.createElement('div', {ref}));
         };
-        r(ids.reactDOM).createRoot(container).render(React.createElement(MenuRoot, {open:true,compactMode:'sheet'},
+        const withActions = (child: unknown) => { if (ids.actions === undefined) return child; const A = r(ids.actions), scopes = A.createActionScopeStore(); return React.createElement(A.ActionRegistryProvider, { actions: A.createActionRegistry({ scopes }), scopes }, child); };
+        r(ids.reactDOM).createRoot(container).render(withActions(React.createElement(MenuRoot, {open:true,compactMode:'sheet'},
           React.createElement(MenuTrigger, {testID:'go-trigger',style:{margin:80}}, React.createElement('span',null,'Go')),
-          React.createElement(PluginPopoverSurface, {testID:'go-surface',sheetTitle:'Builder',side:'bottom',align:'start'}, React.createElement(Rows))));
+          React.createElement(PluginPopoverSurface, {testID:'go-surface',sheetTitle:'Builder',side:'bottom',align:'start'}, React.createElement(Rows)))));
       }, { source: rowsModule, ids });
       phase('measure popover width and Folio gutters');
       const surface = page.getByTestId('go-surface');
@@ -169,6 +173,33 @@ try {
       assert.equal(await page.locator('.tether-go-docs').evaluate(node => node.scrollWidth === node.clientWidth), true);
       console.log(`${engine.name()} ${colorScheme}: long list scrolls inside ${scroll.height}px cap; horizontal extent ${scroll.scrollWidth} = ${scroll.width}px`);
       if (screenshots) await page.screenshot({ path: join(screenshots, `${engine.name()}-${colorScheme}-installed-go-docs-long.png`) });
+      phase('annotations popover edges');
+      // The annotations batch spans the installed popover edge to edge, neither padded twice nor clipped.
+      await page.addStyleTag({ content: chatCss });
+      await page.evaluate(({ ids }) => {
+        const r = (window as any).__r, React = r(ids.react), { MenuRoot, MenuTrigger } = r(ids.menu), { PluginPopoverSurface } = r(ids.popover);
+        const withActions = (child: unknown) => { if (ids.actions === undefined) return child; const A = r(ids.actions), scopes = A.createActionScopeStore(); return React.createElement(A.ActionRegistryProvider, { actions: A.createActionRegistry({ scopes }), scopes }, child); };
+        const Batch = () => {
+          const ref = React.useRef(null);
+          React.useEffect(() => {
+            const panel = document.createElement('div'); panel.dataset.tetherChat = 'batch';
+            panel.innerHTML = '<ol><li><button class="tether-collection-edit"><span class="tether-collection-label">A note</span></button></li></ol><p></p><div><button>Send</button></div>';
+            (ref.current as HTMLElement).append(panel);
+          }, []);
+          return React.createElement(r(ids.view).View, { ref });
+        };
+        const container = document.createElement('div'); document.body.append(container);
+        r(ids.reactDOM).createRoot(container).render(withActions(React.createElement(MenuRoot, {open:true,compactMode:'sheet'},
+          React.createElement(MenuTrigger, {testID:'notes-trigger',style:{margin:80}}, React.createElement('span',null,'Notes')),
+          React.createElement(PluginPopoverSurface, {testID:'notes-surface',sheetTitle:'Annotations',side:'bottom',align:'start'}, React.createElement(Batch)))));
+      }, { ids });
+      await page.locator('[data-tether-chat="batch"] li').waitFor();
+      const edges = await page.locator('[data-tether-chat="batch"]').evaluate(batch => {
+        const host = document.querySelector<HTMLElement>('[data-testid="notes-surface"]')!, outer = host.getBoundingClientRect(), box = batch.getBoundingClientRect();
+        return { top: box.top - (outer.top + host.clientTop), left: box.left - (outer.left + host.clientLeft), right: (outer.right - host.clientLeft) - box.right, bottom: (outer.bottom - host.clientTop) - box.bottom };
+      });
+      for (const side of ['top', 'left', 'right', 'bottom'] as const) assert(Math.abs(edges[side]) < 1, `Annotations batch meets the popover's ${side} edge: ${JSON.stringify(edges)}`);
+      console.log(`${engine.name()} ${colorScheme}: annotations batch fills the popover edge to edge`);
     } finally { phase('close browser'); await browser.close(); phase('browser closed'); }
   }
 } finally { server.stop(); }
