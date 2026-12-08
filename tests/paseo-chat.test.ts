@@ -72,7 +72,7 @@ describe("Paseo chat annotations", () => {
       fail = false;
       await controller.remove("delete");
       await controller.capture("", []);
-      expect(controller.state).toEqual({ drafts: [], submission: null, removed: ["delete"] });
+      expect(controller.state).toEqual({ drafts: [], submission: null, removed: ["delete"], revision: expect.any(String) });
       await controller.save(draft("locked")); await controller.capture("", []);
       await expect(controller.remove("locked")).rejects.toThrow("awaiting delivery");
       expect(controller.state.drafts.map(d => d.id)).toEqual(["locked"]);
@@ -91,7 +91,7 @@ describe("Paseo chat annotations", () => {
       await c.save(draft("1")); await c.capture("", []); const pending = c.state.submission!;
       await expect(c.send(send, "agent", "changed", options, pending.id)).rejects.toThrow("changed");
       await c.send(send, "agent", pending.text, options, pending.id);
-      expect((sends[1] as any).wire).toBe(options); expect(c.state).toEqual({ drafts: [], submission: null });
+      expect((sends[1] as any).wire).toBe(options); expect(c.state).toEqual({ drafts: [], submission: null, revision: expect.any(String) });
     } finally { owner.close(); }
   });
   test("lost acceptance remains uncertain and cannot automatically resend", async () => {
