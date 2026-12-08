@@ -45,7 +45,7 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   expect(await removeManagedPaseo(host, options)).toEqual({ removed: true });
   expect((await Bun.file(join(import.meta.dir, "../integrations/paseo/paseo-plugin.json")).json()).requirements.paseo).not.toContain("<");
   // Every version from the minimum installs with a note unless it is a tested one; only a known older version is refused.
-  for (const version of ["0.11.2", "0.18.1", "0.19.0", "1.0.0-beta.1", null]) {
+  for (const version of ["0.16.0", "0.18.1", "0.19.0", "1.0.0-beta.1", null]) {
     plugins = [];
     expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.18.2 and 0.19.1") });
   }
@@ -54,7 +54,11 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
     expect(await setupPaseo({ ...host, version }, options)).not.toHaveProperty("note");
   }
   plugins = [];
-  await expect(setupPaseo({ ...host, version: "0.11.1" }, options)).rejects.toThrow("0.11.2 or later");
+  // Plugin subscriptions arrived in 0.16.0: an older Paseo is refused, naming the fix.
+  for (const version of ["0.15.9", "0.15.0"]) {
+    await expect(setupPaseo({ ...host, version }, options)).rejects.toThrow(`The Tether plugin requires Paseo 0.16.0 or later; detected ${version}. Update Paseo, then run`);
+  }
+  expect(plugins).toEqual([]);
 });
 
 test("after converting an older store, Paseo's copy of this installation's plugin is reloaded only when Paseo runs and the plugin is on", async () => {
