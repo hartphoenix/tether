@@ -8,7 +8,7 @@ import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../shared/plugin-version
 export { TetherError } from "./errors";
 
 /** Runs one Tether command and returns its protocol-v1 `data`, or throws a coded error. */
-export type TetherRunner = (args: string[], env?: Record<string, string>, stdin?: string) => Promise<unknown>;
+export type TetherRunner = (args: string[]) => Promise<unknown>;
 
 // The plugin server inherits the Paseo daemon's environment, which may not
 // carry the login shell's PATH. Tether's launchers need `bun` for source checkouts.
@@ -36,12 +36,10 @@ export function resolveTether(configured: string): string {
   throw new TetherError("tether_not_found", "Tether was not found. Install it, or set its path in the Tether plugin settings.");
 }
 
-// Inherited routing and arbitrary credentials are deliberately absent. Explicit routing
-// below is supplied only by plugin handlers, never copied from the Paseo environment.
+// Inherited routing and arbitrary credentials are deliberately absent.
 const inheritedNames = ["HOME", "USERPROFILE", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "TETHER_RUNTIME_DIR", "TETHER_CONFIG_DIR", "TETHER_INSTALL_ROOT"];
-const routingNames = ["TETHER_AUTOMATIC", "TETHER_PASEO_WORKSPACE_ID", "TETHER_PASEO_ORIGIN", "TETHER_PASEO_HOST_ID"];
 
-export function childEnvironment(profile: string, overrides: Record<string, string> = {}, routing: Record<string, string> = {}): NodeJS.ProcessEnv {
+export function childEnvironment(profile: string, overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const name of inheritedNames) {
     const value = overrides[name] ?? process.env[name];
@@ -50,7 +48,6 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
   env.PATH = overrides.PATH ?? searchPath();
   // Without a profile, bare `tether` resolves the recorded default.
   if (profile) env.TETHER_PROFILE = profile;
-  for (const name of routingNames) if (routing[name] !== undefined) env[name] = routing[name];
   // Only the plugin's own calls carry its version; agent sessions Paseo opens never inherit it.
   env[PASEO_PLUGIN_ENV] = PASEO_PLUGIN_VERSION;
   return env;
@@ -68,7 +65,7 @@ export type RunnerOptions = {
 };
 
 export function createTetherRunner(options: RunnerOptions): TetherRunner {
-  return async (args, extra = {}, stdin) => {
+  return async args => {
     const controller = new AbortController();
     let failure = new TetherError("tether_cancelled", "Tether connection changed. The command may already have completed.");
     const cancel = () => controller.abort();
@@ -79,12 +76,12 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
     try {
       // Resolve these once, before queueing, so an invocation never changes target.
       const binary = options.binary();
-      const env = childEnvironment(options.profile(), options.env, extra);
+      const env = childEnvironment(options.profile(), options.env);
       if (signal.aborted) throw failure;
       const result = new Promise<unknown>((resolve, reject) => {
         const child = spawn(binary, args, { env, stdio: ["pipe", "pipe", "pipe"] });
         child.stdin.on("error", () => {});
-        child.stdin.end(stdin);
+        child.stdin.end();
         let exited = false, settled = false;
         let killTimer: ReturnType<typeof setTimeout> | undefined;
         let stdoutSize = 0, stderrSize = 0;

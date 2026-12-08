@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { PASEO_PLUGIN_VERSION } from "../integrations/paseo/shared/plugin-version";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
@@ -31,7 +32,7 @@ test("macOS: no control token, no launch ticket and no expiresAt", async () => {
   expect(folio).not.toHaveProperty("expiresAt"); expect(new URL(folio.url).pathname).toMatch(/^\/r\/[^/]+\/$/);
   for (const route of ["/launch?ticket=x", "/recents/launch?ticket=x"]) expect((await fetch(daemon.origin + route, { redirect: "manual" })).status).toBe(404);
   expect((await fetch(`${daemon.origin}/control/status`)).status).toBe(200);
-  const connection = await runCli(["paseo", "turn-connection"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } });
+  const connection = await runCli(["paseo", "turn-connection"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: PASEO_PLUGIN_VERSION } });
   expect(connection.response).toMatchObject({ ok: true, data: { origin: daemon.origin } });
   expect((connection.response as { data: object }).data).not.toHaveProperty("credentialPath");
 });
@@ -48,7 +49,7 @@ test("Linux: the control token, the launch ticket and its expiry stay", async ()
   expect(redeemed.status).toBe(302); expect(redeemed.headers.get("set-cookie")).toContain("tether_session=");
   expect((await fetch(new URL("api/bootstrap", new URL(redeemed.headers.get("location")!, daemon.origin)))).status).toBe(401);
   expect((await controlRecentsLaunch(config)).expiresAt).toBeGreaterThan(Date.now());
-  const connection = await runCli(["paseo", "turn-connection"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } });
+  const connection = await runCli(["paseo", "turn-connection"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: PASEO_PLUGIN_VERSION } });
   expect(connection.response).toMatchObject({ ok: true, data: { origin: daemon.origin, credentialPath: config.controlPath } });
 });
 
@@ -58,7 +59,7 @@ test("an older Paseo plugin is told to reload on the two commands whose contract
   for (const args of [["paseo", "turn-connection"], ["folio", "--url", "--host", "paseo"]]) {
     const older = await runCli(args, { config, env: { ...process.env, TETHER_PASEO_PLUGIN: undefined } });
     expect(older.response).toMatchObject({ ok: false, error: { code: "usage", message: reload } });
-    const current = await runCli(args, { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } });
+    const current = await runCli(args, { config, env: { ...process.env, TETHER_PASEO_PLUGIN: PASEO_PLUGIN_VERSION } });
     expect(current.response).toMatchObject({ ok: true });
   }
 });

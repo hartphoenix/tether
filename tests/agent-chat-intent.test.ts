@@ -2,7 +2,7 @@ import { openAgentChat } from "../integrations/paseo/client/agent-chat";
 import { expect, test } from "bun:test";
 import { PullQueue } from "../src/hosts/pull-queue";
 import { intentSchema } from "../integrations/paseo/shared/contracts";
-import { Hub } from "../integrations/paseo/server/hub";
+import { Hub, type HubOptions, type WaitBatch } from "../integrations/paseo/server/hub";
 import { acceptBatch, lendAgentOpener, lendOpener, runOrHold, sourceKey, type Delivery } from "../integrations/paseo/client/state";
 
 const documentId = crypto.randomUUID();
@@ -30,32 +30,33 @@ test("agent chat is a distinct validated intent; legacy, unsupported and wrong-h
 
 test("hub announces only mounted navigation and leases chat only to capable clients", async () => {
   let receiver = "old", now = 100_000;
-  const calls: string[][] = [];
-  let offered = false;
-  const hub = new Hub({ now: () => now, agentChatHost: () => "host", run: async args => {
-    calls.push(args);
-    if (args[0] === "paseo" && args[1] === "wait") {
-      const intents = offered ? [] : [{ ...chat, seq: 1, origin: "user", target: { workspaceId: "workspace" }, expiresAt: 200_000 }];
-      offered = true;
-      return { cursor: 1, folio: 0, instanceId: "daemon", intents };
-    }
-    if (args[0] === "folio") return { files: [] };
-    if (args[1] === "agent-chat") return { agentId: receiver, hostId: "host" };
-    return {};
-  } });
+  const calls: Array<{ path: string; body: any }> = [];
+  const hub = new Hub({ now: () => now, agentChatHost: () => "host", readerHost: async () => "host", tether: {
+    on: () => () => {}, start: () => true, reconnect: () => false,
+    request: async (path: string, body: unknown) => {
+      calls.push({ path, body });
+      if (path === "/control/folio/list") return { files: [] };
+      if (path === "/control/hosts/paseo/agent-chat") return { agentId: receiver, hostId: "host" };
+      return {};
+    },
+  } as unknown as HubOptions["tether"] });
+  const showing = () => calls.filter(call => call.path === "/control/hosts/paseo/agent-chat-host").map(call => call.body.agentChatHost);
+  // Tether's stream says which agent-chat host it shows intents to; the hub tells it only when that should change.
+  const batch = (agentChatHost: string | null, intents: unknown[] = []) => ({ cursor: 1, folio: 0, instanceId: "daemon", intents, agentChatHost }) as WaitBatch;
   try {
-    await hub.pullOnce();
-    expect(calls[0]).not.toContain("--agent-chat-host");
+    await hub.absorb(batch(null, [{ ...chat, seq: 1, origin: "user", target: { workspaceId: "workspace" }, expiresAt: 200_000 }]));
+    expect(showing()).toEqual([]);
     expect((await hub.pump(-1, true)).intents).toEqual([]);
-    const batch = await hub.pump(-1, true, true);
-    expect(batch.intents).toEqual([chat]);
-    await hub.pullOnce();
-    expect(calls.at(-1)).toContain("--agent-chat-host");
+    const offered = await hub.pump(-1, true, true);
+    expect(offered.intents).toEqual([chat]);
+    expect(showing()).toEqual(["host"]);
+    await hub.absorb(batch("host"));
+    expect(showing()).toEqual(["host"]);
     receiver = "replacement";
     expect(await hub.agentChat(documentId, chat.roleId)).toEqual({ agentId: "replacement", hostId: "host" });
     now += 55_001;
-    await hub.pullOnce();
-    expect(calls.at(-1)).not.toContain("--agent-chat-host");
+    await hub.absorb(batch("host"));
+    expect(showing()).toEqual(["host", null]);
   } finally { hub.stop(); }
 });
 

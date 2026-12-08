@@ -72,7 +72,7 @@ test("one event stream and keep-alive POSTs carry the plugin; an idle hour start
     await hub.pump(-1, false);
   }
   await Bun.sleep(20);
-  expect(runs).toEqual([["paseo", "connection"]]);
+  expect(runs).toEqual([["paseo", "turn-connection"]]);
   const streams = service.seen.filter(request => request.method === "GET");
   expect(streams).toHaveLength(1);
   expect(streams[0]!.path).toBe(`/control/hosts/paseo/events?hostId=host-1&plugin=${PASEO_PLUGIN_VERSION}`);
@@ -172,7 +172,7 @@ test("an older plugin is told to reload, and an older Tether to update", async (
     expect((await hub.pump(-1, false)).status).toMatchObject({ connected: false, error: shown, stopped: true });
     hub.stop();
   }
-  // An older Tether's CLI has no `paseo connection`; it answers `usage` before any stream.
+  // An older Tether's CLI has no `paseo turn-connection`; it answers `usage` before any stream.
   const tether = connection(async () => { throw new TetherError("usage", "This Tether command is unsupported. Update Tether and reload the plugin."); });
   const hub = new Hub({ tether, pumpMs: 5 });
   hub.start();

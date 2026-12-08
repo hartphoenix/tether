@@ -42,7 +42,7 @@ async function answerError(response: Response): Promise<TetherError> {
 }
 
 /**
- * The plugin server's one connection to Tether (ONECONN). `tether paseo connection` finds the profile's service, starting it
+ * The plugin server's one connection to Tether (ONECONN). `tether paseo turn-connection` finds the profile's service, starting it
  * if needed, and names its origin; then one event stream carries what changes and plain requests carry commands. When the
  * stream ends it reconnects on phase B's terms: 0.5 s growing to 30 s, stopping after five minutes of failure, at once on a
  * person's action. A cause no retry can fix (Tether quit, not installed, or a different version) stops it at once.
@@ -151,7 +151,7 @@ export class TetherConnection {
   /** Finds the service, then holds its event stream open until it ends. */
   private async listen(opened: () => void): Promise<void> {
     this.endpoint = undefined;
-    const found = await this.run(["paseo", "connection"]) as { origin?: unknown; credentialPath?: unknown };
+    const found = await this.run(["paseo", "turn-connection"]) as { origin?: unknown; credentialPath?: unknown };
     const origin = typeof found?.origin === "string" ? new URL(found.origin) : undefined;
     if (!origin || origin.origin !== found.origin || origin.protocol !== "http:" || origin.hostname !== "127.0.0.1") throw unreachable();
     const endpoint: Endpoint = { origin: origin.origin, ...(typeof found.credentialPath === "string" ? { token: await readCredential(found.credentialPath).catch(() => { throw unreachable(); }) } : {}) };

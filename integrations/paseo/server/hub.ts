@@ -98,6 +98,8 @@ export class Hub {
   /** The newest `host` batch not yet carried out; batches are absorbed one at a time, and only the newest matters. */
   private pending: WaitBatch | null = null;
   private absorbing = false;
+  /** A batch whose retries stopped after five minutes; Reconnect carries it out again. */
+  private abandoned: WaitBatch | null = null;
   private agentChatTimer: ReturnType<typeof setTimeout> | undefined;
   private agentChatTold: string | null = null;
   private revision = 0;
@@ -140,6 +142,8 @@ export class Hub {
   /** A person acted: restart the connection if it stopped retrying. Returns whether it restarted. */
   reconnect(): boolean {
     if (this.stopped) return false;
+    const abandoned = this.abandoned;
+    if (abandoned && !this.pending) { this.receive(abandoned); return true; }
     return this.options.tether.reconnect();
   }
 
@@ -185,6 +189,7 @@ export class Hub {
   /** A `host` batch arrived: carry it out after any under way, retrying a failure while no newer batch comes. */
   private receive(batch: WaitBatch): void {
     this.pending = batch;
+    this.abandoned = null;
     if (this.absorbing) return;
     this.absorbing = true;
     void (async () => {
@@ -200,7 +205,7 @@ export class Hub {
           failingSince ||= this.now();
           const stop = this.now() - failingSince >= RECONNECT_GIVE_UP_MS;
           this.setStatus({ connected: false, tether: this.status.tether, error: cause instanceof Error ? cause.message : String(cause), ...(stop ? { stopped: true } : {}) });
-          if (stop) { this.pending = null; break; }
+          if (stop) { this.abandoned = next; this.pending = null; break; }
           await this.sleep(reconnectDelay(attempt++));
         }
       }

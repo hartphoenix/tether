@@ -68,7 +68,7 @@ test("the CLI's refusal of an older plugin reaches the user as the CLI words it"
   expect(error).toMatchObject({ code: "usage", message: "Reload the Tether plugin in Paseo; it is older than this Tether." });
 });
 
-test("environment keeps supported paths and explicit routing, without ambient credentials or routing", async () => {
+test("environment keeps supported paths, without ambient credentials or routing", async () => {
   const { binary } = await fixture(`console.log(JSON.stringify({protocol:1,ok:true,data:{canary:process.env.TETHER_TEST_CANARY??null,home:process.env.HOME,runtime:process.env.TETHER_RUNTIME_DIR,config:process.env.XDG_CONFIG_HOME,workspace:process.env.TETHER_PASEO_WORKSPACE_ID,origin:process.env.TETHER_PASEO_ORIGIN,profile:process.env.TETHER_PROFILE}}));`);
   const old = process.env.TETHER_TEST_CANARY;
   process.env.TETHER_TEST_CANARY = "synthetic-only";
@@ -77,9 +77,8 @@ test("environment keeps supported paths and explicit routing, without ambient cr
     const env = childEnvironment("test", overrides);
     expect(env.TETHER_PASEO_WORKSPACE_ID).toBeUndefined();
     expect(env.TETHER_PASEO_HOST_ID).toBeUndefined();
-    expect(childEnvironment("test", overrides, { TETHER_PASEO_HOST_ID: "explicit-host" }).TETHER_PASEO_HOST_ID).toBe("explicit-host");
     const run = createTetherRunner({ binary: () => binary, profile: () => "test", env: overrides });
-    expect(await run([], { TETHER_PASEO_WORKSPACE_ID: "explicit", TETHER_PASEO_ORIGIN: "user" })).toEqual({ canary: null, home: "/example/home", runtime: "/example/runtime", config: "/example/config", workspace: "explicit", origin: "user", profile: "test" });
+    expect(await run([])).toEqual({ canary: null, home: "/example/home", runtime: "/example/runtime", config: "/example/config", workspace: undefined, origin: undefined, profile: "test" });
   } finally { if (old === undefined) delete process.env.TETHER_TEST_CANARY; else process.env.TETHER_TEST_CANARY = old; }
 });
 
