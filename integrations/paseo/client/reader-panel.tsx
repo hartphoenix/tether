@@ -49,6 +49,7 @@ function ReaderView({ panelId, document, connection, cacheKey, ...props }: ViewP
         kind: "reader",
         cacheKey,
         workspaceId,
+        serverId: props.host.id,
         saved: savedSession(cacheKey),
         onSession: url => saveSession(cacheKey, url),
         // A link to a heading replaces the session; otherwise the cached session keeps its scroll position.

@@ -1,6 +1,6 @@
 import { mountFolioPage } from "./folio-client";
 import { setState, disconnect } from "../integrations/paseo/client/state";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { disposeFolioViews, folioViewKey, mountFolioWebview, type FolioViewState } from "../integrations/paseo/client/web-folio";
 import { RefusedLaunch, themedLaunch } from "../integrations/paseo/client/theme-sync";
 
@@ -422,15 +422,15 @@ test("each attachment registers the guest with Paseo's browser bridge under one 
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: { paseoDesktop: { browser: { registerAttachedBrowser: async (input: any) => { registrations.push(input); } } } } });
   try {
-    const reader = mount({ kind: "reader", cacheKey: "reader-shortcuts", workspaceId: "w1", launch: async () => ({ url: `${origin}/s/view-x/` }) });
+    const reader = mount({ kind: "reader", cacheKey: "reader-shortcuts", workspaceId: "w1", serverId: "srv-1", launch: async () => ({ url: `${origin}/s/view-x/` }) });
     await tick();
     const guest = guests.at(-1)!;
     guest.emit("did-attach");
     guest.webContentsId = 41;
     guest.emit("did-attach");
     expect(registrations).toHaveLength(2);
-    // Paseo 0.19 refuses a registration that doesn't name the guest's own partition.
-    expect(registrations[0]).toMatchObject({ workspaceId: "w1", webContentsId: 40, partition: "persist:paseo-browser" });
+    // Paseo 0.19 refuses a registration that doesn't name the guest's own partition, and 0.20 one without the panel's host.
+    expect(registrations[0]).toMatchObject({ workspaceId: "w1", webContentsId: 40, partition: "persist:paseo-browser", serverId: "srv-1" });
     expect(guest.attributes).toContainEqual(["partition", registrations[0]!.partition]);
     // Paseo's automation RPC rejects our former prefixed IDs; UUID v4 is accepted.
     expect(registrations[0]!.browserId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
@@ -440,7 +440,7 @@ test("each attachment registers the guest with Paseo's browser bridge under one 
     expect(registrations).toHaveLength(2);
 
     // No workspace, no registration; a missing bridge is not an error.
-    const folio = mount({ cacheKey: "folio-shortcuts" });
+    const folio = mount({ cacheKey: "folio-shortcuts", serverId: "srv-1" });
     await tick();
     guests.at(-1)!.emit("did-attach");
     expect(registrations).toHaveLength(2);
@@ -452,6 +452,29 @@ test("each attachment registers the guest with Paseo's browser bridge under one 
     guests.at(-1)!.ready();
     expect(bare.states.at(-1)).toBe("ready");
   } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("a registration Paseo refuses is reported once in the plugin's console, and the view still loads", async () => {
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { paseoDesktop: { browser: { registerAttachedBrowser: async () => { throw new Error("Invalid attached browser registration"); } } } } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (const key of ["refused-1", "refused-2"]) {
+      const view = mount({ kind: "reader", cacheKey: key, workspaceId: "w1", serverId: "srv-1", launch: async () => ({ url: `${origin}/s/view-${key}/` }) });
+      await tick();
+      guests.at(-1)!.emit("did-attach");
+      await tick();
+      guests.at(-1)!.ready(`${origin}/s/view-${key}/`);
+      expect(view.states.at(-1)).toBe("ready");
+      view.dispose();
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]!.join(" "))).toContain("Invalid attached browser registration");
+  } finally {
+    warn.mockRestore();
     if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
     else Reflect.deleteProperty(globalThis, "window");
   }

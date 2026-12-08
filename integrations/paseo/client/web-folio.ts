@@ -22,7 +22,7 @@ type Guest = {
   dispatchEvent?(event: Event): boolean;
 };
 declare const document: { createElement(name: "webview"): Guest } | undefined;
-type BrowserRegistration = { browserId: string; workspaceId: string; webContentsId: number; partition: string };
+type BrowserRegistration = { browserId: string; workspaceId: string; webContentsId: number; partition: string; serverId: string };
 declare const window: { paseoDesktop?: { browser?: { registerAttachedBrowser?: (input: BrowserRegistration) => unknown } } } | undefined;
 
 type Container = { appendChild(guest: Guest): unknown };
@@ -44,6 +44,8 @@ type MountOptions = {
   cacheKey: string;
   /** Lets Paseo forward its shortcuts from this view; see `registerShortcuts`. */
   workspaceId?: string;
+  /** The Paseo host the panel belongs to (`props.host.id`); Paseo 0.20 requires it to register the view. */
+  serverId?: string;
   launch: () => Promise<FolioView>;
   onState: (state: FolioViewState) => void;
   onOpenBrowser?: (url: string) => void;
@@ -122,15 +124,24 @@ const browserPartition = "persist:paseo-browser";
 
 // Paseo forwards its app shortcuts, and reloads the view on ⌘R, only for webviews registered as its
 // browsers. Its private bridge accepts any webview in its window using its browser profile (from Paseo 0.19,
-// only when the registration names the guest's partition; 0.18 ignores the field), and drops
+// only when the registration names the guest's partition; from 0.20, only when it also names the panel's host
+// as `serverId`; earlier versions ignore both fields), and drops
 // the registration when the webview is destroyed. Without it, the view keeps every shortcut and ⌘R
 // reloads the whole app. Registration also lists the view in agents' browser tools, as Paseo's own
 // browser tabs already are.
-function registerShortcuts(guest: Guest, browserId: string, workspaceId: string | undefined): void {
+function registerShortcuts(guest: Guest, browserId: string, workspaceId: string | undefined, serverId: string | undefined): void {
   const register = typeof window === "undefined" ? undefined : window.paseoDesktop?.browser?.registerAttachedBrowser;
-  if (!workspaceId || typeof register !== "function" || typeof guest.getWebContentsId !== "function") return;
-  try { void Promise.resolve(register({ browserId, workspaceId, webContentsId: guest.getWebContentsId(), partition: browserPartition })).catch(() => {}); }
-  catch {}
+  if (!workspaceId || !serverId || typeof register !== "function" || typeof guest.getWebContentsId !== "function") return;
+  try { void Promise.resolve(register({ browserId, workspaceId, webContentsId: guest.getWebContentsId(), partition: browserPartition, serverId })).catch(refusedRegistration); }
+  catch (error) { refusedRegistration(error); }
+}
+
+let registrationRefused = false;
+/** A refused registration loses Paseo's shortcuts and browser tools for the view; say so once, in the plugin's console. */
+function refusedRegistration(error: unknown): void {
+  if (registrationRefused) return;
+  registrationRefused = true;
+  console.warn("[tether] Paseo refused to register a Tether view as a browser, so its shortcuts and browser tools are off:", error instanceof Error ? error.message : String(error));
 }
 
 /** One guest per mount; cache only final session URLs. */
@@ -350,7 +361,7 @@ export function mountFolioWebview(container: unknown, options: MountOptions): ()
         listen("render-process-gone", fail);
         // A reattached guest gets a new WebContents, so each attachment registers again under the same ID.
         const browserId = crypto.randomUUID();
-        listen("did-attach", () => { if (live()) registerShortcuts(guest!, browserId, options.workspaceId); });
+        listen("did-attach", () => { if (live()) registerShortcuts(guest!, browserId, options.workspaceId, options.serverId); });
         // Paseo marks a pane focused on a bubbling `focusin`; focusing a guest doesn't produce one, so focus mode
         // and pane commands would act on the previously focused pane. Paseo's browser tabs mark their pane themselves.
         const markPaneFocused = () => { if (live()) guest!.dispatchEvent?.(new Event("focusin", { bubbles: true })); };

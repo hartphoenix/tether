@@ -32,7 +32,7 @@ let observer, opened = null, revision = 1;
 const root = createRoot(document.getElementById('root'));
 const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button.visible).map(r => <div key={r.id}>
   <button className="host-pill" onClick={()=>{opened=opened===r.id?null:r.id;draw();}}><div style={{width:16,height:16,overflow:"hidden"}}>{React.createElement(r.button.icon)}</div><span>{r.button.label}</span></button>
-  {opened===r.id && <div className="host-popover"><header>{r.button.title}</header>{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=null;draw();}})}</div>}
+  {opened===r.id && <div className="host-popover"><header>{r.button.title}</header><div className="host-canvas">{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=null;draw();}})}</div></div>}
 </div>)}</>);
 const client = {
   paseo:{ agents:{ async list(){return {subscription:{subscribe(value){observer=value;},release(){}}};} } },
@@ -56,7 +56,7 @@ const annotation = registerComposerPill(client, {id:'tether-annotations',workspa
 const stop = startGoDocuments(client);
 await Promise.resolve(); await Promise.resolve();
 observer.snapshot({entries:[{agent:{id:'agent',workspaceId:'workspace'}}]});
-window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({goAgents:{},folioRevision:++revision});},fail(on){failing=on;},offline(on){setState({status:on?{connected:false,tether:'daemon',error:'Tether could not be reached. Check the connection in plugin settings.'}:{connected:true,tether:'daemon',error:null}});},stop };
+window.fixture = { calls, registrationErrors, noReveal(){revealFiles=false;setState({folioRevision:++revision});}, fileState(patch){rows=rows.map((r,i)=>i===0?{...r,...patch}:r);setState({folioRevision:++revision});}, reset(){setState({folioRevision:++revision});}, many(n){const first=rows[0];rows=Array.from({length:n},(_,i)=>({...first,documentId:'00000000-0000-4000-8000-'+String(100+i).padStart(12,'0'),name:'Doc '+i,path:'/Users/me/notes/Doc '+i+'.md'}));setState({folioRevision:++revision});}, update(){rows=rows.slice(0,1).map(r=>({...r,agents:r.agents.map(a=>({...a,state:'underway'}))}));setState({folioRevision:++revision});},remove(){rows=[];setState({goAgents:{},folioRevision:++revision});},fail(on){failing=on;},offline(on){setState({status:on?{connected:false,tether:'daemon',error:'Tether could not be reached. Check the connection in plugin settings.'}:{connected:true,tether:'daemon',error:null}});},stop };
 `);
 const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { runtime: 'automatic', development: false }, plugins: [{ name: 'host-boundary', setup(builder) {
   builder.onResolve({ filter: /^react(?:\/jsx-(?:dev-)?runtime)?$/ }, args => ({ path: resolve(args.path === 'react' ? 'node_modules/react/index.js' : `node_modules/${args.path}.js`) }));
@@ -64,13 +64,13 @@ const build = await Bun.build({ entrypoints: [entry], target: 'browser', jsx: { 
   builder.onResolve({ filter: /^@getpaseo\/plugin$/ }, () => ({ path: 'contracts', namespace: 'host' }));
   builder.onLoad({ filter: /.*/, namespace: 'host' }, args => ({ contents: args.path === 'view'
     ? `import React from ${JSON.stringify(resolve('node_modules/react/index.js'))}; export const View=React.forwardRef((props,ref)=>React.createElement('div',{...props,ref})); export const Platform={OS:'web'};`
-    : 'export const defineRpc = x => x; export const defineSettings = x => x;', loader: 'js' }));
+    : 'export const defineRpc = x => x; export const defineSettings = x => x; export const defineSubscription = x => x;', loader: 'js' }));
 } }] });
 if (!build.success) throw new Error(build.logs.join('\n'));
 const bundle = await build.outputs[0]!.text();
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => new URL(request.url).pathname === '/host.js' ? new Response(host, { headers: { 'content-type': 'text/javascript' } }) : new URL(request.url).pathname === '/app.js'
   ? new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
-  : new Response('<!doctype html><style>#root{display:flex;gap:8px;align-items:flex-start}.host-popover{position:absolute;left:40px;top:68px}body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}</style><div id="root"></div><script src="/host.js"></script><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
+  : new Response('<!doctype html><style>#root{display:flex;gap:8px;align-items:flex-start}.host-popover{position:absolute;left:40px;top:68px}body{margin:40px;background:var(--wm-color-background);color:var(--wm-color-on-background);font:14px system-ui}.host-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--wm-color-outline);border-radius:20px;padding:6px 12px;background:var(--wm-color-surface);color:inherit}.host-popover{margin-top:16px;padding:8px 12px;width:384px;box-sizing:border-box;overflow:hidden;border-radius:10px;background:var(--wm-color-surface-low)}.host-canvas{max-height:440px;overflow:hidden}</style><div id="root"></div><script src="/host.js"></script><script type="module" src="/app.js"></script>', { headers: { 'content-type': 'text/html' } }) });
 try {
   for (const [name, engine] of Object.entries({ chromium, webkit })) {
     const browser = await engine.launch();
@@ -211,6 +211,18 @@ try {
       await page.getByRole('textbox', { name: 'Agent name' }).fill('Reviewer');
       await page.getByRole('textbox', { name: 'Agent name' }).press('Enter');
       await page.locator('.host-popover header').filter({hasText:'Reviewer'}).waitFor();
+      // Paseo 0.20's popover clips at 440 px and doesn't scroll: the list scrolls itself, so the last of many is reachable.
+      await page.evaluate(() => (window as any).fixture.many(20));
+      await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 20);
+      const list = page.locator('.tether-go-docs');
+      assert.equal(await list.evaluate(root => root.scrollHeight > root.clientHeight && root.getBoundingClientRect().height <= 440), true, 'The list is bounded within the popover and scrolls');
+      await list.evaluate(root => { root.scrollTop = root.scrollHeight; });
+      const reachable = await page.evaluate(() => {
+        const canvas = document.querySelector('.host-canvas')!.getBoundingClientRect(), rows = document.querySelectorAll('.tether-go-docs .file-row');
+        const last = rows[rows.length - 1]!.getBoundingClientRect();
+        return last.top >= canvas.top && last.bottom <= canvas.bottom + 0.5;
+      });
+      assert.equal(reachable, true, 'The last document scrolls into view inside the popover');
       await page.evaluate(() => (window as any).fixture.update());
       await page.waitForFunction(() => document.querySelectorAll('.tether-go-docs .file-row').length === 1); await page.locator('.tether-go-docs [data-state=underway]').first().waitFor();
       const badge = page.locator('.tether-go-docs .wm-turn-button:visible').last(); await badge.focus(); await badge.press('Shift+F10');

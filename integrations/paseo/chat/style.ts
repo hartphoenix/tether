@@ -9,7 +9,10 @@ export const chatCss = `
 [data-tether-chat="card"] { position:fixed; z-index:2147483000; max-height:calc(100vh - 16px); overflow:auto; touch-action:none; user-select:none; }
 [data-tether-chat="card"] textarea { user-select:text; touch-action:auto; cursor:text; }
 [data-tether-chat="badge"] { position:absolute; z-index:5; cursor:pointer; user-select:none; }
-[data-tether-chat="batch"] { margin:-8px -12px; min-width:280px; max-width: min(480px,calc(100vw - 32px)); }
+[data-tether-chat="batch"] { margin:0; min-width:280px; max-width: min(480px,calc(100vw - 32px)); }
+/* The batch spans its popover edge to edge: Paseo before 0.20 pads the popover's scroll content, so that padding is removed;
+   0.20's popover has none, and clips what a negative margin would push past its edge. */
+div:has(> [data-tether-chat="batch"]), div:has(> div > [data-tether-chat="batch"]) { padding:0 !important; }
 [data-tether-chat="batch"] ol { margin:0; padding:0; list-style:none; max-height:320px; overflow:auto; }
 [data-tether-chat="batch"] li { display:flex; align-items:center; min-height:32px; margin:0 4px; padding:4px 8px; gap:4px; border-radius:6px; }
 [data-tether-chat="batch"] li:hover,[data-tether-chat="batch"] li:focus-within { background:var(--colors-surface2); }
