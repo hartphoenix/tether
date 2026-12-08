@@ -1,5 +1,5 @@
 import { goDocumentActions } from "../../../src/shared/folio-document-actions";
-import { defineRpc, defineSettings } from "@getpaseo/plugin";
+import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 const pathSchema = z.string().min(1).max(32768);
@@ -78,11 +78,14 @@ export const pumpBatchSchema = z.object({
 });
 export type PumpBatch = z.infer<typeof pumpBatchSchema>;
 
-/** Resolves when the hub changes past `revision`, or with executor work, or after at most 25 s. */
-export const pumpRpc = defineRpc({
-  name: "tether.pump",
-  input: z.object({ revision: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER), executor: z.boolean(), agentChat: z.boolean().optional(), generation: z.string().max(128).nullable().optional() }),
-  output: pumpBatchSchema,
+/**
+ * The installation's state for one client, at once and on each change. An executor (a client that can open tabs) also gets the
+ * intents it is to carry out; `agentChat` while it can open an agent's chat.
+ */
+export const pumpEvents = defineSubscription({
+  name: "tether.events",
+  input: z.object({ executor: z.boolean(), agentChat: z.boolean() }),
+  event: pumpBatchSchema,
 });
 
 /** A person acted (Reconnect, or a Paseo view became visible or focused): restart connections that stopped retrying. */

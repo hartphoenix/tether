@@ -40,32 +40,22 @@ const need = (module: Record<string, unknown>, name: string, specifier: string) 
 
 /**
  * Paseo's own modules, resolved from `runtimePath` (a file inside the daemon's
- * runtime), never from PATH or a second SDK installation. Paseo 0.14 and later
- * provide a public Node host client; earlier hosts provide their CLI's connector.
+ * runtime), never from PATH or a second SDK installation: the public Node host client every supported Paseo (0.16.0 and
+ * later) provides.
  */
 export async function loadHostModules(runtimePath: string) {
   const runtime = createRequire(runtimePath);
   const sdk = await load(runtime, "@getpaseo/client");
   need(sdk, "createPaseoApi", "@getpaseo/client");
-  let nodeClient: string | undefined;
-  try { nodeClient = runtime.resolve("@getpaseo/client/node"); } catch (error) {
-    if (!["MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"].includes((error as { code?: string })?.code ?? "")) throw error;
-  }
-  if (nodeClient) {
-    const node = await import(pathToFileURL(nodeClient).href);
-    need(node, "createHostClient", "@getpaseo/client/node");
-    const control = await load(runtime, "@getpaseo/server/daemon-control");
-    for (const name of ["waitForDaemonReady", "readLocalCredentialForTarget"]) need(control, name, "@getpaseo/server/daemon-control");
-    return { sdk, node, control };
-  }
-  const connector = await load(runtime, "@getpaseo/cli/dist/utils/client.js");
-  need(connector, "connectToDaemon", "CLI connector");
-  return { sdk, connector };
+  const node = await import(pathToFileURL(runtime.resolve("@getpaseo/client/node")).href);
+  need(node, "createHostClient", "@getpaseo/client/node");
+  const control = await load(runtime, "@getpaseo/server/daemon-control");
+  for (const name of ["waitForDaemonReady", "readLocalCredentialForTarget"]) need(control, name, "@getpaseo/server/daemon-control");
+  return { sdk, node, control };
 }
 
 /** An authenticated connection to the local daemon at `home`. */
 export async function connectHostClient(modules: Awaited<ReturnType<typeof loadHostModules>>, home: string, timeout = 10_000) {
-  if (modules.connector) return modules.connector.connectToDaemon({ target: { kind: "instance", home }, timeout });
   const { node, control } = modules;
   const { listen } = await control.waitForDaemonReady(home, { timeoutMs: timeout });
   // A client ID of our own: sharing the CLI's would let a `paseo` command take over this session.

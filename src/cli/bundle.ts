@@ -6,7 +6,7 @@ import { defaultProfilePath, type TetherConfig } from "../server/config";
 import { runtimeRoot } from "../runtime-paths";
 import { readHostContacts, type AgentHost } from "../server/host-contacts";
 import { discoverHosts, type HostInventory } from "./host-discovery";
-import { paseoPluginStatus, setupPaseo } from "./paseo-setup";
+import { paseoPluginStatus, paseoTooOld, setupPaseo } from "./paseo-setup";
 import { versionAtLeast } from "../hosts/version";
 import { enableStartup, startupStatus } from "./startup";
 import { guideState, writeGuide } from "../onboarding";
@@ -38,7 +38,7 @@ const PLUGIN_SKILLS = ["tether-review", "tetherball"];
 const CODEX_LIST = ["plugin", "list", "--marketplace", "tether", "--json"];
 const hostName = { claude: "Claude Code", codex: "Codex" } as const;
 
-type Check = { ok: true } | { ok: false; state: "missing" | "differs" | "disabled" | "could_not_check"; reason: string };
+type Check = { ok: true } | { ok: false; state: "missing" | "differs" | "disabled" | "could_not_check" | "unsupported"; reason: string };
 type Part = {
   id: string;
   /** Where the part lives outside Tether's own folders, if anywhere. */
@@ -216,10 +216,12 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
     parts.push({
       id: "paseo_plugin", outside: "Paseo's plugin list",
       async check() {
+        const old = paseoTooOld(paseo);
+        if (old) return { ok: false, state: "unsupported", reason: old };
         try { return await paseoPluginStatus(paseo, { root: installRoot }) ? ok : { ok: false, state: "missing", reason: "The Tether plugin isn't in Paseo." }; }
         catch (cause) { return { ok: false, state: "could_not_check", reason: reason(cause) }; }
       },
-      repair: () => mode !== "setup" ? null : async () => {
+      repair: check => mode !== "setup" || (!check.ok && check.state === "unsupported") ? null : async () => {
         const result = await setupPaseo(paseo, { root: installRoot });
         return [result.status === "disabled" ? "Added the Tether plugin to Paseo. Turn on plugins in Paseo's settings to use it." : "Added the Tether plugin to Paseo.", result.note].filter(Boolean).join(" ");
       },
@@ -256,7 +258,9 @@ function bundleParts(config: TetherConfig, mode: BundleMode, options: BundleOpti
 }
 
 const stateMessage = (name: string, check: Exclude<Check, { ok: true }>) =>
-  check.state === "could_not_check" ? `${name}: could not check. ${check.reason}` : `${name}: ${check.reason} Run ${tetherCommand("setup")} to fix it.`;
+  check.state === "could_not_check" ? `${name}: could not check. ${check.reason}`
+    // An unsupported host names its own fix; setup alone can't make it.
+    : check.state === "unsupported" ? `${name}: ${check.reason}` : `${name}: ${check.reason} Run ${tetherCommand("setup")} to fix it.`;
 const partName: Record<string, string> = {
   claude_plugin_files: "Claude Code plugin files", codex_plugin_files: "Codex plugin files", claude_plugin: "Claude Code",
   claude_permission: "Claude Code permission", codex_plugin: "Codex", paseo_plugin: "Paseo", login_item: "Starting at login", guide: "Guide",

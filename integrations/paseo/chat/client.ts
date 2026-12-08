@@ -1,7 +1,7 @@
 import { subscribeState } from '../client/state';
 import type { CollectionHost } from './collections';
 import type { PluginClientContext } from '@getpaseo/plugin/client';
-import { chatRpc, reconcileRpc } from './contracts';
+import { chatEvents, chatRpc, reconcileRpc } from './contracts';
 import { LocalChat } from './local';
 import { composer, inputs, isNativeSendButton, queuedEdit, queueWriter, replaceText, scope, type Composer, type NativeClient, type QueueWriter } from './native';
 import { queuedBatch, stripBatchCarrier } from './queue';
@@ -118,43 +118,46 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
       if (chat.notice === UNSAVED && !chat.controller.pending) { chat.notice = ''; update(); }
     })().finally(() => reconciling.delete(chat));
   };
-  const watches = new Map<Chat, { generation: string; scope: string | null }>();
+  const watches = new Map<Chat, { generation: string; scope: string | null; release: () => void }>();
   const watchChat = (chat: Chat, native: Composer) => {
     natives.set(chat, native);
     if (chat.controller.pending) reconcilePending(chat);
     const generation = getGeneration();
     const previous = watches.get(chat);
     if (!generation || previous?.generation === generation && previous.scope === storageScope) return;
-    const owner = { generation, scope: storageScope };
+    previous?.release();
+    const owner = { generation, scope: storageScope, release: () => {} };
     watches.set(chat, owner);
-    // A live connection: it reconnects with growing waits, and after five minutes of failure stops until the next `scan`.
+    const live = () => !stopped && getGeneration() === generation && getStorageScope() === owner.scope && (!document.hidden && chat.input.isConnected || chat.controller.pending);
+    // A live subscription: the plugin server says when the chat may have changed, at once and then on each change, and the
+    // composer reads it. Closed by the plugin, it subscribes again with growing waits, and after five minutes of failure
+    // stops until the next `scan`.
     void (async () => {
-      let after: string | undefined;
       let attempt = 0, failingSince = 0;
-      while (!stopped && getGeneration() === generation && getStorageScope() === owner.scope && (!document.hidden && chat.input.isConnected || chat.controller.pending)) {
-        try {
-          const state = await client.rpc(chatRpc, { generation, host: chat.host, agent: chat.agent, operation: { kind: "wait", after } });
-          if (stopped || getGeneration() !== generation || getStorageScope() !== owner.scope) return;
-          if (after === undefined || state.revision !== after || chat.controller.pending) {
-            await chat.refresh();
-          }
-          after = state.revision;
-          attempt = 0; failingSince = 0;
-          if (chat.notice === UNREACHABLE) { chat.notice = ''; update(); }
-          // Old daemons without invalidation must not create a tight RPC loop.
-          if (!after) break;
-        } catch {
-          if (stopped || generation !== getGeneration() || owner.scope !== getStorageScope() || document.hidden && !chat.controller.pending) return;
-          failingSince ||= Date.now();
-          if (Date.now() - failingSince >= RECONNECT_GIVE_UP_MS) { chat.notice = UNREACHABLE; update(); return; }
-          await delayRetry(reconnectDelay(attempt++));
-        }
+      while (live()) {
+        const opened = Date.now();
+        const closed = await new Promise<boolean>(resolve => {
+          const handle = client.subscribe(chatEvents, { generation, host: chat.host, agent: chat.agent }, () => {
+            if (!live()) { handle(); resolve(false); return; }
+            if (chat.notice === UNREACHABLE) { chat.notice = ''; update(); }
+            void chat.refresh().catch(() => {});
+          }, { onClosed: () => resolve(true) });
+          handle.ready.catch(() => resolve(true));
+          owner.release = () => { handle(); resolve(false); };
+        });
+        if (!closed || !live()) return;
+        if (Date.now() - opened > reconnectDelay(attempt)) { attempt = 0; failingSince = 0; }
+        failingSince ||= Date.now();
+        if (Date.now() - failingSince >= RECONNECT_GIVE_UP_MS) { chat.notice = UNREACHABLE; update(); return; }
+        await delayRetry(reconnectDelay(attempt++));
       }
     })().finally(() => { if (watches.get(chat) === owner) watches.delete(chat); });
   };
   let activated = false;
   const scan = () => {
     if (stopped || document.hidden) return;
+    // A composer gone from the page with nothing pending no longer listens.
+    for (const [chat, owner] of watches) if (!chat.input.isConnected && !chat.controller.pending) owner.release();
     selectStorage();
     for (const input of inputs()) {
       const c = composer(input); if (!c) continue;
@@ -254,6 +257,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   scan();
   return () => {
     stopped = true; clearTimeout(scanTimer); observer.disconnect(); offState();
+    for (const owner of watches.values()) owner.release();
     for (const [timer, done] of retryTimers) { clearTimeout(timer); done(); } retryTimers.clear();
     document.removeEventListener("visibilitychange", activate);
     window.removeEventListener("online", activate);
