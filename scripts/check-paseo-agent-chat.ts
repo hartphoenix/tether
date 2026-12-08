@@ -53,6 +53,8 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
     hub.start();
     /** Let the stream deliver what the last step queued, then carry out the newest batch. */
     const pullOnce = async () => { await Bun.sleep(150); if (latest) await hub.absorb(latest); };
+    /** A client's subscription that shows an agent chat, as a mounted chat navigator opens; open until the hub stops. */
+    const showChat = () => { void hub.watch(false, true, lifetime.signal, () => {}); };
     const browser = await engines[name].launch();
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -95,7 +97,7 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       };
       // Panel restoration can launch before the turn adapter has a connected host.
       await pullOnce(); await hub.open(path, 'workspace'); await pullOnce();
-      const restored = (await hub.pump(-1, true, false)).intents[0]!;
+      const restored = hub.batch(true).intents[0]!;
       assert(restored && restored.kind !== 'agent-chat');
       await launch('paseo', host, restored.url); await hub.ack([restored.id]);
       const savedReader = page.url();
@@ -104,19 +106,19 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       await cli(['paseo', 'wait', '--timeout', '0', '--agent-chat-host', 'unrelated-host']);
       await openMenu(false); await page.keyboard.press('Escape');
       connectedHost = host;
-      await hub.pump(-1, true, true); await pullOnce();
+      showChat(); await pullOnce();
       // The already-cached reader becomes navigable without clearing or renewing it.
       assert.equal(page.url(), savedReader);
       await openMenu(true); await page.keyboard.press('Escape');
       // A launch during reconnection binds the same identity and keeps ordinary reading.
       connectedHost = undefined;
       await hub.open(path, 'workspace'); await pullOnce();
-      const reconnect = (await hub.pump(-1, true, false)).intents[0]!;
+      const reconnect = hub.batch(true).intents[0]!;
       assert(reconnect && reconnect.kind !== 'agent-chat');
       await launch('paseo', host, reconnect.url); await hub.ack([reconnect.id]);
       const reconnectReader = page.url();
       connectedHost = host;
-      await hub.pump(-1, true, true); await pullOnce();
+      showChat(); await pullOnce();
       await openMenu(true); await page.keyboard.press('Escape');
       for (const outside of ['browser', 'cmux']) {
         await launch(outside); await openMenu(false); await page.keyboard.press('Escape');
@@ -149,7 +151,7 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
       const { prompt } = await daemon.turnOperation('adapter', { action: 'agent-menu', hostId: host, input: { action: 'prompt', documentId: grant.documentId, agentId: roleId, workspaceId: 'workspace' } }) as { prompt: string };
       await connected(() => cli(['join', /handoff:[a-f0-9-]{36}/.exec(prompt)![0]], `${name}-replacement`, host));
       await pullOnce();
-      const batch = await hub.pump(-1, true, true);
+      const batch = hub.batch(true, true);
       assert.equal(batch.intents.length, 1);
       assert.equal(batch.intents[0]!.kind, 'agent-chat');
       acceptBatch(batch);

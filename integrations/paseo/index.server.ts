@@ -1,12 +1,13 @@
 import { startTurnAdapter } from "./server/turn-adapter";
 import { registerChat, runChat } from "./chat/server";
+import { chatEvents } from "./chat/contracts";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { TetherConnection } from "./server/connection";
 import { readPaseoHostId } from "./server/turn-sdk";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
-import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, reconnectRpc, serviceRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
+import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpEvents, reconnectRpc, serviceRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 import { serviceAction, serviceCause } from "./server/service";
 import { platformRevealsFiles } from "../../src/shared/reveal";
 
@@ -81,30 +82,47 @@ export default function contribute(server: PluginServerContext) {
     return result;
   };
 
-  server.handle(pumpRpc, async (input, context) => {
+  /** Resolves when settings change, the plugin stops, or `signal` ends. */
+  const settingsChange = (signal: AbortSignal) => new Promise<void>(resolve => {
+    const wake = () => { settingsWaiters.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+    settingsWaiters.add(wake);
+    signal.addEventListener("abort", wake, { once: true });
+  });
+  // Each client's live state: pushed at once and on each change, from whichever session the current settings make.
+  server.handle(pumpEvents, async (input, context) => {
     await loaded;
-    if (input.generation === undefined) {
-      // Older pumps immediately retry successful responses; keep their reload notice
-      // useful without creating a tight RPC loop during an upgrade.
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      return unavailable("Tether plugin changed. Reload Paseo to update this view.");
+    const { signal } = context;
+    let told = -1;
+    while (!signal.aborted && !disposed) {
+      const session = current;
+      if (!session) {
+        // Settings aren't ready: say so once for each settings change, then wait for the next.
+        if (told !== settingsRevision) { told = settingsRevision; await context.push(unavailable()); }
+        await settingsChange(signal);
+        continue;
+      }
+      told = -1;
+      attach(session, context);
+      // A stopped Hub ends the watch; never forward its state or launch leases.
+      await session.hub.watch(input.executor, input.agentChat, signal, batch => current === session ? context.push(batch) : undefined);
     }
+  });
+  // A composer's chat: an event at once (a subscription, or Paseo's own resubscribe, may have missed changes), then when it
+  // changes or a new stream to Tether opened. A change of settings ends it.
+  server.handle(chatEvents, async (input, context) => {
+    await loaded;
     const session = current;
-    if (!session && input.generation === null && input.revision === settingsRevision && !disposed) {
-      // The client already shows that settings aren't ready: hold its pump until they change, as a connected one waits for news.
+    if (!session || input.generation !== session.connection.generation) throw new Error("Tether connection changed. Reload Paseo before editing annotations.");
+    const off = session.tether.on("chat", change => {
+      if (change === null || change.host === input.host && change.agent === input.agent) void context.push({ revision: change?.revision ?? null });
+    });
+    try {
+      void context.push({ revision: null });
       await new Promise<void>(resolve => {
-        const wake = () => { clearTimeout(timer); settingsWaiters.delete(wake); resolve(); };
-        const timer = setTimeout(wake, 25_000);
-        settingsWaiters.add(wake);
+        const signal = AbortSignal.any([context.signal, session.controller.signal]);
+        if (signal.aborted) resolve(); else signal.addEventListener("abort", () => resolve(), { once: true });
       });
-    }
-    if (!current) return unavailable();
-    if (current !== session) return current.hub.pump(-1, false);
-    attach(session, context);
-    const result = await session.hub.pump(input.generation === session.connection.generation ? input.revision : -1, input.executor, input.agentChat === true);
-    // A stopped Hub wakes old polls; never forward its cached state or launch leases.
-    if (current !== session) return current ? current.hub.pump(-1, false) : unavailable();
-    return result;
+    } finally { off(); }
   });
   // Tether runs on this machine, and its Paseo host reveals files by the same rule, so the menu offers what the Folio's does.
   server.handle(agentDocumentsRpc, input => operate(input, async ({ hub }) => ({ rows: await hub.agentDocuments(input.agentId), revealFiles: platformRevealsFiles() })));

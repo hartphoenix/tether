@@ -34,7 +34,6 @@ export type HubOptions = {
   connection?: Connection;
   now?: () => number;
   leaseMs?: number;
-  pumpMs?: number;
   sleep?: (ms: number) => Promise<void>;
   /** Whether header-button notices are wanted; read on every pump. */
   buttons?: () => boolean;
@@ -100,13 +99,13 @@ export class Hub {
   private absorbing = false;
   /** A batch whose retries stopped after five minutes; Reconnect carries it out again. */
   private abandoned: WaitBatch | null = null;
-  private agentChatTimer: ReturnType<typeof setTimeout> | undefined;
   private agentChatTold: string | null = null;
   /** What Tether is being told now; a batch arriving meanwhile doesn't ask again. */
   private agentChatAsking: string | null | undefined;
   private revision = 0;
   private folioRevision = 0;
-  private agentChatUntil = 0;
+  /** Clients' subscriptions that show an agent chat: while any is open, Tether shows this plugin agent-chat intents. */
+  private agentChatWatchers = 0;
   private cursor = 0;
   private folioVersion = -1;
   private instanceId: string | null = null;
@@ -155,7 +154,6 @@ export class Hub {
     this.stopped = true;
     for (const off of this.offs) off();
     this.offs = [];
-    clearTimeout(this.agentChatTimer);
     this.wake();
   }
 
@@ -281,14 +279,11 @@ export class Hub {
   }
 
   /**
-   * Tether shows agent-chat intents to this plugin only while a client shows an agent chat, as each pump says. Tether is told
-   * whenever what it last said it shows (`agentChatTold`) differs, and again when the chat window lapses.
+   * Tether shows agent-chat intents to this plugin only while a client's subscription shows an agent chat. Tether is told
+   * whenever what it last said it shows (`agentChatTold`) differs.
    */
   private async syncAgentChat(): Promise<void> {
-    clearTimeout(this.agentChatTimer);
-    const remaining = this.agentChatUntil - this.now();
-    const wanted = remaining > 0 ? this.options.agentChatHost?.() ?? null : null;
-    if (remaining > 0) this.agentChatTimer = setTimeout(() => { void this.syncAgentChat().catch(() => {}); }, remaining);
+    const wanted = this.agentChatWatchers > 0 ? this.options.agentChatHost?.() ?? null : null;
     if (wanted === this.agentChatTold || wanted === this.agentChatAsking || !this.instanceId) return;
     this.agentChatAsking = wanted;
     try {
@@ -344,21 +339,35 @@ export class Hub {
   }
 
   /** Long-poll for clients. Executors lease intents; others only read state. */
-  async pump(revision: number, executor: boolean, agentChat = false): Promise<PumpBatch> {
-    if (agentChat) {
-      this.agentChatUntil = this.now() + 55_000;
-      void this.syncAgentChat().catch(() => {});
-    }
-    let expired = false;
-    const deadline = setTimeout(() => { expired = true; this.wake(); }, this.options.pumpMs ?? 25_000);
+  /**
+   * A client's subscription: the hub's state at once, then again on each change, until `signal` ends it. An executor's
+   * batches also carry the intents it is to carry out, each leased to it until acknowledged or the lease lapses.
+   */
+  async watch(executor: boolean, agentChat: boolean, signal: AbortSignal, push: (batch: PumpBatch) => unknown): Promise<void> {
+    const wake = () => this.wake();
+    signal.addEventListener("abort", wake, { once: true });
+    if (agentChat) { this.agentChatWatchers += 1; void this.syncAgentChat().catch(() => {}); }
     try {
-      // A wait that stopped retrying still long-polls clients, so they see its failure without asking again.
-      while (!this.stopped && !expired && this.revision <= revision && !(executor && this.offerable().some(held => held.intent.kind !== "agent-chat" || agentChat))) {
-        // Wake early for a lease that lapses before the deadline.
-        const lapses = executor ? [...this.held.values()].map(held => held.leaseUntil - this.now()).filter(ms => ms > 0) : [];
-        await this.nextChange(lapses.length ? Math.min(...lapses) : undefined);
+      let revision = -1;
+      while (!signal.aborted && !this.stopped) {
+        while (!signal.aborted && !this.stopped && this.revision <= revision && !(executor && this.offerable().some(held => held.intent.kind !== "agent-chat" || agentChat))) {
+          // Wake for a lease that lapses, so its intent is offered again.
+          const lapses = executor ? [...this.held.values()].map(held => held.leaseUntil - this.now()).filter(ms => ms > 0) : [];
+          await this.nextChange(lapses.length ? Math.min(...lapses) : undefined);
+        }
+        if (signal.aborted || this.stopped) return;
+        const batch = this.batch(executor, agentChat);
+        revision = batch.revision;
+        await push(batch);
       }
-    } finally { clearTimeout(deadline); }
+    } finally {
+      signal.removeEventListener("abort", wake);
+      if (agentChat) { this.agentChatWatchers -= 1; void this.syncAgentChat().catch(() => {}); }
+    }
+  }
+
+  /** The hub's state for a client now; an executor's leases what it is to carry out. */
+  batch(executor: boolean, agentChat = false): PumpBatch {
     const leaseUntil = this.now() + (this.options.leaseMs ?? 10_000);
     const intents = executor ? this.offerable().filter(held => held.intent.kind !== "agent-chat" || agentChat).map(held => { held.leaseUntil = leaseUntil; return held.intent; }) : [];
     return {

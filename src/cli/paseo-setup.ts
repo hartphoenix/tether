@@ -10,7 +10,8 @@ import { shellWord } from "../hosts/routes/pull";
 import type { TetherConfig } from "../server/config";
 
 /** The plugin needs Paseo 0.11.2 APIs and is tested on these releases. Any later release installs; Tether never sets an upper bound. */
-export const MINIMUM_PASEO_VERSION = "0.11.2";
+/** Paseo 0.16.0 brought plugin subscriptions, which the plugin uses to push to its views (requirement change 38). */
+export const MINIMUM_PASEO_VERSION = "0.16.0";
 export const TESTED_PASEO_VERSIONS = ["0.18.2", "0.19.1"];
 const testedPaseo = TESTED_PASEO_VERSIONS.join(" and ");
 
@@ -40,8 +41,9 @@ const turnedOn = (plugin: Plugin) => plugin.enabled && plugin.status !== "disabl
 
 export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions = {}) {
   if (!host.cli) throw new Error("Paseo CLI was not found. Install Paseo before adding its Tether plugin.");
-  const stable = host.version?.match(/^(\d+\.\d+\.\d+)(?:[-+]|$)/)?.[1];
-  if (stable && !versionAtLeast(stable, MINIMUM_PASEO_VERSION)) throw new Error(`The Tether plugin requires Paseo ${MINIMUM_PASEO_VERSION} or later; detected ${host.version}. Update Paseo first.`);
+  const stable = stableVersion(host);
+  const old = paseoTooOld(host);
+  if (old) throw new Error(old);
   if (!options.root && !process.env.TETHER_INSTALL_ROOT) throw new Error("Managed Paseo setup requires a packaged Tether installation.");
   // Paseo's plugin list fails, among other causes, while Paseo isn't running; other failures keep their own message.
   const { path, home, command, tether: current } = await pluginInventory({ ...host, cli: host.cli }, options).catch(cause => {
@@ -58,6 +60,15 @@ export async function setupPaseo(host: HostInventory, options: PaseoSetupOptions
     ...(stable && TESTED_PASEO_VERSIONS.includes(stable) ? {} : { note: `Tested with Paseo ${testedPaseo}; detected ${host.version ?? "an unknown version"}. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether.` }),
     themes: ["Tether Light", "Tether Dark", "Light Treason", "Dark Academia"],
     next: result.status === "disabled" ? "Enable plugins in Paseo Settings → Plugins when ready. Tether left the global switch unchanged." : "The plugin follows Tether package updates." };
+}
+
+function stableVersion(host: HostInventory): string | undefined { return host.version?.match(/^(\d+\.\d+\.\d+)(?:[-+]|$)/)?.[1]; }
+
+/** Why this Paseo can't run the Tether plugin, with the fix, or null when it can. */
+export function paseoTooOld(host: HostInventory): string | null {
+  const stable = stableVersion(host);
+  return stable && !versionAtLeast(stable, MINIMUM_PASEO_VERSION)
+    ? `The Tether plugin requires Paseo ${MINIMUM_PASEO_VERSION} or later; detected ${host.version}. Update Paseo, then run ${tetherCommand("setup")} again.` : null;
 }
 
 /** Read-only: whether this installation's plugin is registered in Paseo. */

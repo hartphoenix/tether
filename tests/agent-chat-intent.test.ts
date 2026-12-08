@@ -1,7 +1,7 @@
 import { openAgentChat } from "../integrations/paseo/client/agent-chat";
 import { expect, test } from "bun:test";
 import { PullQueue } from "../src/hosts/pull-queue";
-import { intentSchema } from "../integrations/paseo/shared/contracts";
+import { intentSchema, type PumpBatch } from "../integrations/paseo/shared/contracts";
 import { Hub, type HubOptions, type WaitBatch } from "../integrations/paseo/server/hub";
 import { acceptBatch, lendAgentOpener, lendOpener, runOrHold, sourceKey, type Delivery } from "../integrations/paseo/client/state";
 
@@ -46,16 +46,21 @@ test("hub announces only mounted navigation and leases chat only to capable clie
   try {
     await hub.absorb(batch(null, [{ ...chat, seq: 1, origin: "user", target: { workspaceId: "workspace" }, expiresAt: 200_000 }]));
     expect(showing()).toEqual([]);
-    expect((await hub.pump(-1, true)).intents).toEqual([]);
-    const offered = await hub.pump(-1, true, true);
+    expect(hub.batch(true).intents).toEqual([]);
+    // A client's subscription that shows an agent chat: Tether is told while it stays open.
+    const controller = new AbortController();
+    let watching!: Promise<void>;
+    const offered = await new Promise<PumpBatch>(resolve => { watching = hub.watch(true, true, controller.signal, resolve); });
     expect(offered.intents).toEqual([chat]);
     expect(showing()).toEqual(["host"]);
     await hub.absorb(batch("host"));
     expect(showing()).toEqual(["host"]);
     receiver = "replacement";
     expect(await hub.agentChat(documentId, chat.roleId)).toEqual({ agentId: "replacement", hostId: "host" });
-    now += 55_001;
-    await hub.absorb(batch("host"));
+    // The subscription closes: Tether is told no client shows an agent chat.
+    controller.abort();
+    await watching;
+    await Bun.sleep(0);
     expect(showing()).toEqual(["host", null]);
   } finally { hub.stop(); }
 });

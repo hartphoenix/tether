@@ -20,7 +20,7 @@ try {
   await writeFile(probe, `
 const { loadHostModules } = await import(${JSON.stringify(pathToFileURL(resolve("integrations/paseo/server/turn-sdk.ts")).href)});
 const modules = await loadHostModules(${JSON.stringify(runtime)});
-console.log(modules.connector ? "CLI connector" : "public Node host client");
+console.log(typeof modules.node.createHostClient === "function" ? "public Node host client" : "missing host client");
 `);
   const child = Bun.spawn([helper, "--no-warnings", probe], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ELECTRON_RUN_AS_NODE: "1" }, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);

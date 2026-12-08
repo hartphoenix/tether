@@ -101,23 +101,34 @@ export function runOrHold(intent: Delivery, onOpened: (intent: Delivery) => void
   return true;
 }
 
+/** Told when an opener comes or goes: the pump's subscription asks for what this client can now carry out. */
+const openerListeners = new Set<() => void>();
+export function subscribeOpeners(listener: () => void): () => void {
+  openerListeners.add(listener);
+  return () => { openerListeners.delete(listener); };
+}
+function openersChanged(): void { for (const listener of [...openerListeners]) listener(); }
+
 export function lendAgentOpener(open: Opener, onOpened: (intent: Delivery) => void): () => void {
   agentOpeners.add(open);
   for (const intent of waiting.splice(0)) runOrHold(intent, onOpened);
-  return () => { agentOpeners.delete(open); };
+  openersChanged();
+  return () => { agentOpeners.delete(open); openersChanged(); };
 }
 
 export function lendOpener(open: Opener, onOpened: (intent: Delivery) => void): () => void {
   openers.add(open);
   for (const intent of waiting.splice(0)) runOrHold(intent, onOpened);
-  return () => { openers.delete(open); };
+  openersChanged();
+  return () => { openers.delete(open); openersChanged(); };
 }
 
 /** Installs the reader-panel opener, which takes every intent that names its document. */
 export function setPanelOpener(open: Opener, onOpened: (intent: Delivery) => void): () => void {
   panelOpener = open;
   for (const intent of waiting.splice(0)) runOrHold(intent, onOpened);
-  return () => { if (panelOpener === open) panelOpener = null; };
+  openersChanged();
+  return () => { if (panelOpener === open) { panelOpener = null; openersChanged(); } };
 }
 
 /** Stable across connection generations, so returning to a daemon preserves deduplication. */

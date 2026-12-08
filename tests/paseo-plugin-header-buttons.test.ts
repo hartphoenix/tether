@@ -22,7 +22,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
   // As the service sends it: every pending intent, and the newest sequence number issued.
   const batch = (cursor: number) => ({ cursor, folio: 0, intents, instanceId: "header-test" }) as WaitBatch;
   await hub.absorb(batch(1));
-  acceptBatch(await hub.pump(-1, false));
+  acceptBatch(hub.batch(false));
   let button!: { label?: string; title: string; icon: unknown; behavior: { onPress(): void } };
   const panels: unknown[] = [], requests: unknown[] = [];
   const stop = startHeaderButtons({
@@ -48,7 +48,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
     intents = [{ id: "launch", seq: 2, path, documentId, url: "http://127.0.0.1:1234/s/view-test/", kind: "document", origin: "user", target: { workspaceId: "ws" }, expiresAt: Date.now() + 30_000 }];
     await hub.absorb(batch(2));
     await hub.ack(["launch"]);
-    acceptBatch(await hub.pump(-1, false));
+    acceptBatch(hub.batch(false));
     expect(button.label).toBeUndefined();
     expect(button.title).toBe("Tether Folio");
     expect(button.icon).toBe(folioIcon);

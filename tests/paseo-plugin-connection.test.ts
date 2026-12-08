@@ -59,19 +59,26 @@ test("one event stream and keep-alive POSTs carry the plugin; an idle hour start
   const service = fakeService({ answer: path => Response.json(path === "/control/folio/list" ? { files: [] } : { acknowledged: 0 }) });
   const runs: string[][] = [];
   const tether = connection(async args => { runs.push(args); return { origin: service.origin }; });
-  const hub = new Hub({ tether, pumpMs: 5 });
+  const hub = new Hub({ tether });
   hub.start();
   await until(() => tether.current().connected);
+  // The renderer's subscription stays open throughout, as it does.
+  const watching = new AbortController();
+  const pushed: unknown[] = [];
+  const watch = hub.watch(false, false, watching.signal, value => { pushed.push(value); });
   service.push("host", batch());
   await until(() => service.seen.some(request => request.path === "/control/folio/list"));
   for (let index = 0; index < 5; index++) await tether.request("/control/hosts/paseo/ack", { ids: [] });
-  // An hour of quiet: a heartbeat every 15 s, the same state re-sent, and the renderer's pump asking as it does.
+  // An hour of quiet: a heartbeat every 15 s and the same state re-sent.
   for (let minute = 0; minute < 60; minute++) {
     for (let beat = 0; beat < 4; beat++) service.heartbeat();
     service.push("host", batch());
-    await hub.pump(-1, false);
+    await Bun.sleep(0);
   }
   await Bun.sleep(20);
+  expect(pushed.length).toBeGreaterThan(0);
+  watching.abort();
+  await watch;
   expect(runs).toEqual([["paseo", "turn-connection"]]);
   const streams = service.seen.filter(request => request.method === "GET");
   expect(streams).toHaveLength(1);
@@ -166,34 +173,43 @@ test("an older plugin is told to reload, and an older Tether to update", async (
   for (const { status, error, shown } of cases) {
     const service = fakeService({ events: () => Response.json({ error }, { status }) });
     const tether = connection(async () => ({ origin: service.origin }), { sleep: async () => {} });
-    const hub = new Hub({ tether, pumpMs: 5 });
+    const hub = new Hub({ tether });
     hub.start();
     await until(() => tether.current().stopped);
-    expect((await hub.pump(-1, false)).status).toMatchObject({ connected: false, error: shown, stopped: true });
+    expect(hub.batch(false).status).toMatchObject({ connected: false, error: shown, stopped: true });
     hub.stop();
   }
   // An older Tether's CLI has no `paseo turn-connection`; it answers `usage` before any stream.
   const tether = connection(async () => { throw new TetherError("usage", "This Tether command is unsupported. Update Tether and reload the plugin."); });
-  const hub = new Hub({ tether, pumpMs: 5 });
+  const hub = new Hub({ tether });
   hub.start();
   await until(() => tether.current().stopped);
-  expect((await hub.pump(-1, false)).status.error).toBe(cases[1]!.shown);
+  expect(hub.batch(false).status.error).toBe(cases[1]!.shown);
   hub.stop();
 });
 
-test("a composer's wait ends when the stream says its chat changed, then reads it over the connection", async () => {
-  const service = fakeService({ answer: (_path, body) => Response.json({ drafts: [], revision: body.operation.kind === "read" ? "r2" : "?" }) });
-  const tether = connection(async () => ({ origin: service.origin }));
+test("the stream's chat changes reach `chat` listeners, and each new stream announces null, so composers read again", async () => {
+  const service = fakeService();
+  const tether = connection(async () => ({ origin: service.origin }), { sleep: async () => {} });
+  const changes: unknown[] = [];
+  tether.on("chat", change => changes.push(change));
   tether.start();
   await until(() => tether.current().connected);
-  let done = false;
-  const waiting = runChat(tether, { generation: "g", host: "h", agent: "a", operation: { kind: "wait", after: "r1" } } as any).then(state => { done = true; return state; });
+  expect(changes).toEqual([null]);
   service.push("chat", { host: "h", agent: "other", revision: "x2" });
-  await Bun.sleep(30);
-  expect(done).toBe(false);
   service.push("chat", { host: "h", agent: "a", revision: "r2" });
-  expect(await waiting).toMatchObject({ revision: "r2" });
-  expect(service.seen.filter(request => request.method === "POST").map(request => request.body.operation)).toEqual([{ kind: "read" }]);
+  await until(() => changes.length === 3);
+  expect(changes.slice(1)).toEqual([{ host: "h", agent: "other", revision: "x2" }, { host: "h", agent: "a", revision: "r2" }]);
+  // A listener that joins later hears no replay of an earlier change.
+  const late: unknown[] = [];
+  tether.on("chat", change => late.push(change));
+  expect(late).toEqual([]);
+  service.endStreams();
+  await until(() => changes.length === 4);
+  expect(changes[3]).toBeNull();
+  expect(late).toEqual([null]);
+  // Hearing of a change asks Tether nothing; the composer reads.
+  expect(service.seen.filter(request => request.method === "POST")).toEqual([]);
 });
 
 test("the service's stream refuses another plugin version, pushes opens and the agent-chat host, and forgets that host when it closes", async () => {
@@ -236,14 +252,12 @@ test("the service's stream refuses another plugin version, pushes opens and the 
   expect(fresh[0].agentChatHost).toBeNull();
 }, 20_000);
 
-test("a composer's wait that sees no change answers without asking Tether", async () => {
-  const service = fakeService({ answer: () => Response.json({ drafts: [], submission: null, revision: "r1" }) });
-  const tether = connection(async () => ({ origin: service.origin }), { chatWaitMs: 30 });
+test("a composer's wait from an older view is refused without asking Tether", async () => {
+  const service = fakeService();
+  const tether = connection(async () => ({ origin: service.origin }));
   tether.start();
   await until(() => tether.current().connected);
-  for (let index = 0; index < 3; index++) {
-    expect(await runChat(tether, { generation: "g", host: "h", agent: "a", operation: { kind: "wait", after: "r1" } } as any)).toMatchObject({ revision: "r1" });
-  }
+  await expect(runChat(tether, { generation: "g", host: "h", agent: "a", operation: { kind: "wait", after: "r1" } } as any)).rejects.toThrow("Reload Paseo");
   expect(service.seen.filter(request => request.method === "POST")).toEqual([]);
 });
 
@@ -289,16 +303,18 @@ test("two plugin instances on one service each keep their own agent-chat host, w
     const request = tether.request.bind(tether);
     tether.request = ((path: string, body: any, options?: any) => { if (path.endsWith("/agent-chat-host")) announced.push(body.agentChatHost); return request(path, body, options); }) as typeof tether.request;
     tether.on("host", value => batches.push(value));
-    const hub = new Hub({ tether, pumpMs: 5, agentChatHost: () => hostId });
+    const hub = new Hub({ tether, agentChatHost: () => hostId });
     hub.start();
     cleanup.push(() => hub.stop());
-    return { tether, hub, announced, batches };
+    /** A client's subscription that shows an agent chat, open until the test ends. */
+    const showChat = () => { const watching = new AbortController(); cleanup.push(() => watching.abort()); void hub.watch(false, true, watching.signal, () => {}); };
+    return { tether, hub, announced, batches, showChat };
   };
   const a = pair("host-a"), b = pair("host-b");
   await until(() => a.batches.length > 0 && b.batches.length > 0);
-  await a.hub.pump(-1, false, true);
+  a.showChat();
   await until(() => a.batches.at(-1).agentChatHost === "host-a");
-  await b.hub.pump(-1, false, true);
+  b.showChat();
   await until(() => b.batches.at(-1).agentChatHost === "host-b");
   await Bun.sleep(300);
   expect(a.batches.at(-1).agentChatHost).toBe("host-a");

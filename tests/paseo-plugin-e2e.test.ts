@@ -63,15 +63,19 @@ async function stopFixtureProcesses(pattern: string): Promise<void> {
   }
 }
 
-/** Pump from the start, following revisions, until the hub reaches a state. */
-async function until(executor: boolean, check: (batch: PumpBatch) => boolean, attempts = 30): Promise<PumpBatch> {
-  let revision = -1;
+/** Watch the hub as a client's subscription does, until it reaches a state; the watch then ends. */
+async function until(executor: boolean, check: (batch: PumpBatch) => boolean, timeoutMs = 45_000): Promise<PumpBatch> {
+  const controller = new AbortController();
   let last: PumpBatch | undefined;
-  for (let i = 0; i < attempts; i++) {
-    last = await hub.pump(revision, executor);
-    if (check(last)) return last;
-    revision = last.revision;
-  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let reached: PumpBatch | undefined;
+    await hub.watch(executor, false, controller.signal, batch => {
+      last = batch;
+      if (!reached && check(batch)) { reached = batch; controller.abort(); }
+    });
+    if (reached) return reached;
+  } finally { clearTimeout(timer); }
   throw new Error(`condition not reached: ${JSON.stringify(last?.status)}`);
 }
 
@@ -95,7 +99,7 @@ beforeAll(() => whileRunning(async () => {
   if (closing) return;
   const run = createTetherRunner({ binary: () => resolve("tether"), profile: () => profile, env: { ...dirs, HOME: root } });
   connection = new TetherConnection((...args) => whileRunning(() => run(...args)), lifetime.signal, { hostId: () => readPaseoHostId() });
-  hub = new Hub({ tether: connection, pumpMs: 1_500 });
+  hub = new Hub({ tether: connection });
   hub.attach({ terminalWorkspace: async () => null });
   hub.start();
   await until(false, batch => batch.status.connected && batch.folio !== null);
@@ -177,7 +181,7 @@ test("an agent's open and an agent's add each light only its own workspace's but
   } finally { delete process.env.TETHER_PASEO_WORKSPACE_ID; }
 
   // A user's own opens (here, a document reached by a reader link) never announce anything.
-  expect(Object.values((await hub.pump(-1, false)).notices).map(notice => notice.path)).not.toContain(join(project, "notes.md"));
+  expect(Object.values(hub.batch(false).notices).map(notice => notice.path)).not.toContain(join(project, "notes.md"));
 }, 60_000);
 
 test("pinning round-trips through Folio", async () => {
@@ -196,7 +200,7 @@ test("embedded Folios mint directly and route row opens to their own workspace",
       await until(false, batch => batch.notices[workspaceId]?.path === join(project, "notes.md"));
     } finally { delete process.env.TETHER_PASEO_WORKSPACE_ID; }
     const launch = await hub.folioView(workspaceId);
-    expect((await hub.pump(-1, true)).intents).toEqual([]);
+    expect(hub.batch(true).intents).toEqual([]);
     const exchange = await fetch(launch.url, { redirect: "manual" });
     expect(exchange.status).toBe(200);
     const location = new URL(launch.url);

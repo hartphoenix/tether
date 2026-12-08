@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import contribute from "../integrations/paseo/index.server";
 import { Hub } from "../integrations/paseo/server/hub";
+import { TetherConnection } from "../integrations/paseo/server/connection";
 import { documentMenuRpc, folioViewRpc, themeRpc, tetherSettings } from "../integrations/paseo/shared/contracts";
 
 const values = { tetherPath: "", profile: "preview", buttons: true };
@@ -26,9 +27,27 @@ function setup(read: () => Promise<unknown> = async () => ({ status: "ready", va
   } as unknown as Parameters<typeof contribute>[0]);
   cleanups.push(cleanup);
   const call = (name: string, input: any) => handlers.get(`tether.${name}`)!(input, { paseo: {} });
-  const pump = (generation: string | null = null, revision = -1) => call("pump", { revision, generation, executor: true });
+  /** A client's subscription, called as Paseo calls it: a context whose `push` records each event and whose `signal` ends it. */
+  const subscribe = (name: string, input: any) => {
+    const controller = new AbortController();
+    const events: any[] = [];
+    const waiters: Array<() => void> = [];
+    const context = { paseo: {}, signal: controller.signal, push: async (event: unknown) => { events.push(event); for (const wake of waiters.splice(0)) wake(); } };
+    const done = handlers.get(`tether.${name}`)!(input, context);
+    /** Resolves with the `count`th event. */
+    const event = async (count: number) => { while (events.length < count) await new Promise<void>(resolve => waiters.push(resolve)); return events[count - 1]; };
+    return { events, event, done, close: () => controller.abort() };
+  };
+  /** The state a new client subscription receives first; the subscription then ends. */
+  const pump = async () => {
+    const subscription = subscribe("events", { executor: true, agentChat: false });
+    const first = await subscription.event(1);
+    subscription.close();
+    await subscription.done;
+    return first;
+  };
   const sessionEnv = (env: Record<string, string> = {}) => hooks.get("agent.session_open")!({ request: { env } }).env;
-  return { call, pump, cleanup, sessionEnv, update: (state: unknown) => update(state) };
+  return { call, subscribe, pump, cleanup, sessionEnv, update: (state: unknown) => update(state) };
 }
 
 test("bootstrap waits for settings, returns a generation and accepts valid defaults", async () => {
@@ -118,7 +137,10 @@ test("cleanup during initial read never starts a Hub", async () => {
   const server = setup(() => new Promise(done => { resolve = done; }));
   server.cleanup();
   resolve({ status: "ready", values });
-  expect((await server.pump()).connection).toBeNull();
+  // A stopped plugin's subscription ends without pushing anything.
+  const subscription = server.subscribe("events", { executor: true, agentChat: false });
+  await subscription.done;
+  expect(subscription.events).toEqual([]);
   expect(start).not.toHaveBeenCalled();
 });
 
@@ -129,10 +151,7 @@ test("old generations, mismatched settings and old bundles cannot launch", async
   server.update({ status: "ready", values: { ...values, profile: "other" } });
   for (const name of ["open", "pin", "ack", "theme", "folio-view"]) await expect(server.call(name, { generation: first.connection.generation })).rejects.toThrow("settings changed");
   await expect(server.call("open", {})).rejects.toThrow("Reload Paseo");
-  const legacyStart = Date.now();
-  expect(await server.call("pump", { revision: 999, executor: true })).toMatchObject({ connection: null, intents: [], status: { error: expect.stringContaining("Reload Paseo") } });
-  expect(Date.now() - legacyStart).toBeGreaterThanOrEqual(900);
-  const next = await server.pump(first.connection.generation, 999999);
+  const next = await server.pump();
   expect(next.connection.profile).toBe("other");
   expect(mint).not.toHaveBeenCalled();
 });
@@ -161,17 +180,46 @@ test("document menu RPC accepts only the retained Folio actions with UUID scope"
   await expect(server.call('document-menu', { ...input, action: 'archive' })).rejects.toThrow('settings changed');
 });
 
-test("while settings aren't ready, a pump that already has that state waits for a settings change instead of returning at once", async () => {
+test("while settings aren't ready, a subscription says so once and pushes again only when they change", async () => {
   const server = setup(async () => ({ status: "invalid" }));
-  const first = await server.pump();
-  expect(first.connection).toBeNull();
-  let answered = false;
-  const waiting = server.pump(null, first.revision).then(batch => { answered = true; return batch; });
+  const subscription = server.subscribe("events", { executor: true, agentChat: false });
+  expect((await subscription.event(1)).connection).toBeNull();
   await Bun.sleep(50);
-  expect(answered).toBe(false);
+  expect(subscription.events).toHaveLength(1);
   server.update({ status: "ready", values });
-  expect((await waiting).connection).not.toBeNull();
+  expect((await subscription.event(2)).connection).not.toBeNull();
+  subscription.close();
+  await subscription.done;
   await server.cleanup();
+});
+
+test("a composer's chat subscription is told at once, on each change of its own chat, and with null on a new stream", async () => {
+  // The plugin's connection, as its stream would tell it: `emit` stands for the stream's chat events.
+  let emit: (change: unknown) => void = () => {};
+  const original = TetherConnection.prototype.on;
+  const on = spyOn(TetherConnection.prototype, "on").mockImplementation(function (this: TetherConnection, name: string, listener: (value: any) => void) {
+    if (name !== "chat") return original.call(this, name as any, listener);
+    emit = listener;
+    return () => { emit = () => {}; };
+  } as any);
+  try {
+    const server = setup();
+    const { connection } = await server.pump();
+    await expect(server.subscribe("chat-events", { generation: "old", host: "h", agent: "a" }).done).rejects.toThrow("Reload Paseo");
+    const chat = server.subscribe("chat-events", { generation: connection.generation, host: "h", agent: "a" });
+    expect(await chat.event(1)).toEqual({ revision: null });
+    emit({ host: "h", agent: "other", revision: "x1" });
+    emit({ host: "h", agent: "a", revision: "r2" });
+    expect(await chat.event(2)).toEqual({ revision: "r2" });
+    emit(null);
+    expect(await chat.event(3)).toEqual({ revision: null });
+    expect(chat.events).toHaveLength(3);
+    chat.close();
+    await chat.done;
+    // Closed, it hears nothing more.
+    emit({ host: "h", agent: "a", revision: "r3" });
+    expect(chat.events).toHaveLength(3);
+  } finally { on.mockRestore(); }
 });
 
 test("the service RPC names each cause from a stand-in tether, and Start and Restart run their commands", async () => {

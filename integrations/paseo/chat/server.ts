@@ -23,13 +23,9 @@ export function registerChat(server: PluginServerContext, run: (request: ChatReq
     return { accepted: accepted || batchAccepted, state };
   });
 }
-/** A composer's chat over the plugin's connection. A wait holds until the stream says the chat changed, then reads it. */
+/** A composer's chat over the plugin's connection. Changes reach the composer through `chatEvents`, never a wait. */
 export async function runChat(tether: TetherConnection, input: ChatRequest): Promise<ChatState> {
-  if (input.operation.kind === "wait") {
-    // Nothing changed: the renderer learns so without Tether being asked.
-    if (!await tether.waitForChat(input.host, input.agent, input.operation.after)) return { revision: input.operation.after, drafts: [], submission: null };
-    return tether.request("/control/chat", { ...input, operation: { kind: "read" } }, { timeoutMs: 30_000 });
-  }
+  if (input.operation.kind === "wait") throw new Error("This Paseo view is older than Tether's plugin. Reload Paseo to update it.");
   // A save or send is a person's: it restarts a connection that gave up retrying (it never starts a quit Tether, as before).
   return tether.request("/control/chat", input, { timeoutMs: 30_000, ...(input.operation.kind === "read" ? {} : { reconnect: true }) });
 }

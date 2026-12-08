@@ -89,7 +89,7 @@ async function checkRuntime(): Promise<string> {
   await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", buttons: true, readerPanels: true } }));
   await buildPaseoPlugin(plugin, "0.0.0");
   await mkdir(provider);
-  await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.11.2" } }));
+  await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.16.0" } }));
   await copyFile(resolve("scripts/fixtures/turn-provider.ts"), join(provider, "index.server.ts"));
   await writeFile(probe, probeSource);
   const version = (await host("--version")).trim();

@@ -8,14 +8,13 @@ import { PASEO_PLUGIN_VERSION } from "../shared/plugin-version";
 type Endpoint = { origin: string; token?: string };
 export type ConnectionStatus = { connected: boolean; error: TetherError | null; stopped: boolean };
 export type ChatChange = { host: string; agent: string; revision: string };
-type Listeners = { turns: unknown; host: unknown; status: ConnectionStatus };
+/** `chat` is a chat that changed, or null when a new stream opened and any chat may have changed meanwhile. */
+type Listeners = { turns: unknown; host: unknown; status: ConnectionStatus; chat: ChatChange | null };
 
 /** How long a person's action waits for a connection under way before saying Tether can't be reached. */
 const ACTION_WAIT_MS = 10_000;
 /** The service sends a comment every 15 s; a stream silent for longer than this is gone. */
 const SILENT_MS = 45_000;
-/** A composer's wait for its chat to change, as the CLI's was: the renderer then asks again. */
-const CHAT_WAIT_MS = 20_000;
 /** Causes the plugin can't retry its way out of: it stops until a person acts. */
 const FINAL = new Set(["daemon_stopped", "profile_missing", "tether_not_found", "tether_unavailable", "usage"]);
 
@@ -56,11 +55,8 @@ export class TetherConnection {
   private status: ConnectionStatus = { connected: false, error: null, stopped: false };
   private wakeBackoff = () => {};
   private streamClosed: (() => void) | undefined;
-  private readonly listeners = { turns: new Set<(value: unknown) => void>(), host: new Set<(value: unknown) => void>(), status: new Set<(value: ConnectionStatus) => void>() };
+  private readonly listeners = { turns: new Set<(value: unknown) => void>(), host: new Set<(value: unknown) => void>(), status: new Set<(value: ConnectionStatus) => void>(), chat: new Set<(value: ChatChange | null) => void>() };
   private readonly last: Partial<Record<"turns" | "host", unknown>> = {};
-  /** Each chat's revision as the stream last told it, cleared on each new stream; composers wait on it. */
-  private readonly chats = new Map<string, string>();
-  private readonly chatWaiters = new Set<() => void>();
   private readonly closedWaiters = new Set<() => void>();
   private readonly now: () => number;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -76,8 +72,7 @@ export class TetherConnection {
     hostId: () => Promise<string>;
     now?: () => number;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-    /** A composer's wait, and how long a person's action waits for a connection under way; tests shorten them. */
-    chatWaitMs?: number;
+    /** How long a person's action waits for a connection under way; tests shorten it. */
     actionWaitMs?: number;
   }) {
     this.now = options.now ?? Date.now;
@@ -110,7 +105,7 @@ export class TetherConnection {
   on<Name extends keyof Listeners>(name: Name, listener: (value: Listeners[Name]) => void): () => void {
     const set = this.listeners[name] as Set<(value: Listeners[Name]) => void>;
     set.add(listener);
-    if (name !== "status" && this.last[name as "turns" | "host"] !== undefined) listener(this.last[name as "turns" | "host"] as Listeners[Name]);
+    if ((name === "turns" || name === "host") && this.last[name as "turns" | "host"] !== undefined) listener(this.last[name as "turns" | "host"] as Listeners[Name]);
     return () => { set.delete(listener); };
   }
 
@@ -126,11 +121,8 @@ export class TetherConnection {
     for (const listener of [...this.listeners.status]) listener(next);
   }
 
-  private wakeChats(): void { for (const wake of [...this.chatWaiters]) wake(); }
-
-  /** A stream closed: composers re-read, and whoever waited on the stream learns it ended. */
+  /** A stream closed: whoever waited on it learns it ended. */
   private wake(): void {
-    this.wakeChats();
     for (const resolve of [...this.closedWaiters]) resolve();
     this.closedWaiters.clear();
   }
@@ -192,8 +184,7 @@ export class TetherConnection {
       this.endpoint = endpoint;
       // What the last stream said is not this one's: a Go snapshot may be from a service that has since restarted.
       delete this.last.turns; delete this.last.host;
-      this.chats.clear();
-      this.wakeChats();
+      for (const listener of [...this.listeners.chat]) listener(null);
       opened();
       this.setStatus({ connected: true, error: null, stopped: false });
       const reader = response.body!.getReader(), decoder = new TextDecoder();
@@ -226,9 +217,7 @@ export class TetherConnection {
 
   private receive(event: string, data: unknown): void {
     if (event === "chat") {
-      const change = data as ChatChange;
-      this.chats.set(JSON.stringify([change.host, change.agent]), change.revision);
-      this.wakeChats();
+      for (const listener of [...this.listeners.chat]) listener(data as ChatChange);
       return;
     }
     if (event !== "turns" && event !== "host") return;
@@ -286,24 +275,5 @@ export class TetherConnection {
     if (!response.ok) throw await answerError(response);
     try { return await response.json() as T; }
     catch { throw new TetherError("tether_output_invalid", "Tether returned an invalid response. Check the configured command and version."); }
-  }
-
-  /**
-   * A composer's wait: true once its chat may differ from `after` (the stream says it changed, a new stream opened, or none is
-   * open), and the caller reads it; false after 20 s with no change, when there is nothing to read. Without `after`, true at once.
-   */
-  async waitForChat(host: string, agent: string, after: string | undefined, signal?: AbortSignal): Promise<boolean> {
-    const scope = JSON.stringify([host, agent]);
-    const changed = () => after === undefined || (this.chats.has(scope) && this.chats.get(scope) !== after);
-    if (changed() || !this.endpoint) return true;
-    const endpoint = this.endpoint;
-    await new Promise<void>(resolve => {
-      const check = () => { if (changed() || !this.endpoint || this.lifetime.aborted || signal?.aborted) finish(); };
-      const timer = setTimeout(() => finish(), this.options.chatWaitMs ?? CHAT_WAIT_MS);
-      const finish = () => { clearTimeout(timer); this.chatWaiters.delete(check); signal?.removeEventListener("abort", finish); resolve(); };
-      this.chatWaiters.add(check);
-      signal?.addEventListener("abort", finish, { once: true });
-    });
-    return changed() || this.endpoint !== endpoint;
   }
 }

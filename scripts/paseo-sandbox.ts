@@ -58,7 +58,7 @@ const { pathToFileURL } = require("node:url");
       const plugin = join(scratch, "plugin"), provider = join(scratch, "provider");
       await buildPaseoPlugin(plugin, "0.0.0");
       await mkdir(provider);
-      await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.11.2" } }));
+      await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.16.0" } }));
       await copyFile(resolve(import.meta.dir, "fixtures/turn-provider.ts"), join(provider, "index.server.ts"));
       const version = (await host("--version")).trim();
       sandbox.started = true;
