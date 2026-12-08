@@ -1,15 +1,14 @@
-import { ProcessPool } from "./process-pool";
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { TetherError } from "./errors";
-import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_RELOAD, PASEO_PLUGIN_VERSION } from "../shared/plugin-version";
+import { TetherError, tetherError, timedOut } from "./errors";
+import { PASEO_PLUGIN_ENV, PASEO_PLUGIN_VERSION } from "../shared/plugin-version";
 export { TetherError } from "./errors";
 
 /** Runs one Tether command and returns its protocol-v1 `data`, or throws a coded error. */
-export type TetherRunner = (args: string[], env?: Record<string, string>, stdin?: string) => Promise<unknown>;
+export type TetherRunner = (args: string[]) => Promise<unknown>;
 
 // The plugin server inherits the Paseo daemon's environment, which may not
 // carry the login shell's PATH. Tether's launchers need `bun` for source checkouts.
@@ -37,12 +36,10 @@ export function resolveTether(configured: string): string {
   throw new TetherError("tether_not_found", "Tether was not found. Install it, or set its path in the Tether plugin settings.");
 }
 
-// Inherited routing and arbitrary credentials are deliberately absent. Explicit routing
-// below is supplied only by plugin handlers, never copied from the Paseo environment.
+// Inherited routing and arbitrary credentials are deliberately absent.
 const inheritedNames = ["HOME", "USERPROFILE", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "TETHER_RUNTIME_DIR", "TETHER_CONFIG_DIR", "TETHER_INSTALL_ROOT"];
-const routingNames = ["TETHER_AUTOMATIC", "TETHER_PASEO_WORKSPACE_ID", "TETHER_PASEO_ORIGIN", "TETHER_PASEO_HOST_ID"];
 
-export function childEnvironment(profile: string, overrides: Record<string, string> = {}, routing: Record<string, string> = {}): NodeJS.ProcessEnv {
+export function childEnvironment(profile: string, overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const name of inheritedNames) {
     const value = overrides[name] ?? process.env[name];
@@ -51,29 +48,10 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
   env.PATH = overrides.PATH ?? searchPath();
   // Without a profile, bare `tether` resolves the recorded default.
   if (profile) env.TETHER_PROFILE = profile;
-  for (const name of routingNames) if (routing[name] !== undefined) env[name] = routing[name];
   // Only the plugin's own calls carry its version; agent sessions Paseo opens never inherit it.
   env[PASEO_PLUGIN_ENV] = PASEO_PLUGIN_VERSION;
   return env;
 }
-
-const timedOut = "Tether timed out. The command may already have completed; check its result before retrying.";
-
-const messages: Record<string, string> = {
-  daemon_stopped: "Tether is stopped. Choose Start Tether in Tether's Folio to start it.",
-  profile_missing: "This Tether profile's folder is missing. Choose Start Tether in Tether's Folio to create it.",
-  chat_state: "Annotation state changed. Refresh annotations before retrying.",
-  usage: "This Tether command is unsupported. Update Tether and reload the plugin.",
-  host_not_connected: "Paseo is not connected to Tether. Reopen Folio and try again.",
-  daemon_unreachable: "Tether could not be reached. Check the connection in plugin settings.",
-  daemon_start_timeout: "Tether did not become ready in time. Check daemon status before retrying.",
-  file_not_found: "The document could not be found. Check its location.",
-  path_not_found: "The document could not be found. Check its location.",
-  permission_denied: "Tether cannot access this document. Check file permissions.",
-  tether_failed: "Tether could not complete the command. Check daemon status and plugin settings.",
-  // The CLI's own request to the service timed out or was cut off.
-  transport_unavailable: timedOut,
-};
 
 export type RunnerOptions = {
   binary: () => string;
@@ -84,12 +62,10 @@ export type RunnerOptions = {
   stderrBytes?: number;
   env?: Record<string, string>;
   signal?: AbortSignal;
-  pool?: ProcessPool;
 };
 
 export function createTetherRunner(options: RunnerOptions): TetherRunner {
-  const pool = options.pool ?? new ProcessPool();
-  return async (args, extra = {}, stdin) => {
+  return async args => {
     const controller = new AbortController();
     let failure = new TetherError("tether_cancelled", "Tether connection changed. The command may already have completed.");
     const cancel = () => controller.abort();
@@ -97,23 +73,15 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
     if (options.signal?.aborted) cancel();
     const timer = setTimeout(() => { failure = new TetherError("tether_timeout", timedOut); controller.abort(); }, options.timeoutMs ?? 45_000);
     const { signal } = controller;
-    let release: (() => void) | undefined;
     try {
       // Resolve these once, before queueing, so an invocation never changes target.
       const binary = options.binary();
-      const env = childEnvironment(options.profile(), options.env, extra);
-      let chatWait = false;
-      if (args[0] === "paseo" && args[1] === "chat" && stdin) {
-        try { chatWait = JSON.parse(stdin).operation?.kind === "wait"; } catch { /* CLI validates malformed input. */ }
-      }
-      release = await pool.acquire(chatWait ? "chat" : args[0] === "paseo" && args[1] === "wait", signal);
+      const env = childEnvironment(options.profile(), options.env);
       if (signal.aborted) throw failure;
-      const releaseChild = release;
       const result = new Promise<unknown>((resolve, reject) => {
         const child = spawn(binary, args, { env, stdio: ["pipe", "pipe", "pipe"] });
-        release = undefined; // Retain capacity until the process exits AND its output is settled.
         child.stdin.on("error", () => {});
-        child.stdin.end(stdin);
+        child.stdin.end();
         let exited = false, settled = false;
         let killTimer: ReturnType<typeof setTimeout> | undefined;
         let stdoutSize = 0, stderrSize = 0;
@@ -122,7 +90,6 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
           if (settled) return;
           settled = true;
           signal.removeEventListener("abort", abort);
-          if (exited) releaseChild();
           if (error) reject(error); else resolve(value);
         };
         const terminate = (error: TetherError) => {
@@ -153,7 +120,7 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
           if (child.pid === undefined) exited = true;
           terminate(new TetherError("tether_unavailable", "Tether could not be started or stopped. Check its path and permissions in plugin settings."));
         });
-        child.on("exit", () => { exited = true; clearTimeout(killTimer); if (settled) releaseChild(); });
+        child.on("exit", () => { exited = true; clearTimeout(killTimer); });
         child.on("close", status => {
           if (settled) return;
           try {
@@ -161,8 +128,7 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
             if (!envelope || envelope.protocol !== 1 || typeof envelope.ok !== "boolean") throw new Error();
             if (envelope.ok && status === 0) settle(undefined, envelope.data);
             else {
-              const code = typeof envelope.error?.code === "string" && Object.hasOwn(messages, envelope.error.code) ? envelope.error.code : "tether_failed";
-              settle(new TetherError(code, code === "usage" && envelope.error.message === PASEO_PLUGIN_RELOAD ? PASEO_PLUGIN_RELOAD : messages[code]!));
+              settle(tetherError(envelope.error?.code, envelope.error?.message));
             }
           } catch { settle(new TetherError("tether_output_invalid", "Tether returned an invalid response. Check the configured command and version.")); }
         });
@@ -176,7 +142,6 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
-      release?.();
     }
   };
 }

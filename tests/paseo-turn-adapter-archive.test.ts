@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { TetherConnection } from "../integrations/paseo/server/connection";
 
 // The adapter's host and Tether connection, faked: the host never disconnects, and the event stream stays open until the test ends.
 const commands: Array<Record<string, unknown>> = [];
@@ -15,7 +16,7 @@ const { startTurnAdapter } = await import("../integrations/paseo/server/turn-ada
 
 test("an archived Paseo agent is reported to Tether with the adapter's lease", async () => {
   const lifetime = new AbortController();
-  const adapter = startTurnAdapter(async () => ({}), lifetime.signal);
+  const adapter = startTurnAdapter({} as TetherConnection, lifetime.signal);
   try {
     for (let i = 0; i < 100 && !adapter.status().connected; i++) await Bun.sleep(10);
     expect(adapter.status().connected).toBe(true);

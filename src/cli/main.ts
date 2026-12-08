@@ -523,7 +523,8 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     if (command === "paseo.turn-connection") {
       requireCurrentPaseoPlugin(dependencies.env ?? process.env);
-      const discovery = await ensureDaemon({ config, automatic: true, background: true });
+      // `--start`: a person acted in Paseo, so a quit Tether starts, as their own command would start it.
+      const discovery = await ensureDaemon({ config, automatic: !parsed.flags.has("--start"), background: true });
       // Only an unchecked listener (Linux) takes the control token; on macOS the account check identifies the plugin.
       return { response: success(command, { origin: discovery.origin, ...(discovery.controlToken ? { credentialPath: config.controlPath } : {}) }), exitCode: 0 };
     }

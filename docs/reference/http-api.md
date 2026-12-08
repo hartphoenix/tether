@@ -83,7 +83,7 @@ An `agent` the agent passes wins over all three, so a Claude subagent that share
 
 ## `/control/*`
 
-Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/turn/events`.
+Protocol version 1. Requests are `POST` with a JSON body, except `GET /control/status` and `GET /control/hosts/paseo/events`, the Paseo plugin's event stream (see [CLI](cli.md#paseo-plugin-channel-experimental)).
 
 **Agent commands.** Each is `POST /control/<command>`, from `/control/review` to `/control/wait`, and its body is the tool's arguments as JSON, the same words. A successful response is the whole result: a read's data, or a change's news (`agent` when the call issued one, `news`, `messages`, `review`) with its details, such as the new thread of a note or each document's Go registration from `add`. The CLI and the agent tools both use these routes, and show the agent only the news. A refusal has a 4xx status and `{error: {code, message, details?}}`, with no outcome or retry advice. Three fields are not tool arguments: `limit` and `maxBytes` on `review` and `thread`, and `beforeSequence` on `thread`, page by count and size, for tests; `hostId` on `add` and `join` names the host that delivers Go to the caller's session, which the CLI finds and the tools look up. `wait` holds at most 25 seconds; the CLI repeats it.
 

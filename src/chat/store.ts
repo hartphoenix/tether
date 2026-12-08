@@ -6,6 +6,12 @@ export class ChatStore {
   private readonly instance = crypto.randomUUID();
   private readonly revisions = new Map<string, number>();
   private readonly listeners = new Map<string, Set<() => void>>();
+  /** Told of every chat that changes: the Paseo plugin's event stream, so its composers learn without waiting on Tether. */
+  private readonly watchers = new Set<(change: { host: string; agent: string; revision: string }) => void>();
+  subscribe(watcher: (change: { host: string; agent: string; revision: string }) => void): () => void {
+    this.watchers.add(watcher);
+    return () => { this.watchers.delete(watcher); };
+  }
   close(): void { for (const listeners of this.listeners.values()) for (const listener of [...listeners]) listener(); }
   private revision(scope: string) { return `${this.instance}:${this.revisions.get(scope) ?? 0}`; }
   async wait(value: unknown, signal: AbortSignal): Promise<ChatState> {
@@ -111,8 +117,9 @@ export class ChatStore {
       }
       return this.read(scope);
     })();
-    if (op.kind === "read" || op.kind === "wait") return result;
-    return this.changed(scope);
+    // Every answer names its revision, so a composer told of a change over the plugin's stream can tell it has it.
+    if (op.kind === "read" || op.kind === "wait") return { ...result, revision: this.revision(scope) };
+    return { ...this.changed(scope), revision: this.revision(scope) };
   }
   /**
    * A Go's send was proven absent and requeued: its submission may be dispatched again. Server-only;
@@ -128,6 +135,8 @@ export class ChatStore {
   private changed(scope: string): ChatState {
     this.revisions.set(scope, (this.revisions.get(scope) ?? 0) + 1);
     for (const listener of [...this.listeners.get(scope) ?? []]) listener();
+    const [host, agent] = JSON.parse(scope) as [string, string];
+    for (const watcher of [...this.watchers]) watcher({ host, agent, revision: this.revision(scope) });
     return this.read(scope);
   }
 }

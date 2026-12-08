@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import type { TetherRunner } from "../server/tether-cli";
+import type { TetherConnection } from "../server/connection";
 import { chatRpc, reconcileRpc } from "./contracts";
 import type { ChatRequest, ChatState } from "./model";
 import { hasCompletedReceipt } from "./receipts";
@@ -23,6 +23,13 @@ export function registerChat(server: PluginServerContext, run: (request: ChatReq
     return { accepted: accepted || batchAccepted, state };
   });
 }
-export async function runChat(run: TetherRunner, input: ChatRequest): Promise<ChatState> {
-  return await run(["paseo", "chat", "-"], {}, JSON.stringify(input)) as ChatState;
+/** A composer's chat over the plugin's connection. A wait holds until the stream says the chat changed, then reads it. */
+export async function runChat(tether: TetherConnection, input: ChatRequest): Promise<ChatState> {
+  if (input.operation.kind === "wait") {
+    // Nothing changed: the renderer learns so without Tether being asked.
+    if (!await tether.waitForChat(input.host, input.agent, input.operation.after)) return { revision: input.operation.after, drafts: [], submission: null };
+    return tether.request("/control/chat", { ...input, operation: { kind: "read" } }, { timeoutMs: 30_000 });
+  }
+  // A save or send is a person's: it restarts a connection that gave up retrying (it never starts a quit Tether, as before).
+  return tether.request("/control/chat", input, { timeoutMs: 30_000, ...(input.operation.kind === "read" ? {} : { reconnect: true }) });
 }

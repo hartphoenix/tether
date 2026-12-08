@@ -7,14 +7,18 @@ import { resolveConfig, type TetherConfig } from "../src/server/config";
 import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { Hub } from "../integrations/paseo/server/hub";
 import { createTetherRunner } from "../integrations/paseo/server/tether-cli";
+import { TetherConnection } from "../integrations/paseo/server/connection";
+import { readPaseoHostId } from "../integrations/paseo/server/turn-sdk";
 import type { DocumentIntent, PumpBatch } from "../integrations/paseo/shared/contracts";
 import { macAccountCheck } from "./mac-account";
 
-// The plugin hub against a real daemon through the real CLI; only Paseo is simulated.
+// The plugin hub against a real daemon through its real connection (found by the real CLI); only Paseo is simulated.
 let root: string;
 let config: TetherConfig;
 let daemon: TetherDaemon;
 let hub: Hub;
+let connection: TetherConnection | undefined;
+const lifetime = new AbortController();
 let project: string;
 const profile = "paseo-e2e";
 const pending = new Set<Promise<unknown>>();
@@ -90,11 +94,8 @@ beforeAll(() => whileRunning(async () => {
   await writeFile(join(project, "research.md"), "# Research\n");
   if (closing) return;
   const run = createTetherRunner({ binary: () => resolve("tether"), profile: () => profile, env: { ...dirs, HOME: root } });
-  hub = new Hub({
-    run: (...args) => whileRunning(() => run(...args)),
-    pumpMs: 1_500,
-    waitSeconds: 1,
-  });
+  connection = new TetherConnection((...args) => whileRunning(() => run(...args)), lifetime.signal, { hostId: () => readPaseoHostId() });
+  hub = new Hub({ tether: connection, pumpMs: 1_500 });
   hub.attach({ terminalWorkspace: async () => null });
   hub.start();
   await until(false, batch => batch.status.connected && batch.folio !== null);
@@ -103,6 +104,8 @@ beforeAll(() => whileRunning(async () => {
 afterAll(async () => {
   closing = true;
   hub?.stop();
+  lifetime.abort();
+  await connection?.done;
   // A CLI call already launched by the hub can start a detached replacement
   // if it reaches discovery after the in-process daemon has stopped.
   await Promise.allSettled(pending);

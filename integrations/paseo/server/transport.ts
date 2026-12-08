@@ -1,11 +1,11 @@
 import type { FolioView } from "../shared/contracts";
-import type { TetherRunner } from "./tether-cli";
-import type { WaitBatch } from "./hub";
+import type { TetherConnection } from "./connection";
 import { readPaseoHostId } from "./turn-sdk";
 
 export type LibraryTransport = {
-  pull(cursor: number, folio: number, timeout: number, agentChatHost?: string): Promise<WaitBatch>;
   agentChat(documentId: string, roleId: string, hostId: string): Promise<{ agentId: string; hostId: string }>;
+  /** Show agent-chat intents to this plugin while a composer shows a chat on `hostId`, or stop with null. */
+  agentChatHost(hostId: string | null): Promise<unknown>;
   acknowledge(ids: string[]): Promise<unknown>;
   /** The Folio, or with `agentId` only the documents that agent has a role on. */
   list(view?: "active" | "all", agentId?: string): Promise<{ files: Array<Record<string, unknown>> }>;
@@ -15,21 +15,32 @@ export type LibraryTransport = {
   folio(workspaceId: string): Promise<FolioView>;
 };
 
-export function localTransport(run: TetherRunner, hostId: () => Promise<string> = readPaseoHostId): LibraryTransport {
-  const routing = async (workspaceId: string) => {
+/** `id:<document>` names a document by ID, as the CLI's arguments did; anything else is a path. */
+function selection(path: string): { documentId: string } | { path: string } {
+  return path.startsWith("id:") ? { documentId: path.slice(3) } : { path };
+}
+
+export function localTransport(connection: Pick<TetherConnection, "request" | "instance">, hostId: () => Promise<string> = readPaseoHostId): LibraryTransport {
+  const target = async (workspaceId: string) => {
     // Never mint a permanently unbound session while the turn adapter reconnects.
     const id = await hostId();
     if (!id) throw new Error("Paseo host identity is unavailable.");
-    return { TETHER_PASEO_WORKSPACE_ID: workspaceId, TETHER_PASEO_ORIGIN: "user", TETHER_PASEO_HOST_ID: id };
+    return { host: "paseo", hostId: id, workspaceId };
   };
+  const host = (operation: string, body: unknown, person = false) => connection.request(`/control/hosts/paseo/${operation}`, body, { person });
+  // A person's action starts a quit Tether, as their CLI command did; the rest is automatic.
+  const person = { person: true };
   return {
-    pull: (cursor, folio, timeout, agentChatHost) => run(["paseo", "wait", "--after", String(cursor), "--folio", String(folio), "--timeout", String(timeout), ...(agentChatHost ? ["--agent-chat-host", agentChatHost] : [])]) as Promise<WaitBatch>,
-    agentChat: (documentId, roleId, hostId) => run(["paseo", "agent-chat", documentId, roleId, "--host-id", hostId]) as Promise<{ agentId: string; hostId: string }>,
-    acknowledge: ids => run(["paseo", "ack", ...ids]),
-    list: (view = "active", agentId) => run(["folio", "list", "--view", view, "--sort", "opened", ...(agentId ? ["--agent-id", agentId] : [])], { TETHER_AUTOMATIC: "1" }) as ReturnType<LibraryTransport["list"]>,
-    open: async (path, workspaceId, openThreads) => { await run(["open", path, "--host", "paseo", ...(openThreads ? ["--open-threads"] : [])], await routing(workspaceId)); },
-    pin: (path, pinned) => run(["folio", "pin", path, ...(pinned ? [] : ["--off"])]),
-    theme: (id, theme) => run(["paseo", "theme", id, theme ?? "unknown"]),
-    folio: async workspaceId => run(["folio", "--url", "--host", "paseo"], await routing(workspaceId)) as Promise<FolioView>,
+    agentChat: (documentId, roleId, hostId) => host("agent-chat", { documentId, roleId, hostId }, true) as Promise<{ agentId: string; hostId: string }>,
+    agentChatHost: hostId => host("agent-chat-host", { instance: connection.instance, agentChatHost: hostId }),
+    acknowledge: ids => host("ack", { ids }),
+    list: (view = "active", agentId) => connection.request("/control/folio/list", { view, sort: "opened", ...(agentId ? { agentId } : {}) }),
+    open: async (path, workspaceId, openThreads) => { await host("launch", { ...selection(path), target: await target(workspaceId), ...(openThreads ? { openThreads: true } : {}) }, true); },
+    pin: (path, pinned) => {
+      const chosen = selection(path);
+      return connection.request("/control/folio/pin", { ...("documentId" in chosen ? { documentIds: [chosen.documentId] } : { paths: [chosen.path] }), pinned }, person);
+    },
+    theme: (clientId, theme) => host("theme", { clientId, theme }),
+    folio: async workspaceId => connection.request("/control/recents/launch", { target: await target(workspaceId) }, person) as Promise<FolioView>,
   };
 }

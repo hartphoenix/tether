@@ -1,6 +1,7 @@
 import { goDatabase } from "./go-store";
 import { test, expect } from "bun:test";
-import { HostTurns, UNCONFIRMED_GO_LIMIT_MS, carriedReview, turnEventStream } from "../src/server/host-turns";
+import { HostTurns, UNCONFIRMED_GO_LIMIT_MS, carriedReview } from "../src/server/host-turns";
+import { paseoEventStream } from "../src/server/paseo-events";
 
 const registration = { documentId: "doc-a", machineId: "machine-a", path: "/a.md", agentId: "paseo:agent-a", hostId: "host-a", owner: "local" };
 test("role takeover moves every registration, cancels unsent invitations, and fences stale receivers", () => {
@@ -94,7 +95,7 @@ test("document and host identity fence registration and operation replay; one ag
 test("a stream sends each change until its lifetime ends, and removing a claimed subscription blocks its final send check", async () => {
   const db = goDatabase([["doc-a", "/a.md", "machine-a"], ["doc-b", "/b.md", "machine-a"]]), service = new HostTurns(db), lifetime = new AbortController();
   service.register(registration);
-  const stream = turnEventStream(lifetime.signal, fn => service.subscribe(fn), () => service.snapshot("local", "host-a"));
+  const stream = paseoEventStream({ signal: lifetime.signal, sources: [{ event: "turns", subscribe: fn => service.subscribe(fn), value: () => service.snapshot("local", "host-a") }], chat: () => () => {} });
   const reader = stream.body!.getReader();
   expect(new TextDecoder().decode((await reader.read()).value)).toContain('"subscriptions"');
   const signal = service.enqueue(service.prepare("doc-a", "paseo:agent-a", "stream-press"));

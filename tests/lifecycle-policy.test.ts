@@ -1,4 +1,5 @@
 import { tetherCommand } from "../src/server/command";
+import { PASEO_PLUGIN_VERSION } from "../integrations/paseo/shared/plugin-version";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -22,7 +23,7 @@ test("deliberate quit persists across discovery and background reconnects; expli
     let starts = 0;
     await expect(ensureDaemon({ config, automatic: true, spawn: () => { starts++; } })).rejects.toMatchObject({ code: "daemon_stopped" });
     for (const args of [["paseo", "wait", "--timeout", "0"], ["paseo", "turn-connection"]]) {
-      expect((await runCli(args, { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } })).response).toMatchObject({ ok: false, error: { code: "daemon_stopped" } });
+      expect((await runCli(args, { config, env: { ...process.env, TETHER_PASEO_PLUGIN: PASEO_PLUGIN_VERSION } })).response).toMatchObject({ ok: false, error: { code: "daemon_stopped" } });
     }
     expect(starts).toBe(0); expect(await deliberatelyStopped(config)).toBe(true);
     // The explicit-start lane clears policy, including when a successor already runs.
@@ -52,7 +53,7 @@ test("an automatic start never recreates a missing profile; an explicit start cr
   try {
     let starts = 0;
     await expect(ensureDaemon({ config, automatic: true, spawn: () => { starts++; } })).rejects.toMatchObject({ code: "profile_missing" });
-    expect((await runCli(["paseo", "wait", "--timeout", "0"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: "2" } })).response).toMatchObject({ ok: false, error: { code: "profile_missing" } });
+    expect((await runCli(["paseo", "wait", "--timeout", "0"], { config, env: { ...process.env, TETHER_PASEO_PLUGIN: PASEO_PLUGIN_VERSION } })).response).toMatchObject({ ok: false, error: { code: "profile_missing" } });
     expect(starts).toBe(0);
     expect(existsSync(config.configDir)).toBe(false);
     expect(existsSync(config.runtimeDir)).toBe(false);

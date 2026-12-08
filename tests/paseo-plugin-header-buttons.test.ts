@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { acceptBatch } from "../integrations/paseo/client/state";
-import { Hub } from "../integrations/paseo/server/hub";
+import { Hub, type HubOptions, type WaitBatch } from "../integrations/paseo/server/hub";
 
 const folioIcon = () => null, documentIcon = () => null;
 mock.module("../integrations/paseo/client/theme-mark", () => ({ ThemeMark: folioIcon, DocumentNoticeIcon: documentIcon }));
@@ -14,13 +14,14 @@ test("acknowledging an existing reader clears the staged button and its next cli
   let intents: unknown[] = [{ id: "notice", seq: 1, path, kind: "document", origin: "agent", target: { workspaceId: "ws" }, expiresAt: Date.now() + 30_000 }];
   const hub = new Hub({
     connection: { generation: "header-test", tetherPath: "", profile: "test" },
-    run: async args => {
-      if (args[1] === "wait") return { cursor: 2, folio: 0, intents, instanceId: "header-test" };
-      if (args[1] === "list") return { files: [{ path, id: documentId, openedAt: 1 }] };
-      return {};
-    },
+    tether: {
+      on: () => () => {}, start: () => true, reconnect: () => false,
+      request: async (route: string) => route === "/control/folio/list" ? { files: [{ path, id: documentId, openedAt: 1 }] } : {},
+    } as unknown as HubOptions["tether"],
   });
-  await hub.pullOnce();
+  // As the service sends it: every pending intent, and the newest sequence number issued.
+  const batch = (cursor: number) => ({ cursor, folio: 0, intents, instanceId: "header-test" }) as WaitBatch;
+  await hub.absorb(batch(1));
   acceptBatch(await hub.pump(-1, false));
   let button!: { label?: string; title: string; icon: unknown; behavior: { onPress(): void } };
   const panels: unknown[] = [], requests: unknown[] = [];
@@ -45,7 +46,7 @@ test("acknowledging an existing reader clears the staged button and its next cli
     expect(panels).toEqual([]);
     // The existing reader accepts the launch without loading a new session or updating openedAt.
     intents = [{ id: "launch", seq: 2, path, documentId, url: "http://127.0.0.1:1234/s/view-test/", kind: "document", origin: "user", target: { workspaceId: "ws" }, expiresAt: Date.now() + 30_000 }];
-    await hub.pullOnce();
+    await hub.absorb(batch(2));
     await hub.ack(["launch"]);
     acceptBatch(await hub.pump(-1, false));
     expect(button.label).toBeUndefined();

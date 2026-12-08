@@ -64,7 +64,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   "paseo.status": { name: "paseo.status", usage: "tether paseo status", min: 0, max: 0 },
   "paseo.agent-chat": { name: "paseo.agent-chat", usage: "tether paseo agent-chat <document-id> <role-id> --host-id <id>", min: 2, max: 2, flags: { "--host-id": { value: true } }, required: ["--host-id"] },
   "paseo.wait": { name: "paseo.wait", usage: "tether paseo wait [--after <cursor>] [--folio <version>] [--timeout <seconds>] [--agent-chat-host <id>]", min: 0, max: 0, flags: { "--agent-chat-host": { value: true }, "--after": { value: true }, "--folio": { value: true }, "--timeout": { value: true } } },
-  "paseo.turn-connection": { name: "paseo.turn-connection", usage: "tether paseo turn-connection", min: 0, max: 0 },
+  "paseo.turn-connection": { name: "paseo.turn-connection", usage: "tether paseo turn-connection [--start]", min: 0, max: 0, flags: { "--start": {} } },
   "turn.status": { name: "turn.status", usage: "tether turn status <file>", min: 1, max: 1 },
   "turn.send": { name: "turn.send", usage: "tether turn send <file> --agent <id>", min: 1, max: 1, flags: { "--agent": { value: true } }, required: ["--agent"] },
   "turn.cancel": { name: "turn.cancel", usage: "tether turn cancel <file> --agent <id> --signal-id <id>", min: 1, max: 1, flags: { "--agent": { value: true }, "--signal-id": { value: true } }, required: ["--agent", "--signal-id"] },

@@ -8,7 +8,7 @@ import { PASEO_CLI, paseoSandbox } from "./paseo-sandbox";
  * Idle traffic of the Paseo plugin and the Tether service. A disposable Paseo daemon loads the plugin with ~40 fixture
  * agents, some holding Go roles, and one emulated desktop pump; after a settle, every service request, every Tether
  * process the plugin starts and every plugin RPC the pump makes is counted over an idle window. The only traffic allowed
- * is the long-polls (`paseo wait`, the pump) and the open Go event stream. Then one Go menu opening is checked to list
+ * is the renderer's pump and the plugin's one event stream to Tether. Then one Go menu opening is checked to list
  * only its agent's documents. The Paseo app's own UI isn't run: its pump is emulated as `client/pump.ts` makes it.
  *
  * Usage: bun scripts/measure-paseo-idle.ts [--idle-seconds 600] [--settle-seconds 30] [--agents 40] [--paseo <cli>]
@@ -129,10 +129,10 @@ function tally(entries: { at: number; kind: string }[], from: number, to: number
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-/** The long-polls and the stream phase E allows while idle; each CLI process also checks the service's health once. */
+/** What phase E allows while idle: the plugin's one event stream, opened before the window, and the renderer's pump. */
 const allowed = {
-  service: new Set(["POST /control/hosts/paseo/wait", "GET /health"]),
-  cli: new Set(["paseo wait"]),
+  service: new Set<string>(),
+  cli: new Set<string>(),
   rpc: new Set(["tether.pump"]),
   host: new Set(["plugin.rpc.invoke.request"]),
 };

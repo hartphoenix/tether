@@ -9,6 +9,7 @@ import { readControlToken, resolveConfig } from "../src/server/config";
 import { controlRequest, discoverDaemon } from "../src/server/lifecycle";
 import { startDaemon, type TetherDaemon } from "../src/server/server";
 import { waitForDaemonStop } from "./wait-for-daemon-stop";
+import { PASEO_PLUGIN_VERSION } from "../integrations/paseo/shared/plugin-version";
 
 for (const key of Object.keys(process.env)) {
   if (/^(PASEO_|CMUX_|TETHER_(?!SUPPRESS_BROWSER$))/.test(key) || ["WAVETERM", "WAVETERM_JWT", "TERM_PROGRAM"].includes(key)) {
@@ -168,18 +169,18 @@ try {
   await ready.click();
   const underway = page.locator('.wm-turn-agent[data-state="underway"]');
   await underway.waitFor({ state: "attached" });
-  const stream = await fetch(`${origin}/control/turn/events?hostId=${hostId}`, { headers: authorization, signal: AbortSignal.timeout(10_000) });
+  const stream = await fetch(`${origin}/control/hosts/paseo/events?hostId=${hostId}&plugin=${PASEO_PLUGIN_VERSION}`, { headers: authorization, signal: AbortSignal.timeout(10_000) });
   assert(stream.ok && stream.body, "The test host could not read its turn stream");
   const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
   let frame = "";
   try {
-    while (!frame.includes("\n\n")) {
+    while (!/event: turns\ndata: [^\n]*\n\n/.test(frame)) {
       const { value, done } = await reader.read();
       assert(!done, "The turn stream ended before its initial snapshot");
       frame += value;
     }
   } finally { await reader.cancel(); }
-  const payload = frame.split("\n").find(line => line.startsWith("data: "))?.slice(6);
+  const payload = frame.match(/event: turns\ndata: ([^\n]*)\n\n/)?.[1];
   assert(payload, "The turn stream did not contain a snapshot");
   const [signal] = data<{ signals: { signalId: string; documentId: string; recipientId: string; text: string }[] }>(payload).signals;
   assert(signal, "Go did not deliver a signal to the test host");
