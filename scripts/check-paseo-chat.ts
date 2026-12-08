@@ -52,7 +52,6 @@ try {
   await page.route("http://localhost/chat", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }));
   await page.goto("http://localhost/chat");
   const rpcCounts: Record<string, number> = {};
-  const waits = new AbortController();
   let failSave = false, failRemove = false, failRead = false;
   let failSaveFeedback: string | undefined;
   await page.exposeFunction("chatRpc", async (raw: unknown) => {
@@ -63,8 +62,10 @@ try {
     if (request.operation.kind === "read" && failRead) throw Error("fixture load failure");
     if (request.operation.kind === "save") { await new Promise(r => setTimeout(r, 80)); if (failSave || request.operation.draft.feedback === failSaveFeedback) throw Error("fixture disk failure"); }
     if (request.operation.kind === "remove" && failRemove) throw Error("fixture delete failure");
-    return request.operation.kind === "wait" ? store.wait(request, waits.signal) : store.operate(request);
+    return store.operate(request);
   });
+  // Each change reaches the page's subscriptions, as the plugin pushes it.
+  store.subscribe(change => { void page.evaluate(value => (window as any).chatEvent?.(value), change).catch(() => {}); });
   await page.exposeFunction("receiptRpc", async ({ host, agent }: { host: string; agent: string }) => {
     const state = store.read(JSON.stringify([host, agent])), pending = state.submission;
     const accepted = pending?.messageId && await page.evaluate(id => (window as any).receipts.has(id), pending.messageId);
@@ -103,7 +104,17 @@ try {
       catch (e) { w.queues.set(agent, [item, ...(w.queues.get(agent) ?? [])]); throw e; }
     };
     const module = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
-    w.start = () => module.startChatAnnotations({ rpc: (contract: any, input: any) => contract.name === "tether.chat-reconcile" ? w.receiptRpc(input) : w.chatRpc(input) }, () => "fixture-generation", (() => {
+    // A composer's chat subscription as the plugin serves it: one event at once, then one per change of that agent's chat.
+    const chatListeners = new Set<{ agent: string; onEvent: (event: unknown) => void }>();
+    w.chatEvent = (change: { agent: string; revision: string }) => { for (const entry of chatListeners) if (entry.agent === change.agent) entry.onEvent({ revision: change.revision }); };
+    const subscribe = (_contract: any, input: any, onEvent: (event: unknown) => void) => {
+      const entry = { agent: input.agent, onEvent };
+      chatListeners.add(entry);
+      queueMicrotask(() => onEvent({ revision: null }));
+      const release = () => { chatListeners.delete(entry); };
+      return Object.assign(release, { ready: Promise.resolve(), release: async () => release() });
+    };
+    w.start = () => module.startChatAnnotations({ subscribe, rpc: (contract: any, input: any) => contract.name === "tether.chat-reconcile" ? w.receiptRpc(input) : w.chatRpc(input) }, () => "fixture-generation", (() => {
       const hosts = new Map();
       return {
         update(key: string, input: HTMLTextAreaElement, panel: HTMLElement, label: string, visible: boolean) {

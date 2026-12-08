@@ -71,6 +71,11 @@ try {
       if (op?.kind === 'save') { w.saved.drafts = [...w.saved.drafts.filter((d: any) => d.id !== op.draft.id), op.draft]; }
       if (op?.kind === 'stageBatch') w.saved.drafts = w.saved.drafts.filter((d: any) => !op.batch.draftIds.includes(d.id));
       return structuredClone(w.saved);
+    },
+    // A composer's chat subscription, as the plugin serves it: one event at once, so the composer reads.
+    subscribe(_contract: any, _input: any, onEvent: (event: unknown) => void) {
+      queueMicrotask(() => onEvent({ revision: null }));
+      return Object.assign(() => {}, { ready: Promise.resolve(), release: async () => {} });
     } }, () => 'test', { update() {}, remove() {}, dispose() {} });
     w.seed = (feedback: string) => { w.saved.drafts = [{ id: crypto.randomUUID(), quote: 'installed editor passage', feedback }]; };
   }, { ids, editor, actions, plugin });
