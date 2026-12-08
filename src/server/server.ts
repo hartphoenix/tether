@@ -2078,7 +2078,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             expiryAllowed = true;
             return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal, body.agentChatHost === undefined ? undefined : turnIdentifier(body.agentChatHost, "Paseo host ID")), instanceId, goAgents: paseoGoAgents() });
           }
-          if (operation === "open") {
+          if (operation === "launch") {
             // The plugin opens a document for the person, as `tether open --host paseo` does: mint its view and queue it.
             const target = hostTarget(body.target);
             if (target?.host !== PASEO_HOST || !target.workspaceId) throw invalidRequest("A Paseo workspace target is required.");

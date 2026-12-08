@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { TetherConnection } from "../integrations/paseo/server/connection";
 
 // The adapter's host and Tether connection, faked. `connectHost` decides whether Paseo can be reached.
 const commands: Array<Record<string, unknown>> = [];
@@ -37,7 +38,7 @@ const until = async (condition: () => boolean) => { for (let i = 0; i < 400 && !
 test("a connected adapter renews nothing and reports inventory only on connect, on Paseo's events and before listing agents", async () => {
   commands.length = 0; inventories = 0; hostReachable = true;
   const lifetime = new AbortController();
-  const adapter = startTurnAdapter(async () => ({}), lifetime.signal);
+  const adapter = startTurnAdapter({} as TetherConnection, lifetime.signal);
   try {
     await until(() => adapter.status().connected);
     expect(commands.map(c => c.action)).toEqual(["lease", "inventory"]);
@@ -61,7 +62,7 @@ test("a failing adapter backs off, stops after five minutes, and a person's acti
   const errors = console.error;
   console.error = () => {};
   let changes = 0;
-  const adapter = startTurnAdapter(async () => ({}), lifetime.signal, { now: () => clock, changed: () => { changes++; } });
+  const adapter = startTurnAdapter({} as TetherConnection, lifetime.signal, { now: () => clock, changed: () => { changes++; } });
   try {
     await until(() => adapter.status().stage === "stopped");
     expect(adapter.stopped()).toBe(true);
@@ -87,7 +88,7 @@ test("a Go press during a long backoff wakes it instead of waiting it out", asyn
   const errors = console.error;
   console.error = () => {};
   // Fails until the backoff reaches a wait that only a person's action ends.
-  const adapter = startTurnAdapter(async () => ({}), lifetime.signal, { now: () => clock });
+  const adapter = startTurnAdapter({} as TetherConnection, lifetime.signal, { now: () => clock });
   try {
     blockWaits = true;
     await until(() => waits.length > 0);

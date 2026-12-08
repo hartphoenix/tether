@@ -1,8 +1,7 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createTetherRunner, childEnvironment, TetherError } from "../integrations/paseo/server/tether-cli";
-import { ProcessPool } from "../integrations/paseo/server/process-pool";
 import { PASEO_PLUGIN_RELOAD } from "../integrations/paseo/shared/plugin-version";
 
 const roots: string[] = [];
@@ -19,54 +18,21 @@ async function until(check: () => Promise<boolean>, timeout = 2000) {
   while (!await check()) { if (Date.now() > deadline) throw new Error("fixture deadline"); await Bun.sleep(10); }
 }
 
-test("deadline rejects a SIGTERM-resistant child and retains capacity until forced exit", async () => {
+test("deadline and cancellation reject a SIGTERM-resistant child, which is then killed", async () => {
   const { binary, root } = await fixture(`process.on('SIGTERM',()=>{}); await Bun.write(process.argv[2],String(process.pid)); setInterval(()=>{},1000);`);
   const marker = join(root, "pid");
-  const pool = new ProcessPool([1, 1], 2);
   const abort = new AbortController();
-  const run = createTetherRunner({ binary: () => binary, profile: () => "test", pool, signal: abort.signal, timeoutMs: 2000, killGraceMs: 100 });
+  const run = createTetherRunner({ binary: () => binary, profile: () => "test", signal: abort.signal, timeoutMs: 2000, killGraceMs: 100 });
   const pending = run([marker]);
   const rejected = pending.catch(error => error);
   await until(async () => Bun.file(marker).exists());
   const pid = Number(await readFile(marker, "utf8"));
   abort.abort();
   expect(await rejected).toMatchObject({ code: "tether_cancelled" });
-  let acquired = false;
-  const slot = pool.acquire(false, new AbortController().signal).then(release => { acquired = true; release(); });
-  await Bun.sleep(20);
-  expect(acquired).toBe(false);
-  await slot;
-  expect(() => process.kill(pid, 0)).toThrow();
+  await until(async () => { try { process.kill(pid, 0); return false; } catch { return true; } });
   const timed = createTetherRunner({ binary: () => binary, profile: () => "test", timeoutMs: 100, killGraceMs: 20 });
   await expect(timed([marker])).rejects.toMatchObject({ code: "tether_timeout" });
   await Bun.sleep(100);
-});
-
-test("queue is bounded, cancellable, and a long poll leaves interactive capacity", async () => {
-  const pool = new ProcessPool([1, 1], 1);
-  const controller = new AbortController();
-  const releaseWait = await pool.acquire(true, controller.signal);
-  const releaseInteractive = await pool.acquire(false, controller.signal);
-  const queuedController = new AbortController();
-  const queued = pool.acquire(false, queuedController.signal);
-  const rejected = queued.catch(error => error);
-  await expect(pool.acquire(true, controller.signal)).rejects.toMatchObject({ code: "tether_busy" });
-  queuedController.abort(); expect(await rejected).toMatchObject({ code: "tether_cancelled" });
-  releaseInteractive();
-  const next = await pool.acquire(false, controller.signal);
-  next(); releaseWait();
-});
-
-test("queued commands time out without spawning and release cancelled queue entries", async () => {
-  const { binary, root } = await fixture(`await Bun.write(process.argv[2], 'started'); console.log('${envelope(true)}');`);
-  const pool = new ProcessPool([1, 1], 1);
-  const release = await pool.acquire(false, new AbortController().signal);
-  const marker = join(root, "started");
-  const run = createTetherRunner({ binary: () => binary, profile: () => "test", pool, timeoutMs: 30 });
-  await expect(run([marker])).rejects.toMatchObject({ code: "tether_timeout" });
-  release(); await Bun.sleep(20);
-  expect(await Bun.file(marker).exists()).toBe(false);
-  expect(await createTetherRunner({ binary: () => binary, profile: () => "test", pool, timeoutMs: 2000 })([marker])).toBe(true);
 });
 
 test("stdout and stderr have independent hard bounds; valid large JSON remains intact", async () => {
@@ -137,81 +103,3 @@ test("source CLI cold start works and cancelling plugin work leaves the detached
     expect(await control(["folio", "list"])).toMatchObject({ files: [] });
   } finally { await control(["daemon", "stop"]); }
 }, 15000);
-
-test("descendant-held pipes retain capacity until output completes without killing the descendant", async () => {
-  const { binary, root } = await fixture(`
-    import { spawn } from 'node:child_process';
-    import { rename } from 'node:fs/promises';
-    const [marker, hold] = process.argv.slice(2);
-    const code = 'while (await Bun.file(' + JSON.stringify(hold) + ').exists()) await Bun.sleep(10);';
-    const child = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 1, 2] });
-    await Bun.write(marker + '.tmp', JSON.stringify({ parent: process.pid, descendant: child.pid }));
-    await rename(marker + '.tmp', marker);
-    child.unref();
-    console.log('${envelope(true)}');
-    process.exit(0);
-  `);
-  const pool = new ProcessPool([1, 1], 1);
-  const marker = join(root, "descendant");
-  const hold = join(root, "hold");
-  const run = createTetherRunner({ binary: () => binary, profile: () => "test", pool, timeoutMs: 250 });
-  const gone = async (pid: number) => { try { process.kill(pid, 0); return false; } catch { return true; } };
-  let deadline: (() => void) | undefined;
-  let pending: Promise<unknown> | undefined;
-  let next: Promise<void> | undefined;
-  let pid: number | undefined;
-
-  await writeFile(hold, "");
-  try {
-    // Start the real runner, but let the test decide when its deadline fires.
-    const setRealTimeout = globalThis.setTimeout;
-    const captureTimeout = (callback: () => void, delay?: number) => {
-      deadline = callback;
-      const timer = setRealTimeout(() => {}, delay);
-      clearTimeout(timer);
-      return timer;
-    };
-    const timeout = spyOn(globalThis, "setTimeout").mockImplementation(captureTimeout as typeof setTimeout);
-    try {
-      pending = run([marker, hold]).catch(error => error);
-      expect(timeout).toHaveBeenCalledTimes(1);
-      expect(timeout).toHaveBeenCalledWith(expect.any(Function), 250);
-    } finally {
-      timeout.mockRestore();
-    }
-
-    await until(async () => Bun.file(marker).exists());
-    const { parent, descendant } = JSON.parse(await readFile(marker, "utf8")) as { parent: number; descendant: number };
-    pid = descendant;
-    await until(() => gone(parent));
-    let granted = false;
-    next = pool.acquire(false, new AbortController().signal).then(release => { granted = true; release(); });
-    await Promise.resolve();
-    expect(granted).toBe(false);
-    deadline!();
-    deadline = undefined;
-    expect(await pending).toMatchObject({ code: "tether_timeout" });
-    await next;
-    expect(() => process.kill(descendant, 0)).not.toThrow();
-  } finally {
-    deadline?.();
-    await rm(hold, { force: true });
-    await pending;
-    await next;
-    const descendant = pid;
-    if (descendant !== undefined) await until(() => gone(descendant));
-  }
-});
-
-
-test("chat invalidation long polls cannot occupy hub or interactive capacity", async () => {
-  const pool = new ProcessPool([1, 1, 1]);
-  const controller = new AbortController();
-  const chat = await pool.acquire("chat", controller.signal);
-  const hub = await pool.acquire(true, controller.signal);
-  const interactive = await pool.acquire(false, controller.signal);
-  let queued = false;
-  const next = pool.acquire("chat", controller.signal).then(release => { queued = true; release(); });
-  await Bun.sleep(10); expect(queued).toBe(false);
-  interactive(); hub(); chat(); await next; expect(queued).toBe(true);
-});

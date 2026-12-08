@@ -33,7 +33,7 @@ export function localTransport(connection: Pick<TetherConnection, "request">, ho
     agentChatHost: hostId => host("agent-chat-host", { agentChatHost: hostId }),
     acknowledge: ids => host("ack", { ids }),
     list: (view = "active", agentId) => connection.request("/control/folio/list", { view, sort: "opened", ...(agentId ? { agentId } : {}) }),
-    open: async (path, workspaceId, openThreads) => { await host("open", { ...selection(path), target: await target(workspaceId), ...(openThreads ? { openThreads: true } : {}) }); },
+    open: async (path, workspaceId, openThreads) => { await host("launch", { ...selection(path), target: await target(workspaceId), ...(openThreads ? { openThreads: true } : {}) }); },
     pin: (path, pinned) => {
       const chosen = selection(path);
       return connection.request("/control/folio/pin", { ...("documentId" in chosen ? { documentIds: [chosen.documentId] } : { paths: [chosen.path] }), pinned });

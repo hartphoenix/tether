@@ -1,4 +1,5 @@
 import { expect, mock, spyOn, test } from "bun:test";
+import type { TetherConnection } from "../integrations/paseo/server/connection";
 
 // Each connection attempt follows the next step of `plan`: fail at the host, fail at Tether, or connect and end cleanly.
 type Step = "host" | "tether" | "connect";
@@ -32,7 +33,7 @@ async function linesFor(steps: Step[], attempts: number): Promise<string[]> {
   const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => { lines.push(args.join(" ")); });
   const lifetime = new AbortController();
   try {
-    startTurnAdapter(async () => ({}), lifetime.signal);
+    startTurnAdapter({} as TetherConnection, lifetime.signal);
     for (let i = 0; i < 200 && attempt < attempts; i++) await Bun.sleep(5);
     expect(attempt).toBeGreaterThanOrEqual(attempts);
     return lines;
