@@ -211,6 +211,10 @@ esac
     await writeFile(join(directory, "calls"), "");
     expect(await cause("quit", "start")).toBe("running");
     expect(await cause("hung", "restart")).toBe("running");
-    expect((await readFile(join(directory, "calls"), "utf8")).trim().split("\n")).toEqual(["daemon start", "daemon status", "daemon restart", "daemon status"]);
+    // Start and Restart each run their command, then say how Tether is. A started Tether also wakes the plugin's connection,
+    // whose `paseo turn-connection` may land anywhere among these; it isn't what this checks.
+    const calls = (await readFile(join(directory, "calls"), "utf8")).trim().split("\n");
+    expect(calls.filter(call => call.startsWith("daemon "))).toEqual(["daemon start", "daemon status", "daemon restart", "daemon status"]);
+    expect(calls.filter(call => !call.startsWith("daemon ")).every(call => call.startsWith("paseo turn-connection"))).toBe(true);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
