@@ -30,7 +30,7 @@ export type PaseoLookup = {
 
 export type HubOptions = {
   /** The plugin's connection to Tether; tests supply a fake with the same surface. */
-  tether: Pick<TetherConnection, "on" | "start" | "reconnect" | "request">;
+  tether: Pick<TetherConnection, "on" | "start" | "reconnect" | "request" | "instance">;
   connection?: Connection;
   now?: () => number;
   leaseMs?: number;
@@ -102,6 +102,8 @@ export class Hub {
   private abandoned: WaitBatch | null = null;
   private agentChatTimer: ReturnType<typeof setTimeout> | undefined;
   private agentChatTold: string | null = null;
+  /** What Tether is being told now; a batch arriving meanwhile doesn't ask again. */
+  private agentChatAsking: string | null | undefined;
   private revision = 0;
   private folioRevision = 0;
   private agentChatUntil = 0;
@@ -143,8 +145,10 @@ export class Hub {
   reconnect(): boolean {
     if (this.stopped) return false;
     const abandoned = this.abandoned;
+    // The connection too: the replay may make no request, and Start or Restart Tether expects both to start again.
+    const restarted = this.options.tether.reconnect();
     if (abandoned && !this.pending) { this.receive(abandoned); return true; }
-    return this.options.tether.reconnect();
+    return restarted;
   }
 
   stop(): void {
@@ -285,9 +289,12 @@ export class Hub {
     const remaining = this.agentChatUntil - this.now();
     const wanted = remaining > 0 ? this.options.agentChatHost?.() ?? null : null;
     if (remaining > 0) this.agentChatTimer = setTimeout(() => { void this.syncAgentChat().catch(() => {}); }, remaining);
-    if (wanted === this.agentChatTold || !this.instanceId) return;
-    await this.transport.agentChatHost(wanted);
-    this.agentChatTold = wanted;
+    if (wanted === this.agentChatTold || wanted === this.agentChatAsking || !this.instanceId) return;
+    this.agentChatAsking = wanted;
+    try {
+      await this.transport.agentChatHost(wanted);
+      this.agentChatTold = wanted;
+    } finally { if (this.agentChatAsking === wanted) this.agentChatAsking = undefined; }
   }
 
   private async workspaceFor(target?: Record<string, string>): Promise<string | null> {

@@ -20,25 +20,27 @@ function selection(path: string): { documentId: string } | { path: string } {
   return path.startsWith("id:") ? { documentId: path.slice(3) } : { path };
 }
 
-export function localTransport(connection: Pick<TetherConnection, "request">, hostId: () => Promise<string> = readPaseoHostId): LibraryTransport {
+export function localTransport(connection: Pick<TetherConnection, "request" | "instance">, hostId: () => Promise<string> = readPaseoHostId): LibraryTransport {
   const target = async (workspaceId: string) => {
     // Never mint a permanently unbound session while the turn adapter reconnects.
     const id = await hostId();
     if (!id) throw new Error("Paseo host identity is unavailable.");
     return { host: "paseo", hostId: id, workspaceId };
   };
-  const host = (operation: string, body: unknown) => connection.request(`/control/hosts/paseo/${operation}`, body);
+  const host = (operation: string, body: unknown, person = false) => connection.request(`/control/hosts/paseo/${operation}`, body, { person });
+  // A person's action starts a quit Tether, as their CLI command did; the rest is automatic.
+  const person = { person: true };
   return {
-    agentChat: (documentId, roleId, hostId) => host("agent-chat", { documentId, roleId, hostId }) as Promise<{ agentId: string; hostId: string }>,
-    agentChatHost: hostId => host("agent-chat-host", { agentChatHost: hostId }),
+    agentChat: (documentId, roleId, hostId) => host("agent-chat", { documentId, roleId, hostId }, true) as Promise<{ agentId: string; hostId: string }>,
+    agentChatHost: hostId => host("agent-chat-host", { instance: connection.instance, agentChatHost: hostId }),
     acknowledge: ids => host("ack", { ids }),
     list: (view = "active", agentId) => connection.request("/control/folio/list", { view, sort: "opened", ...(agentId ? { agentId } : {}) }),
-    open: async (path, workspaceId, openThreads) => { await host("launch", { ...selection(path), target: await target(workspaceId), ...(openThreads ? { openThreads: true } : {}) }); },
+    open: async (path, workspaceId, openThreads) => { await host("launch", { ...selection(path), target: await target(workspaceId), ...(openThreads ? { openThreads: true } : {}) }, true); },
     pin: (path, pinned) => {
       const chosen = selection(path);
-      return connection.request("/control/folio/pin", { ...("documentId" in chosen ? { documentIds: [chosen.documentId] } : { paths: [chosen.path] }), pinned });
+      return connection.request("/control/folio/pin", { ...("documentId" in chosen ? { documentIds: [chosen.documentId] } : { paths: [chosen.path] }), pinned }, person);
     },
     theme: (clientId, theme) => host("theme", { clientId, theme }),
-    folio: async workspaceId => connection.request("/control/recents/launch", { target: await target(workspaceId) }) as Promise<FolioView>,
+    folio: async workspaceId => connection.request("/control/recents/launch", { target: await target(workspaceId) }, person) as Promise<FolioView>,
   };
 }

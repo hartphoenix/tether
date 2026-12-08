@@ -26,7 +26,8 @@ export function registerChat(server: PluginServerContext, run: (request: ChatReq
 /** A composer's chat over the plugin's connection. A wait holds until the stream says the chat changed, then reads it. */
 export async function runChat(tether: TetherConnection, input: ChatRequest): Promise<ChatState> {
   if (input.operation.kind === "wait") {
-    await tether.waitForChat(input.host, input.agent, input.operation.after);
+    // Nothing changed: the renderer learns so without Tether being asked.
+    if (!await tether.waitForChat(input.host, input.agent, input.operation.after)) return { revision: input.operation.after, drafts: [], submission: null };
     return tether.request("/control/chat", { ...input, operation: { kind: "read" } }, { timeoutMs: 30_000 });
   }
   return tether.request("/control/chat", input, { timeoutMs: 30_000 });

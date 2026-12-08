@@ -75,7 +75,7 @@ test("one event stream and keep-alive POSTs carry the plugin; an idle hour start
   expect(runs).toEqual([["paseo", "turn-connection"]]);
   const streams = service.seen.filter(request => request.method === "GET");
   expect(streams).toHaveLength(1);
-  expect(streams[0]!.path).toBe(`/control/hosts/paseo/events?hostId=host-1&plugin=${PASEO_PLUGIN_VERSION}`);
+  expect(streams[0]!.path).toBe(`/control/hosts/paseo/events?hostId=host-1&plugin=${PASEO_PLUGIN_VERSION}&instance=${tether.instance}`);
   const posts = service.seen.filter(request => request.method === "POST");
   expect(posts.map(request => request.path)).toEqual(["/control/folio/list", ...Array(5).fill("/control/hosts/paseo/ack")]);
   // Commands share one kept-alive socket, separate from the stream's.
@@ -221,7 +221,7 @@ test("the service's stream refuses another plugin version, pushes opens and the 
   await until(() => batches.at(-1).intents.length === 1);
   expect(batches.at(-1).intents[0]).toMatchObject({ kind: "document", origin: "user", path, target: { workspaceId: "w1" } });
   expect(batches.at(-1).intents[0].url).toEndWith("#tether-threads");
-  await tether.request("/control/hosts/paseo/agent-chat-host", { agentChatHost: "host" });
+  await tether.request("/control/hosts/paseo/agent-chat-host", { instance: tether.instance, agentChatHost: "host" });
   await until(() => batches.at(-1).agentChatHost === "host");
   lifetime.abort();
   await until(() => !tether.current().connected);
@@ -235,3 +235,100 @@ test("the service's stream refuses another plugin version, pushes opens and the 
   await until(() => fresh.length > 0);
   expect(fresh[0].agentChatHost).toBeNull();
 }, 20_000);
+
+test("a composer's wait that sees no change answers without asking Tether", async () => {
+  const service = fakeService({ answer: () => Response.json({ drafts: [], submission: null, revision: "r1" }) });
+  const tether = connection(async () => ({ origin: service.origin }), { chatWaitMs: 30 });
+  tether.start();
+  await until(() => tether.current().connected);
+  for (let index = 0; index < 3; index++) {
+    expect(await runChat(tether, { generation: "g", host: "h", agent: "a", operation: { kind: "wait", after: "r1" } } as any)).toMatchObject({ revision: "r1" });
+  }
+  expect(service.seen.filter(request => request.method === "POST")).toEqual([]);
+});
+
+test("a request learns at once that Tether is quit; only a person's action starts it, and automatic requests don't restart the connection", async () => {
+  let quit = true;
+  const runs: string[][] = [];
+  const service = fakeService();
+  const tether = connection(async args => {
+    runs.push(args);
+    if (args.includes("--start")) quit = false;
+    if (quit) throw new TetherError("daemon_stopped", "x");
+    return { origin: service.origin };
+  }, { sleep: async () => {} });
+  tether.start();
+  await until(() => tether.current().stopped);
+  const began = Date.now();
+  expect(await tether.request("/control/hosts/paseo/ack", { ids: [] }).catch(error => error.code)).toBe("daemon_stopped");
+  expect(Date.now() - began).toBeLessThan(1000);
+  expect(runs).toEqual([["paseo", "turn-connection"]]);
+  await tether.request("/control/hosts/paseo/launch", {}, { person: true });
+  expect(runs).toEqual([["paseo", "turn-connection"], ["paseo", "turn-connection", "--start"]]);
+  // A caller that gives up stops waiting for a connection under way.
+  const pending = connection(() => new Promise(() => {}));
+  pending.start();
+  const waited = Date.now();
+  expect(await pending.request("/control/x", {}, { signal: AbortSignal.timeout(50) }).catch(error => error.code)).toBe("tether_cancelled");
+  expect(Date.now() - waited).toBeLessThan(1000);
+});
+
+test("two plugin instances on one service each keep their own agent-chat host, without contending", async () => {
+  const root = await realpath(await mkdtemp("/tmp/tether-connection-two-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const config = resolveConfig({ profile: "test", runtimeDir: join(root, "runtime"), configDir: join(root, "config") });
+  const daemon = createDaemon({ config, startupGraceMs: 600_000 });
+  cleanup.push(() => daemon.stop());
+  await daemon.ready;
+  const credential = process.platform === "linux" ? { credentialPath: config.controlPath } : {};
+  const pair = (hostId: string) => {
+    const lifetime = new AbortController();
+    cleanup.push(() => lifetime.abort());
+    const tether = new TetherConnection(async () => ({ origin: daemon.origin, ...credential }), lifetime.signal, { hostId: async () => hostId });
+    const announced: unknown[] = [], batches: any[] = [];
+    const request = tether.request.bind(tether);
+    tether.request = ((path: string, body: any, options?: any) => { if (path.endsWith("/agent-chat-host")) announced.push(body.agentChatHost); return request(path, body, options); }) as typeof tether.request;
+    tether.on("host", value => batches.push(value));
+    const hub = new Hub({ tether, pumpMs: 5, agentChatHost: () => hostId });
+    hub.start();
+    cleanup.push(() => hub.stop());
+    return { tether, hub, announced, batches };
+  };
+  const a = pair("host-a"), b = pair("host-b");
+  await until(() => a.batches.length > 0 && b.batches.length > 0);
+  await a.hub.pump(-1, false, true);
+  await until(() => a.batches.at(-1).agentChatHost === "host-a");
+  await b.hub.pump(-1, false, true);
+  await until(() => b.batches.at(-1).agentChatHost === "host-b");
+  await Bun.sleep(300);
+  expect(a.batches.at(-1).agentChatHost).toBe("host-a");
+  expect(a.announced).toEqual(["host-a"]);
+  expect(b.announced).toEqual(["host-b"]);
+  // Opening the stream from a page is refused.
+  const page = await fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=x&plugin=${PASEO_PLUGIN_VERSION}&instance=page`, { headers: { origin: "https://example.com" } });
+  expect(page.status).toBe(403);
+}, 20_000);
+
+test("a refused stream stops at once, and a new stream drops the last one's Go snapshot", async () => {
+  let runs = 0;
+  const refused = fakeService({ events: () => Response.json({ error: { code: "forbidden", message: "No." } }, { status: 403 }) });
+  const stopped = connection(async () => { runs++; return { origin: refused.origin }; }, { sleep: async () => {} });
+  stopped.start();
+  await until(() => stopped.current().stopped);
+  expect(runs).toBe(1);
+
+  const service = fakeService();
+  const tether = connection(async () => ({ origin: service.origin }), { sleep: async () => {} });
+  tether.start();
+  await until(() => tether.current().connected);
+  service.push("turns", { revision: 1, subscriptions: [], signals: [] });
+  const seen: unknown[] = [];
+  tether.on("turns", value => seen.push(value));
+  await until(() => seen.length === 1);
+  service.endStreams();
+  await until(() => service.seen.filter(request => request.method === "GET").length === 2);
+  await until(() => tether.current().connected);
+  const fresh: unknown[] = [];
+  tether.on("turns", value => fresh.push(value));
+  expect(fresh).toEqual([]);
+});

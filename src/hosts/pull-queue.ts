@@ -27,7 +27,11 @@ export class PullHostUnavailableError extends Error {
 }
 
 type Waiter = { wake: () => void; finish: () => void };
-type Channel = { intents: PullIntent[]; lastWait: number; waiting: number; waiters: Set<Waiter>; subscribers: Set<() => void>; agentChatHost?: string };
+/**
+ * `streams` counts each plugin instance's open event streams; `announced` is the agent-chat host each instance shows a chat
+ * on, held until that instance withdraws it or its last stream closes.
+ */
+type Channel = { intents: PullIntent[]; lastWait: number; waiting: number; waiters: Set<Waiter>; subscribers: Set<() => void>; streams: Map<string, number>; announced: Map<string, string> };
 
 /**
  * Daemon-held open requests for hosts that cannot be driven from outside and
@@ -46,7 +50,7 @@ export class PullQueue {
 
   private channel(host: string): Channel {
     let channel = this.channels.get(host);
-    if (!channel) this.channels.set(host, channel = { intents: [], lastWait: 0, waiting: 0, waiters: new Set(), subscribers: new Set() });
+    if (!channel) this.channels.set(host, channel = { intents: [], lastWait: 0, waiting: 0, waiters: new Set(), subscribers: new Set(), streams: new Map(), announced: new Map() });
     return channel;
   }
 
@@ -63,7 +67,9 @@ export class PullQueue {
   }
 
   supportsAgentChat(host: string, agentChatHost: string): boolean {
-    return this.listening(host) && (this.agentChatHosts.get(JSON.stringify([host, agentChatHost])) ?? 0) > this.now;
+    if (!this.listening(host)) return false;
+    if ((this.agentChatHosts.get(JSON.stringify([host, agentChatHost])) ?? 0) > this.now) return true;
+    return [...this.channels.get(host)?.announced.values() ?? []].includes(agentChatHost);
   }
 
   enqueue(host: string, input: PullIntentInput): PullIntent {
@@ -121,41 +127,48 @@ export class PullQueue {
   }
 
   /**
-   * A host's open connection (the Paseo plugin's event stream): it listens for as long as it stays subscribed, and
-   * `listener` runs on each new intent and Folio change. The connection reads what changed with `current`.
+   * A host's open connection (the Paseo plugin's event stream from plugin `instance`): it listens for as long as it stays
+   * subscribed, and `listener` runs on each new intent, Folio change and agent-chat announcement. The connection reads what
+   * changed with `current`.
    */
-  subscribe(host: string, listener: () => void): () => void {
+  subscribe(host: string, instance: string, listener: () => void): () => void {
     const channel = this.channel(host);
     channel.waiting += 1;
     channel.subscribers.add(listener);
+    channel.streams.set(instance, (channel.streams.get(instance) ?? 0) + 1);
     let done = false;
     return () => {
       if (done) return;
       done = true;
       channel.subscribers.delete(listener);
       channel.waiting -= 1;
-      // With no connection left, nobody shows an agent chat.
-      if (!channel.subscribers.size) this.setAgentChatHost(host, null);
       channel.lastWait = this.now;
+      const left = (channel.streams.get(instance) ?? 1) - 1;
+      if (left) { channel.streams.set(instance, left); return; }
+      channel.streams.delete(instance);
+      // With its last stream closed, an instance shows no agent chat.
+      if (channel.announced.delete(instance)) this.notify(channel);
     };
   }
 
+  private notify(channel: Channel): void { for (const subscriber of [...channel.subscribers]) subscriber(); }
+
   /**
-   * What a subscribed host has to carry out: every pending intent, the Folio version, and agent-chat intents while it shows a
-   * chat, with the agent-chat host it is told of so it can correct it.
+   * What plugin `instance` has to carry out: every pending intent, the Folio version, and agent-chat intents for the host it
+   * shows a chat on, which it is told so it can correct it.
    */
-  current(host: string): PullBatch & { agentChatHost: string | null } {
-    const channel = this.channel(host);
-    return { ...this.batch(channel, 0, channel.agentChatHost), agentChatHost: channel.agentChatHost ?? null };
+  current(host: string, instance: string): PullBatch & { agentChatHost: string | null } {
+    const channel = this.channel(host), announced = channel.announced.get(instance);
+    return { ...this.batch(channel, 0, announced), agentChatHost: announced ?? null };
   }
 
-  /** A subscribed host shows an agent chat on `agentChatHost`, or none: it receives agent-chat intents only meanwhile. */
-  setAgentChatHost(host: string, agentChatHost: string | null): void {
+  /** Plugin `instance`, which holds a stream open, shows an agent chat on `agentChatHost`, or none. */
+  announceAgentChat(host: string, instance: string, agentChatHost: string | null): void {
     const channel = this.channel(host);
-    if (channel.agentChatHost) this.agentChatHosts.delete(JSON.stringify([host, channel.agentChatHost]));
-    channel.agentChatHost = agentChatHost ?? undefined;
-    if (agentChatHost) this.agentChatHosts.set(JSON.stringify([host, agentChatHost]), Number.POSITIVE_INFINITY);
-    for (const subscriber of [...channel.subscribers]) subscriber();
+    if (!channel.streams.has(instance)) throw new PullHostUnavailableError(host);
+    if ((channel.announced.get(instance) ?? null) === agentChatHost) return;
+    if (agentChatHost) channel.announced.set(instance, agentChatHost); else channel.announced.delete(instance);
+    this.notify(channel);
   }
 
   ack(host: string, ids: string[]): number {

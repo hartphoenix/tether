@@ -12,7 +12,7 @@ export type TurnTransport = {
  * without restarting it, and its events end when the connection's stream does.
  */
 export async function connectTurnTransport(connection: TetherConnection, signal: AbortSignal): Promise<TurnTransport> {
-  await connection.ready(false);
+  await connection.ready({ signal });
   return {
     command: (input, override) => connection.request("/control/turn/adapter", input, { timeoutMs: 15_000, signal: override ?? signal }),
     events: async (_hostId, receive) => {

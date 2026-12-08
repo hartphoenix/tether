@@ -2025,7 +2025,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         if (pathname === `/control/hosts/${PASEO_HOST}/events` && request.method === "GET") {
           // The plugin and the service ship together: an older plugin is told to reload, as the CLI tells it.
           if (url.searchParams.get("plugin") !== PASEO_PLUGIN_VERSION) return error("usage", PASEO_PLUGIN_RELOAD, 409);
+          // Opening the stream changes state (Paseo listening, the Go lease), so a page can't open it, as it can't POST.
+          if (request.headers.has("origin") || request.headers.get("sec-fetch-site") === "cross-site") return error("origin_mismatch", "The Paseo plugin's event stream can't be opened from a page.", 403);
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
+          const plugin = turnIdentifier(url.searchParams.get("instance"), "plugin instance");
           expiryAllowed = true;
           // The open stream holds the Go adapter's lease once it takes one, with no renewal, as its own stream did.
           let held: { token: string; release: () => void } | undefined;
@@ -2039,7 +2042,7 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             signal: AbortSignal.any([request.signal, turnLifetime.signal]),
             sources: [
               { event: "turns", subscribe: send => hostTurns.subscribe(send), value: () => hostTurns.snapshot("local", hostId) },
-              { event: "host", subscribe: send => pullQueue.subscribe(PASEO_HOST, send), value: () => ({ ...pullQueue.current(PASEO_HOST), instanceId, goAgents: paseoGoAgents() }) },
+              { event: "host", subscribe: send => pullQueue.subscribe(PASEO_HOST, plugin, send), value: () => ({ ...pullQueue.current(PASEO_HOST, plugin), instanceId, goAgents: paseoGoAgents() }) },
             ],
             chat: send => chatStore.subscribe(send),
             changed: hold,
@@ -2086,12 +2089,15 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             expiryAllowed = true;
             const launch = await launchView(opened.documentId, target);
             const document = privateStore.documentById(opened.documentId);
-            pullQueue.enqueue(host, { kind: "document", origin: "user", url: launch.url + (body.openThreads === true ? "#tether-threads" : ""), path: opened.path, target,
-              ...(document ? { documentId: document.id, machineId: document.machine_id } : {}) });
+            // A view nobody will open is discarded, as the CLI cancelled its launch.
+            try {
+              pullQueue.enqueue(host, { kind: "document", origin: "user", url: launch.url + (body.openThreads === true ? "#tether-threads" : ""), path: opened.path, target,
+                ...(document ? { documentId: document.id, machineId: document.machine_id } : {}) });
+            } catch (cause) { discardView(launch); throw cause; }
             return json({ queued: true, path: opened.path });
           }
           if (operation === "agent-chat-host") {
-            pullQueue.setAgentChatHost(host, body.agentChatHost === null ? null : turnIdentifier(body.agentChatHost, "Paseo host ID"));
+            pullQueue.announceAgentChat(host, turnIdentifier(body.instance, "plugin instance"), body.agentChatHost === null ? null : turnIdentifier(body.agentChatHost, "Paseo host ID"));
             return json({ updated: true });
           }
           if (operation === "ack") {
