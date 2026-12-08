@@ -1,4 +1,4 @@
-import type { TetherRunner } from "./tether-cli";
+import type { TetherConnection } from "./connection";
 import { connectTurnHost } from "./turn-sdk";
 import { connectTurnTransport } from "./turn-transport";
 import { TurnDispatcher, waitForTurnConnection } from "./turn-dispatcher";
@@ -9,11 +9,11 @@ const ACTION_WAIT_MS = 10_000;
 const DISCONNECTED = "Tether's Go connection to Paseo is down. Check that Tether is running, then try again.";
 
 /**
- * One host-owned connection, restarted automatically without agent turns. The open event stream holds the lease, so nothing
- * renews it. Paseo's agents and workspaces are reported on connect, when Paseo creates or archives one, and before a menu lists
+ * One host-owned connection, restarted automatically without agent turns. The plugin's open event stream holds the lease, so
+ * nothing renews it. Paseo's agents and workspaces are reported on connect, when Paseo creates or archives one, and before a menu lists
  * agents to reach. After five minutes of failing it stops, until `reconnect` or a person's action restarts it.
  */
-export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, options: { now?: () => number; changed?: () => void } = {}) {
+export function startTurnAdapter(tether: TetherConnection, lifetime: AbortSignal, options: { now?: () => number; changed?: () => void } = {}) {
   const now = options.now ?? Date.now;
   const instance = crypto.randomUUID();
   let stage = "host", connections = 0, reported: string | undefined, running = false;
@@ -46,7 +46,7 @@ export function startTurnAdapter(run: TetherRunner, lifetime: AbortSignal, optio
         stage = "host"; host = await connectTurnHost();
         signal.throwIfAborted();
         stage = "tether";
-        const transport = await connectTurnTransport(run, signal);
+        const transport = await connectTurnTransport(tether, signal);
         stage = "lease";
         const lease = await transport.command({ action: "lease", hostId: host.hostId, instance });
         connections++; reported = undefined;

@@ -313,15 +313,15 @@ export class HostTurns {
     if (!live) this.changed();
     return { token: next.token, until: next.until };
   }
-  /**
-   * An out-of-process adapter's open event stream holds its lease for as long as it stays open; call the returned function when
-   * it closes. A lease granted within the last 45 seconds outlives the close, so an adapter reconnecting does not lose the one it just took.
-   */
   /** The live lease's token for this host, if any: an event stream holds the lease it finds, and the next when it changes. */
   leaseToken(owner: string, hostId: string): string | undefined {
     const lease = this.leases.get(key(owner, hostId));
     return this.live(lease) ? lease.token : undefined;
   }
+  /**
+   * An out-of-process adapter's open event stream holds its lease for as long as it stays open; call the returned function when
+   * it closes. A lease granted within the last 45 seconds outlives the close, so an adapter reconnecting does not lose the one it just took.
+   */
   hold(owner: string, hostId: string): () => void {
     const id = key(owner, hostId), lease = this.leases.get(id);
     if (!this.live(lease)) return () => {};
@@ -471,27 +471,4 @@ export class HostTurns {
     }
   }
   revoke(owner: string): void { for (const id of this.leases.keys()) if (JSON.parse(id)[0] === owner) this.leases.delete(id); this.changed(); }
-}
-
-/** Snapshots recover every durable state transition; event IDs are resume hints, not acknowledgements. */
-export function turnEventStream(signal: AbortSignal, subscribe: (fn: () => void) => () => void, snapshot: () => unknown): Response {
-  let close = () => {};
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      let closed = false;
-      const encoder = new TextEncoder();
-      const send = () => {
-        if (closed) return;
-        const value = snapshot() as { revision?: number };
-        controller.enqueue(encoder.encode(`id: ${value.revision ?? 0}\nevent: turns\ndata: ${JSON.stringify(value)}\n\n`));
-      };
-      const off = subscribe(send);
-      const timer = setInterval(() => { if (!closed) controller.enqueue(encoder.encode(": heartbeat\n\n")); }, 15_000);
-      close = () => { if (closed) return; closed = true; clearInterval(timer); off(); signal.removeEventListener("abort", close); try { controller.close(); } catch {} };
-      signal.addEventListener("abort", close, { once: true });
-      if (signal.aborted) close(); else send();
-    },
-    cancel() { close(); },
-  });
-  return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }

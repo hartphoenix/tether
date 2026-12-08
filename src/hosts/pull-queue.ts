@@ -134,14 +134,19 @@ export class PullQueue {
       done = true;
       channel.subscribers.delete(listener);
       channel.waiting -= 1;
+      // With no connection left, nobody shows an agent chat.
+      if (!channel.subscribers.size) this.setAgentChatHost(host, null);
       channel.lastWait = this.now;
     };
   }
 
-  /** What a subscribed host has to carry out: every pending intent, the Folio version, and agent-chat intents while it shows a chat. */
-  current(host: string): PullBatch {
+  /**
+   * What a subscribed host has to carry out: every pending intent, the Folio version, and agent-chat intents while it shows a
+   * chat, with the agent-chat host it is told of so it can correct it.
+   */
+  current(host: string): PullBatch & { agentChatHost: string | null } {
     const channel = this.channel(host);
-    return this.batch(channel, 0, channel.agentChatHost);
+    return { ...this.batch(channel, 0, channel.agentChatHost), agentChatHost: channel.agentChatHost ?? null };
   }
 
   /** A subscribed host shows an agent chat on `agentChatHost`, or none: it receives agent-chat intents only meanwhile. */

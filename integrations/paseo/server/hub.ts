@@ -1,11 +1,12 @@
 import { localTransport, type LibraryTransport } from "./transport";
+import type { TetherConnection } from "./connection";
+import { PASEO_PLUGIN_RELOAD } from "../shared/plugin-version";
 import type { Connection, FolioEntry, GoAgent, HubStatus, Intent, Notice, PumpBatch } from "../shared/contracts";
 import { RECONNECT_GIVE_UP_MS, reconnectDelay, withRetries } from "../shared/retry";
 import { TetherError, transientTether } from "./errors";
 import { folioEntrySchema, folioViewSchema, type FolioView } from "../shared/contracts";
-import type { TetherRunner } from "./tether-cli";
 
-/** One intent as `tether paseo wait` returns it. */
+/** One intent as Tether's event stream carries it. */
 type TetherIntent = {
   id: string;
   seq: number;
@@ -19,7 +20,8 @@ type TetherIntent = {
   target?: Record<string, string>;
   expiresAt: number;
 };
-export type WaitBatch = { cursor: number; folio: number; intents: TetherIntent[]; instanceId: string; goAgents?: Record<string, GoAgent> };
+/** What the stream's `host` event carries: every pending intent, the Folio version, and which agent-chat host Tether shows intents to. */
+export type WaitBatch = { cursor: number; folio: number; intents: TetherIntent[]; instanceId: string; goAgents?: Record<string, GoAgent>; agentChatHost?: string | null };
 
 /** The Paseo lookup the hub needs, supplied from a handler context. */
 export type PaseoLookup = {
@@ -27,12 +29,12 @@ export type PaseoLookup = {
 };
 
 export type HubOptions = {
-  run: TetherRunner;
+  /** The plugin's connection to Tether; tests supply a fake with the same surface. */
+  tether: Pick<TetherConnection, "on" | "start" | "reconnect" | "request">;
   connection?: Connection;
   now?: () => number;
   leaseMs?: number;
   pumpMs?: number;
-  waitSeconds?: number;
   sleep?: (ms: number) => Promise<void>;
   /** Whether header-button notices are wanted; read on every pump. */
   buttons?: () => boolean;
@@ -91,8 +93,13 @@ export class Hub {
   private readonly transport: LibraryTransport;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
-  private running = false;
   private stopped = false;
+  private offs: Array<() => void> = [];
+  /** The newest `host` batch not yet carried out; batches are absorbed one at a time, and only the newest matters. */
+  private pending: WaitBatch | null = null;
+  private absorbing = false;
+  private agentChatTimer: ReturnType<typeof setTimeout> | undefined;
+  private agentChatTold: string | null = null;
   private revision = 0;
   private folioRevision = 0;
   private agentChatUntil = 0;
@@ -113,7 +120,7 @@ export class Hub {
   private status: HubStatus = { connected: false, tether: null, error: null };
 
   constructor(private readonly options: HubOptions) {
-    this.transport = localTransport(options.run, options.readerHost);
+    this.transport = localTransport(options.tether, options.readerHost);
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }
@@ -122,21 +129,25 @@ export class Hub {
   attach(lookup: PaseoLookup): void { this.lookup = lookup; }
 
   start(): void {
-    if (this.running || this.stopped) return;
-    this.running = true;
-    void this.loop();
+    if (this.stopped || this.offs.length) return;
+    this.offs = [
+      this.options.tether.on("status", status => this.connectionChanged(status)),
+      this.options.tether.on("host", batch => this.receive(batch as WaitBatch)),
+    ];
+    this.options.tether.start();
   }
 
-  /** A person acted: restart the wait if it stopped retrying. Returns whether it restarted. */
+  /** A person acted: restart the connection if it stopped retrying. Returns whether it restarted. */
   reconnect(): boolean {
-    if (this.running || this.stopped) return false;
-    this.start();
-    return true;
+    if (this.stopped) return false;
+    return this.options.tether.reconnect();
   }
 
   stop(): void {
-    this.running = false;
     this.stopped = true;
+    for (const off of this.offs) off();
+    this.offs = [];
+    clearTimeout(this.agentChatTimer);
     this.wake();
   }
 
@@ -161,34 +172,44 @@ export class Hub {
     this.changed();
   }
 
-  /** Tether's wait, reconnecting on phase B's terms: growing waits, and after five minutes of failure it stops until `reconnect`. */
-  private async loop(): Promise<void> {
-    let attempt = 0, failingSince = 0;
-    while (this.running) {
-      try {
-        await this.pullOnce();
-        attempt = 0; failingSince = 0;
-      } catch (cause) {
-        if (this.stopped) break;
-        // A Tether release older than the Paseo channel rejects `tether paseo` as unknown.
-        const outdated = (cause as { code?: unknown }).code === "usage";
-        const error = outdated ? "This Tether version doesn't support Paseo. Update Tether, or set a newer tether command in settings." : cause instanceof Error ? cause.message : String(cause);
-        failingSince ||= this.now();
-        if (this.now() - failingSince >= RECONNECT_GIVE_UP_MS) {
-          this.running = false;
-          this.setStatus({ connected: false, tether: this.status.tether, error, stopped: true });
-          break;
-        }
-        this.setStatus({ connected: false, tether: this.status.tether, error });
-        await this.sleep(reconnectDelay(attempt++));
-      }
-    }
+  /** The connection went down or stopped: clients show why, and Reconnect once it stopped retrying. */
+  private connectionChanged(status: { connected: boolean; error: TetherError | null; stopped: boolean }): void {
+    if (status.connected) return;
+    // A Tether older than this plugin has no Paseo connection to offer; a newer one asks for a plugin reload.
+    const error = status.error?.code === "usage" && status.error.message !== PASEO_PLUGIN_RELOAD
+      ? "This Tether version doesn't support Paseo. Update Tether, or set a newer tether command in settings."
+      : status.error?.message ?? null;
+    this.setStatus({ connected: false, tether: this.status.tether, error, ...(status.stopped ? { stopped: true } : {}) });
   }
 
-  /** One `tether paseo wait` round: absorb intents, then refresh Folio if it changed. */
-  async pullOnce(): Promise<void> {
-    this.assertActive();
-    const batch = await this.transport.pull(this.cursor, this.folioVersion, this.options.waitSeconds ?? 20, this.agentChatUntil > this.now() ? this.options.agentChatHost?.() : undefined);
+  /** A `host` batch arrived: carry it out after any under way, retrying a failure while no newer batch comes. */
+  private receive(batch: WaitBatch): void {
+    this.pending = batch;
+    if (this.absorbing) return;
+    this.absorbing = true;
+    void (async () => {
+      let attempt = 0, failingSince = 0;
+      while (this.pending && !this.stopped) {
+        const next = this.pending;
+        try {
+          await this.absorb(next);
+          if (this.pending === next) this.pending = null;
+          attempt = 0; failingSince = 0;
+        } catch (cause) {
+          if (this.stopped) break;
+          failingSince ||= this.now();
+          const stop = this.now() - failingSince >= RECONNECT_GIVE_UP_MS;
+          this.setStatus({ connected: false, tether: this.status.tether, error: cause instanceof Error ? cause.message : String(cause), ...(stop ? { stopped: true } : {}) });
+          if (stop) { this.pending = null; break; }
+          await this.sleep(reconnectDelay(attempt++));
+        }
+      }
+      this.absorbing = false;
+    })();
+  }
+
+  /** One batch: absorb intents, then refresh Folio if it changed. */
+  async absorb(batch: WaitBatch): Promise<void> {
     this.assertActive();
     if (batch.instanceId !== this.instanceId) {
       // A restarted daemon numbers intents and Folio versions from scratch, and has forgotten the clients' themes.
@@ -203,8 +224,9 @@ export class Hub {
     }
     const acknowledged: string[] = [];
     for (const intent of batch.intents) {
+      // The stream sends every pending intent each time; those already carried out wait only for their acknowledgement.
+      if (intent.seq <= this.cursor || this.held.has(intent.id)) continue;
       this.cursor = Math.max(this.cursor, intent.seq);
-      if (this.held.has(intent.id)) continue;
       if (intent.kind === "agent-chat") {
         const workspaceId = await this.workspaceFor(intent.target);
         this.assertActive();
@@ -245,6 +267,22 @@ export class Hub {
       this.folioVersion = batch.folio;
     }
     this.setStatus({ connected: true, tether: batch.instanceId, error: null });
+    this.agentChatTold = batch.agentChatHost ?? null;
+    await this.syncAgentChat();
+  }
+
+  /**
+   * Tether shows agent-chat intents to this plugin only while a client shows an agent chat, as each pump says. Tether is told
+   * whenever what it last said it shows (`agentChatTold`) differs, and again when the chat window lapses.
+   */
+  private async syncAgentChat(): Promise<void> {
+    clearTimeout(this.agentChatTimer);
+    const remaining = this.agentChatUntil - this.now();
+    const wanted = remaining > 0 ? this.options.agentChatHost?.() ?? null : null;
+    if (remaining > 0) this.agentChatTimer = setTimeout(() => { void this.syncAgentChat().catch(() => {}); }, remaining);
+    if (wanted === this.agentChatTold || !this.instanceId) return;
+    await this.transport.agentChatHost(wanted);
+    this.agentChatTold = wanted;
   }
 
   private async workspaceFor(target?: Record<string, string>): Promise<string | null> {
@@ -295,7 +333,10 @@ export class Hub {
 
   /** Long-poll for clients. Executors lease intents; others only read state. */
   async pump(revision: number, executor: boolean, agentChat = false): Promise<PumpBatch> {
-    if (agentChat) this.agentChatUntil = this.now() + 55_000;
+    if (agentChat) {
+      this.agentChatUntil = this.now() + 55_000;
+      void this.syncAgentChat().catch(() => {});
+    }
     let expired = false;
     const deadline = setTimeout(() => { expired = true; this.wake(); }, this.options.pumpMs ?? 25_000);
     try {

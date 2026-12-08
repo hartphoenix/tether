@@ -3,7 +3,8 @@ import { registerChat, runChat } from "./chat/server";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
-import { ProcessPool } from "./server/process-pool";
+import { TetherConnection } from "./server/connection";
+import { readPaseoHostId } from "./server/turn-sdk";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
 import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpRpc, reconnectRpc, serviceRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 import { serviceAction, serviceCause } from "./server/service";
@@ -11,8 +12,7 @@ import { platformRevealsFiles } from "../../src/shared/reveal";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(tetherSettings);
-  const pool = new ProcessPool();
-  type Session = { connection: Connection; controller: AbortController; hub: Hub; turns: ReturnType<typeof startTurnAdapter> };
+  type Session = { connection: Connection; controller: AbortController; tether: TetherConnection; hub: Hub; turns: ReturnType<typeof startTurnAdapter> };
   let current: Session | null = null;
   let disposed = false, subscribed = false, buttons = true, readerPanels = false;
   /** Pumps waiting while settings aren't ready; any settings change wakes them. */
@@ -41,18 +41,20 @@ export default function contribute(server: PluginServerContext) {
     clear();
     const connection = { generation: crypto.randomUUID(), tetherPath: values.tetherPath, profile: values.profile };
     const controller = new AbortController();
-    const run = createTetherRunner({ binary: () => resolveTether(connection.tetherPath), profile: () => connection.profile, signal: controller.signal, pool });
+    // The configured command runs only to find the service and for Start, Restart and the cause check (ONECONN).
+    const run = createTetherRunner({ binary: () => resolveTether(connection.tetherPath), profile: () => connection.profile, signal: controller.signal });
+    const tether = new TetherConnection(run, controller.signal, { hostId: readPaseoHostId });
     const hub: Hub = new Hub({
       connection,
-      run,
+      tether,
       goStopped: () => turns.stopped(),
       buttons: () => buttons,
       readerPanels: () => readerPanels,
       agentChatHost: () => current?.turns.status().hostId,
     });
     // A Go connection that stops or restarts changes what clients show, so it wakes their pumps.
-    const turns = startTurnAdapter(run, controller.signal, { changed: () => hub.presentationChanged() });
-    current = { connection, controller, hub, turns };
+    const turns = startTurnAdapter(tether, controller.signal, { changed: () => hub.presentationChanged() });
+    current = { connection, controller, tether, hub, turns };
     hub.start();
   };
   let initialized!: () => void;
@@ -129,7 +131,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(themeRpc, input => operate(input, ({ hub }) => hub.theme(input.clientId, input.theme)));
   server.handle(folioViewRpc, input => operate(input, ({ hub }) => hub.folioView(input.workspaceId)));
   server.handle(serviceRpc, input => operate(input, async session => {
-    const run = createTetherRunner({ binary: () => resolveTether(session.connection.tetherPath), profile: () => session.connection.profile, signal: session.controller.signal, pool, timeoutMs: 60_000 });
+    const run = createTetherRunner({ binary: () => resolveTether(session.connection.tetherPath), profile: () => session.connection.profile, signal: session.controller.signal, timeoutMs: 60_000 });
     const cause = input.action === "status" ? await serviceCause(run) : await serviceAction(run, input.action);
     // A started or restarted Tether: connections that stopped retrying start again.
     if (cause === "running" && input.action !== "status") { session.hub.reconnect(); session.turns.reconnect(); }
@@ -140,9 +142,8 @@ export default function contribute(server: PluginServerContext) {
     await loaded;
     const session = current;
     if (!session) throw new Error("Tether connection settings are unavailable.");
-    const run = createTetherRunner({ binary: () => resolveTether(session.connection.tetherPath), profile: () => session.connection.profile, signal: session.controller.signal, pool });
     if (input.generation !== session.connection.generation) throw new Error("Tether connection changed. Reload Paseo before editing annotations.");
-    const result = await runChat(run, input);
+    const result = await runChat(session.tether, input);
     if (current !== session) throw new Error("Tether connection changed; refresh before retrying.");
     return result;
   });

@@ -27,7 +27,7 @@ import { agentError, withErrorFacts, type AgentError } from "../shared/errors";
 import { isPaseoThemeMode, preferencesFrom, storedPreferencesFrom, updatePreferences, type PaseoThemeMode } from "../shared/themes";
 import { runtimeRoot } from "../runtime-paths";
 import { releaseNotesDocument, seedReleaseNotes, seedWelcome } from "../onboarding";
-import { HostTurns, turnEventStream, type HostSignal } from "./host-turns";
+import { HostTurns, type HostSignal } from "./host-turns";
 import { BodyAttribution } from "./body-attribution";
 import { ReaderEvents, type ReaderSocket } from "./reader-events";
 import { DocumentObserver, type ObserverOptions } from "../documents/observation";
@@ -2078,6 +2078,18 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             expiryAllowed = true;
             return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal, body.agentChatHost === undefined ? undefined : turnIdentifier(body.agentChatHost, "Paseo host ID")), instanceId, goAgents: paseoGoAgents() });
           }
+          if (operation === "open") {
+            // The plugin opens a document for the person, as `tether open --host paseo` does: mint its view and queue it.
+            const target = hostTarget(body.target);
+            if (target?.host !== PASEO_HOST || !target.workspaceId) throw invalidRequest("A Paseo workspace target is required.");
+            const opened = typeof body.documentId === "string" ? await service.openById(body.documentId, {}) : await service.open(typeof body.path === "string" ? body.path : "", {});
+            expiryAllowed = true;
+            const launch = await launchView(opened.documentId, target);
+            const document = privateStore.documentById(opened.documentId);
+            pullQueue.enqueue(host, { kind: "document", origin: "user", url: launch.url + (body.openThreads === true ? "#tether-threads" : ""), path: opened.path, target,
+              ...(document ? { documentId: document.id, machineId: document.machine_id } : {}) });
+            return json({ queued: true, path: opened.path });
+          }
           if (operation === "agent-chat-host") {
             pullQueue.setAgentChatHost(host, body.agentChatHost === null ? null : turnIdentifier(body.agentChatHost, "Paseo host ID"));
             return json({ updated: true });
@@ -2098,13 +2110,6 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           if (typeof body.ticket !== "string" || !body.ticket) return error("invalid_request", "A launch ticket is required.", 400);
           return json({ cancelled: discardLaunchTicket(body.ticket) });
-        }
-        if (pathname === "/control/turn/events" && request.method === "GET") {
-          const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
-          // The open stream is the adapter's lease: it holds while the stream does, with no renewal.
-          const signal = AbortSignal.any([request.signal, turnLifetime.signal]);
-          signal.addEventListener("abort", hostTurns.hold("local", hostId), { once: true });
-          return turnEventStream(signal, fn => hostTurns.subscribe(fn), () => hostTurns.snapshot("local", hostId));
         }
         if (["/control/turn/adapter", "/control/turn/status", "/control/turn/send", "/control/turn/cancel"].includes(pathname) && request.method === "POST") return json(await turnOperation(pathname.split("/").pop()!, await requestJson(request), true));
         if (pathname === "/control/turn/received" && request.method === "POST") {
