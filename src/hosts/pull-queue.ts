@@ -27,7 +27,7 @@ export class PullHostUnavailableError extends Error {
 }
 
 type Waiter = { wake: () => void; finish: () => void };
-type Channel = { intents: PullIntent[]; lastWait: number; waiting: number; waiters: Set<Waiter> };
+type Channel = { intents: PullIntent[]; lastWait: number; waiting: number; waiters: Set<Waiter>; subscribers: Set<() => void>; agentChatHost?: string };
 
 /**
  * Daemon-held open requests for hosts that cannot be driven from outside and
@@ -46,7 +46,7 @@ export class PullQueue {
 
   private channel(host: string): Channel {
     let channel = this.channels.get(host);
-    if (!channel) this.channels.set(host, channel = { intents: [], lastWait: 0, waiting: 0, waiters: new Set() });
+    if (!channel) this.channels.set(host, channel = { intents: [], lastWait: 0, waiting: 0, waiters: new Set(), subscribers: new Set() });
     return channel;
   }
 
@@ -73,13 +73,17 @@ export class PullQueue {
     const intent: PullIntent = { ...input, seq: ++this.seq, id: crypto.randomUUID(), expiresAt: this.now + this.options.ttlMs };
     channel.intents.push(intent);
     for (const waiter of [...channel.waiters]) waiter.wake();
+    for (const subscriber of [...channel.subscribers]) subscriber();
     return intent;
   }
 
   /** Signal that Folio content changed; waiting hosts refetch it. */
   folioChanged(): void {
     this.folio += 1;
-    for (const channel of this.channels.values()) for (const waiter of [...channel.waiters]) waiter.wake();
+    for (const channel of this.channels.values()) {
+      for (const waiter of [...channel.waiters]) waiter.wake();
+      for (const subscriber of [...channel.subscribers]) subscriber();
+    }
   }
 
   private batch(channel: Channel, after: number, agentChatHost?: string): PullBatch {
@@ -114,6 +118,39 @@ export class PullQueue {
       channel.waiting -= 1;
       channel.lastWait = this.now;
     }
+  }
+
+  /**
+   * A host's open connection (the Paseo plugin's event stream): it listens for as long as it stays subscribed, and
+   * `listener` runs on each new intent and Folio change. The connection reads what changed with `current`.
+   */
+  subscribe(host: string, listener: () => void): () => void {
+    const channel = this.channel(host);
+    channel.waiting += 1;
+    channel.subscribers.add(listener);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      channel.subscribers.delete(listener);
+      channel.waiting -= 1;
+      channel.lastWait = this.now;
+    };
+  }
+
+  /** What a subscribed host has to carry out: every pending intent, the Folio version, and agent-chat intents while it shows a chat. */
+  current(host: string): PullBatch {
+    const channel = this.channel(host);
+    return this.batch(channel, 0, channel.agentChatHost);
+  }
+
+  /** A subscribed host shows an agent chat on `agentChatHost`, or none: it receives agent-chat intents only meanwhile. */
+  setAgentChatHost(host: string, agentChatHost: string | null): void {
+    const channel = this.channel(host);
+    if (channel.agentChatHost) this.agentChatHosts.delete(JSON.stringify([host, channel.agentChatHost]));
+    channel.agentChatHost = agentChatHost ?? undefined;
+    if (agentChatHost) this.agentChatHosts.set(JSON.stringify([host, agentChatHost]), Number.POSITIVE_INFINITY);
+    for (const subscriber of [...channel.subscribers]) subscriber();
   }
 
   ack(host: string, ids: string[]): number {

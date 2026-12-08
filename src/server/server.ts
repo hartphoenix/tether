@@ -66,6 +66,8 @@ import { HostGateway } from "../hosts/host-gateway";
 import { PullQueue } from "../hosts/pull-queue";
 import { waitInstruction } from "../hosts/routes/pull";
 import { PASEO_HOST, PaseoHostAdapter } from "../hosts/paseo";
+import { paseoEventStream } from "./paseo-events";
+import { PASEO_PLUGIN_RELOAD, PASEO_PLUGIN_VERSION } from "../../integrations/paseo/shared/plugin-version";
 import { registerTurnRoutes, sessionRequirements, type TurnRouteOptions } from "../hosts/routes/registration";
 import { LOCAL_HOSTS, isLocalHost, isSessionIdentity } from "../hosts/routes/local";
 import { checkAccounts, type AccountCheck } from "./account-check";
@@ -2020,6 +2022,30 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const body = await requestJson(request);
           return json(localTurns.redeemRequest(body.ticket, body.kind));
         }
+        if (pathname === `/control/hosts/${PASEO_HOST}/events` && request.method === "GET") {
+          // The plugin and the service ship together: an older plugin is told to reload, as the CLI tells it.
+          if (url.searchParams.get("plugin") !== PASEO_PLUGIN_VERSION) return error("usage", PASEO_PLUGIN_RELOAD, 409);
+          const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
+          expiryAllowed = true;
+          // The open stream holds the Go adapter's lease once it takes one, with no renewal, as its own stream did.
+          let held: { token: string; release: () => void } | undefined;
+          const hold = () => {
+            const token = hostTurns.leaseToken("local", hostId);
+            if (token === held?.token) return;
+            held?.release();
+            held = token ? { token, release: hostTurns.hold("local", hostId) } : undefined;
+          };
+          return paseoEventStream({
+            signal: AbortSignal.any([request.signal, turnLifetime.signal]),
+            sources: [
+              { event: "turns", subscribe: send => hostTurns.subscribe(send), value: () => hostTurns.snapshot("local", hostId) },
+              { event: "host", subscribe: send => pullQueue.subscribe(PASEO_HOST, send), value: () => ({ ...pullQueue.current(PASEO_HOST), instanceId, goAgents: paseoGoAgents() }) },
+            ],
+            chat: send => chatStore.subscribe(send),
+            changed: hold,
+            closed: () => { held?.release(); held = undefined; },
+          });
+        }
         if (pathname.startsWith("/control/hosts/") && request.method === "POST") {
           const [host, operation] = pathname.slice("/control/hosts/".length).split("/");
           if (host !== PASEO_HOST) return error("not_found", "Unknown pull host.", 404);
@@ -2051,6 +2077,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
             if (![after, folio, timeoutMs].every(Number.isFinite)) throw invalidRequest("Invalid wait cursor.");
             expiryAllowed = true;
             return json({ ...await pullQueue.wait(host, after, folio, timeoutMs, request.signal, body.agentChatHost === undefined ? undefined : turnIdentifier(body.agentChatHost, "Paseo host ID")), instanceId, goAgents: paseoGoAgents() });
+          }
+          if (operation === "agent-chat-host") {
+            pullQueue.setAgentChatHost(host, body.agentChatHost === null ? null : turnIdentifier(body.agentChatHost, "Paseo host ID"));
+            return json({ updated: true });
           }
           if (operation === "ack") {
             if (!Array.isArray(body.ids) || !body.ids.every(id => typeof id === "string")) throw invalidRequest("Intent ids are required.");

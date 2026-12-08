@@ -317,6 +317,11 @@ export class HostTurns {
    * An out-of-process adapter's open event stream holds its lease for as long as it stays open; call the returned function when
    * it closes. A lease granted within the last 45 seconds outlives the close, so an adapter reconnecting does not lose the one it just took.
    */
+  /** The live lease's token for this host, if any: an event stream holds the lease it finds, and the next when it changes. */
+  leaseToken(owner: string, hostId: string): string | undefined {
+    const lease = this.leases.get(key(owner, hostId));
+    return this.live(lease) ? lease.token : undefined;
+  }
   hold(owner: string, hostId: string): () => void {
     const id = key(owner, hostId), lease = this.leases.get(id);
     if (!this.live(lease)) return () => {};

@@ -57,23 +57,7 @@ export function childEnvironment(profile: string, overrides: Record<string, stri
   return env;
 }
 
-const timedOut = "Tether timed out. The command may already have completed; check its result before retrying.";
 
-const messages: Record<string, string> = {
-  daemon_stopped: "Tether is stopped. Choose Start Tether in Tether's Folio to start it.",
-  profile_missing: "This Tether profile's folder is missing. Choose Start Tether in Tether's Folio to create it.",
-  chat_state: "Annotation state changed. Refresh annotations before retrying.",
-  usage: "This Tether command is unsupported. Update Tether and reload the plugin.",
-  host_not_connected: "Paseo is not connected to Tether. Reopen Folio and try again.",
-  daemon_unreachable: "Tether could not be reached. Check the connection in plugin settings.",
-  daemon_start_timeout: "Tether did not become ready in time. Check daemon status before retrying.",
-  file_not_found: "The document could not be found. Check its location.",
-  path_not_found: "The document could not be found. Check its location.",
-  permission_denied: "Tether cannot access this document. Check file permissions.",
-  tether_failed: "Tether could not complete the command. Check daemon status and plugin settings.",
-  // The CLI's own request to the service timed out or was cut off.
-  transport_unavailable: timedOut,
-};
 
 export type RunnerOptions = {
   binary: () => string;
@@ -161,8 +145,7 @@ export function createTetherRunner(options: RunnerOptions): TetherRunner {
             if (!envelope || envelope.protocol !== 1 || typeof envelope.ok !== "boolean") throw new Error();
             if (envelope.ok && status === 0) settle(undefined, envelope.data);
             else {
-              const code = typeof envelope.error?.code === "string" && Object.hasOwn(messages, envelope.error.code) ? envelope.error.code : "tether_failed";
-              settle(new TetherError(code, code === "usage" && envelope.error.message === PASEO_PLUGIN_RELOAD ? PASEO_PLUGIN_RELOAD : messages[code]!));
+              settle(tetherError(envelope.error?.code, envelope.error?.message));
             }
           } catch { settle(new TetherError("tether_output_invalid", "Tether returned an invalid response. Check the configured command and version.")); }
         });
