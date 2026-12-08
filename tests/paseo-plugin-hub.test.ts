@@ -506,18 +506,17 @@ test('a batch that fails is retried with growing waits, stops after five minutes
     const attempts = tether.calls.length;
     await settle();
     expect(tether.calls.length).toBe(attempts);
-    // The stream stays healthy, so a person's Reconnect carries out the abandoned batch again, without the connection.
+    // A person's Reconnect carries out the abandoned batch again, and restarts the connection too.
     failing = false;
     expect(hub.reconnect()).toBe(true);
     await settle();
-    expect(tether.state.reconnects).toBe(0);
-    expect((await hub.pump(-1, false)).status).toEqual({ connected: true, tether: 'daemon', error: null });
-    // With nothing abandoned, Reconnect goes to the connection.
-    hub.reconnect();
     expect(tether.state.reconnects).toBe(1);
+    expect((await hub.pump(-1, false)).status).toEqual({ connected: true, tether: 'daemon', error: null });
+    hub.reconnect();
+    expect(tether.state.reconnects).toBe(2);
     hub.stop();
     expect(hub.reconnect()).toBe(false);
-    expect(tether.state.reconnects).toBe(1);
+    expect(tether.state.reconnects).toBe(2);
   } finally { hub.stop(); }
 });
 
