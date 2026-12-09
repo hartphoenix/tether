@@ -42,7 +42,10 @@ function launchctl(config: TetherConfig, loaded: Set<string>) {
   return { command, calls };
 }
 
-test("a service started by launchd records its job; one started otherwise records nothing", async () => {
+/** Tests that need a recorded launchd job, which only macOS records (`recordLaunchdJob` is a no-op elsewhere). */
+const launchdOnly = test.skipIf(process.platform !== "darwin");
+
+launchdOnly("a service started by launchd records its job; one started otherwise records nothing", async () => {
   const { config, label } = await scratch();
   expect(currentLaunchdLabel({ XPC_SERVICE_NAME: label })).toBe(label);
   for (const other of ["0", "application.com.apple.Terminal.12345", undefined]) expect(currentLaunchdLabel({ XPC_SERVICE_NAME: other })).toBeUndefined();
@@ -52,7 +55,7 @@ test("a service started by launchd records its job; one started otherwise record
   expect(JSON.parse(await readFile(join(config.configDir, "launchd-job.json"), "utf8"))).toEqual({ label });
 });
 
-test("start goes through launchd for a recorded job, so launchd owns the service it starts", async () => {
+launchdOnly("start goes through launchd for a recorded job, so launchd owns the service it starts", async () => {
   const { config, label } = await scratch();
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
   const fake = launchctl(config, new Set([label]));
@@ -63,7 +66,7 @@ test("start goes through launchd for a recorded job, so launchd owns the service
   expect(await statusDaemon(config)).toMatchObject({ running: true, quit: false });
 });
 
-test("restart stops the service and has launchd start the job again, ending any process it still runs", async () => {
+launchdOnly("restart stops the service and has launchd start the job again, ending any process it still runs", async () => {
   const { config, label } = await scratch();
   const first = await serve(config);
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
@@ -74,7 +77,7 @@ test("restart stops the service and has launchd start the job again, ending any 
   expect(restarted.pid).toBe(process.pid);
 });
 
-test("a job launchd no longer knows is bootstrapped from its plist, else dropped, so a start is a plain one", async () => {
+launchdOnly("a job launchd no longer knows is bootstrapped from its plist, else dropped, so a start is a plain one", async () => {
   const { config, label, home } = await scratch();
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
   const calls: string[][] = [];
@@ -123,7 +126,7 @@ test("a source-checkout service is taken by its profile's label only for that pr
   expect((await launchdJob(usual, { command: source(usual), uid: 501 }))?.label).toBe(sourceServiceLabel(usual));
 });
 
-test("the service's own Restart and an update's relaunch go through launchd when it is a job, detached only without one", async () => {
+launchdOnly("the service's own Restart and an update's relaunch go through launchd when it is a job, detached only without one", async () => {
   const { config, label } = await scratch();
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
   const calls: string[][] = [];
@@ -143,7 +146,7 @@ test("the service's own Restart and an update's relaunch go through launchd when
   expect(detached).toBe(2);
 });
 
-test("a client that finds the service down during a restart joins launchd's start: one instance, nothing detached", async () => {
+launchdOnly("a client that finds the service down during a restart joins launchd's start: one instance, nothing detached", async () => {
   const { config, label } = await scratch();
   let current: TetherDaemon | undefined;
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });
@@ -172,7 +175,7 @@ test("a client that finds the service down during a restart joins launchd's star
   expect((await discoverDaemon(config))!.instanceId).toBe(restarted.instanceId);
 });
 
-test("restarting launchd's own process is launchd's kickstart -k alone, with no gap for another start", async () => {
+launchdOnly("restarting launchd's own process is launchd's kickstart -k alone, with no gap for another start", async () => {
   const { config, label } = await scratch();
   const first = await serve(config);
   await recordLaunchdJob(config, { XPC_SERVICE_NAME: label });

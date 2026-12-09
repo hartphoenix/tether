@@ -169,7 +169,7 @@ try {
   await ready.click();
   const underway = page.locator('.wm-turn-agent[data-state="underway"]');
   await underway.waitFor({ state: "attached" });
-  const stream = await fetch(`${origin}/control/hosts/paseo/events?hostId=${hostId}&plugin=${PASEO_PLUGIN_VERSION}`, { headers: authorization, signal: AbortSignal.timeout(10_000) });
+  const stream = await fetch(`${origin}/control/hosts/paseo/events?hostId=${hostId}&plugin=${PASEO_PLUGIN_VERSION}&instance=${crypto.randomUUID()}`, { headers: authorization, signal: AbortSignal.timeout(10_000) });
   assert(stream.ok && stream.body, "The test host could not read its turn stream");
   const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
   let frame = "";
