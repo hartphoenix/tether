@@ -47,9 +47,9 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   // Every version from the minimum installs with a note unless it is a tested one; only a known older version is refused.
   for (const version of ["0.16.0", "0.18.1", "0.19.0", "1.0.0-beta.1", null]) {
     plugins = [];
-    expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.18.2 and 0.19.1") });
+    expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.18.2, 0.19.1 and 0.20.2") });
   }
-  for (const version of ["0.18.2", "0.19.1"]) {
+  for (const version of ["0.18.2", "0.19.1", "0.20.2"]) {
     plugins = [];
     expect(await setupPaseo({ ...host, version }, options)).not.toHaveProperty("note");
   }
