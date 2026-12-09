@@ -12,8 +12,8 @@ import type { TetherConfig } from "../server/config";
 /** The plugin needs Paseo 0.11.2 APIs and is tested on these releases. Any later release installs; Tether never sets an upper bound. */
 /** Paseo 0.16.0 brought plugin subscriptions, which the plugin uses to push to its views (requirement change 38). */
 export const MINIMUM_PASEO_VERSION = "0.16.0";
-export const TESTED_PASEO_VERSIONS = ["0.18.2", "0.19.1"];
-const testedPaseo = TESTED_PASEO_VERSIONS.join(" and ");
+export const TESTED_PASEO_VERSIONS = ["0.18.2", "0.19.1", "0.20.2"];
+const testedPaseo = `${TESTED_PASEO_VERSIONS.slice(0, -1).join(", ")} and ${TESTED_PASEO_VERSIONS.at(-1)}`;
 
 type Plugin = { id: string; path: string; enabled: boolean; status: string };
 export type PaseoSetupOptions = { root?: string; home?: string; run?: typeof hostCommand };

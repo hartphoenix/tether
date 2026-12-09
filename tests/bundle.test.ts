@@ -90,7 +90,7 @@ test("setup adds Paseo's plugin only while Paseo runs, names the fix when it doe
     const paseo = async () => (await reconcileBundle(f.config, "setup", options)).outcomes.find(outcome => outcome.part === "paseo_plugin");
     expect(await paseo()).toEqual({ part: "paseo_plugin", state: "failed", message: `Paseo: Couldn't reach Paseo; it may not be running. Open Paseo, then run ${tetherCommand("setup")} again.` });
     await writeFile(join(bin, "running"), "");
-    expect(await paseo()).toMatchObject({ state: "changed", message: "Added the Tether plugin to Paseo. Tested with Paseo 0.18.2 and 0.19.1; detected 0.19.0. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether." });
+    expect(await paseo()).toMatchObject({ state: "changed", message: "Added the Tether plugin to Paseo. Tested with Paseo 0.18.2, 0.19.1 and 0.20.2; detected 0.19.0. If a Paseo change breaks panels, turn off custom Tether panels in Settings → Tether." });
     expect(await paseo()).toMatchObject({ state: "ok" });
   } finally {
     if (paseoHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = paseoHome;
