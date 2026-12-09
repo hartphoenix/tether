@@ -11,8 +11,8 @@ import { localDay } from "../src/server/updates";
 const repo = resolve(import.meta.dir, "..");
 const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin";
 const baselineVersion = "0.1.5";
-// Test label for the signed update fixture. The release version is decided at the publish stop.
-const candidateVersion = "0.2.0";
+// The signed update fixture carries the version the tree declares.
+const candidateVersion: string = (await Bun.file(join(repo, "package.json")).json()).version;
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 type Options = { cwd?: string; env?: NodeJS.ProcessEnv; exit?: number };
@@ -126,7 +126,7 @@ async function checkFresh(pkg: Package, fresh: Install, partial: Install) {
     await writeFile(settings, JSON.stringify(initialSettings));
     const { differences } = (await doctor()).bundle;
     assert.deepEqual(differences.map(part => [part.part, part.state]), [["claude_permission", "missing"]]);
-    assert.match(differences[0]!.message, /Run \/.*\/bin\/tether setup to fix it\./);
+    assert.match(differences[0]!.message, /Run \S.*\/bin\/tether'? setup to fix it\./);
     await fresh.cli("setup");
     assert.deepEqual(await json(settings), expectedSettings);
     assert.deepEqual((await doctor()).bundle.differences, []);
@@ -232,7 +232,9 @@ async function checkUpdate(baseline: Package, update: Install) {
     assert.equal(setupNotice?.summary, "Tether updated, but couldn't add its plugin to Codex.");
     // The release's own path, through `current`, so it stays valid after later updates.
     const guide = join(await realpath(update.env.TETHER_INSTALL_DIR), "current/docs/guide/agent-setup.md");
-    assert(setupNotice.prompt.includes(`Read ${guide}, then run \`tether setup\`.`), setupNotice.prompt);
+    // Commands are written in full (or ~-relative, quoted if needed) so they run without `tether` on PATH.
+    assert(setupNotice.prompt.includes(`Read ${guide}, then run \``), setupNotice.prompt);
+    assert.match(setupNotice.prompt, /, then run `[^`]*\/bin\/tether'? setup`\./);
     assert.match(await readFile(guide, "utf8"), /^# Agent setup/);
 
     // Codex accepts the plugin now. After `tether setup`, doctor finds nothing missing; the update's report follows
@@ -245,7 +247,7 @@ async function checkUpdate(baseline: Package, update: Install) {
     const doctor = await update.cli<Doctor & { storeUpgrade: Upgrade; report: string[] }>("doctor");
     assert.deepEqual(doctor.storeUpgrade, upgrade);
     assert.deepEqual(doctor.bundle.differences, []);
-    assert(setupNotice.prompt.endsWith("You're done when `tether doctor` says everything Tether installs is in place."));
+    assert.match(setupNotice.prompt, /You're done when `[^`]*\/bin\/tether'? doctor` says everything Tether installs is in place\.$/);
     assert(doctor.report.includes("Everything Tether installs is in place."));
     const history = doctor.report.indexOf(`On ${localDay(upgrade.at)}, the update from the earlier version did this (history, not the current state):`);
     assert.deepEqual(doctor.report.slice(history + 1), upgrade.report.map(line => `  ${line}`));
