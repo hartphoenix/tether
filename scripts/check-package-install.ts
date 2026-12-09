@@ -126,7 +126,7 @@ async function checkFresh(pkg: Package, fresh: Install, partial: Install) {
     await writeFile(settings, JSON.stringify(initialSettings));
     const { differences } = (await doctor()).bundle;
     assert.deepEqual(differences.map(part => [part.part, part.state]), [["claude_permission", "missing"]]);
-    assert.match(differences[0]!.message, /Run tether setup/);
+    assert.match(differences[0]!.message, /Run \/.*\/bin\/tether setup to fix it\./);
     await fresh.cli("setup");
     assert.deepEqual(await json(settings), expectedSettings);
     assert.deepEqual((await doctor()).bundle.differences, []);

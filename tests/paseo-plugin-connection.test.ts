@@ -8,7 +8,7 @@ import { Hub } from "../integrations/paseo/server/hub";
 import { runChat } from "../integrations/paseo/chat/server";
 import { PASEO_PLUGIN_RELOAD, PASEO_PLUGIN_VERSION } from "../integrations/paseo/shared/plugin-version";
 import { createDaemon } from "../src/server/server";
-import { resolveConfig } from "../src/server/config";
+import { readControlToken, resolveConfig } from "../src/server/config";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
@@ -222,7 +222,10 @@ test("the service's stream refuses another plugin version, pushes opens and the 
   cleanup.push(() => daemon.stop());
   await daemon.ready;
   const credential = process.platform === "linux" ? { credentialPath: config.controlPath } : {};
-  const old = await fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=host&plugin=2`);
+  // Where the service checks no account (Linux), every control request carries its token, as the plugin's does.
+  const token = await readControlToken(config);
+  const authorization: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+  const old = await fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=host&plugin=2`, { headers: authorization });
   expect(old.status).toBe(409);
   expect((await old.json() as any).error).toMatchObject({ code: "usage", message: PASEO_PLUGIN_RELOAD });
 
@@ -321,7 +324,9 @@ test("two plugin instances on one service each keep their own agent-chat host, w
   expect(a.announced).toEqual(["host-a"]);
   expect(b.announced).toEqual(["host-b"]);
   // Opening the stream from a page is refused.
-  const stream = (headers: Record<string, string>) => fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=x&plugin=${PASEO_PLUGIN_VERSION}&instance=page`, { headers });
+  // With the token where the service needs one (Linux), so the refusals below are the page checks, not the token gate.
+  const token = await readControlToken(config);
+  const stream = (headers: Record<string, string>) => fetch(`${daemon.origin}/control/hosts/paseo/events?hostId=x&plugin=${PASEO_PLUGIN_VERSION}&instance=page`, { headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) } });
   for (const headers of [{ origin: "https://example.com" }, { origin: daemon.origin }, { "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }] as Record<string, string>[]) expect((await stream(headers)).status).toBe(403);
   for (const headers of [{ "sec-fetch-site": "none" }, { "sec-fetch-site": "same-origin" }]) {
     const allowed = await stream(headers);
