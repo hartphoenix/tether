@@ -48,7 +48,7 @@ import { anchorForQuote } from "./quote-anchor";
 import { AgentReads, NO_SUCH_THREAD, REPEAT_WINDOW_MS } from "../documents/agent-reads";
 import { INPUT_LIMITS, invalidRequest, validateControlInput } from "../shared/control-input";
 import { checkArguments, verbRoute, type Verb } from "../shared/operations";
-import { EDIT_DIRECTLY, ISSUED_AGENT, REPEATED, SHORTCUTS_NOT_UPDATED, UNSEEN, joinNews, renamedByHuman } from "./agent-news";
+import { EDIT_DIRECTLY, ISSUED_AGENT, REPEATED, SHORTCUTS_NOT_UPDATED, UNSEEN, joinNews, noted, renamedByHuman, replied } from "./agent-news";
 import { AnnotationLedgerError, bodyRevision } from "../core/index";
 import { PrivateStoreConflictError, PrivateStoreDocumentNotFoundError } from "../storage/private-store";
 import type { FolioPageOptions } from "../web/folio-options";
@@ -1313,7 +1313,8 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
         messages = agentReads.unseen(document, saved.mutation.appliedEventId!);
       }
       if (body.resolve) await appendReview(documentId, { actor, threadId }, "resolve");
-      return { thread: threadId, ...(messages.length ? { news: UNSEEN, messages } : {}) };
+      const done = replied(threadId, { body: body.body !== undefined, resolve: Boolean(body.resolve), reopen: Boolean(body.reopen) });
+      return { thread: threadId, ...(messages.length ? { news: `${done} ${UNSEEN}`, messages } : { news: done }) };
     }).catch(cause => {
       throw cause instanceof AnnotationLedgerError && cause.code === "missing-thread" ? new AnnotationLedgerError("missing-thread", NO_SUCH_THREAD) : cause;
     }),
@@ -1321,9 +1322,9 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
       const doc = await service.read(documentId), actor = body.actor as string;
       const anchor = anchorForQuote(doc.body, body.quote, doc.bodyRevision, { prefix: body.prefix, suffix: body.suffix });
       const repeat = !isHumanId(actor) && agentReads.repeatedNote({ documentId }, actor, anchor, body.body, doc.body, now() - REPEAT_WINDOW_MS);
-      if (repeat) return { news: REPEATED.note, thread: repeat };
+      if (repeat) return { news: REPEATED.note(repeat), thread: repeat };
       const saved = await appendReview(documentId, { actor, body: body.body, anchor, expectedBodyRevision: doc.bodyRevision }, "note");
-      return { thread: saved.mutation.appliedEventId };
+      return { news: noted(saved.mutation.appliedEventId!), thread: saved.mutation.appliedEventId };
     }),
     acknowledge: async body => {
       const { documentId } = await controlDocument(body);

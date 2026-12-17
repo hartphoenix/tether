@@ -129,7 +129,7 @@ test('CLI notes resolve repeats in one call and keep the body bytes', async () =
       expect(thread).toMatchObject({ quote: 'shared phrase' });
       expect(thread).not.toHaveProperty('orphaned');
       // The same note again is recognized, not applied twice.
-      expect((await run(note(context, 'shared phrase', `Note ${index}`))).output).toStartWith("Your earlier identical note landed; this one wasn't applied.");
+      expect((await run(note(context, 'shared phrase', `Note ${index}`))).output).toStartWith(`Your earlier identical note landed as thread ${(result.response as any).data.thread}; this one wasn't applied.`);
     }
     const ambiguous = await run(note());
     expect(ambiguous.response).toMatchObject({ ok: false, error: { code: 'quote_ambiguous', details: { candidates: [{ prefix: expect.any(String), suffix: expect.any(String) }, { prefix: expect.any(String), suffix: expect.any(String) }] } } });

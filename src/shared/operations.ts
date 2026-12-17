@@ -205,7 +205,7 @@ const newsFields = ["agent", "news", "messages", "review"] as const;
 
 /**
  * What the agent is shown of a verb's result: a read's data, whole; a change's news, as its
- * sentence when that is all, as an object when it carries data, or nothing for `ok`.
+ * sentence when that is all, as an object when it carries data, or nothing, which both surfaces print as `ok`.
  */
 export function agentView(item: Verb, result: unknown): { text: string } | { data: Record<string, unknown> } | undefined {
   const value = result && typeof result === "object" ? result as Record<string, unknown> : {};

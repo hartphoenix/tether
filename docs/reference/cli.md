@@ -31,7 +31,7 @@ tether wait <doc> [--after <c>] [--timeout <s>]
 
 `<doc>` is a Markdown path or `id:UUID`, including the ID in a Go message. `--body-file` reads the text from a file, or from stdin for `-`. `review`, `reply`, `note` and `add` take `--name`, the agent's name (see [Agent identity](#agent-identity)). Every command takes `--agent`, only when Tether issued the agent an ID, and `--json`.
 
-**What a command prints.** A read (`review`, `thread`, `wait`) prints its data as JSON. A change prints its news and nothing else: one sentence, or JSON when it carries data, such as the ID Tether issued the agent as `agent` or the messages a reply's author hadn't seen. A change with no news prints nothing. `--json` prints the whole result instead, in the protocol envelope described in [protocol details](protocol.md#responses-and-diagnostics).
+**What a command prints.** A read (`review`, `thread`, `wait`) prints its data as JSON. A change prints its news and nothing else: one sentence, or JSON when it carries data, such as the ID Tether issued the agent as `agent` or the messages a reply's author hadn't seen. A reply or note confirms itself, naming its thread: «Replied in thread ID and resolved it.», «Started thread ID.». Any other change with no news prints `ok`. `--json` prints the whole result instead, in the protocol envelope described in [protocol details](protocol.md#responses-and-diagnostics).
 
 **Refusals.** A refusal means nothing was applied. It prints `{"error": {"code", "message"}}`, and its message names what fixes it: the arguments the command takes, `tether --help` for an unknown command, or the command to run. A removed command or tool is refused with the one that replaces it; a removed or unknown command's refusal, like any command's outside this section, also carries `details.outcome` and `details.retrySafe` (see [protocol details](protocol.md#responses-and-diagnostics)). An agent command's refusal carries `details` only when they help, such as the `candidates` for a quote that repeats. It says whether anything applied only when a change partly applied or its outcome is uncertain. Exit status is 2 for a usage refusal and 1 otherwise.
 
@@ -64,7 +64,7 @@ A reply acknowledges its thread as far as Tether had shown it to the agent. A me
 
 When a Go's turn ends, Tether acknowledges what the Go carried. After a review the agent started itself, `acknowledge` records the changes it showed and the threads it didn't reply to: it acknowledges the last review Tether showed the agent, and the threads it read whole with `thread`. The [protocol reference](protocol.md#acknowledging) gives the rules.
 
-**A repeat is applied once.** A reply repeated by the same agent, in the same thread, with the same text, within ten minutes, isn't applied again; neither is a note repeated on the same passage with the same text. The repeat succeeds and prints «Your earlier identical reply landed; this one wasn't applied.» (or «note»). There are no operation IDs.
+**A repeat is applied once.** A reply repeated by the same agent, in the same thread, with the same text, within ten minutes, isn't applied again; neither is a note repeated on the same passage with the same text. The repeat succeeds and prints «Your earlier identical reply landed; this one wasn't applied.», or for a note «Your earlier identical note landed as thread ID; this one wasn't applied.». There are no operation IDs.
 
 Acknowledgement records what the agent has reviewed. Resolution records whether the human still needs to read or act on a thread.
 

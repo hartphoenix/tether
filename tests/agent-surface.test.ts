@@ -125,12 +125,12 @@ test("no refusal carries outcome, retry advice, diagnostics or an HTTP status", 
   expect(refusals[1].error.details.candidates.length).toBe(2);
 });
 
-test("a CLI change prints nothing, --json prints its details, and a read prints its data without an envelope", async () => {
+test("a CLI change prints what it did, --json prints its details, and a read prints its data without an envelope", async () => {
   const f = await fixture();
   const thread = await humanNote(f, "unique passage", "Question?");
   await f.cli(["review", f.path, "--name", "Builder"]);
   const reply = await f.cli(["reply", f.path, thread, "--body", "Answer."]);
-  expect(reply.output).toBe("");
+  expect(reply.output).toBe(`Replied in thread ${thread}.`);
   const detailed = await f.cli(["reply", f.path, thread, "--body", "More.", "--json"]);
   expect(detailed.output).toBeUndefined();
   expect(detailed.response).toMatchObject({ protocol: 1, ok: true, command: "reply", data: { thread } });
@@ -147,12 +147,12 @@ test("reply with resolve is one call and one result", async () => {
   const thread = await humanNote(f, "unique passage", "Done?");
   await f.tool("review", { doc: f.path, name: "Closer" });
   const result = await f.tool("reply", { doc: f.path, thread, body: "Yes, done.", resolve: true });
-  expect(result).toEqual({ isError: false, text: "ok" });
+  expect(result).toEqual({ isError: false, text: `Replied in thread ${thread} and resolved it.` });
   const read = f.data((await f.tool("thread", { doc: f.path, thread })).text);
   expect(read.status).toBe("resolved");
   expect(read.messages.at(-1)).toEqual({ author: "Closer", body: "Yes, done." });
   // reopen without a body, then resolve without one.
-  expect((await f.tool("reply", { doc: f.path, thread, reopen: true })).text).toBe("ok");
+  expect((await f.tool("reply", { doc: f.path, thread, reopen: true })).text).toBe(`Reopened thread ${thread}.`);
   expect(f.data((await f.tool("thread", { doc: f.path, thread })).text)).not.toHaveProperty("status");
   expect(f.data((await f.tool("reply", { doc: f.path, thread })).text).error.message).toBe("reply needs body, resolve or reopen.");
 });
@@ -161,7 +161,7 @@ test("a repeated reply and note apply once and say so; after ten minutes a repea
   const f = await fixture();
   const thread = await humanNote(f, "unique passage", "Question?");
   await f.tool("review", { doc: f.path, name: "Repeater" });
-  expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).toBe("ok");
+  expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).toBe(`Replied in thread ${thread}.`);
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).toBe("Your earlier identical reply landed; this one wasn't applied.");
   expect((await f.cli(["reply", f.path, thread, "--body", "Same words."], "codex-2")).output).toBe("Your earlier identical reply landed; this one wasn't applied.");
   const replies = () => (f.store().db.query("SELECT COUNT(*) AS n FROM annotation_events WHERE type='reply' AND body='Same words.'").get() as { n: number }).n;
@@ -170,10 +170,11 @@ test("a repeated reply and note apply once and say so; after ten minutes a repea
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." }, "codex-3")).text).not.toContain("wasn't applied");
   expect(replies()).toBe(2);
 
-  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
-  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("Your earlier identical note landed; this one wasn't applied.");
+  const noted = (await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text;
+  const first = noted.match(/^Started thread (\S+)\.$/)![1];
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe(`Your earlier identical note landed as thread ${first}; this one wasn't applied.`);
   // The same text on another passage is a new note.
-  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " here.", body: "Why twice?" })).text).toBe("ok");
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " here.", body: "Why twice?" })).text).toMatch(/^Started thread /);
   const notes = () => (f.store().db.query("SELECT COUNT(*) AS n FROM annotation_events WHERE type='note' AND body='Why twice?'").get() as { n: number }).n;
   expect(notes()).toBe(2);
 
@@ -181,7 +182,7 @@ test("a repeated reply and note apply once and say so; after ten minutes a repea
   f.store().db.query("UPDATE annotation_events SET created_at=? WHERE body IN ('Same words.', 'Why twice?')").run(earlier);
   // The other agent's reply comes back as unseen news; this one applies.
   expect((await f.tool("reply", { doc: f.path, thread, body: "Same words." })).text).not.toContain("wasn't applied");
-  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toBe("ok");
+  expect((await f.tool("note", { doc: f.path, quote: "Repeat", suffix: " there.", body: "Why twice?" })).text).toMatch(/^Started thread /);
   expect(replies()).toBe(3);
   expect(notes()).toBe(3);
 });
@@ -200,7 +201,7 @@ test("a message first read through thread and then replied to is acknowledged; o
   await f.cli(["reply", f.path, thread, "--body", "Third, after the read.", "--name", "human"], null);
   const reply = await f.tool("reply", { doc: f.path, thread, body: "Answering what I read." });
   // The message thread didn't return comes back with the reply, and stays new.
-  expect(f.data(reply.text)).toEqual({ news: "The thread had messages you hadn't seen; they're in `messages`.", messages: [{ author: "you", body: "Third, after the read." }] });
+  expect(f.data(reply.text)).toEqual({ news: `Replied in thread ${thread}. The thread had messages you hadn't seen; they're in \`messages\`.`, messages: [{ author: "you", body: "Third, after the read." }] });
   const review = f.data((await f.tool("review", { doc: f.path })).text);
   expect(review.threads.map((item: { id: string }) => item.id).sort()).toEqual([thread, other].sort());
   const again = review.threads.find((item: { id: string }) => item.id === thread);

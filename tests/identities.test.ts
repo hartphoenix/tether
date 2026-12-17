@@ -174,7 +174,7 @@ test("agents sign with their IDs; review and acknowledgement key on the ID; a hu
   const renamed = await (await api("api/identities/rename", { method: "POST", body: JSON.stringify({ id: "claude:session-a", name: "Security sweep" }) })).json() as { identity: { name: string } };
   expect(renamed.identity.name).toBe("Security sweep");
   const reply = await cli(["reply", path, note.data.thread, "--name", "Reviewer", "--body", "More."], agentA);
-  expect(reply.data.news).toBe('The human named you "Security sweep"; Tether shows that name instead of yours.');
+  expect(reply.data.news).toBe(`Replied in thread ${note.data.thread}. ` + 'The human named you "Security sweep"; Tether shows that name instead of yours.');
   expect((await (await api("api/identities?ids=claude%3Asession-a")).json() as { identities: Array<{ name: string }> }).identities[0]!.name).toBe("Security sweep");
   // The human's own CLI notes stay the human's.
   expect((await cli(["note", path, "--name", "human", "--quote", "unique passage", "--body", "From Hart."], agentA)).ok).toBe(true);
