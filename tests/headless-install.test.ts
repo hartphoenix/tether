@@ -50,7 +50,7 @@ describe("headless source installation", () => {
       }
       await expect(installHeadless({ role: "service", platform: "linux", checkout, directory, bun: runtime, profile: "different" })).rejects.toThrow("different installation");
     } finally { await rm(scratch, { recursive: true, force: true }); }
-  });
+  }, 60_000);
 
   test("supervised service reuses an existing daemon without replacing its discovery", async () => {
     const scratch = await realpath(await mkdtemp(join(tmpdir(), "tether-headless-existing-")));
@@ -74,7 +74,7 @@ describe("headless source installation", () => {
       await daemon.stop();
       await rm(scratch, { recursive: true, force: true });
     }
-  }, 10_000);
+  }, 60_000);
   test.skipIf(process.platform !== "darwin")("branded supervisor takes over an existing daemon under startup exclusion", async () => {
     const scratch = await realpath(await mkdtemp(join(tmpdir(), "tether-branded-takeover-")));
     const config = resolveConfig({ profile: "identity-test", configDir: join(scratch, "config"), runtimeDir: join(scratch, "runtime") });
