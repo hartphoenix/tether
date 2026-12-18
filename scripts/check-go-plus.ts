@@ -88,10 +88,12 @@ try {
     await plus.waitFor();
     await page.waitForTimeout(500); // The drawer's opening motion.
     const shot = (state: string) => screenshots && `${join(screenshots, `${engine}-${scale}x-${scheme}-${state}.png`)}`;
+    // macOS WebKit tabs past buttons unless Keyboard navigation is on, as on a fresh CI runner; Option-Tab reaches them either way.
+    const tab = engine === "webkit" ? "Alt+Tab" : "Tab";
     const states: [string, () => Promise<void>, () => Promise<void>][] = [
       ["rest", async () => {}, async () => {}],
       ["hover", async () => { await plus.hover(); await page.waitForTimeout(250); }, async () => { await page.mouse.move(5, 5); await page.waitForTimeout(250); }],
-      ["focus", async () => { await go.focus(); await page.keyboard.press("Tab"); await page.waitForTimeout(250); assert(await plus.evaluate(element => element.matches(":focus-visible")), "the «+» shows its focus ring"); }, async () => { await plus.blur(); }],
+      ["focus", async () => { await go.focus(); await page.keyboard.press(tab); await page.waitForTimeout(250); assert(await plus.evaluate(element => element.matches(":focus-visible")), "the «+» shows its focus ring"); }, async () => { await plus.blur(); }],
       ["pressed", async () => { await plus.hover(); await page.mouse.down(); await page.waitForTimeout(250); }, async () => { await page.mouse.move(5, 5); await page.mouse.up(); await page.keyboard.press("Escape"); await page.waitForTimeout(250); }],
     ];
     // The circle sits on the Go button's bottom-right corner, as far in from its right edge as from its bottom.
