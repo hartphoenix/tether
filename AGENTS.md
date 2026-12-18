@@ -11,6 +11,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), then the [architecture and code map](do
 - Keep credentials out of files, URLs, logs, fixtures, and tool output.
 - Use `recordRecent()` or the public CLI for user-visible registration so host synchronization follows the registry update.
 - Keep agent reads progressive and bounded. Do not claim provider cache hits from Tether behavior alone.
+- Host versions: enforce a minimum, never a maximum, in manifests, setup checks, runtime gates and docs. Docs may name the tested versions. A ceiling once disabled the Paseo plugin after a routine host update. Raising the minimum is welcome when it gives better behavior; it still changes agreed behavior, so name it to the maintainer.
 
 ## Icons
 
