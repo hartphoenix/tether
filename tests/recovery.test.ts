@@ -92,7 +92,7 @@ test('a note sent again after its answer was lost is recognized, not applied twi
  const request={doc:f.path,agent:'codex:retrier',name:'Retrier',body:'A note',quote:'Target'};
  const first=await controlRequest<any>(f.config,'/control/note',request);
  const again=await controlRequest<any>(f.config,'/control/note',request);
- expect(again).toEqual({news:"Your earlier identical note landed; this one wasn't applied.",thread:first.thread});
+ expect(again).toEqual({news:`Your earlier identical note landed as thread ${first.thread}; this one wasn't applied.`,thread:first.thread});
 });
 
 test('quote anchoring ignores Markdown decorations and rejects ambiguous quotations',()=>{

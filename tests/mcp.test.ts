@@ -51,13 +51,13 @@ test("review loop: an unknown caller is issued an ID, replies, resolves, acknowl
   const { doc, rpc, call } = await fixture();
   const { value } = await rpc("tools/call", { name: "note", arguments: { doc, name: "human", quote: "unique passage", body: "Question" } });
   expect(Object.keys(value.result).sort()).toEqual(["content"]);
-  expect(value.result.content).toEqual([{ type: "text", text: "ok" }]);
+  expect(value.result.content).toEqual([{ type: "text", text: expect.stringMatching(/^Started thread a-\S+\.$/) }]);
   const start = (await call("review", { doc, name: "Reviewer" }, "?callerAgentId=")).data;
   expect(start.agent).toStartWith("tether:");
   expect(start.news).toContain("issued you the ID in `agent`");
   const id = start.threads[0].id;
   expect(start.threads[0]).toEqual({ id, quote: "unique passage", messages: [{ author: "you", body: "Question" }] });
-  expect((await call("reply", { doc, agent: start.agent, thread: id, body: "Answer", resolve: true }, "?callerAgentId=")).text).toBe("ok");
+  expect((await call("reply", { doc, agent: start.agent, thread: id, body: "Answer", resolve: true }, "?callerAgentId=")).text).toBe(`Replied in thread ${id} and resolved it.`);
   const thread = (await call("thread", { doc, agent: start.agent, thread: id }, "?callerAgentId=")).data;
   expect(thread.status).toBe("resolved"); expect(thread.messages[1]).toEqual({ author: "Reviewer", body: "Answer" });
   expect((await call("acknowledge", { doc, agent: start.agent }, "?callerAgentId=")).text).toBe("ok");
@@ -79,7 +79,7 @@ test("repeated quotes use context", async () => {
 test("thread returns long messages whole", async () => {
   const { doc, call } = await fixture();
   const text = "🐚".repeat(12000);
-  expect((await call("note", { doc, name: "human", quote: "unique", body: text }, "?callerAgentId=large")).text).toBe("ok");
+  expect((await call("note", { doc, name: "human", quote: "unique", body: text }, "?callerAgentId=large")).text).toMatch(/^Started thread /);
   const id = (await call("review", { doc }, "?callerAgentId=reader")).data.threads[0].id;
   expect((await call("reply", { doc, thread: id, body: "Second" }, "?callerAgentId=large")).isError).toBeUndefined();
   const thread = (await call("thread", { doc, thread: id }, "?callerAgentId=reader")).data;
@@ -151,7 +151,7 @@ test("a Codex Go role is known by its call's threadId, on every call, without ag
   expect(start.isError).toBeUndefined();
   expect(start.data).not.toHaveProperty("agent");
   const id = start.data.threads[0].id;
-  expect((await call("reply", { doc, thread: id, body: "Reviewed" }, "", thread)).text).toBe("ok");
+  expect((await call("reply", { doc, thread: id, body: "Reviewed" }, "", thread)).text).toBe(`Replied in thread ${id}.`);
   expect((await call("acknowledge", { doc }, "", thread)).text).toBe("ok");
   expect((await call("thread", { doc, thread: id }, "", thread)).data.messages.at(-1).author).toBe("Codex reviewer");
   expect(daemon.service.store.acknowledgement({ documentId: grant.documentId }, role)).toMatchObject({ bodyRevision: expect.any(String) });

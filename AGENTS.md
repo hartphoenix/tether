@@ -24,4 +24,6 @@ When asked to handle Tether notes, use the [review skill](integrations/agents/te
 
 Run `bun run check` before reporting a working state; add the relevant checks from CONTRIBUTING for host, geometry, or packaging changes. Report what passed and any unverified behavior. Inspect the final diff.
 
+Run the suite with `bun run test`, not `bun test`: some tests mock modules, and bare `bun test` shares one process across files, so mocks leak and unrelated tests fail. `bun test <file>` is fine for one file.
+
 Keep user documentation in `docs/guide/`, CLI contracts in `docs/reference/`, and reusable contributor guidance in `docs/contributing/`. Link from the [documentation map](docs/README.md); keep the installed walkthrough brief. Put personal plans and development records under ignored `.local/`, and do not copy local maintainer instructions into public guidance.

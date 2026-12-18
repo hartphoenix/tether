@@ -56,10 +56,10 @@ test("a verb returns the same through its route, the CLI and the agent tools", a
   const read = await http("thread", { doc: path, thread, agent: "codex:reader" });
   expect(JSON.parse(await cli(["thread", path, thread]))).toEqual(read);
   expect(JSON.parse(await mcp("thread", { doc: path, thread }))).toEqual(read);
-  // A change with nothing to say: the route gives details, the CLI prints nothing, the tool says ok.
-  expect(await http("reply", { doc: path, thread, body: "One", agent: "codex:reader" })).toEqual({ thread });
-  expect(await cli(["reply", path, thread, "--body", "Two"])).toBe("");
-  expect(await mcp("reply", { doc: path, thread, body: "Three" })).toBe("ok");
+  // A change: the route gives details with its news; the CLI and the tool print the news.
+  expect(await http("reply", { doc: path, thread, body: "One", agent: "codex:reader" })).toEqual({ news: `Replied in thread ${thread}.`, thread });
+  expect(await cli(["reply", path, thread, "--body", "Two"])).toBe(`Replied in thread ${thread}.`);
+  expect(await mcp("reply", { doc: path, thread, body: "Three" })).toBe(`Replied in thread ${thread}.`);
 });
 
 test("a route refuses a body without a word its verb needs, naming what the verb takes", async () => {

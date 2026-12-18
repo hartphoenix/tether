@@ -8,8 +8,18 @@ import { nameYourself, type Identity } from "../shared/agent-identity";
 /** A reply or note repeated by the same agent with the same text within ten minutes. */
 export const REPEATED = {
   reply: "Your earlier identical reply landed; this one wasn't applied.",
-  note: "Your earlier identical note landed; this one wasn't applied.",
+  note: (thread: string) => `Your earlier identical note landed as thread ${thread}; this one wasn't applied.`,
 } as const;
+
+/** What a reply did, so the agent needn't check: e.g. "Replied in thread T and resolved it." */
+export function replied(thread: string, did: { body: boolean; resolve: boolean; reopen: boolean }): string {
+  if (!did.body) return did.reopen ? `Reopened thread ${thread}.` : `Resolved thread ${thread}.`;
+  if (did.reopen) return `Reopened thread ${thread} and replied.`;
+  return did.resolve ? `Replied in thread ${thread} and resolved it.` : `Replied in thread ${thread}.`;
+}
+
+/** A new note's thread, the ID to reply in later. */
+export const noted = (thread: string) => `Started thread ${thread}.`;
 
 /** A reply whose thread had messages its author hadn't been shown; they come back in `messages`. */
 export const UNSEEN = "The thread had messages you hadn't seen; they're in `messages`.";

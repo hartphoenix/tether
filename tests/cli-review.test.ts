@@ -47,15 +47,15 @@ test("ordinary help is focused and invalid arguments cause no body read", async 
   expect(reads).toBe(0);
 });
 
-test("ordinary changes print only news, and never touch the file", async () => {
+test("ordinary changes print what they did, and never touch the file", async () => {
   const f = await fixture(), original = await readFile(f.path, "utf8");
   const id = await f.note();
   const review = JSON.parse((await f.run(["review", f.path, "--name", "Assistant"])).output!);
   expect(review).toEqual({ threads: [{ id, quote: "unique passage", messages: [{ author: "you", body: "A question" }] }] });
   expect(JSON.parse((await f.run(["thread", f.path, id])).output!)).toEqual({ id, quote: "unique passage", messages: [{ author: "you", body: "A question" }] });
-  expect((await f.run(["reply", f.path, id, "--body", "An answer"])).output).toBe("");
+  expect((await f.run(["reply", f.path, id, "--body", "An answer"])).output).toBe(`Replied in thread ${id}.`);
   expect((await f.run(["reply", f.path, id, "--body", "An answer"])).output).toBe("Your earlier identical reply landed; this one wasn't applied.");
-  expect((await f.run(["reply", f.path, id, "--resolve"])).output).toBe("");
+  expect((await f.run(["reply", f.path, id, "--resolve"])).output).toBe(`Resolved thread ${id}.`);
   expect(JSON.parse((await f.run(["thread", f.path, id])).output!)).toMatchObject({ id, status: "resolved", messages: [{ body: "A question" }, { author: "Assistant", body: "An answer" }] });
   expect(await readFile(f.path, "utf8")).toBe(original);
   // The agent's reply acknowledged its own thread; its resolve is its own event.

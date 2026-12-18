@@ -344,7 +344,7 @@ test("joined sessions keep MCP review under the Go role, known from the plugin U
       return { isError: result.isError, text: result.content[0].text as string };
     };
     expect((await call("review", { name: "Doc agent" }, "?callerAgentId=original")).isError).toBeUndefined();
-    expect((await call("note", { name: "human", quote: "Review this", body: "Please review" })).text).toBe("ok");
+    expect((await call("note", { name: "human", quote: "Review this", body: "Please review" })).text).toMatch(/^Started thread /);
     const threadId = JSON.parse((await call("review", { all: true }, "?callerAgentId=original")).text).threads[0].id;
     const missing = await call("review", { name: "Doc agent" });
     expect(JSON.parse(missing.text).error).toEqual({ code: "agent_name_taken", message: 'Another agent is named "Doc agent". Pass a different name.' });

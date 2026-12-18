@@ -190,10 +190,10 @@ async function waitForGo(config: TetherConfig, input: Record<string, unknown>, t
   }
 }
 
-/** What an agent verb prints: a read's data, a change's news as its sentence or as data, or nothing for `ok`. */
+/** What an agent verb prints: a read's data, a change's news as its sentence or as data, or `ok`. */
 function rendered(verb: Verb, result: unknown): string {
   const view = agentView(verb, result);
-  return !view ? "" : "text" in view ? view.text : JSON.stringify(view.data);
+  return !view ? "ok" : "text" in view ? view.text : JSON.stringify(view.data);
 }
 
 /**
@@ -258,7 +258,7 @@ function requireCurrentPaseoPlugin(env: Record<string, string | undefined>): voi
 
 /**
  * `output` is what the command prints for an agent verb: a read's data, a change's news, or
- * nothing for `ok`; `--json` prints the whole response instead. Other commands print the response.
+ * `ok`; `--json` prints the whole response instead. Other commands print the response.
  */
 export async function runCli(argv = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<{ response: ProtocolResponse; exitCode: number; output?: string }> {
   let command = commandPrefix(argv).name;
@@ -274,7 +274,7 @@ export async function runCli(argv = process.argv.slice(2), dependencies: CliDepe
     }
     const parsed = parseCommand(argv);
     command = parsed.spec.name;
-    if (parsed.help) return { response: success("help", { command, usage: parsed.spec.usage, ...(verb ? { description: verb.description } : {}), ...(command === "setup" ? { agentSetup: agentSetupGuidance } : {}) }), exitCode: 0 };
+    if (parsed.help) return { response: success("help", { command, usage: parsed.spec.usage, ...(verb ? { description: verb.description, output: verb.readOnly ? "Prints the data as JSON; --json wraps it in the protocol envelope." : "Prints what the change did, or ok; --json prints the whole result." } : {}), ...(command === "setup" ? { agentSetup: agentSetupGuidance } : {}) }), exitCode: 0 };
     const config = dependencies.config ?? resolveConfig();
     const env = dependencies.env ?? process.env;
     // The calling agent's session and its host, so the service can give it a Go button; humans send nothing.

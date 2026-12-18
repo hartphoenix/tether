@@ -8,7 +8,7 @@ Use this reference to read agent results, work out what succeeded after an error
 
 `TETHER_RUNTIME_DIR` and `TETHER_CONFIG_DIR` can set exact private directories for an isolated run. Exit code `0` is success, `1` is an operational failure or refusal, and `2` is invalid usage.
 
-An agent command (`review`, `thread`, `reply`, `note`, `acknowledge`, `add`, `moved`, `leave`, `join`, `wait`) prints only what the agent needs: a read's data as JSON; a change's news as one sentence, or as JSON when it carries data; nothing for a change with no news; and `{"error": {"code", "message"}}` for a refusal. Every other command, and an agent command with `--json`, prints one protocol-v1 JSON object:
+An agent command (`review`, `thread`, `reply`, `note`, `acknowledge`, `add`, `moved`, `leave`, `join`, `wait`) prints only what the agent needs: a read's data as JSON; a change's news as one sentence, or as JSON when it carries data; `ok` for a change with no news; and `{"error": {"code", "message"}}` for a refusal. Every other command, and an agent command with `--json`, prints one protocol-v1 JSON object:
 
 ```json
 {"protocol":1,"ok":true,"command":"add","data":{"news":"Tether keeps nothing inside the file; edit it with your own tools.","added":["/absolute/path/to/document.md"]}}

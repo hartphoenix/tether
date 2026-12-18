@@ -381,6 +381,7 @@ test("provides command-specific help without daemon work", async () => {
         command: "acknowledge",
         usage: "tether acknowledge <doc>",
         description: "After a review you started yourself, record that you handled it: its changes, and the threads you didn't reply to. A Go's turn acknowledges itself.",
+        output: "Prints what the change did, or ok; --json prints the whole result.",
       },
     },
   });
@@ -465,7 +466,7 @@ test("runs the private review workflow with retry-safe mutations", async () => {
   expect(review.output).not.toContain("Review target");
   expect(JSON.parse((await runCli(["thread", path, threadId], { config, env })).output!)).toMatchObject({ id: threadId, quote: "Review", messages: [{ body: "Please revise and explain." }] });
   const reply = await runCli(["reply", path, threadId, "--body-file", "-", "--resolve"], { config, env, readBody: async () => "Applied the requested revision.\nSecond line." });
-  expect(reply).toMatchObject({ exitCode: 0, output: "", response: { ok: true, command: "reply", data: { thread: threadId } } });
+  expect(reply).toMatchObject({ exitCode: 0, output: `Replied in thread ${threadId} and resolved it.`, response: { ok: true, command: "reply", data: { thread: threadId } } });
   const replay = await runCli(["reply", path, threadId, "--body-file", "-"], { config, env, readBody: async () => "Applied the requested revision.\nSecond line." });
   expect(replay.output).toBe("Your earlier identical reply landed; this one wasn't applied.");
   expect(JSON.parse((await runCli(["thread", path, threadId], { config, env })).output!)).toMatchObject({ status: "resolved" });
@@ -475,7 +476,7 @@ test("runs the private review workflow with retry-safe mutations", async () => {
   await writeFile(path, "Revised by agent.\n\nMultiline body.\n");
   expect(JSON.parse((await runCli(["review", path, "--all"], { config, env })).output!).threads[0]).toEqual({ id: threadId, status: "resolved" });
   expect(JSON.parse((await runCli(["thread", path, threadId], { config, env })).output!)).toMatchObject({ quote: "Review", orphaned: true });
-  expect((await runCli(["acknowledge", path], { config, env })).output).toBe("");
+  expect((await runCli(["acknowledge", path], { config, env })).output).toBe("ok");
   expect(JSON.parse((await runCli(["review", path], { config, env })).output!)).toEqual({ threads: [] });
 
   const missing = await runCli(["review", join(directory, "missing.md")], { config, env });
