@@ -50,18 +50,22 @@ export async function loadHostModules(runtimePath: string) {
   const node = await import(pathToFileURL(runtime.resolve("@getpaseo/client/node")).href);
   need(node, "createHostClient", "@getpaseo/client/node");
   const control = await load(runtime, "@getpaseo/server/daemon-control");
-  for (const name of ["waitForDaemonReady", "readLocalCredentialForTarget"]) need(control, name, "@getpaseo/server/daemon-control");
+  need(control, "waitForDaemonReady", "@getpaseo/server/daemon-control");
   return { sdk, node, control };
 }
 
-/** An authenticated connection to the local daemon at `home`. */
+/**
+ * An authenticated connection to the local daemon at `home`: through the owner-only socket the daemon
+ * publishes (the only local sign-in since Paseo 0.22), else its main address with the local credential.
+ */
 export async function connectHostClient(modules: Awaited<ReturnType<typeof loadHostModules>>, home: string, timeout = 10_000) {
   const { node, control } = modules;
-  const { listen } = await control.waitForDaemonReady(home, { timeoutMs: timeout });
+  const { listen, ownerEndpoint } = await control.waitForDaemonReady(home, { timeoutMs: timeout });
+  if (!ownerEndpoint) need(control, "readLocalCredentialForTarget", "@getpaseo/server/daemon-control");
   // A client ID of our own: sharing the CLI's would let a `paseo` command take over this session.
-  const client = node.createHostClient(listen, {
+  const client = node.createHostClient(ownerEndpoint ?? listen, {
     clientId: processClientId, clientType: "cli", connectTimeoutMs: timeout, reconnect: { enabled: false },
-    localCredential: () => control.readLocalCredentialForTarget(home, listen) ?? undefined,
+    ...(ownerEndpoint ? {} : { localCredential: () => control.readLocalCredentialForTarget(home, listen) ?? undefined }),
   });
   try { await client.connect(); } catch (error) { await client.close().catch(() => {}); throw error; }
   return client;
