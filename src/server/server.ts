@@ -2032,10 +2032,10 @@ export function createDaemon(options: DaemonOptions = {}): TetherDaemon {
           const hostId = turnIdentifier(url.searchParams.get("hostId"), "host ID");
           const plugin = turnIdentifier(url.searchParams.get("instance"), "plugin instance");
           expiryAllowed = true;
-          // The open stream holds the Go adapter's lease once it takes one, with no renewal, as its own stream did.
+          // The open stream holds its own plugin's Go lease once the adapter takes one, with no renewal.
           let held: { token: string; release: () => void } | undefined;
           const hold = () => {
-            const token = hostTurns.leaseToken("local", hostId);
+            const token = hostTurns.leaseToken("local", hostId, plugin);
             if (token === held?.token) return;
             held?.release();
             held = token ? { token, release: hostTurns.hold("local", hostId) } : undefined;
