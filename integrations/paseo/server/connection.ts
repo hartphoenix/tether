@@ -72,8 +72,6 @@ export class TetherConnection {
     hostId: () => Promise<string>;
     now?: () => number;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-    /** How long a person's action waits for a connection under way; tests shorten it. */
-    actionWaitMs?: number;
   }) {
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms, signal) => new Promise(resolve => {
@@ -241,9 +239,8 @@ export class TetherConnection {
       await new Promise<void>(resolve => {
         const check = () => { if (this.endpoint || !this.running) finish(); };
         let timer: ReturnType<typeof setTimeout>;
-        const wait = this.options.actionWaitMs ?? ACTION_WAIT_MS;
-        const lapse = () => { if (this.starting) timer = setTimeout(lapse, wait); else finish(); };
-        timer = setTimeout(lapse, wait);
+        const lapse = () => { if (this.starting) timer = setTimeout(lapse, ACTION_WAIT_MS); else finish(); };
+        timer = setTimeout(lapse, ACTION_WAIT_MS);
         const finish = () => {
           clearTimeout(timer); this.listeners.status.delete(check);
           this.lifetime.removeEventListener("abort", finish); options.signal?.removeEventListener("abort", finish); resolve();
@@ -263,15 +260,18 @@ export class TetherConnection {
   async request<T = unknown>(path: string, body: unknown, options: { timeoutMs?: number; signal?: AbortSignal; person?: boolean; reconnect?: boolean } = {}): Promise<T> {
     const endpoint = await this.ready(options);
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 45_000);
-    let response: Response;
-    try {
-      response = await fetch(endpoint.origin + path, { method: "POST", body: JSON.stringify(body), headers: this.headers(endpoint), redirect: "manual",
-        signal: AbortSignal.any([this.lifetime, timeout, ...(options.signal ? [options.signal] : [])]) });
-    } catch {
+    try { return await this.post<T>(endpoint, path, body, AbortSignal.any([this.lifetime, timeout, ...(options.signal ? [options.signal] : [])])); }
+    catch (cause) {
+      if (cause instanceof TetherError) throw cause;
       if (this.lifetime.aborted || options.signal?.aborted) throw new TetherError("tether_cancelled", "Tether connection changed. The command may already have completed.");
       if (timeout.aborted) throw new TetherError("transport_unavailable", timedOut);
       throw unreachable();
     }
+  }
+
+  /** One POST to a known endpoint, ended only by `signal`: unlike `request`, it works while the plugin stops. */
+  async post<T = unknown>(endpoint: Endpoint, path: string, body: unknown, signal: AbortSignal): Promise<T> {
+    const response = await fetch(endpoint.origin + path, { method: "POST", body: JSON.stringify(body), headers: this.headers(endpoint), redirect: "manual", signal });
     if (!response.ok) throw await answerError(response);
     try { return await response.json() as T; }
     catch { throw new TetherError("tether_output_invalid", "Tether returned an invalid response. Check the configured command and version."); }

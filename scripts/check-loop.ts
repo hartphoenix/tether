@@ -197,10 +197,10 @@ try {
   const turnReview = JSON.parse(carried) as Review;
   assert(turnReview.threads.some(({ id, messages }) =>
     id === threadId && messages?.[0]?.body === "Loop note"), "The Go did not carry the note");
-  assert.equal(await tool("reply", { doc: path, thread: threadId, body: "Reply through the tools", name: actor }, "loop"), "ok");
+  assert.equal(await tool("reply", { doc: path, thread: threadId, body: "Reply through the tools", name: actor }, "loop"), `Replied in thread ${threadId}.`);
   const replyFile = join(directory, "reply.md");
   await writeFile(replyFile, "Reply through the CLI");
-  assert.equal(await cli(["reply", path, threadId, "--body-file", replyFile], "loop"), "", "A CLI reply with no news printed something");
+  assert.equal(await cli(["reply", path, threadId, "--body-file", replyFile], "loop"), `Replied in thread ${threadId}.`);
 
   // Step 5. See both replies in the same page.
   const card = page.locator(`.wm-thread-card[data-thread-id="${threadId}"]`);
@@ -258,9 +258,9 @@ try {
     const addedLines = (next.changes ?? "").split("\n").filter(line => line.startsWith("+"));
     assert.deepEqual(addedLines, [`+${editedLine}`], "The agent's next review did not show the single edited line in changes");
   }
-  // Acknowledged, through the tools; the CLI's acknowledge after it has nothing to say.
+  // Acknowledged, through the tools; the CLI's acknowledge after it has no news.
   assert.equal(await tool("acknowledge", { doc: path }, "loop"), "ok");
-  assert.equal(await cli(["acknowledge", path], "loop"), "");
+  assert.equal(await cli(["acknowledge", path], "loop"), "ok");
   assert.equal(data<Review>(await cli(["review", path], "loop")).changes, undefined, "Acknowledged changes came back");
 
   /** Wait until a file holds a line, as a save reaches disk. */
@@ -286,7 +286,7 @@ try {
   for (const [index, via] of (["cli", "tools"] as const).entries()) {
     const to = join(directory, "moved", `document-${index}.md`);
     await rename(current, to);
-    if (via === "cli") assert.equal(await cli(["moved", current, to], "loop"), "");
+    if (via === "cli") assert.equal(await cli(["moved", current, to], "loop"), "ok");
     else assert.equal(await tool("moved", { doc: current, to }, "loop"), "ok");
     current = to;
   }
@@ -324,7 +324,7 @@ try {
   // The CLI names the session's Paseo host; this fixture's host reports no inventory for the tools to find it by.
   await cli(["add", moved], "loop");
   assert(await hasButton(), "add did not give the Go button back");
-  assert.equal(await cli(["leave", moved], "loop"), "");
+  assert.equal(await cli(["leave", moved], "loop"), "ok");
   assert(!await hasButton(), "leave through the CLI did not remove the Go button");
 
   // Chromium reported no page errors throughout.

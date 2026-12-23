@@ -313,10 +313,13 @@ export class HostTurns {
     if (!live) this.changed();
     return { token: next.token, until: next.until };
   }
-  /** The live lease's token for this host, if any: an event stream holds the lease it finds, and the next when it changes. */
-  leaseToken(owner: string, hostId: string): string | undefined {
+  /**
+   * The token of the live lease `instance` took for this host, if any. An event stream holds only its own plugin's lease:
+   * holding a stopped plugin's would keep it from expiring and shut out the plugin that replaced it.
+   */
+  leaseToken(owner: string, hostId: string, instance: string): string | undefined {
     const lease = this.leases.get(key(owner, hostId));
-    return this.live(lease) ? lease.token : undefined;
+    return this.live(lease) && lease.instance === instance ? lease.token : undefined;
   }
   /**
    * An out-of-process adapter's open event stream holds its lease for as long as it stays open; call the returned function when

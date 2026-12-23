@@ -3,7 +3,8 @@ import type { HostSignal, HostSubscription } from "../shared/turns";
 
 export type TurnSnapshot = { revision: number; subscriptions: HostSubscription[]; signals: HostSignal[] };
 export type TurnTransport = {
-  command(input: Record<string, unknown>, signal?: AbortSignal): Promise<any>;
+  /** With `detached`, only that signal ends the command, so it can still be sent while the plugin stops. */
+  command(input: Record<string, unknown>, detached?: AbortSignal): Promise<any>;
   events(hostId: string, receive: (snapshot: TurnSnapshot) => void): Promise<void>;
 };
 
@@ -12,9 +13,10 @@ export type TurnTransport = {
  * without restarting it, and its events end when the connection's stream does.
  */
 export async function connectTurnTransport(connection: TetherConnection, signal: AbortSignal): Promise<TurnTransport> {
-  await connection.ready({ signal });
+  const endpoint = await connection.ready({ signal });
   return {
-    command: (input, override) => connection.request("/control/turn/adapter", input, { timeoutMs: 15_000, signal: override ?? signal }),
+    command: (input, detached) => detached ? connection.post(endpoint, "/control/turn/adapter", input, detached)
+      : connection.request("/control/turn/adapter", input, { timeoutMs: 15_000, signal }),
     events: async (_hostId, receive) => {
       let failure: Error | undefined;
       const off = connection.on("turns", value => {

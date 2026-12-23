@@ -55,6 +55,9 @@ const { pathToFileURL } = require("node:url");
       const page = await client.fetchAgentTimeline(process.argv[4],{direction:"tail",limit:128,projection:"canonical"});
       process.stdout.write(JSON.stringify(page.entries.filter(entry=>entry.item.type==="user_message").map(entry=>entry.item))); return;
     }
+    if (process.argv[3] === "reconnect") {
+      process.stdout.write(JSON.stringify(await client.invokePluginRpc("tether","tether.reconnect",{}))); return;
+    }
     if (process.argv[3] === "connection") {
       process.stdout.write(JSON.stringify(await client.invokePluginRpc("tether","tether.turn-status",{}))); return;
     }
@@ -182,10 +185,13 @@ async function checkRuntime(): Promise<string> {
   const stopped = JSON.parse(await inspect(1, "connection"));
   assert.equal(stopped.connected, false);
   assert.equal(stopped.connections, beforeQuit.connections, "Stopped profile must not acquire a new turn connection");
-  // Explicit startup clears policy; an already-backed-off adapter may take up to 30 seconds.
+  // Starting Tether outside Paseo doesn't reconnect the plugin; a person's Reconnect does. A backed-off adapter may take 30 seconds.
   await ensureDaemon({ config: tetherConfig });
+  await Bun.sleep(2000);
+  assert.equal(JSON.parse(await inspect(1, "connection")).connected, false, "The plugin waits for a person after a deliberate quit");
+  await inspect(1, "reconnect");
   assert.equal(JSON.parse(await inspect(beforeQuit.connections + 1, "status", "", 35_000)).hostId, first.hostId);
-  console.log("Isolated Paseo: ordinary service gap reconnects automatically; deliberate quit remains stopped for 60 seconds; explicit start reconnects.");
+  console.log("Isolated Paseo: ordinary service gap reconnects automatically; deliberate quit remains stopped for 60 seconds; a person's reconnect restores it after a start.");
   await host("daemon", "stop");
   await host("daemon", "start", "--timeout", "30");
   assert.equal(JSON.parse(await inspect()).hostId, first.hostId);

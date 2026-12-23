@@ -360,6 +360,10 @@ test("an adapter's open event stream holds its lease with no renewal; closing it
   current();
   expect(service.connected("local", "host-a")).toBe(false);
   expect(() => service.checkLease("local", "host-a", retaken.token)).toThrow("expired");
+  // Only the plugin instance that took the live lease finds it to hold.
+  const own = service.lease("local", "host-a", "plugin");
+  expect(service.leaseToken("local", "host-a", "plugin")).toBe(own.token);
+  expect(service.leaseToken("local", "host-a", "replacement")).toBeUndefined();
   // A stream opened with no lease holds nothing.
   service.hold("other", "host-b")();
   expect(service.connected("other", "host-b")).toBe(false);

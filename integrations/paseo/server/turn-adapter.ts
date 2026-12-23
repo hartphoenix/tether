@@ -9,13 +9,12 @@ const ACTION_WAIT_MS = 10_000;
 const DISCONNECTED = "Tether's Go connection to Paseo is down. Check that Tether is running, then try again.";
 
 /**
- * One host-owned connection, restarted automatically without agent turns. The plugin's open event stream holds the lease, so
- * nothing renews it. Paseo's agents and workspaces are reported on connect, when Paseo creates or archives one, and before a menu lists
+ * One host-owned connection, restarted automatically without agent turns. The plugin's open event stream holds the lease taken
+ * under the same instance, so nothing renews it. Paseo's agents and workspaces are reported on connect, when Paseo creates or archives one, and before a menu lists
  * agents to reach. After five minutes of failing it stops, until `reconnect` or a person's action restarts it.
  */
 export function startTurnAdapter(tether: TetherConnection, lifetime: AbortSignal, options: { now?: () => number; changed?: () => void } = {}) {
   const now = options.now ?? Date.now;
-  const instance = crypto.randomUUID();
   let stage = "host", connections = 0, reported: string | undefined, running = false;
   let connected: { hostId: string; transport: Awaited<ReturnType<typeof connectTurnTransport>>; token: () => string; inventory: () => Promise<void> } | undefined;
   let dispatcher: TurnDispatcher | undefined;
@@ -48,7 +47,7 @@ export function startTurnAdapter(tether: TetherConnection, lifetime: AbortSignal
         stage = "tether";
         const transport = await connectTurnTransport(tether, signal);
         stage = "lease";
-        const lease = await transport.command({ action: "lease", hostId: host.hostId, instance });
+        const lease = await transport.command({ action: "lease", hostId: host.hostId, instance: tether.instance });
         connections++; reported = undefined;
         const inventory = coalesced(async () => {
           if (host?.inventory && !signal.aborted) await transport.command({ action: "inventory", hostId: host.hostId, token: lease.token, inventory: await host.inventory() });
