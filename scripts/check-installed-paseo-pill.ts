@@ -55,7 +55,7 @@ try {
         r(ids.theme); // Installed theme configuration, before any host stylesheets.
         const React = r(ids.react), { Tooltip, TooltipTrigger, TooltipContent } = r(ids.tooltip);
         const { MenuRoot, MenuTrigger } = r(ids.menu), { View } = r(ids.view);
-        const { composerPillStyles } = r(ids.pillStyles);
+        const styles = r(ids.pillStyles), composerPillStyles = styles.composerPillStyles ?? styles.pillStyles;
         const pill = (id: string, title: string) => React.createElement(MenuRoot, { compactMode: 'sheet' },
           React.createElement(Tooltip, null,
             React.createElement(TooltipTrigger, { asChild: true },

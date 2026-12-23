@@ -32,7 +32,8 @@ export async function installedPaseo(bundlePath?: string) {
     menu: /defineProperty\([^,]+,"MenuRoot",.*defineProperty\([^,]+,"MenuSurface",/,
     tooltip: /\.Tooltip=function/,
     popover: /\.PluginPopoverSurface=function/,
-    pillStyles: /defineProperty\([^,]+,"composerPillStyles",/,
+    // `composerPillStyles` before Paseo 0.22.
+    pillStyles: /defineProperty\([^,]+,"(?:composerPillStyles|pillStyles)",/,
   };
   const ids = Object.fromEntries(Object.entries(signatures).map(([name, signature]) => {
     const matches = modules.filter(module => signature.test(module.body));

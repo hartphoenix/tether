@@ -20,7 +20,8 @@ function moduleId(signature: string | RegExp) {
   assert.equal(matches.length, 1, `Installed boundary changed: ${signature}`);
   return Number(/},(\d+),\[[\d,]*\]\);\s*$/.exec(matches[0])![1]);
 }
-const editor = moduleId(/getText:\(\)=>\{const \w+=\w+\.current,\w+=\w+\?\.value\?\?\w+\.current/);
+// Paseo 0.22 reads the textarea through a function; earlier releases read its ref.
+const editor = moduleId(/getText:\(\)=>\{const (?:\w+=\w+\.current,\w+=\w+\?\.value|\w+=\w+\(\)\?\.value)\?\?\w+\.current/);
 const actions = moduleId('e.dispatchComposerAgentMessage=async function');
 // Both native Send and Queue must still read the live editor ref.
 assert.match(source, /getText\(\)\?\?\w+\.current;.*?value:\w+,attachments:/);
