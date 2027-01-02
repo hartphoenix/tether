@@ -31,7 +31,7 @@ const validate = button => {
 let observer, opened = null, revision = 1;
 const root = createRoot(document.getElementById('root'));
 const draw = () => root.render(<>{registrations.filter(r=>!r.removed && r.button.visible).map(r => <div key={r.id}>
-  <button className="host-pill" onClick={()=>{opened=opened===r.id?null:r.id;draw();}}><div style={{width:16,height:16,overflow:"hidden"}}>{React.createElement(r.button.icon)}</div><span>{r.button.label}</span></button>
+  <button className="host-pill" onClick={()=>{opened=opened===r.id?null:r.id;draw();}}><div style={{width:16,height:16,overflow:"hidden"}}>{React.createElement(r.button.icon)}</div><span>{r.button.label}</span><span data-testid="plugin-button-chevron" style={{display:"inline-block",width:12,height:12,flexShrink:0}} /></button>
   {opened===r.id && <div className="host-popover"><header>{r.button.title}</header><div className="host-canvas">{React.createElement(r.button.behavior.Content,{context:'agent', agentId:r.agentId,workspaceId:'workspace',host:{id:'host'}, close:()=>{opened=null;draw();}})}</div></div>}
 </div>)}</>);
 const client = {
@@ -115,7 +115,16 @@ try {
       assert.equal(await page.locator('.host-popover header').innerText(), 'Builder');
       assert.match(await page.locator('.tether-go-docs .file-path').first().innerText(), /^~\//);
       assert.equal(await page.locator('.tether-go-docs').evaluate(root => root.scrollWidth <= root.clientWidth), true, 'Long paths fit without horizontal overflow');
-      assert.equal(await pill.evaluate(root => { const badge = root.querySelector('.tether-go-docs-badge')!; const rect = badge.getBoundingClientRect(), outer = root.getBoundingClientRect(); return rect.left >= outer.left && rect.right <= outer.right && getComputedStyle(badge).borderRadius === '50%'; }), true, 'Circular badge fits host icon slot');
+      assert.equal(await pill.evaluate(root => {
+        const badge = root.querySelector('.tether-go-docs-badge')!;
+        const chevron = root.querySelector('[data-testid="plugin-button-chevron"]')!;
+        const rect = badge.getBoundingClientRect(), chev = chevron.getBoundingClientRect(), outer = root.getBoundingClientRect();
+        const next = document.querySelectorAll('.host-pill')[1]?.getBoundingClientRect();
+        return rect.left >= outer.left && rect.right <= outer.right
+          && chev.left >= rect.right + 4 && chev.right <= outer.right
+          && (!next || next.left >= chev.right + 4)
+          && getComputedStyle(badge).borderRadius === '50%';
+      }), true, 'Circular badge and disclosure chevron fit cleanly inside pill without overlapping adjacent chip');
       await page.locator('.tether-go-docs .wm-turn-button:visible').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Go to agent chat', exact: true }).waitFor();
       await page.keyboard.press('Escape');

@@ -76,9 +76,11 @@ async function paseo(tether: ReturnType<typeof fakeTether>) {
     const mine = new Map<string, (input: any, context: any) => unknown>();
     const values = { tetherPath: command, profile: "pushsub", buttons: true, readerPanels: true };
     const stop = contribute({
+      host: { id: "paseo-host", label: "Paseo" },
+      paseo: {},
       registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values }), subscribe: () => () => {} }),
       handle: (contract: { name: string }, handler: (input: any, context: any) => unknown) => { mine.set(contract.name, handler); },
-      before: () => () => {}, on: () => () => {},
+      addHook: () => () => {},
     } as never);
     handlers = mine;
     dispose = stop as () => unknown;
@@ -200,12 +202,12 @@ test("after a plugin reload, a Paseo daemon restart or a Tether restart the rend
   expect(chat[2]).toEqual({ revision: null });
 });
 
-test("Paseo below 0.16 is refused with the fix", async () => {
-  expect(MINIMUM_PASEO_VERSION).toBe("0.16.0");
+test("Paseo below 0.23 is refused with the fix", async () => {
+  expect(MINIMUM_PASEO_VERSION).toBe("0.23.0");
   const host = (version: string): HostInventory => ({ id: "paseo", cli: "/fake/paseo", version, installed: true, active: false, connected: false } as HostInventory);
-  for (const version of ["0.11.2", "0.15.4"]) {
-    expect(paseoTooOld(host(version))).toStartWith(`The Tether plugin requires Paseo 0.16.0 or later; detected ${version}. Update Paseo, then run `);
+  for (const version of ["0.11.2", "0.16.0", "0.22.4"]) {
+    expect(paseoTooOld(host(version))).toStartWith(`The Tether plugin requires Paseo 0.23.0 or later; detected ${version}. Update Paseo, then run `);
     await expect(setupPaseo(host(version), { root: "/nowhere" })).rejects.toThrow("Update Paseo, then run");
   }
-  for (const version of ["0.16.0", "0.19.1", "1.0.0-beta.1"]) expect(paseoTooOld(host(version))).toBeNull();
+  for (const version of ["0.23.0", "0.23.3", "1.0.0-beta.1"]) expect(paseoTooOld(host(version))).toBeNull();
 });

@@ -67,6 +67,10 @@ test('recognizes Tether palettes and Paseo source colors without matching unknow
     expect(matchingTheme({ colors })).toBe(t.id);
   }
   expect(matchingTheme({ colors: { surface0: '#FFF', foreground: '#1a1a1e', accent: '#20744A' } as PluginTheme['colors'] })).toBe('paseo-light');
+  expect(matchingTheme({ colors: { surface0: '#282c34', foreground: '#fafafa', accent: '#3570e0' } as PluginTheme['colors'] })).toBe('paseo-ghostty');
+  expect(matchingTheme({ colors: { surface0: '#282c34', foreground: '#fafafa', accent: '#89b4fa' } as PluginTheme['colors'] })).toBeNull();
+  expect(matchingTheme({ colors: { surface0: '#222222', foreground: '#dad7cb', accent: '#e1cd81' } as PluginTheme['colors'] })).toBe('paseo-nikus');
+  expect(matchingTheme({ colors: { surface0: '#000000', foreground: '#fafafa', accent: '#20744a' } as PluginTheme['colors'] })).toBe('paseo-pure-black');
   expect(matchingTheme({ colors: { surface0: '#abcdef', foreground: '#fff', accent: '#123456' } as PluginTheme['colors'] })).toBeNull();
 });
 

@@ -15,8 +15,8 @@ export const tetherThemes = [
       "border": "#dde8e4",
       "accent": "#1b6b68",
       "mutedForeground": "#62676b",
-      // Paseo 0.12 light themes paint the selected sidebar row with ring; it also sets extra-muted text.
-      "ring": "#a6b0ac"
+      "ring": "#a6b0ac",
+      "sidebarSelected": "#c4d3ce"
     }
   },
   {
@@ -47,7 +47,8 @@ export const tetherThemes = [
       "accent": "#46667d",
       // Paseo uses these for navigation labels and subdued header text.
       "mutedForeground": "#556371",
-      "ring": "#a5aeb6"
+      "ring": "#a5aeb6",
+      "sidebarSelected": "#c4cdd6"
     }
   },
   {

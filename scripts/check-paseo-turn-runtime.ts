@@ -1,12 +1,13 @@
 import "./no-system-browser";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { controlRequest, discoverDaemon, ensureDaemon } from "../src/server/lifecycle";
 import { readDiscovery, resolveConfig } from "../src/server/config";
 import { hasCompletedReceipt } from "../integrations/paseo/chat/receipts";
 import { buildPaseoPlugin } from "./build-paseo-plugin";
+import { sandboxHostProbeSource } from "./paseo-sandbox";
 
 // Uses a disposable Paseo daemon and deterministic provider; no model is called.
 const cli = process.argv[2] ?? "/Applications/Paseo.app/Contents/Resources/bin/paseo";
@@ -29,15 +30,9 @@ async function run(executable: string, args: string[], extra = {}) {
 }
 const host = (...args: string[]) => run(cli, [...args, "--home", home]);
 const probe = join(scratch, "probe.cjs");
-// Connects as the plugin's adapter does, resolving the same host-installed modules.
+// Connects to the disposable Paseo daemon using the test-only host loader in scripts/paseo-sandbox.ts.
 const resources = resolve(cli, "../..");
-const probeSource = `
-const { pathToFileURL } = require("node:url");
-(async () => {
-  const sdk = await import(${JSON.stringify(pathToFileURL(resolve("integrations/paseo/server/turn-sdk.ts")).href)});
-  const modules = await sdk.loadHostModules(${JSON.stringify(join(resources, "app.asar/node_modules/@getpaseo/server/package.json"))});
-  const client = await sdk.connectHostClient(modules, ${JSON.stringify(home)});
-  try {
+const probeSource = sandboxHostProbeSource(resources, home, `
     if (process.argv[3] === "create") {
       const agents = [];
       for (let i=0;i<4;i++) agents.push(await client.createAgent({provider:"tether-go-fixture",model:"fixture",cwd:${JSON.stringify(scratch)},title:"Tether transport fixture "+i}));
@@ -69,10 +64,7 @@ const { pathToFileURL } = require("node:url");
       if (state?.connected && state.connections >= Number(process.argv[2] ?? 1)) { process.stdout.write(JSON.stringify(state)); return; }
       await new Promise(resolve=>setTimeout(resolve,200));
     }
-    throw Error("Plugin did not establish its host-owned turn connection: "+JSON.stringify(last));
-  } finally { await client.close(); }
-})().catch(error=>{ console.error(error); process.exitCode=1; });
-`;
+    throw Error("Plugin did not establish its host-owned turn connection: "+JSON.stringify(last));`);
 const inspect = (minimum = 1, mode = "status", agent = "", timeoutMs = 10_000) => run(join(resources, "../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper"),
   [join(resources, "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"), "node-script", probe, String(minimum), mode, agent, String(timeoutMs)],
   { ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" });
@@ -92,7 +84,7 @@ async function checkRuntime(): Promise<string> {
   await writeFile(join(home, "plugin-settings/tether/tether.json"), JSON.stringify({ version: 1, values: { tetherPath: resolve("tether"), profile: "go-runtime", buttons: true, readerPanels: true } }));
   await buildPaseoPlugin(plugin, "0.0.0");
   await mkdir(provider);
-  await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.16.0" } }));
+  await writeFile(join(provider, "paseo-plugin.json"), JSON.stringify({ id: "tether-go-fixture", requirements: { paseo: ">=0.23.0" } }));
   await copyFile(resolve("scripts/fixtures/turn-provider.ts"), join(provider, "index.server.ts"));
   await writeFile(probe, probeSource);
   const version = (await host("--version")).trim();
@@ -132,6 +124,7 @@ async function checkRuntime(): Promise<string> {
   assert.equal(inputs[0].clientMessageId ?? inputs[0].messageId, signal.signalId);
   assert.deepEqual(JSON.parse(await inspect(1, "timeline", agents[1])), []);
   const text = inputs[0].text;
+  assert.equal(existsSync(join(home, "paseo.db")), true, "Paseo 0.23+ stores durable receipts in paseo.db");
   assert.equal(await hasCompletedReceipt(home, first.hostId, agents[0]!, {
     id: signal.signalId, messageId: signal.signalId, text, prose: "", state: "dispatching", attachments: [], draftIds: [],
     wire: JSON.stringify({ text, options: { messageId: signal.signalId, activeTurnBehavior: "steer" } }),

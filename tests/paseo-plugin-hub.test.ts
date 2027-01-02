@@ -4,7 +4,6 @@ import { dirname, join, resolve } from "node:path";
 import { defaultProfilePath } from "../src/server/config";
 import { Hub, type HubOptions, type PaseoLookup, type WaitBatch } from "../integrations/paseo/server/hub";
 import { createTetherRunner, TetherError } from "../integrations/paseo/server/tether-cli";
-import { readPaseoHostId } from "../integrations/paseo/server/turn-sdk";
 import { localTransport } from "../integrations/paseo/server/transport";
 import type { ConnectionStatus } from "../integrations/paseo/server/connection";
 import { PASEO_PLUGIN_RELOAD } from "../integrations/paseo/shared/plugin-version";
@@ -416,18 +415,16 @@ test("plugin launches carry the current Paseo host identity", async () => {
 });
 
 test("reader launch waits for verified identity and never caches a missing or invalid binding", async () => {
-  const home = await mkdtemp("/tmp/tether-reader-host-");
+  let hostId = "";
   const tether = fakeTether();
-  const transport = localTransport(tether.connection, () => readPaseoHostId(home));
-  try {
-    await expect(transport.open("/document.md", "workspace")).rejects.toThrow("identity is unavailable");
-    await writeFile(join(home, "server-id"), "invalid host");
-    await expect(transport.folio("workspace")).rejects.toThrow("identity is unavailable");
-    expect(tether.calls).toEqual([]);
-    await writeFile(join(home, "server-id"), "verified-host\n");
-    await transport.open("/document.md", "workspace");
-    expect(tether.calls).toEqual([{ path: "/control/hosts/paseo/launch", body: { path: "/document.md", target: { host: "paseo", hostId: "verified-host", workspaceId: "workspace" } } }]);
-  } finally { await rm(home, { recursive: true, force: true }); }
+  const transport = localTransport(tether.connection, async () => hostId);
+  await expect(transport.open("/document.md", "workspace")).rejects.toThrow("identity is unavailable");
+  hostId = "invalid host";
+  await expect(transport.folio("workspace")).rejects.toThrow("identity is unavailable");
+  expect(tether.calls).toEqual([]);
+  hostId = "verified-host";
+  await transport.open("/document.md", "workspace");
+  expect(tether.calls).toEqual([{ path: "/control/hosts/paseo/launch", body: { path: "/document.md", target: { host: "paseo", hostId: "verified-host", workspaceId: "workspace" } } }]);
 });
 
 test('agent documents come from a query for that agent alone, never the whole Folio', async () => {

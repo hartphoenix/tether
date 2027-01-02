@@ -731,8 +731,8 @@ button.tether-badge { cursor: pointer; }
 .tether-go-docs-badge { width: 20px; height: 20px; box-sizing: border-box; border: 1px solid currentColor; border-radius: 50%; }
 .tether-go-docs-badge svg { width: 65%; height: 65%; }
 .tether-go-docs .file { flex: 1; }
-/* Override the host's fixed icon slot, preserving its trigger and popover behavior. */
-.tether-go-docs-pill { background: transparent !important; border-color: transparent !important; box-shadow: none !important; padding: 4px !important; width: 28px !important; min-width: 28px !important; height: 28px !important; gap: 0 !important; overflow: visible !important; }
+/* Override the host's fixed icon slot, preserving its trigger, disclosure chevron, and popover behavior. */
+.tether-go-docs-pill { background: transparent !important; border-color: transparent !important; box-shadow: none !important; padding: 4px 6px !important; width: auto !important; min-width: 28px !important; height: 28px !important; gap: calc(5px * var(--wm-ui-scale, 1)) !important; overflow: visible !important; }
 .tether-go-docs-pill > :has(.tether-go-docs-icon) { width: 20px !important; height: 20px !important; flex-shrink: 0 !important; overflow: visible !important; }
 .tether-go-docs-icon { width: 20px; height: 20px; overflow: visible; }
 .tether-go-docs-pill > :has(.tether-go-docs-icon) + * { display: none !important; }

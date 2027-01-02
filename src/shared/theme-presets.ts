@@ -563,5 +563,56 @@ export const themePresets = {
       "codeWeight": 400,
       "codeLineHeight": 1.6
     }
+  },
+  "paseo-nikus": {
+    "base": "tether-dark",
+    "colors": {
+      "background": "#222222",
+      "on-background": "#dad7cb",
+      "surface": "#262626",
+      "surface-low": "#2f2e2c",
+      "on-surface": "#dad7cb",
+      "on-surface-variant": "#b9b4a9",
+      "outline": "#7b776f",
+      "primary": "#e1cd81",
+      "secondary": "#3a372f",
+      "on-secondary": "#dad7cb",
+      "inverse": "#dad7cb",
+      "on-inverse": "#222222",
+      "inline-code": "#ecdca0",
+      "error": "#e8a59d",
+      "hover": "#2f2e2c",
+      "selected": "#484336",
+      "inline-area": "#262626",
+      "annotation": "#ffbe3e"
+    },
+    "fonts": {
+      "heading": {
+        "family": "Source Serif 4",
+        "fallback": "serif"
+      },
+      "body": {
+        "family": "Source Serif 4",
+        "fallback": "serif"
+      },
+      "code": {
+        "family": "DM Mono",
+        "fallback": "monospace"
+      }
+    },
+    "metrics": {
+      "headingSize": 32,
+      "headingWeight": 500,
+      "headingSpacing": -0.014,
+      "bodySize": 16,
+      "bodyWeight": 300,
+      "bodySpacing": 0,
+      "lineHeight": 1.65,
+      "paragraphGap": 0.75,
+      "lineWidth": 64,
+      "codeSize": 12,
+      "codeWeight": 400,
+      "codeLineHeight": 1.6
+    }
   }
 } satisfies Record<string, ThemeDesign>;

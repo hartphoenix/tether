@@ -9,11 +9,12 @@ import { writeUpdateState } from "../server/updates";
 import { shellWord } from "../hosts/routes/pull";
 import type { TetherConfig } from "../server/config";
 
-/** The plugin needs Paseo 0.11.2 APIs and is tested on these releases. Any later release installs; Tether never sets an upper bound. */
-/** Paseo 0.16.0 brought plugin subscriptions, which the plugin uses to push to its views (requirement change 38). */
-export const MINIMUM_PASEO_VERSION = "0.16.0";
-export const TESTED_PASEO_VERSIONS = ["0.18.2", "0.19.1", "0.20.2", "0.22.2", "0.22.4"];
-const testedPaseo = `${TESTED_PASEO_VERSIONS.slice(0, -1).join(", ")} and ${TESTED_PASEO_VERSIONS.at(-1)}`;
+/** Paseo 0.23.0 brought startup server.paseo/server.host, SQLite receipts, PromptEditor/composers, parameterized panels, and sidebarSelected themes. Any later release installs; Tether never sets an upper bound. */
+export const MINIMUM_PASEO_VERSION = "0.23.0";
+export const TESTED_PASEO_VERSIONS = ["0.23.3"];
+const testedPaseo = TESTED_PASEO_VERSIONS.length > 1
+  ? `${TESTED_PASEO_VERSIONS.slice(0, -1).join(", ")} and ${TESTED_PASEO_VERSIONS.at(-1)}`
+  : TESTED_PASEO_VERSIONS[0] ?? MINIMUM_PASEO_VERSION;
 
 type Plugin = { id: string; path: string; enabled: boolean; status: string };
 export type PaseoSetupOptions = { root?: string; home?: string; run?: typeof hostCommand };

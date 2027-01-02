@@ -1,13 +1,13 @@
-import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useEffect } from "react";
 import { ackRpc, agentChatRpc } from "../shared/contracts";
 import { getState, lendAgentOpener, sourceKey } from "./state";
-import { openAgentChat, type AgentNavigation } from "./agent-chat";
+import { openAgentChat } from "./agent-chat";
 
-export function useAgentOpener(props: PluginWorkspacePanelProps): void {
+export function useAgentOpener(props: PluginSurfaceProps): void {
   const resolve = useRpc(agentChatRpc), ack = useRpc(ackRpc);
-  const openAgent = (props.navigation as AgentNavigation | undefined)?.openAgent;
+  const openAgent = props.navigation?.openAgent;
   const serverId = props.host.id;
   useEffect(() => {
     if (!openAgent) return;

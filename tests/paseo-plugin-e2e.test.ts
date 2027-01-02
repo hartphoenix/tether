@@ -8,7 +8,6 @@ import { createDaemon, type TetherDaemon } from "../src/server/server";
 import { Hub } from "../integrations/paseo/server/hub";
 import { createTetherRunner } from "../integrations/paseo/server/tether-cli";
 import { TetherConnection } from "../integrations/paseo/server/connection";
-import { readPaseoHostId } from "../integrations/paseo/server/turn-sdk";
 import type { DocumentIntent, PumpBatch } from "../integrations/paseo/shared/contracts";
 import { macAccountCheck } from "./mac-account";
 
@@ -83,9 +82,10 @@ beforeAll(() => whileRunning(async () => {
   root = await realpath(await mkdtemp("/tmp/tether-paseo-e2e-"));
   const dirs = { TETHER_RUNTIME_DIR: join(root, "runtime"), TETHER_CONFIG_DIR: join(root, "config") };
   if (closing) return;
+  const hostId = `tether-e2e-${crypto.randomUUID().replaceAll("-", "")}`;
   const paseoHome = join(root, "paseo-home");
   await mkdir(paseoHome);
-  await writeFile(join(paseoHome, "server-id"), `tether-e2e-${crypto.randomUUID().replaceAll("-", "")}\n`);
+  await writeFile(join(paseoHome, "server-id"), `${hostId}\n`);
   process.env.PASEO_HOME = paseoHome;
   config = resolveConfig({ profile, runtimeDir: dirs.TETHER_RUNTIME_DIR, configDir: dirs.TETHER_CONFIG_DIR });
   daemon = createDaemon({ ...macAccountCheck, config, startupGraceMs: 600_000, web: () => new Response("test") });
@@ -98,8 +98,8 @@ beforeAll(() => whileRunning(async () => {
   await writeFile(join(project, "research.md"), "# Research\n");
   if (closing) return;
   const run = createTetherRunner({ binary: () => resolve("tether"), profile: () => profile, env: { ...dirs, HOME: root } });
-  connection = new TetherConnection((...args) => whileRunning(() => run(...args)), lifetime.signal, { hostId: () => readPaseoHostId() });
-  hub = new Hub({ tether: connection });
+  connection = new TetherConnection((...args) => whileRunning(() => run(...args)), lifetime.signal, { hostId: async () => hostId });
+  hub = new Hub({ tether: connection, readerHost: async () => hostId });
   hub.attach({ terminalWorkspace: async () => null });
   hub.start();
   await until(false, batch => batch.status.connected && batch.folio !== null);

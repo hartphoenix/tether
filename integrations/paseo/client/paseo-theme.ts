@@ -17,8 +17,17 @@ const REGISTERED_STORAGE = "tether.paseo-themes.v1";
 const FOLLOW_STORAGE = "tether.paseo-follow.v1";
 const PLUGIN_ID = "tether";
 const FOLLOW_ID = "follows-reader";
-// Built-in theme names confirmed in Paseo 0.11.2; anything else registers as a plugin theme.
-const paseoBuiltIns = new Set(["light", "dark", "zinc", "midnight", "claude", "ghostty"]);
+// Built-in theme names confirmed in Paseo 0.23.3; anything else registers as a plugin theme.
+const paseoBuiltIns: Record<string, string> = {
+  "paseo-light": "light",
+  "paseo-dark": "dark",
+  "paseo-zinc": "zinc",
+  "paseo-midnight": "midnight",
+  "paseo-claude": "claude",
+  "paseo-ghostty": "ghostty",
+  "paseo-nikus": "nikus",
+  "paseo-pure-black": "pureBlack",
+};
 const colorKeys = ["background", "foreground", "raised", "control", "border", "accent", "mutedForeground", "ring"] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -83,9 +92,8 @@ export function createPaseoThemes(env: PaseoThemeEnv) {
     if (!request) return null;
     const before = writer();
     const tether = tetherThemes.find(theme => theme.id === request.id);
-    const paseoName = request.id.startsWith("paseo-") ? request.id.slice(6) : "";
-    const builtIn = paseoBuiltIns.has(paseoName);
-    const patch: Record<string, string> = builtIn ? { theme: paseoName } : { theme: "plugin", pluginThemeId: `${PLUGIN_ID}/theme/${request.id}` };
+    const builtIn = Object.hasOwn(paseoBuiltIns, request.id) ? paseoBuiltIns[request.id] : undefined;
+    const patch: Record<string, string> = builtIn ? { theme: builtIn } : { theme: "plugin", pluginThemeId: `${PLUGIN_ID}/theme/${request.id}` };
     if (!tether && !builtIn) {
       register(request);
       writeJson(env.storage, REGISTERED_STORAGE, [...saved().filter(theme => theme.id !== request.id), request].slice(-100));

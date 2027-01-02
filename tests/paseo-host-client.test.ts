@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { connectHostClient } from "../integrations/paseo/server/turn-sdk";
+import { connectHostClient } from "../scripts/paseo-sandbox";
 
 type Options = { localCredential?: () => string | undefined };
 function modules(daemon: { listen: string; ownerEndpoint?: string }, control: Record<string, unknown> = {}) {

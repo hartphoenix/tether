@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
-/** Unsupported Paseo 0.11.2 boundary. No hook index or component-name assumptions. */
+/** Unsupported Paseo 0.23.0+ boundary. No hook index or component-name assumptions. */
 export type NativeClient = {
-  sendAgentMessage(agent: string, text: string, options: { messageId: string; [key: string]: unknown }): Promise<void>;
+  sendAgentMessage(agent: string, text: string, options: { messageId: string; [key: string]: unknown }): Promise<unknown>;
   deleteAgent?(agent: string): Promise<void>;
   fetchAgentTimeline(agent: string, options: Record<string, unknown>): Promise<{ entries: { item: { type: string; clientMessageId?: string; messageId?: string } }[]; hasOlder: boolean; startCursor: unknown }>;
 };
@@ -9,13 +9,10 @@ export type Composer = {
   voiceServerId: string; voiceAgentId: string; client: NativeClient;
   attachments: unknown[]; onSubmit: (payload: unknown) => void;
   onQueue?: (payload: unknown) => void;
-  defaultSendBehavior: string; isAgentRunning: boolean;
-  disabled?: boolean; readOnly?: boolean; isSubmitDisabled?: boolean;
+  defaultSendBehavior: string; sendShortcut?: string; isAgentRunning: boolean;
+  disabled?: boolean; readOnly?: boolean; isSubmitDisabled?: boolean; isSubmitLoading?: boolean;
 };
-export type QueueItem = { id: string; text: string; attachments: unknown[] };
-export type QueueWriter = { read(agent: string): QueueItem[]; write(update: (before: Map<string, QueueItem[]>) => Map<string, QueueItem[]>): void };
-type Hook = { memoizedState: unknown; next?: Hook };
-type Fiber = { memoizedProps?: Partial<Composer>; memoizedState?: Hook; return?: Fiber };
+type Fiber = { memoizedProps?: Partial<Composer> & { ref?: unknown }; ref?: unknown; return?: Fiber };
 
 export function isNativeSendButton(element: HTMLElement): boolean {
   const key = Object.keys(element).find(key => key.startsWith("__reactFiber$"));
@@ -27,51 +24,67 @@ export function isNativeSendButton(element: HTMLElement): boolean {
   return false;
 }
 
-export function queueWriter(input: HTMLTextAreaElement): QueueWriter | null {
-  const key = Object.keys(input).find(key => key.startsWith("__reactFiber$"));
-  let fiber: Fiber | undefined = key ? Reflect.get(input, key) : undefined;
+function isComposerProps(p: Fiber["memoizedProps"]): p is Composer {
+  return typeof p?.voiceServerId === "string" && typeof p.voiceAgentId === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p.voiceAgentId) && typeof p.onSubmit === "function" && Array.isArray(p.attachments) && typeof p.client?.sendAgentMessage === "function" && typeof p.client.fetchAgentTimeline === "function";
+}
+
+function reactFiber(element: HTMLElement): Fiber | undefined {
+  for (let node: HTMLElement | null = element, steps = 0; node && steps < 8; node = node.parentElement, steps++) {
+    const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
+    if (key) return Reflect.get(node, key) as Fiber | undefined;
+  }
+  return undefined;
+}
+
+export function composer(input: HTMLElement): Composer | null {
+  let fiber = reactFiber(input);
   for (let depth = 0; fiber && depth < 120; depth++, fiber = fiber.return) {
-    let hook = fiber.memoizedState;
-    for (let count = 0; hook && count < 400; count++, hook = hook.next) {
-      const value = Array.isArray(hook.memoizedState) ? hook.memoizedState[0] : null;
-      if (value && typeof value.read === "function" && typeof value.write === "function") return value as QueueWriter;
+    const p = fiber.memoizedProps;
+    if (isComposerProps(p)) return p;
+  }
+  return null;
+}
+
+export type PromptHandle = { getText(): string; replaceText(text: string): void };
+
+/** Live PromptEditor/MessageInput ref handle, preferring MessageInput's ref so onChangeText stays in sync. */
+export function livePromptHandle(input: HTMLElement): PromptHandle | null {
+  let fiber = reactFiber(input);
+  let fallback: PromptHandle | null = null;
+  for (let depth = 0; fiber && depth < 120; depth++, fiber = fiber.return) {
+    const ref = fiber.memoizedProps?.ref ?? fiber.ref;
+    const current = ref && typeof ref === "object" && "current" in ref ? (ref as { current?: unknown }).current : undefined;
+    const isHandle = current && typeof current === "object"
+      && typeof (current as { getText?: unknown }).getText === "function"
+      && typeof (current as { replaceText?: unknown }).replaceText === "function";
+    const isMessageInput = isComposerProps(fiber.memoizedProps);
+    if (isHandle) {
+      const target = current as { getText: () => unknown; replaceText: (text: string) => void };
+      const handle: PromptHandle = {
+        getText: () => { const text = target.getText(); return typeof text === "string" ? text : ""; },
+        replaceText: text => target.replaceText(text),
+      };
+      if (isMessageInput) return handle;
+      fallback ??= handle;
     }
+    if (isMessageInput) break;
   }
-  return null;
+  return fallback;
 }
 
-export function composer(input: HTMLTextAreaElement): Composer | null {
-  const key = Object.keys(input).find(key => key.startsWith("__reactFiber$"));
-  let fiber: Fiber | undefined = key ? Reflect.get(input, key) : undefined;
-  for (let depth = 0; fiber && depth < 120; depth++, fiber = fiber.return) {
-    const p = fiber.memoizedProps;
-    if (typeof p?.voiceServerId === "string" && typeof p.voiceAgentId === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p.voiceAgentId) && typeof p.onSubmit === "function" && Array.isArray(p.attachments) && typeof p.client?.sendAgentMessage === "function" && typeof p.client.fetchAgentTimeline === "function") return p as Composer;
-  }
-  return null;
+export function isReadOnlyInput(input: HTMLElement): boolean {
+  return input.getAttribute("aria-readonly") === "true"
+    || input.getAttribute("aria-disabled") === "true"
+    || input.getAttribute("contenteditable") === "false"
+    || input.contentEditable === "false";
 }
 
-// Composer editing pattern adapted from Annotations/Quote; see NOTICE.md.
-export function replaceText(input: HTMLTextAreaElement, value: string): void {
-  input.focus({ preventScroll: true });
-  input.setSelectionRange(0, input.value.length);
-  if (!document.execCommand("insertText", false, value) || input.value !== value) {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  if (input.value !== value) throw new Error("Native composer rejected the prepared text.");
+export function shouldSubmitOnEnter(event: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "metaKey" | "ctrlKey" | "isComposing">, c: Pick<Composer, "sendShortcut">): boolean {
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing) return false;
+  if (c.sendShortcut === "mod-enter") return event.metaKey || event.ctrlKey;
+  return true;
 }
 
-export const inputSelector = "textarea[data-composer-input]";
-export function inputs(): HTMLTextAreaElement[] { return Array.from(document.querySelectorAll<HTMLTextAreaElement>(inputSelector)); }
+export const inputSelector = "[data-prompt-editor]";
+export function inputs(): HTMLElement[] { return Array.from(document.querySelectorAll<HTMLElement>(inputSelector)); }
 export function scope(c: Composer): string { return JSON.stringify([c.voiceServerId, c.voiceAgentId]); }
-
-/** Native queue edit action, identified through its row props (not translated labels). */
-export function queuedEdit(button: HTMLElement): { item: QueueItem; edit: (id: string) => void } | null {
-  const key = Object.keys(button).find(k => k.startsWith("__reactFiber$"));
-  let fiber: any = key ? Reflect.get(button, key) : undefined;
-  for (let depth = 0; fiber && depth < 40; depth++, fiber = fiber.return) {
-    const p = fiber.memoizedProps;
-    if (p?.item && typeof p.onEdit === "function" && typeof p.editLabel === "string" && button.getAttribute("aria-label") === p.editLabel) return { item: p.item, edit: p.onEdit };
-  }
-  return null;
-}

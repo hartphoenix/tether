@@ -1,5 +1,7 @@
+import type { PaseoApi } from "@getpaseo/client";
+import type { PluginServerHost } from "@getpaseo/plugin/server";
 import type { TetherConnection } from "./connection";
-import { connectTurnHost } from "./turn-sdk";
+import { createTurnHost, type TurnHost } from "./turn-sdk";
 import { connectTurnTransport } from "./turn-transport";
 import { TurnDispatcher, waitForTurnConnection } from "./turn-dispatcher";
 import { RECONNECT_GIVE_UP_MS, reconnectDelay } from "../shared/retry";
@@ -13,7 +15,11 @@ const DISCONNECTED = "Tether's Go connection to Paseo is down. Check that Tether
  * under the same instance, so nothing renews it. Paseo's agents and workspaces are reported on connect, when Paseo creates or archives one, and before a menu lists
  * agents to reach. After five minutes of failing it stops, until `reconnect` or a person's action restarts it.
  */
-export function startTurnAdapter(tether: TetherConnection, lifetime: AbortSignal, options: { now?: () => number; changed?: () => void } = {}) {
+export function startTurnAdapter(
+  tether: TetherConnection,
+  lifetime: AbortSignal,
+  options: { paseo: PaseoApi; host: Pick<PluginServerHost, "id">; now?: () => number; changed?: () => void },
+) {
   const now = options.now ?? Date.now;
   let stage = "host", connections = 0, reported: string | undefined, running = false;
   let connected: { hostId: string; transport: Awaited<ReturnType<typeof connectTurnTransport>>; token: () => string; inventory: () => Promise<void> } | undefined;
@@ -38,11 +44,11 @@ export function startTurnAdapter(tether: TetherConnection, lifetime: AbortSignal
     while (!lifetime.aborted) {
       const controller = new AbortController();
       const signal = AbortSignal.any([lifetime, controller.signal]);
-      let host: Awaited<ReturnType<typeof connectTurnHost>> | undefined;
+      let host: TurnHost | undefined;
       let off = () => {};
       let release = async () => {};
       try {
-        stage = "host"; host = await connectTurnHost();
+        stage = "host"; host = createTurnHost(options.paseo, options.host);
         signal.throwIfAborted();
         stage = "tether";
         const transport = await connectTurnTransport(tether, signal);

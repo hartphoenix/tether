@@ -3,8 +3,7 @@ import type { CollectionHost } from './collections';
 import type { PluginClientContext } from '@getpaseo/plugin/client';
 import { chatEvents, chatRpc, reconcileRpc } from './contracts';
 import { LocalChat } from './local';
-import { composer, inputs, isNativeSendButton, queuedEdit, queueWriter, replaceText, scope, type Composer, type NativeClient, type QueueWriter } from './native';
-import { queuedBatch, stripBatchCarrier } from './queue';
+import { composer, inputSelector, inputs, isNativeSendButton, isReadOnlyInput, livePromptHandle, scope, shouldSubmitOnEnter, type Composer, type NativeClient } from './native';
 import type { LocalBatch } from './model';
 import { startChatUi, type UiChat } from './ui';
 import { startSubmittedAnnotations } from './submitted-ui';
@@ -20,13 +19,12 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   const global = globalThis as unknown as Record<symbol, object | undefined>;
   if (document.querySelector('[data-tether-delivery-probe]') || global[ownership]) { collections.dispose(); return () => {}; }
   const owner = {}; global[ownership] = owner;
-  type Chat = UiChat & { host: string; agent: string; direct?: LocalBatch; editing?: LocalBatch; queue?: QueueWriter };
+  type Chat = UiChat & { host: string; agent: string; direct?: LocalBatch };
   const chats = new Map<string, Chat>();
   const storageScopes = new Map<string, Map<string, Chat>>();
   let storageScope = getStorageScope();
   const ui = startChatUi(chats, collections), submitted = startSubmittedAnnotations();
   const patched = new Map<NativeClient, { original: NativeClient['sendAgentMessage']; wrapper: NativeClient['sendAgentMessage']; deleteOriginal?: NativeClient['deleteAgent']; deleteWrapper?: NativeClient['deleteAgent'] }>();
-  const queues = new Map<QueueWriter, { original: QueueWriter['write']; wrapper: QueueWriter['write'] }>();
   let stopped = false;
   const update = () => {
     for (const chat of chats.values()) if (chat.notice === 'Notes weren’t attached' && !chat.controller.state.drafts.length) chat.notice = '';
@@ -44,51 +42,18 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
     }
     storageScope = next;
   };
-  const install = (c: Composer, chat: Chat) => {
-    const queue = queueWriter(chat.input);
-    if (queue) {
-      chat.queue = queue;
-      if (!queues.has(queue)) {
-        const original = queue.write;
-        const wrapper: QueueWriter['write'] = updater => original(before => {
-          const next = updater(before);
-          for (const active of chats.values()) {
-            if (active.queue !== queue || !active.direct) continue;
-            const batch = active.direct, oldIds = new Set((before.get(active.agent) ?? []).map(i => i.id));
-            const items = next.get(active.agent) ?? [];
-            const added = items.filter(i => !oldIds.has(i.id) && i.text === batch.text);
-            if (added.length === 1) {
-              // Native row identity and its internal carrier survive native dispatch/reload.
-              const item = added[0]; batch.id = item.id; batch.attachments = item.attachments;
-              next.set(active.agent, items.map(i => i === item ? queuedBatch(batch, active.host, active.agent) : i));
-              active.controller.stage(batch); if (active.editing) active.controller.finish(active.editing); active.direct = undefined; active.editing = undefined;
-            }
-          }
-          return next;
-        });
-        queue.write = wrapper; queues.set(queue, { original, wrapper });
-      }
-    }
+  const install = (c: Composer) => {
     if (patched.has(c.client)) return;
     const original = c.client.sendAgentMessage;
     const wrapper: NativeClient['sendAgentMessage'] = (agent, text, options) => {
       if (!options) return original.call(c.client, agent, text, options);
       selectStorage();
       const active = chats.get(JSON.stringify([c.voiceServerId, agent]));
-      const carrier = stripBatchCarrier(options);
-      const batch = active && (carrier.id ? active.controller.batches.get(carrier.id) : active.direct?.text === text ? active.direct : [...active.controller.batches.values()].find(b => b.state === 'dispatching' && b.text === text));
-      if (active && batch) { active.direct = undefined; active.controller.dispatch(batch, options.messageId, text, carrier.options); if (active.editing) active.controller.finish(active.editing); active.editing = undefined; }
+      const batch = active && (active.direct?.text === text ? active.direct : [...active.controller.batches.values()].find(b => b.state === 'dispatching' && b.text === text));
+      if (active && batch) { active.direct = undefined; active.controller.dispatch(batch, options.messageId, text, options); }
       // Transport starts immediately. No RPC, read, save, or receipt can delay Paseo.
-      const result = original.call(c.client, agent, text, carrier.options);
-      if (active && carrier.id && !batch) {
-        void active.controller.sync().then(() => {
-          const recovered = active.controller.batches.get(carrier.id!);
-          if (!recovered) return;
-          active.controller.dispatch(recovered, options.messageId, text, carrier.options);
-          void result.then(() => active.controller.finish(recovered), () => {});
-        }).catch(error => console.warn('[Tether chat] Queue bookkeeping deferred', error));
-      }
-      return result.then(() => { if (active && batch) { active.controller.finish(batch); active.notice = ''; update(); } });
+      const result = original.call(c.client, agent, text, options);
+      return result.then(value => { if (active && batch) { active.controller.finish(batch); active.notice = ''; update(); } return value; });
     };
     const deleteOriginal = c.client.deleteAgent;
     const deleteWrapper = deleteOriginal ? async (agent: string) => {
@@ -179,7 +144,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
           } };
         chats.set(key, chat);
       }
-      chat.input = input; install(c, chat);
+      chat.input = input; install(c);
       watchChat(chat, c);
       if (activated) void chat.refresh();
     }
@@ -189,49 +154,50 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   const intercept = (event: Event) => {
     if (stopped || event.defaultPrevented) return;
     selectStorage();
-    const target = event.target as HTMLElement | null;
+    const rawTarget = event.target;
+    const target = rawTarget instanceof HTMLElement ? rawTarget : rawTarget instanceof Node ? rawTarget.parentElement : null;
     if (!target || target.closest('[data-tether-chat]')) return;
-    let input: HTMLTextAreaElement | null = null;
+    let input: HTMLElement | null = null;
     if (event instanceof KeyboardEvent) {
       if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.isComposing) return;
-      if (target.matches('textarea[data-composer-input]')) input = target as HTMLTextAreaElement;
+      input = target.closest<HTMLElement>(inputSelector);
     } else {
       const pressed = target.closest<HTMLElement>('button,[role="button"]'); if (!pressed) return;
-      const edit = queuedEdit(pressed);
-      if (edit) {
-        const active = [...chats.values()].find(a => a.controller.batches.has(edit.item.id));
-        if (active) {
-          active.editing = active.controller.batches.get(edit.item.id);
-          // Native edit returns the combined text and original user attachments.
-          // Keep notes embedded there rather than adding them a second time.
-        }
-        return;
-      }
       if (!isNativeSendButton(pressed) || pressed.getAttribute('aria-disabled') === 'true' || (pressed as HTMLButtonElement).disabled) return;
-      input = pressed.closest('[data-testid="message-input-root"]')?.querySelector('textarea[data-composer-input]') ?? null;
+      input = pressed.closest('[data-testid="message-input-root"]')?.querySelector<HTMLElement>(inputSelector) ?? null;
     }
     if (!input) return;
-    const c = composer(input); if (!c || input.disabled || input.readOnly || c.disabled || c.readOnly || c.isSubmitDisabled) return;
-    if (input.value.trimStart().startsWith('/') || input.getAttribute('aria-expanded') === 'true') return;
+    const c = composer(input); if (!c || isReadOnlyInput(input) || c.disabled || c.readOnly || c.isSubmitDisabled || c.isSubmitLoading) return;
+    if (event instanceof KeyboardEvent && !shouldSubmitOnEnter(event, c)) return;
     const key = scope(c), chat = chats.get(key); if (!chat) return;
+    const handle = livePromptHandle(input);
+    const pluginComposer = () => client.composers({ agentId: c.voiceAgentId })[0];
+    const hasWriter = () => !!(pluginComposer() || handle);
+    const readPrompt = () => handle?.getText() ?? pluginComposer()?.prompt ?? '';
+    const writePrompt = (text: string) => {
+      const target = pluginComposer();
+      if (target) { target.setPrompt(text); return; }
+      if (handle) { handle.replaceText(text); return; }
+      throw new Error('Composer prompt writer is unavailable.');
+    };
+    const before = readPrompt();
+    if (before.trimStart().startsWith('/') || input.getAttribute('aria-expanded') === 'true') return;
     ui.stageOpen(key);
-    const before = input.value;
-    const fresh = chat.controller.snapshot(before, c.attachments);
-    const editing = chat.editing;
-    let batch = fresh;
-    if (editing) batch = { ...(fresh ?? editing), id: crypto.randomUUID(), prose: before, text: fresh?.text ?? before,
-      drafts: [...editing.drafts, ...(fresh?.drafts ?? [])], draftIds: [...editing.draftIds, ...(fresh?.draftIds ?? [])], attachments: c.attachments, state: 'prepared', messageId: null, wire: null };
+    const batch = chat.controller.snapshot(before, c.attachments);
     if (!batch) return;
+    if (!hasWriter()) { chat.notice = 'Notes weren’t attached'; update(); return; }
     try {
-      if (batch.text !== before) replaceText(input, batch.text);
+      if (batch.text !== before) writePrompt(batch.text);
       chat.direct = batch;
       // The original gesture continues. If native validation sends nothing, remove
       // only our unchanged insertion; subsequent user typing always wins.
       setTimeout(() => {
         if (chats.get(key) !== chat || chat.direct !== batch) return;
-        if (input!.value.startsWith(batch!.text)) {
-          const subsequent = input!.value.slice(batch!.text.length);
-          chat.direct = undefined; replaceText(input!, before + subsequent);
+        const current = readPrompt();
+        if (current.startsWith(batch.text)) {
+          const subsequent = current.slice(batch.text.length);
+          chat.direct = undefined;
+          if (hasWriter()) writePrompt(before + subsequent);
         }
       }, 0);
     } catch (error) { console.warn('[Tether chat] Attachment failed', error); chat.notice = 'Notes weren’t attached'; update(); }
@@ -246,7 +212,7 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
   const observer = new MutationObserver(records => {
     if (records.some(record => !own(record.target) && (record.type === "attributes" || [...record.addedNodes, ...record.removedNodes].some(node => !own(node))))) scheduleScan();
   });
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-composer-input", "data-testid", "hidden", "aria-disabled"] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-prompt-editor", "data-testid", "hidden", "aria-disabled", "aria-readonly", "contenteditable"] });
   const offState = subscribeState(scheduleScan);
   const activate = () => { if (!document.hidden) { activated = true; scheduleScan(); } };
   document.addEventListener("visibilitychange", activate);
@@ -270,7 +236,6 @@ export function startChatAnnotations(client: PluginClientContext, getGeneration:
       if (native.sendAgentMessage === patch.wrapper) native.sendAgentMessage = patch.original;
       if (patch.deleteWrapper && native.deleteAgent === patch.deleteWrapper) native.deleteAgent = patch.deleteOriginal;
     }
-    for (const [queue, patch] of queues) if (queue.write === patch.wrapper) queue.write = patch.original;
     natives.clear(); chats.clear(); if (global[ownership] === owner) delete global[ownership];
   };
 }

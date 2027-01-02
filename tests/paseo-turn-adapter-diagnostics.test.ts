@@ -6,7 +6,7 @@ type Step = "host" | "tether" | "connect";
 let plan: Step[] = [], attempt = 0;
 const step = () => plan[Math.min(attempt, plan.length - 1)]!;
 mock.module("../integrations/paseo/server/turn-sdk", () => ({
-  connectTurnHost: async () => {
+  createTurnHost: () => {
     if (step() === "host") { attempt++; throw new Error("connect failed token=secret-credential-value"); }
     return { hostId: "paseo-host", home: "/tmp", agent: () => { throw new Error("unused"); }, disconnected: () => () => {}, close: async () => {} };
   },
@@ -33,7 +33,7 @@ async function linesFor(steps: Step[], attempts: number): Promise<string[]> {
   const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => { lines.push(args.join(" ")); });
   const lifetime = new AbortController();
   try {
-    startTurnAdapter({} as TetherConnection, lifetime.signal);
+    startTurnAdapter({} as TetherConnection, lifetime.signal, { paseo: {} as Parameters<typeof startTurnAdapter>[2]["paseo"], host: { id: "paseo-host" } });
     for (let i = 0; i < 200 && attempt < attempts; i++) await Bun.sleep(5);
     expect(attempt).toBeGreaterThanOrEqual(attempts);
     return lines;

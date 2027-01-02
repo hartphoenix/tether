@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import contribute from "../integrations/paseo/index.server";
 import { Hub } from "../integrations/paseo/server/hub";
 import { TetherConnection } from "../integrations/paseo/server/connection";
+import { createTurnHost } from "../integrations/paseo/server/turn-sdk";
 import { documentMenuRpc, folioViewRpc, themeRpc, tetherSettings } from "../integrations/paseo/shared/contracts";
 
 const values = { tetherPath: "", profile: "preview", buttons: true };
@@ -18,12 +19,14 @@ afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); start.moc
 function setup(read: () => Promise<unknown> = async () => ({ status: "ready", values })) {
   const handlers = new Map<string, (input: any, context?: any) => Promise<any>>();
   let update!: (state: any) => void;
-  const hooks = new Map<string, (event: any) => any>();
+  const hooks = new Map<string, (event: any) => Promise<any>>();
+  const hookDisposers: string[] = [];
   const cleanup = contribute({
+    host: { id: "paseo-host", label: "Paseo" },
+    paseo: {},
     registerSettings: () => ({ read, subscribe: (listener: typeof update) => { update = listener; return () => {}; } }),
     handle: (contract: { name: string }, handler: (input: any) => Promise<unknown>) => handlers.set(contract.name, handler),
-    before: (name: string, hook: (event: any) => any) => { hooks.set(name, hook); },
-    on: () => () => {},
+    addHook: (name: string, hook: (event: any) => Promise<any>) => { hooks.set(name, hook); return () => { hookDisposers.push(name); }; },
   } as unknown as Parameters<typeof contribute>[0]);
   cleanups.push(cleanup);
   const call = (name: string, input: any) => handlers.get(`tether.${name}`)!(input, { paseo: {} });
@@ -46,8 +49,8 @@ function setup(read: () => Promise<unknown> = async () => ({ status: "ready", va
     await subscription.done;
     return first;
   };
-  const sessionEnv = (env: Record<string, string> = {}) => hooks.get("agent.session_open")!({ request: { env } }).env;
-  return { call, subscribe, pump, cleanup, sessionEnv, update: (state: unknown) => update(state) };
+  const sessionEnv = async (env: Record<string, string> = {}) => (await hooks.get("agent.open.before")!({ request: { env } })).env;
+  return { call, subscribe, pump, cleanup, sessionEnv, hooks, hookDisposers, update: (state: unknown) => update(state) };
 }
 
 test("bootstrap waits for settings, returns a generation and accepts valid defaults", async () => {
@@ -70,14 +73,72 @@ test("bootstrap waits for settings, returns a generation and accepts valid defau
 test("agent sessions get the plugin's profile only when the settings name one", async () => {
   const server = setup(async () => ({ status: "ready", values: tetherSettings.schema.parse({}) }));
   await server.pump();
-  expect(server.sessionEnv()).not.toHaveProperty("TETHER_PROFILE");
-  expect(server.sessionEnv({ TETHER_PROFILE: "own" }).TETHER_PROFILE).toBe("own");
+  expect(await server.sessionEnv()).not.toHaveProperty("TETHER_PROFILE");
+  expect((await server.sessionEnv({ TETHER_PROFILE: "own" })).TETHER_PROFILE).toBe("own");
   server.update({ status: "ready", values: { ...values, profile: "named" } });
   await server.pump();
-  expect(server.sessionEnv().TETHER_PROFILE).toBe("named");
-  expect(server.sessionEnv({ TETHER_PROFILE: "own" }).TETHER_PROFILE).toBe("own");
+  expect((await server.sessionEnv()).TETHER_PROFILE).toBe("named");
+  expect((await server.sessionEnv({ TETHER_PROFILE: "own" })).TETHER_PROFILE).toBe("own");
   for (const profile of ["", "preview", "dev_1"]) expect(tetherSettings.schema.parse({ profile }).profile).toBe(profile);
   for (const profile of ["-dev", "a/b", "x".repeat(65)]) expect(tetherSettings.schema.safeParse({ profile }).success).toBe(false);
+});
+
+test("registers canonical 0.23+ lifecycle hooks via addHook and disposes all of them", async () => {
+  const server = setup();
+  const expected = [
+    "agent.archive.after",
+    "agent.create.after",
+    "agent.open.before",
+    "agent.permission.after",
+    "agent.permission.before",
+    "agent.turn.after",
+    "agent.turn.before",
+    "workspace.archive.after",
+    "workspace.create.after",
+  ];
+  expect([...server.hooks.keys()].sort()).toEqual(expected);
+  await server.cleanup();
+  expect([...server.hookDisposers].sort()).toEqual(expected);
+});
+
+test("createTurnHost adapts server.paseo and server.host, handles nullable workspace projectId, and leaves server.paseo open on close", async () => {
+  let disposed = false;
+  const paseo = {
+    dispose: async () => { disposed = true; },
+    agents: {
+      list: async () => ({
+        entries: [
+          { agent: { id: "a1", title: "Builder", workspaceId: "w1", provider: "codex", model: "gpt-5" } },
+          { agent: { id: "a2", title: "", workspaceId: "w2", provider: "codex", model: null } },
+        ],
+        pageInfo: { hasMore: false, nextCursor: null },
+      }),
+      ref: () => { throw new Error("unused"); },
+    },
+    workspaces: {
+      list: async () => ({
+        entries: [
+          { id: "w1", projectId: "proj-1" },
+          { id: "w2", projectId: null },
+        ],
+        pageInfo: { hasMore: false, nextCursor: null },
+      }),
+      ref: () => { throw new Error("unused"); },
+    },
+  } as unknown as Parameters<typeof createTurnHost>[0];
+  expect(() => createTurnHost(paseo, { id: "invalid host" })).toThrow("identity is unavailable");
+  const host = createTurnHost(paseo, { id: "paseo-host" }, "/tmp/paseo-home");
+  expect(host.hostId).toBe("paseo-host");
+  expect(host.home).toBe("/tmp/paseo-home");
+  expect(await host.inventory!()).toEqual({
+    agents: [
+      { id: "paseo:a1", name: "Builder", workspaceId: "w1", projectId: "proj-1", canCreate: true },
+      { id: "paseo:a2", name: "a2", workspaceId: "w2", projectId: undefined, canCreate: false },
+    ],
+    workspaces: [{ id: "w1", projectId: "proj-1" }],
+  });
+  await host.close();
+  expect(disposed).toBe(false);
 });
 
 test("native Folio open and pin RPCs preserve UUID identity instead of substituting the displayed path", async () => {
