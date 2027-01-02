@@ -13,7 +13,7 @@ import type { LocalChat } from "./local";
 import { formatDrafts } from "./model";
 import type { Draft } from "./model";
 
-export type UiChat = { controller: LocalChat; input: HTMLTextAreaElement; notice: string; refresh: () => Promise<void>; };
+export type UiChat = { controller: LocalChat; input: HTMLElement; notice: string; refresh: () => Promise<void>; };
 export function button(label: string, action: () => void) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = action; return b; }
 export function startChatUi(chats: Map<string, UiChat>, collections: CollectionHost) {
   const releaseComponents = mountComponentStyles(document);
@@ -221,7 +221,7 @@ export function startChatUi(chats: Map<string, UiChat>, collections: CollectionH
   geometryObserver = new ResizeObserver(() => { clearTimeout(markTimer); markTimer = setTimeout(refreshMarks, 100); });
   const observer = new MutationObserver(records => {
     if (document.hidden) return;
-    if (!records.some(r => !element(r.target).closest(ownSelector) && (r.type === "characterData" || [...r.addedNodes, ...r.removedNodes].some(n => !(n instanceof HTMLElement && n.matches(ownSelector)))))) return;
+    if (!records.some(r => !element(r.target)?.closest(ownSelector) && (r.type === "characterData" || [...r.addedNodes, ...r.removedNodes].some(n => !(n instanceof HTMLElement && n.matches(ownSelector)))))) return;
     clearTimeout(markTimer); markTimer = setTimeout(refreshMarks, 100);
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });

@@ -22,8 +22,9 @@ const paletteMatches = [
   ['paseo-zinc', '#18181b', '#fafafa', '#e4e4e7'],
   ['paseo-midnight', '#161820', '#fafafa', '#3b6fcf'],
   ['paseo-claude', '#1f1f1e', '#fafafa', '#d97757'],
-  ['paseo-ghostty', '#282c34', '#fafafa', '#89b4fa'],
+  ['paseo-ghostty', '#282c34', '#fafafa', '#3570e0'],
   ['paseo-pure-black', '#000000', '#fafafa', '#20744a'],
+  ['paseo-nikus', '#222222', '#dad7cb', '#e1cd81'],
 ];
 function normalize(color: string): string {
   const value = color.toLowerCase();

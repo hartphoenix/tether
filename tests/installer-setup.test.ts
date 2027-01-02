@@ -24,7 +24,7 @@ test("host inventory distinguishes installed applications from active connection
 test("managed Paseo setup retains stable paths and disabled state, refuses unmanaged installs, and removes only its own plugin", async () => {
   const base = await temporary(), root = join(base, "releases/one"), path = join(base, "current/integrations/paseo");
   await mkdir(join(root, "integrations/paseo"), { recursive: true }); await symlink(root, join(base, "current"));
-  const host: HostInventory = { id: "paseo", cli: "/fake/paseo", version: "0.18.2", installed: true, active: false, connected: false };
+  const host: HostInventory = { id: "paseo", cli: "/fake/paseo", version: "0.23.3", installed: true, active: false, connected: false };
   let plugins: Array<{ id: string; path: string; enabled: boolean; status: string }> = [];
   const calls: string[][] = [];
   const options = { root, home: join(base, "paseo"), run: async (_exe: string, args: string[]) => {
@@ -45,18 +45,18 @@ test("managed Paseo setup retains stable paths and disabled state, refuses unman
   expect(await removeManagedPaseo(host, options)).toEqual({ removed: true });
   expect((await Bun.file(join(import.meta.dir, "../integrations/paseo/paseo-plugin.json")).json()).requirements.paseo).not.toContain("<");
   // Every version from the minimum installs with a note unless it is a tested one; only a known older version is refused.
-  for (const version of ["0.16.0", "0.18.1", "0.19.0", "1.0.0-beta.1", null]) {
+  for (const version of ["0.23.0", "0.23.2", "0.24.0", "1.0.0-beta.1", null]) {
     plugins = [];
-    expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.18.2, 0.19.1, 0.20.2, 0.22.2 and 0.22.4") });
+    expect(await setupPaseo({ ...host, version }, options)).toMatchObject({ installed: true, note: expect.stringContaining("Tested with Paseo 0.23.3") });
   }
-  for (const version of ["0.18.2", "0.19.1", "0.20.2", "0.22.2", "0.22.4"]) {
+  for (const version of ["0.23.3"]) {
     plugins = [];
     expect(await setupPaseo({ ...host, version }, options)).not.toHaveProperty("note");
   }
   plugins = [];
-  // Plugin subscriptions arrived in 0.16.0: an older Paseo is refused, naming the fix.
-  for (const version of ["0.15.9", "0.15.0"]) {
-    await expect(setupPaseo({ ...host, version }, options)).rejects.toThrow(`The Tether plugin requires Paseo 0.16.0 or later; detected ${version}. Update Paseo, then run`);
+  // Paseo 0.23.0 brought the current server/client plugin contracts: an older Paseo is refused, naming the fix.
+  for (const version of ["0.16.0", "0.22.4"]) {
+    await expect(setupPaseo({ ...host, version }, options)).rejects.toThrow(`The Tether plugin requires Paseo 0.23.0 or later; detected ${version}. Update Paseo, then run`);
   }
   expect(plugins).toEqual([]);
 });

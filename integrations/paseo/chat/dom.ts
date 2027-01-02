@@ -6,9 +6,9 @@ import { composer, inputSelector, scope } from "./native";
 export const transcriptSelector = '[data-testid="agent-chat-scroll"]';
 export const ownSelector = '[data-tether-chat]';
 export function element(node: Node): HTMLElement { return (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as HTMLElement; }
-export function inputAround(from: HTMLElement): HTMLTextAreaElement | null {
+export function inputAround(from: HTMLElement): HTMLElement | null {
   for (let parent = from.parentElement; parent; parent = parent.parentElement) {
-    const found = [...parent.querySelectorAll<HTMLTextAreaElement>(inputSelector)].filter(e => e.getClientRects().length);
+    const found = [...parent.querySelectorAll<HTMLElement>(inputSelector)].filter(e => e.getClientRects().length);
     if (found.length === 1) return found[0];
     if (found.length > 1 || parent.matches('[data-testid^="workspace-pane-"]')) return null;
   }
@@ -58,7 +58,7 @@ export function findAnchor(transcript: HTMLElement, a: Anchor): Range | null {
   }
   return matches.length === 1 ? matches[0] : null;
 }
-export type Passage = { key: string; input: HTMLTextAreaElement; draft: Draft; range: Range; rect: { left: number; top: number; right: number; bottom: number } };
+export type Passage = { key: string; input: HTMLElement; draft: Draft; range: Range; rect: { left: number; top: number; right: number; bottom: number } };
 export function visibleRect(range: Range): Passage["rect"] | null {
   let clip = { left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8 };
   for (let node: HTMLElement | null = element(range.commonAncestorContainer); node; node = node.parentElement) {
@@ -76,7 +76,7 @@ export function readSelection(): Passage | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
   const range = selection.getRangeAt(0).cloneRange(), start = element(range.startContainer), end = element(range.endContainer);
-  if (start.closest(ownSelector) || end.closest(ownSelector)) return null;
+  if (!start || !end || start.closest(ownSelector) || end.closest(ownSelector)) return null;
   const transcript = start.closest<HTMLElement>(transcriptSelector);
   if (!transcript || !transcript.contains(end)) return null;
   const input = inputAround(transcript), c = input && composer(input), rect = visibleRect(range);

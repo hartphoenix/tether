@@ -1,6 +1,5 @@
 import type { FolioView } from "../shared/contracts";
 import type { TetherConnection } from "./connection";
-import { readPaseoHostId } from "./turn-sdk";
 
 export type LibraryTransport = {
   agentChat(documentId: string, roleId: string, hostId: string): Promise<{ agentId: string; hostId: string }>;
@@ -20,11 +19,11 @@ function selection(path: string): { documentId: string } | { path: string } {
   return path.startsWith("id:") ? { documentId: path.slice(3) } : { path };
 }
 
-export function localTransport(connection: Pick<TetherConnection, "request" | "instance">, hostId: () => Promise<string> = readPaseoHostId): LibraryTransport {
+export function localTransport(connection: Pick<TetherConnection, "request" | "instance">, hostId: () => Promise<string>): LibraryTransport {
   const target = async (workspaceId: string) => {
     // Never mint a permanently unbound session while the turn adapter reconnects.
-    const id = await hostId();
-    if (!id) throw new Error("Paseo host identity is unavailable.");
+    const id = (await hostId()).trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(id)) throw new Error("Paseo host identity is unavailable.");
     return { host: "paseo", hostId: id, workspaceId };
   };
   const host = (operation: string, body: unknown, person = false) => connection.request(`/control/hosts/paseo/${operation}`, body, { person });

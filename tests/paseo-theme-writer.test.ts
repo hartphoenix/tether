@@ -27,6 +27,11 @@ test('the Paseo theme writer merges the theme into Paseo settings without touchi
   expect(f.added).toEqual([]);
   expect(themes.apply(request('paseo-midnight', builtInDesign('paseo-midnight')!))).toBe('direct');
   expect(f.data()).toMatchObject({ theme: 'midnight', pluginThemeId: 'tether/theme/tether-dark' });
+  expect(themes.apply(request('paseo-nikus', builtInDesign('paseo-nikus')!))).toBe('direct');
+  expect(f.data()).toMatchObject({ theme: 'nikus', pluginThemeId: 'tether/theme/tether-dark' });
+  expect(themes.apply(request('paseo-pure-black', builtInDesign('paseo-pure-black')!))).toBe('direct');
+  expect(f.data()).toMatchObject({ theme: 'pureBlack', pluginThemeId: 'tether/theme/tether-dark' });
+  expect(f.added).toEqual([]);
   // Custom themes register, and register again when the plugin next starts.
   expect(themes.apply(request('custom-ocean'))).toBe('direct');
   expect(f.added).toEqual(['custom-ocean']);

@@ -13,6 +13,7 @@ export const builtInThemes = [
   { value: 'paseo-claude', label: 'Paseo Claude' },
   { value: 'paseo-ghostty', label: 'Paseo Ghostty' },
   { value: 'paseo-pure-black', label: 'Paseo Pure Black' },
+  { value: 'paseo-nikus', label: 'Paseo Nikus' },
 ] as const;
 export type BuiltInTheme = typeof builtInThemes[number]['value'];
 export type ThemeId = BuiltInTheme | `custom-${string}`;

@@ -1,10 +1,8 @@
 import type { PaseoApi, PaseoAgentListResult, PaseoWorkspaceListResult } from "@getpaseo/client";
+import type { PluginServerHost } from "@getpaseo/plugin/server";
 import type { ReachInventory } from "../shared/turns";
-import { createRequire } from "node:module";
-import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 export type Position = { epoch: string; seq: number };
 export type TimelinePage = {
@@ -20,99 +18,53 @@ export type TurnAgentHandle = {
 };
 export type TurnHost = { hostId: string; home: string; agent(id: string): TurnAgentHandle; inventory?(): Promise<ReachInventory>; createAgent?(workspaceId: string, templateId: string | undefined, operationId: string): Promise<string>; disconnected(fn: () => void): () => void; close(): Promise<void> };
 
-function paseoHome(): string {
+export function paseoHome(): string {
   const raw = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
   return resolve(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw);
 }
 
-/** Local daemon identity, shared with the SDK connector and independent of Go leases. */
-export async function readPaseoHostId(home = paseoHome()): Promise<string> {
-  const hostId = await readFile(join(home, "server-id"), "utf8").then(value => value.trim(), () => "");
+/** Adapts Paseo's live startup API (`server.paseo`) and host identity (`server.host`) into a `TurnHost`. */
+export function createTurnHost(paseo: PaseoApi, host: Pick<PluginServerHost, "id">, home = paseoHome()): TurnHost {
+  const hostId = host.id;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(hostId)) throw new Error("Paseo host identity is unavailable.");
-  return hostId;
-}
-
-const processClientId = `cid_tether_${crypto.randomUUID().replace(/-/g, "")}`;
-const load = async (runtime: NodeJS.Require, specifier: string) => import(pathToFileURL(runtime.resolve(specifier)).href);
-const need = (module: Record<string, unknown>, name: string, specifier: string) => {
-  if (typeof module[name] !== "function") throw new Error(`Paseo's ${specifier} has no ${name}.`);
-};
-
-/**
- * Paseo's own modules, resolved from `runtimePath` (a file inside the daemon's
- * runtime), never from PATH or a second SDK installation: the public Node host client every supported Paseo (0.16.0 and
- * later) provides.
- */
-export async function loadHostModules(runtimePath: string) {
-  const runtime = createRequire(runtimePath);
-  const sdk = await load(runtime, "@getpaseo/client");
-  need(sdk, "createPaseoApi", "@getpaseo/client");
-  const node = await import(pathToFileURL(runtime.resolve("@getpaseo/client/node")).href);
-  need(node, "createHostClient", "@getpaseo/client/node");
-  const control = await load(runtime, "@getpaseo/server/daemon-control");
-  need(control, "waitForDaemonReady", "@getpaseo/server/daemon-control");
-  return { sdk, node, control };
-}
-
-/**
- * An authenticated connection to the local daemon at `home`: through the owner-only socket the daemon
- * publishes (the only local sign-in since Paseo 0.22), else its main address with the local credential.
- */
-export async function connectHostClient(modules: Awaited<ReturnType<typeof loadHostModules>>, home: string, timeout = 10_000) {
-  const { node, control } = modules;
-  const { listen, ownerEndpoint } = await control.waitForDaemonReady(home, { timeoutMs: timeout });
-  if (!ownerEndpoint) need(control, "readLocalCredentialForTarget", "@getpaseo/server/daemon-control");
-  // A client ID of our own: sharing the CLI's would let a `paseo` command take over this session.
-  const client = node.createHostClient(ownerEndpoint ?? listen, {
-    clientId: processClientId, clientType: "cli", connectTimeoutMs: timeout, reconnect: { enabled: false },
-    ...(ownerEndpoint ? {} : { localCredential: () => control.readLocalCredentialForTarget(home, listen) ?? undefined }),
-  });
-  try { await client.connect(); } catch (error) { await client.close().catch(() => {}); throw error; }
-  return client;
-}
-
-/** Paseo's plugin context has no startup API, so the adapter opens its own connection. */
-export async function connectTurnHost(): Promise<TurnHost> {
-  const modules = await loadHostModules(process.argv[1]!);
-  const home = paseoHome();
-  const hostId = await readPaseoHostId(home);
-  const client = await connectHostClient(modules, home);
-  const api: PaseoApi = modules.sdk.createPaseoApi(client);
   return {
     hostId, home,
-    agent: id => api.agents.ref(id) as unknown as TurnAgentHandle,
+    agent: id => paseo.agents.ref(id) as unknown as TurnAgentHandle,
     inventory: async () => {
       const agents: ReachInventory["agents"] = [], workspaces: ReachInventory["workspaces"] = [];
       let cursor: string | undefined;
       do {
-        const page: PaseoAgentListResult = await api.agents.list({ filter: { includeArchived: false }, sort: [{ key: "updated_at", direction: "desc" }], page: { limit: 100, ...(cursor ? { cursor } : {}) } });
+        const page: PaseoAgentListResult = await paseo.agents.list({ filter: { includeArchived: false }, sort: [{ key: "updated_at", direction: "desc" }], page: { limit: 100, ...(cursor ? { cursor } : {}) } });
         agents.push(...page.entries.map(({ agent }) => ({ id: `paseo:${agent.id}`, name: agent.title || agent.id, workspaceId: agent.workspaceId, projectId: undefined, canCreate: !!agent.provider && !!agent.model })));
         cursor = page.pageInfo.hasMore ? page.pageInfo.nextCursor ?? undefined : undefined;
       } while (cursor);
       cursor = undefined;
       do {
-        const page: PaseoWorkspaceListResult = await api.workspaces.list({ page: { limit: 100, ...(cursor ? { cursor } : {}) } });
-        workspaces.push(...page.entries.map((workspace) => ({ id: workspace.id, projectId: workspace.projectId })));
+        const page: PaseoWorkspaceListResult = await paseo.workspaces.list({ page: { limit: 100, ...(cursor ? { cursor } : {}) } });
+        for (const workspace of page.entries) {
+          if (workspace.projectId) workspaces.push({ id: workspace.id, projectId: workspace.projectId });
+        }
         cursor = page.pageInfo.hasMore ? page.pageInfo.nextCursor ?? undefined : undefined;
       } while (cursor);
       for (const agent of agents) agent.projectId = workspaces.find(w => w.id === agent.workspaceId)?.projectId;
       return { agents, workspaces };
     },
     createAgent: async (workspaceId, templateId, operationId) => {
-      let template = templateId ? (await api.agents.ref(templateId.replace(/^paseo:/, "")).refresh())?.agent : undefined;
+      let template = templateId ? (await paseo.agents.ref(templateId.replace(/^paseo:/, "")).refresh())?.agent : undefined;
       if (!template || template.archivedAt || !template.provider || !template.model) {
         let cursor: string | undefined;
         do {
-          const page: PaseoAgentListResult = await api.agents.list({ filter: { includeArchived: false }, sort: [{ key: "updated_at", direction: "desc" }], page: { limit: 100, ...(cursor ? { cursor } : {}) } });
+          const page: PaseoAgentListResult = await paseo.agents.list({ filter: { includeArchived: false }, sort: [{ key: "updated_at", direction: "desc" }], page: { limit: 100, ...(cursor ? { cursor } : {}) } });
           template = page.entries.map(({ agent }) => agent).find(agent => agent.workspaceId === workspaceId && agent.provider && agent.model);
           cursor = page.pageInfo.hasMore ? page.pageInfo.nextCursor ?? undefined : undefined;
         } while (!template && cursor);
       }
       if (!template?.provider || !template.model) throw new Error("No agent in this workspace supplies a provider and model.");
-      const agent = await api.workspaces.ref(workspaceId).agents.create({ config: { provider: `${template.provider}/${template.model}` }, idempotencyKey: operationId });
+      const agent = await paseo.workspaces.ref(workspaceId).agents.create({ config: { provider: `${template.provider}/${template.model}` }, idempotencyKey: operationId });
       return `paseo:${agent.id}`;
     },
-    disconnected: fn => client.subscribeConnectionStatus((state: { status: string }) => { if (state.status !== "connected") fn(); }),
-    close: async () => { try { await api.dispose(); } finally { await client.close(); } },
+    // `server.paseo` is owned by the Paseo plugin runtime and auto-reconnects over IPC.
+    disconnected: () => () => {},
+    close: async () => {},
   };
 }

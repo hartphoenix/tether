@@ -66,7 +66,7 @@ test('font imports accept names, specimen links and a single-family variable CSS
 // These are reading palettes: subdued text must stay legible even on selection fills.
 test('Paseo palettes preserve readable text, accents, and controls across their surfaces', () => {
   const themes = builtInThemes.filter(theme => theme.value.startsWith('paseo-'));
-  expect(themes).toHaveLength(7);
+  expect(themes).toHaveLength(8);
   for (const { value, label } of themes) {
     const design = builtInDesign(value)!;
     const c = design.colors;

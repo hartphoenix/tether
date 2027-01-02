@@ -72,37 +72,35 @@ try {
     for (const batch of state.batches ?? []) if (batch.messageId && await page.evaluate(id => (window as any).receipts.has(id), batch.messageId)) store.operate({ host, agent, operation: { kind: "finishBatch", id: batch.id } });
     return { accepted: !!accepted, state: accepted ? store.operate({ host, agent, operation: { kind: "accepted", id: pending!.id, messageId: pending!.messageId } }) : store.read(JSON.stringify([host, agent])) };
   });
-  await page.setContent(`<style>:root { --colors-foreground:#eee; --colors-foreground-muted:#ccc; --colors-surface0:#171717; --colors-surface1:#242424; --colors-surface2:#333; --colors-border:#666; --colors-border-accent:#aaa; --colors-accent:#e7a641; --colors-accent-foreground:#111; } body {background:var(--colors-surface0);color:var(--colors-foreground);display:flex;gap:30px;padding:30px;font:16px system-ui} .fixture-pill {height:28px;padding:0 10px;background:#444;border:2px solid #666;border-radius:6px;display:inline-flex;cursor:pointer} .fixture-pill span {font-size:14px;color:#999} section.pane {width:450px} .scroll {height:250px;overflow:auto;border:1px solid #777} .content {min-height:650px;padding:20px} p {margin-top:20px} textarea[data-composer-input] {height:70px;width:340px} .tool {width:250px;overflow:auto} pre {width:1400px}</style>
-  ${["a", "b"].map(key => `<section class="pane" id="${key}"><div class="scroll" data-testid="agent-chat-scroll"><div class="content"><div data-message-id="row-${key}" data-testid="assistant-message"><p>First passage in chat ${key} with useful text.</p><p>Second passage in chat ${key}.</p><div class="tool"><pre data-pmono>Long tool line with a unique anchor and more content ${"abcdef ".repeat(50)}</pre></div></div></div></div><div data-testid="message-input-root"><textarea data-composer-input></textarea><button aria-label="Send">Send</button></div></section>`).join("")}<section id="new"><div data-testid="message-input-root"><textarea data-composer-input></textarea></div></section>`);
+  await page.setContent(`<style>:root { --colors-foreground:#eee; --colors-foreground-muted:#ccc; --colors-surface0:#171717; --colors-surface1:#242424; --colors-surface2:#333; --colors-border:#666; --colors-border-accent:#aaa; --colors-accent:#e7a641; --colors-accent-foreground:#111; } body {background:var(--colors-surface0);color:var(--colors-foreground);display:flex;gap:30px;padding:30px;font:16px system-ui} .fixture-pill {height:28px;padding:0 10px;background:#444;border:2px solid #666;border-radius:6px;display:inline-flex;cursor:pointer} .fixture-pill span {font-size:14px;color:#999} section.pane {width:450px} .scroll {height:250px;overflow:auto;border:1px solid #777} .content {min-height:650px;padding:20px} p {margin-top:20px} [data-prompt-editor] {height:70px;width:340px;border:1px solid #666;padding:6px;white-space:pre-wrap;overflow:auto} .tool {width:250px;overflow:auto} pre {width:1400px}</style>
+  ${["a", "b"].map(key => `<section class="pane" id="${key}"><div class="scroll" data-testid="agent-chat-scroll"><div class="content"><div data-message-id="row-${key}" data-testid="assistant-message"><p>First passage in chat ${key} with useful text.</p><p>Second passage in chat ${key}.</p><div class="tool"><pre data-pmono>Long tool line with a unique anchor and more content ${"abcdef ".repeat(50)}</pre></div></div></div></div><div data-testid="message-input-root"><div class="paseo-prompt-editor" data-prompt-editor="" contenteditable="true" role="textbox" aria-multiline="true"></div><button aria-label="Send">Send</button></div></section>`).join("")}<section id="new"><div data-testid="message-input-root"><div class="paseo-prompt-editor" data-prompt-editor="" contenteditable="true" role="textbox" aria-multiline="true"></div></div></section>`);
   await page.evaluate(async ({ source, pillSource, windowSource, a, b }) => {
     const pill = await import(URL.createObjectURL(new Blob([pillSource], { type: "text/javascript" })));
-    const w = window as any; w.paseoDesktop = {}; w.storageScope = 'original'; w.sent = []; w.queues = new Map(); w.props = {}; w.receipts = new Set(); w.lose = false; w.newSends = 0;
-    w.native = { async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } }, async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
+    const w = window as any; w.paseoDesktop = {}; w.storageScope = 'original'; w.sent = []; w.props = {}; w.inputs = new Map(); w.receipts = new Set(); w.lose = false; w.newSends = 0;
+    w.native = { async sendAgentMessage(agent: string, text: string, options: any = { messageId: crypto.randomUUID() }) { w.sent.push({ agent, text, options }); w.receipts.add(options.messageId); if (w.lose) { w.lose = false; throw Error("fixture lost acceptance"); } return { deliveryStatus: options.activeTurnBehavior === "queue" ? "queued" : "dispatched" }; }, async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; }, async deleteAgent() {} };
     w.createNoteWindow = (await import(URL.createObjectURL(new Blob([windowSource], { type: 'text/javascript' })))).createNoteWindow;
     w.original = w.native.sendAgentMessage;
     for (const [key, agent] of [["a", a], ["b", b], ["new", "tab_draft"]]) {
-      const input = document.querySelector<HTMLTextAreaElement>(`#${key} textarea`)!;
-      const q = { read: (id: string) => w.queues.get(id) ?? [], write: (update: any) => { w.queues = update(w.queues); } };
-      const p = { voiceServerId: "host", voiceAgentId: agent, client: w.native, attachments: [{ kind: "file", attachment: { type: "uploaded_file", id: "fixture-file", path: "/fixture" } }], onSubmit() {}, defaultSendBehavior: "steer", isAgentRunning: false };
-      w.props[key] = p; w.props[key].q = q;
-      Reflect.set(input, "__reactFiber$fixture", { memoizedProps: p, memoizedState: { memoizedState: [q, []] } });
+      const input = document.querySelector<HTMLElement>(`#${key} [data-prompt-editor]`)!;
+      w.inputs.set(agent, input);
+      const p = { voiceServerId: "host", voiceAgentId: agent, client: w.native, attachments: [{ kind: "file", attachment: { type: "uploaded_file", id: "fixture-file", path: "/fixture" } }], onSubmit() {}, defaultSendBehavior: "steer", sendShortcut: "enter", isAgentRunning: false };
+      w.props[key] = p;
+      Reflect.set(input, "__reactFiber$fixture", { memoizedProps: p });
       const send = async () => {
-        if (key === "new") { w.newSends++; input.value = ""; return; }
-        const text = input.value.trim(); if (!text) return; input.value = "";
-        if (p.isAgentRunning && p.defaultSendBehavior === "queue") { q.write((before: Map<string, any[]>) => new Map(before).set(agent, [...(before.get(agent) ?? []), { id: crypto.randomUUID(), text, attachments: p.attachments }])); return; }
-        try { await w.native.sendAgentMessage(agent, text, { messageId: crypto.randomUUID(), activeTurnBehavior: p.defaultSendBehavior, images: [{ data: "fixture-png", mimeType: "image/png" }], attachments: p.attachments.map((x: any) => x.attachment) }); }
-        catch (error) { w.lastError = String(error); input.value = text; }
+        if (key === "new") { w.newSends++; input.textContent = ""; return; }
+        const text = (input.textContent ?? "").trim(); if (!text) return; input.textContent = "";
+        const behavior = p.isAgentRunning && p.defaultSendBehavior === "queue" ? "queue" : p.defaultSendBehavior;
+        try { w.lastSendResult = await w.native.sendAgentMessage(agent, text, { messageId: crypto.randomUUID(), activeTurnBehavior: behavior, images: [{ data: "fixture-png", mimeType: "image/png" }], attachments: p.attachments.map((x: any) => x.attachment) }); }
+        catch (error) { w.lastError = String(error); input.textContent = text; }
       };
-      input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.defaultPrevented) { e.preventDefault(); void send(); } });
+      input.addEventListener("keydown", e => {
+        if (e.key !== "Enter" || e.shiftKey || e.defaultPrevented) return;
+        if (p.sendShortcut === "mod-enter" && !(e.metaKey || e.ctrlKey)) return;
+        e.preventDefault(); void send();
+      });
       const button = document.querySelector<HTMLButtonElement>(`#${key} button`);
       if (button) { button.onclick = () => { void send(); }; Reflect.set(button, "__reactFiber$fixture", { memoizedProps: { onDefaultSendAction() {}, submitAccessibilityLabel: "Send", shouldShow: true } }); }
     }
-    w.drain = async (agent: string) => {
-      const item = w.queues.get(agent)?.[0]; if (!item) return;
-      w.queues.set(agent, w.queues.get(agent).slice(1));
-      try { await w.native.sendAgentMessage(agent, item.text, { messageId: crypto.randomUUID(), activeTurnBehavior: "steer", images: [], attachments: item.attachments.map((x: any) => x.attachment) }); }
-      catch (e) { w.queues.set(agent, [item, ...(w.queues.get(agent) ?? [])]); throw e; }
-    };
     const module = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
     // A composer's chat subscription as the plugin serves it: one event at once, then one per change of that agent's chat.
     const chatListeners = new Set<{ agent: string; onEvent: (event: unknown) => void }>();
@@ -114,12 +112,18 @@ try {
       const release = () => { chatListeners.delete(entry); };
       return Object.assign(release, { ready: Promise.resolve(), release: async () => release() });
     };
-    w.start = () => module.startChatAnnotations({ subscribe, rpc: (contract: any, input: any) => contract.name === "tether.chat-reconcile" ? w.receiptRpc(input) : w.chatRpc(input) }, () => "fixture-generation", (() => {
+    const composers = (selector: { agentId?: string }) => {
+      if (w.hidePluginComposer) return [];
+      const el = selector.agentId ? w.inputs.get(selector.agentId) : undefined;
+      if (!el) return [];
+      return [{ context: "agent", prompt: el.textContent ?? "", setPrompt(text: string) { el.textContent = text; } }];
+    };
+    w.start = () => module.startChatAnnotations({ composers, subscribe, rpc: (contract: any, input: any) => contract.name === "tether.chat-reconcile" ? w.receiptRpc(input) : w.chatRpc(input) }, () => "fixture-generation", (() => {
       const hosts = new Map();
       return {
-        update(key: string, input: HTMLTextAreaElement, panel: HTMLElement, label: string, visible: boolean) {
+        update(key: string, input: HTMLElement, panel: HTMLElement, label: string, visible: boolean) {
           let host = hosts.get(key);
-          if (!host) { host = document.createElement('details'); host.dataset.tetherChat = 'collection-host'; const padded = document.createElement('div'); padded.style.padding = '12px'; padded.append(panel); const summary = document.createElement('summary'); summary.setAttribute('role', 'button'); summary.className = 'fixture-pill'; summary.innerHTML = '<div><div></div></div><span></span>'; summary.addEventListener('pointerover', () => { summary.dataset.tooltipShown = 'true'; }); host.append(summary, padded); host.releasePill = pill.styleComposerPillIcon(summary.querySelector('div div'));  input.closest('[data-testid="message-input-root"]')!.before(host); hosts.set(key, host); }
+          if (!host) { host = document.createElement('details'); host.dataset.tetherChat = 'collection-host'; const padded = document.createElement('div'); padded.append(panel); const summary = document.createElement('summary'); summary.setAttribute('role', 'button'); summary.className = 'fixture-pill'; summary.innerHTML = '<div><div></div></div><span></span>'; summary.addEventListener('pointerover', () => { summary.dataset.tooltipShown = 'true'; }); host.append(summary, padded); host.releasePill = pill.styleComposerPillIcon(summary.querySelector('div div'));  input.closest('[data-testid="message-input-root"]')!.before(host); hosts.set(key, host); }
           host.querySelector('summary span').textContent = String(parseInt(label, 10) || 0); host.hidden = !visible;
         },
         remove(key: string) { hosts.get(key)?.releasePill(); hosts.get(key)?.remove(); hosts.delete(key); },
@@ -128,9 +132,9 @@ try {
     })(), () => w.storageScope);
     w.stop = w.start();
   }, { source, pillSource, windowSource, a, b });
-  const input = page.locator('#a textarea[data-composer-input]');
+  const input = page.locator('#a [data-prompt-editor]');
   await page.waitForFunction(() => document.querySelector('#a summary')?.textContent === "0");
-  await page.locator('#new textarea').fill("create"); await page.locator('#new textarea').press("Enter");
+  await page.locator('#new [data-prompt-editor]').fill("create"); await page.locator('#new [data-prompt-editor]').press("Enter");
   assert.equal(await page.evaluate(() => (window as any).newSends), 1); assert.equal(await page.locator('#new [data-tether-chat]').count(), 0);
   await input.fill("ordinary"); await input.press("Enter"); await page.waitForFunction(() => (window as any).sent.length === 1);
   const select = async (key: string, index = 0) => {
@@ -281,29 +285,63 @@ try {
   assert.equal(await page.locator('[data-tether-chat="card"]').evaluate(e => getComputedStyle(e).backgroundColor), "rgb(241, 229, 207)");
   await page.screenshot({ path: "/tmp/tether-v1-card.png" });
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  // Daemon-side queue (Paseo 0.23+): sendAgentMessage carries activeTurnBehavior: "queue" directly and preserves resolved return values.
   await page.evaluate(() => { document.querySelector('#a .scroll')!.scrollTop = 0; (window as any).props.a.isAgentRunning = true; (window as any).props.a.defaultSendBehavior = "queue"; });
-  await input.fill("queued prose"); await input.press("Enter"); await page.waitForFunction(a => (window as any).queues.get(a)?.length === 1, a);
-  await page.waitForTimeout(250);
-  const batch = saved().batches![0]; assert.equal(batch.state, "prepared"); assert.equal(await page.evaluate(a => (window as any).queues.get(a)[0].id, a), batch.id);
+  await input.fill("queued prose"); await input.press("Enter");
+  await page.waitForFunction(() => (window as any).sent.at(-1)?.options?.activeTurnBehavior === "queue");
+  const queuedSent = await page.evaluate(() => (window as any).sent.at(-1));
+  assert.deepEqual(await page.evaluate(() => (window as any).lastSendResult), { deliveryStatus: "queued" });
+  assert.match(queuedSent.text, /queued prose/); assert.match(queuedSent.text, /preserve me/);
+  assert.equal(queuedSent.options.attachments.length, 1);
   assert.equal(await page.locator('#a [data-tether-chat="batch"] li').count(), 0);
-  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; });
-  await select('a', 1); await page.getByRole('button', { name: 'Add note', exact: true }).click();
-  await card.locator('textarea').fill('separate B'); await input.fill('separate prose'); await input.press('Enter');
-  await page.waitForFunction(() => (window as any).sent.at(-1).text.includes('separate B'));
-  assert.ok(!(await page.evaluate(() => (window as any).sent.at(-1).text)).includes('preserve me'));
-  // Native queue edit restores its complete text; only new notes are appended.
-  await page.evaluate(a => {
-    const w = window as any, item = w.queues.get(a)[0], button = document.createElement('button');
-    button.id = 'native-edit'; button.setAttribute('aria-label', 'Edit queued'); button.textContent = 'Edit queued';
-    const edit = () => { w.queues.set(a, []); const input = document.querySelector<HTMLTextAreaElement>('#a textarea[data-composer-input]')!; input.value = item.text; };
-    Reflect.set(button, '__reactFiber$fixture', { memoizedProps: { item, onEdit: edit, editLabel: 'Edit queued' } });
-    button.onclick = edit; document.body.append(button);
-  }, a);
-  await page.locator('#native-edit').click(); await input.press('Enter');
-  await page.waitForFunction(text => (window as any).sent.at(-1).text === text, batch.text);
-  const queuedSent = await page.evaluate(() => (window as any).sent.at(-1)); assert.equal(queuedSent.text, batch.text); assert.equal(queuedSent.options.attachments.length, 1); assert.ok(!JSON.stringify(queuedSent).includes("tether-annotation-batch"));
   await page.waitForTimeout(250);
-  assert.equal(saved().batches, undefined);
+  assert.equal(saved().drafts.length, 0); assert.equal(saved().batches, undefined);
+  // Remote-host composer fallback: when client.composers returns [] for another host's agent, fall back to the live editor handle.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer';
+    w.hidePluginComposer = true;
+    const el = document.querySelector<HTMLElement>('#a [data-prompt-editor]')!;
+    w.remoteReplaced = 0;
+    const ref = { current: { getText: () => el.textContent ?? '', replaceText: (t: string) => { w.remoteReplaced++; el.textContent = t; } } };
+    Reflect.set(el, '__reactFiber$fixture', { memoizedProps: w.props.a, ref });
+  });
+  await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.locator('textarea').fill('remote host feedback'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.waitFor({ state: 'detached' });
+  await input.fill('remote host prose'); await input.press('Enter');
+  await page.waitForFunction(() => (window as any).sent.at(-1).text.includes('remote host feedback'));
+  assert.ok((await page.evaluate(() => (window as any).remoteReplaced)) > 0);
+  // Unavailable writer: if neither client.composers nor a live handle exists, surface the recovery notice instead of silently dropping notes.
+  await page.evaluate(() => {
+    const w = window as any;
+    const el = document.querySelector<HTMLElement>('#a [data-prompt-editor]')!;
+    Reflect.set(el, '__reactFiber$fixture', { memoizedProps: w.props.a });
+  });
+  await select('a'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.locator('textarea').fill('unattachable note'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.waitFor({ state: 'detached' });
+  await input.fill('plain without writer'); await input.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#a [aria-live]')?.textContent === 'Notes weren’t attached');
+  await page.locator('#a [data-tether-chat="collection-host"]').evaluate(e => (e as HTMLDetailsElement).open = true);
+  await page.getByRole('button', { name: 'Copy notes', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Remove all annotations', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#a [aria-live]')?.textContent === '');
+  await page.evaluate(() => { (window as any).hidePluginComposer = false; });
+  // mod-enter sendShortcut: plain Enter does not attach or send; Ctrl/Meta+Enter sends with notes.
+  await page.evaluate(() => { const w = window as any; w.props.a.isAgentRunning = false; w.props.a.defaultSendBehavior = 'steer'; w.props.a.sendShortcut = 'mod-enter'; });
+  await select('a', 1); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.locator('textarea').fill('separate B'); await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await card.waitFor({ state: 'detached' });
+  const beforeModCount = await page.evaluate(() => (window as any).sent.length);
+  await input.fill('mod shortcut prose'); await input.press('Enter');
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => (window as any).sent.length), beforeModCount);
+  assert.equal((await input.textContent())?.includes('<chat-selection'), false);
+  await input.press('Control+Enter');
+  await page.waitForFunction(n => (window as any).sent.length === n + 1, beforeModCount);
+  assert.match(await page.evaluate(() => (window as any).sent.at(-1).text), /separate B/);
+  await page.evaluate(() => { (window as any).props.a.sendShortcut = 'enter'; });
   // Lost response belongs to Paseo; receipt checks run without delivery UI or a send gate.
   await page.evaluate(() => { (window as any).lose = true; });
   await select("a"); await page.getByRole("button", { name: "Add note", exact: true }).click(); await card.locator('textarea').fill('lost response feedback'); await input.fill('lost prose'); await input.press("Enter");
@@ -312,7 +350,7 @@ try {
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
   await page.waitForTimeout(2500);
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => false }); document.dispatchEvent(new Event("visibilitychange")); });
-  assert.equal(await input.inputValue(), "newer unsent message");
+  assert.equal(await input.textContent(), "newer unsent message");
   assert.equal(await page.getByRole('button', { name: /Check acceptance|Restore queued batch|Check status/ }).count(), 0);
   assert.equal(saved().drafts.length, 0);
   // A failed annotation read never delays plain button sends.
@@ -470,5 +508,5 @@ try {
   assert.equal(await page.locator('[data-tether-chat]').count(), 0);
   assert.equal(await page.evaluate(() => (window as any).native.sendAgentMessage === (window as any).original), true);
   assert.deepEqual(errors, []);
-  console.log(`PASS ${engineName}: shared note create/edit/delete, silent background save failure/recovery, four themes, selection, local send, isolation, native queue edit, receipt cleanup, finished-note Go, badge scrolling and teardown.`);
+  console.log(`PASS ${engineName}: shared note create/edit/delete, silent background save failure/recovery, four themes, selection, local send, isolation, daemon queue, mod-enter shortcut, receipt cleanup, finished-note Go, badge scrolling and teardown.`);
 } finally { store.close(); await browser.close(); owner.close(); }

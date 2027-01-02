@@ -123,7 +123,7 @@ export class Hub {
   private status: HubStatus = { connected: false, tether: null, error: null };
 
   constructor(private readonly options: HubOptions) {
-    this.transport = localTransport(options.tether, options.readerHost);
+    this.transport = localTransport(options.tether, options.readerHost ?? (async () => ""));
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }

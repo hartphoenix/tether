@@ -5,7 +5,6 @@ import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin
 import { Hub } from "./server/hub";
 import { paseoLookup } from "./server/paseo-lookup";
 import { TetherConnection } from "./server/connection";
-import { readPaseoHostId } from "./server/turn-sdk";
 import { createTetherRunner, resolveTether } from "./server/tether-cli";
 import { documentMenuRpc, agentDocumentsRpc, agentMenuRpc, agentChatRpc, turnStatusRpc, ackRpc, folioViewRpc, openRpc, pinRpc, pumpEvents, reconnectRpc, serviceRpc, themeRpc, tetherSettings, type Connection, type PumpBatch } from "./shared/contracts";
 import { serviceAction, serviceCause } from "./server/service";
@@ -44,17 +43,19 @@ export default function contribute(server: PluginServerContext) {
     const controller = new AbortController();
     // The configured command runs only to find the service and for Start, Restart and the cause check (ONECONN).
     const run = createTetherRunner({ binary: () => resolveTether(connection.tetherPath), profile: () => connection.profile, signal: controller.signal });
-    const tether = new TetherConnection(run, controller.signal, { hostId: readPaseoHostId });
+    const hostId = async () => server.host.id;
+    const tether = new TetherConnection(run, controller.signal, { hostId });
     const hub: Hub = new Hub({
       connection,
       tether,
+      readerHost: hostId,
       goStopped: () => turns.stopped(),
       buttons: () => buttons,
       readerPanels: () => readerPanels,
       agentChatHost: () => current?.turns.status().hostId,
     });
     // A Go connection that stops or restarts changes what clients show, so it wakes their pumps.
-    const turns = startTurnAdapter(tether, controller.signal, { changed: () => hub.presentationChanged() });
+    const turns = startTurnAdapter(tether, controller.signal, { paseo: server.paseo, host: server.host, changed: () => hub.presentationChanged() });
     current = { connection, controller, tether, hub, turns };
     hub.start();
   };
@@ -166,16 +167,32 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
 
-  const turnHooks = ["agent.turn_started", "agent.turn_ended", "agent.permission_requested", "agent.permission_resolved", "agent.archived"] as const;
-  const stopTurnHooks = [...turnHooks.map(name => server.on(name, event => current?.turns.wake(event.agent.id))),
-    server.on("agent.archived", event => { void current?.turns.archived(event.agent.id); }),
+  const stopHooks = [
+    server.addHook("agent.turn.before", async event => { current?.turns.wake(event.agent.id); }),
+    server.addHook("agent.turn.after", async event => { current?.turns.wake(event.agent.id); }),
+    server.addHook("agent.permission.before", async event => { current?.turns.wake(event.agent.id); }),
+    server.addHook("agent.permission.after", async event => { current?.turns.wake(event.agent.id); }),
     // What Tether knows of Paseo's agents and workspaces changes only when Paseo creates or archives one.
-    ...(["agent.created", "agent.archived", "workspace.created", "workspace.archived"] as const).map(name => server.on(name, () => current?.turns.inventoryChanged()))];
-  server.before("agent.session_open", ({ request }) => ({ ...request, env: { ...request.env,
-    ...(request.workspaceId ? { TETHER_PASEO_WORKSPACE_ID: request.workspaceId } : {}),
-    // An empty profile setting leaves agents on the recorded default, as bare `tether` resolves it.
-    ...(current ? { ...(current.connection.profile && request.env.TETHER_PROFILE === undefined ? { TETHER_PROFILE: current.connection.profile } : {}),
-      ...(current.turns.status().hostId ? { TETHER_PASEO_HOST_ID: current.turns.status().hostId! } : {}) } : {}),
-  } }));
-  return async () => { disposed = true; const stopping = clear(); initialized(); unsubscribe(); for (const wake of [...settingsWaiters]) wake(); for (const stop of stopTurnHooks) stop(); await stopping; };
+    server.addHook("agent.create.after", async () => { current?.turns.inventoryChanged(); }),
+    server.addHook("agent.archive.after", async event => {
+      current?.turns.wake(event.agent.id);
+      void current?.turns.archived(event.agent.id);
+      current?.turns.inventoryChanged();
+    }),
+    server.addHook("workspace.create.after", async () => { current?.turns.inventoryChanged(); }),
+    server.addHook("workspace.archive.after", async () => { current?.turns.inventoryChanged(); }),
+    server.addHook("agent.open.before", async ({ request }) => ({
+      ...request,
+      env: {
+        ...request.env,
+        ...(request.workspaceId ? { TETHER_PASEO_WORKSPACE_ID: request.workspaceId } : {}),
+        // An empty profile setting leaves agents on the recorded default, as bare `tether` resolves it.
+        ...(current ? {
+          ...(current.connection.profile && request.env.TETHER_PROFILE === undefined ? { TETHER_PROFILE: current.connection.profile } : {}),
+          ...(current.turns.status().hostId ? { TETHER_PASEO_HOST_ID: current.turns.status().hostId! } : {}),
+        } : {}),
+      },
+    })),
+  ];
+  return async () => { disposed = true; const stopping = clear(); initialized(); unsubscribe(); for (const wake of [...settingsWaiters]) wake(); for (const stop of stopHooks) stop(); await stopping; };
 }

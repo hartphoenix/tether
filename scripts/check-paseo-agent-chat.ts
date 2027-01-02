@@ -13,7 +13,6 @@ import { runCli } from '../src/cli/main';
 import { builtInDesign, type CustomTheme } from '../src/shared/themes';
 import { Hub, type WaitBatch } from '../integrations/paseo/server/hub';
 import { TetherConnection } from '../integrations/paseo/server/connection';
-import { readPaseoHostId } from '../integrations/paseo/server/turn-sdk';
 import { acceptBatch, lendAgentOpener, lendOpener, runOrHold, sourceKey } from '../integrations/paseo/client/state';
 import { openAgentChat } from '../integrations/paseo/client/agent-chat';
 
@@ -38,16 +37,14 @@ async function checkBrowser(name: keyof typeof engines): Promise<void> {
     if (screenshots) await mkdir(screenshots, { recursive: true });
     const connection = { generation: name, tetherPath: '', profile: 'test' };
     const host = `host-${name}`;
-    const home = join(directory, name);
-    await mkdir(home); await writeFile(join(home, 'server-id'), host);
     let connectedHost: string | undefined;
     // The plugin's one connection, to this in-process service: the stream carries the queue, requests carry commands.
     const lifetime = new AbortController();
     const tether = new TetherConnection(async args => {
       assert.deepEqual(args, ['paseo', 'turn-connection']);
       return { origin: daemon.origin };
-    }, lifetime.signal, { hostId: () => readPaseoHostId(home) });
-    const hub = new Hub({ connection, agentChatHost: () => connectedHost, readerHost: () => readPaseoHostId(home), tether });
+    }, lifetime.signal, { hostId: async () => host });
+    const hub = new Hub({ connection, agentChatHost: () => connectedHost, readerHost: async () => host, tether });
     let latest: WaitBatch | undefined;
     tether.on('host', batch => { latest = batch as WaitBatch; });
     hub.start();

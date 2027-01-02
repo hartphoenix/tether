@@ -1,12 +1,28 @@
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { JSDOM } from "jsdom";
 import { PrivateStore } from "../src/storage/private-store";
 import { ChatStore } from "../src/chat/store";
 import { ChatController } from "../integrations/paseo/chat/controller";
 import { hasCompletedReceipt, receiptDigest, receiptRequest } from "../integrations/paseo/chat/receipts";
-import { isBatchCarrier, queuedBatch, stripBatchCarrier } from "../integrations/paseo/chat/queue";
+import { composer, inputSelector, isReadOnlyInput, livePromptHandle, shouldSubmitOnEnter } from "../integrations/paseo/chat/native";
+import { startChatAnnotations } from "../integrations/paseo/chat/client";
 import { parseChatRequest, type Operation } from "../integrations/paseo/chat/model";
+function writeReceipt(home: string, key: string, agentId: string, fingerprint: string, state: string) {
+  const db = new Database(join(home, "paseo.db"));
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS message_receipts (
+      receipt_key TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      state TEXT NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    )`);
+    db.prepare("INSERT OR REPLACE INTO message_receipts (receipt_key, agent_id, fingerprint, state, updated_at_ms) VALUES (?, ?, ?, ?, ?)").run(key, agentId, fingerprint, state, Date.now());
+  } finally { db.close(); }
+}
 const draft = (id: string) => ({ id, quote: `quote ${id}`, feedback: "" });
 const scope = '["host","agent"]';
 function fixture() {
@@ -113,14 +129,14 @@ describe("Paseo chat annotations", () => {
       const options = { messageId: "native", activeTurnBehavior: "steer", images: [{ data: "base64", mimeType: "image/png" }], attachments: [{ type: "text", contextKind: "chat_history", text: "history", mimeType: "text/plain" }, { type: "uploaded_file", path: "/fixture" }] };
       run({ kind: "dispatch", id: p.id, messageId: "native", text: p.text, options });
       owner.close(); owner = new PrivateStore(path); store = new ChatStore(owner.db);
-      await writeFile(join(home, "server-id"), "host\n"); await mkdir(join(home, "agent-requests"));
-      const file = join(home, "agent-requests", `${receiptDigest(["send", "agent", "native"])}.json`);
+      await writeFile(join(home, "server-id"), "host\n");
+      const key = receiptDigest(["send", "agent", "native"]);
       const fingerprint = receiptDigest({ activeTurnBehavior: "steer", prompt: [options.attachments[0], { type: "text", text: p.text }, { type: "image", data: "base64", mimeType: "image/png" }, options.attachments[1]] });
       const restored = store.read(scope).submission!;
       expect(await receiptRequest(restored.wire!, home)).toEqual({ activeTurnBehavior: "steer", prompt: [options.attachments[0], { type: "text", text: p.text }, { type: "image", data: "base64", mimeType: "image/png" }, options.attachments[1]] });
-      await writeFile(file, JSON.stringify({ agentId: "agent", fingerprint, state: "pending" }));
+      writeReceipt(home, key, "agent", fingerprint, "pending");
       expect(await hasCompletedReceipt(home, "host", "agent", restored)).toBe(false);
-      await writeFile(file, JSON.stringify({ agentId: "agent", fingerprint, state: "completed" }));
+      writeReceipt(home, key, "agent", fingerprint, "completed");
       expect(await hasCompletedReceipt(home, "wrong-host", "agent", restored)).toBe(false);
       expect(await hasCompletedReceipt(home, "host", "agent", { ...restored, wire: restored.wire!.replace("base64", "different") })).toBe(false);
       const c = new ChatController(async op => run(op), () => {});
@@ -129,18 +145,19 @@ describe("Paseo chat annotations", () => {
       expect(timelineReads).toBe(0); expect(c.state.drafts).toHaveLength(0);
     } finally { owner.close(); await rm(home, { recursive: true }); }
   });
-  test("Paseo 0.18.2 receipts include uploaded images read back from the uploads directory", async () => {
+  test("Paseo 0.23+ paseo.db receipts include uploaded images read back from uploads and optional providerSwitch", async () => {
     const home = await realpath(await mkdtemp("/tmp/tether-chat-uploads-"));
     try {
-      await mkdir(join(home, "uploads")); await mkdir(join(home, "agent-requests")); await writeFile(join(home, "server-id"), "host\n");
+      await mkdir(join(home, "uploads")); await writeFile(join(home, "server-id"), "host\n");
       const path = join(home, "uploads", "picture.png"); await writeFile(path, "png bytes");
       const image = { type: "uploaded_file", role: "image", id: "picture", fileName: "picture.png", mimeType: "image/png", size: 1, path };
-      const wire = (attachment: object) => JSON.stringify({ text: " batch ", options: { messageId: "native", activeTurnBehavior: "steer", attachments: [attachment] } });
+      const wire = (attachment: object, extra: Record<string, unknown> = {}) => JSON.stringify({ text: " batch ", options: { messageId: "native", activeTurnBehavior: "queue", attachments: [attachment], ...extra } });
       // Paseo's request: the image's bytes join the prompt; its listing carries the measured size and real path.
-      const request = { activeTurnBehavior: "steer", prompt: [{ type: "text", text: "batch" }, { type: "image", data: Buffer.from("png bytes").toString("base64"), mimeType: "image/png" }],
+      const request = { activeTurnBehavior: "queue", prompt: [{ type: "text", text: "batch" }, { type: "image", data: Buffer.from("png bytes").toString("base64"), mimeType: "image/png" }],
         uploadedImages: [{ id: "picture", fileName: "picture.png", mimeType: "image/png", size: 9, path }] };
       expect(await receiptRequest(wire(image), home)).toEqual(request);
-      await writeFile(join(home, "agent-requests", `${receiptDigest(["send", "agent", "native"])}.json`), JSON.stringify({ agentId: "agent", fingerprint: receiptDigest(request), state: "completed" }));
+      const key = receiptDigest(["send", "agent", "native"]);
+      writeReceipt(home, key, "agent", receiptDigest(request), "completed");
       const submission = { id: "batch", prose: "", text: "batch", attachments: [], draftIds: [], messageId: "native", state: "dispatching" as const };
       expect(await hasCompletedReceipt(home, "host", "agent", { ...submission, wire: wire(image) })).toBe(true);
       const outside = join(home, "picture.png"); await writeFile(outside, "png bytes");
@@ -165,23 +182,148 @@ describe("Paseo chat annotations", () => {
       expect(c.state.drafts).toEqual([draft("newer")]);
     } finally { owner.close(); }
   });
-  test("queue identity survives JSON/restart and is stripped without changing real attachments", () => {
+  test("PromptEditor selector, sendShortcut gating, read-only checks, and live ref reading", () => {
+    expect(inputSelector).toBe("[data-prompt-editor]");
+    const base = { key: "Enter", shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, isComposing: false };
+    expect(shouldSubmitOnEnter(base, {})).toBe(true);
+    expect(shouldSubmitOnEnter(base, { sendShortcut: "enter" })).toBe(true);
+    expect(shouldSubmitOnEnter({ ...base, ctrlKey: true }, { sendShortcut: "enter" })).toBe(true);
+    expect(shouldSubmitOnEnter({ ...base, shiftKey: true }, { sendShortcut: "enter" })).toBe(false);
+    expect(shouldSubmitOnEnter({ ...base, altKey: true }, { sendShortcut: "enter" })).toBe(false);
+    expect(shouldSubmitOnEnter({ ...base, isComposing: true }, { sendShortcut: "enter" })).toBe(false);
+    expect(shouldSubmitOnEnter(base, { sendShortcut: "mod-enter" })).toBe(false);
+    expect(shouldSubmitOnEnter({ ...base, metaKey: true }, { sendShortcut: "mod-enter" })).toBe(true);
+    expect(shouldSubmitOnEnter({ ...base, ctrlKey: true }, { sendShortcut: "mod-enter" })).toBe(true);
+    expect(shouldSubmitOnEnter({ ...base, metaKey: true, shiftKey: true }, { sendShortcut: "mod-enter" })).toBe(false);
+
+    const makeEl = (attrs: Record<string, string | null>, contentEditable = "true") => ({
+      getAttribute: (name: string) => attrs[name] ?? null,
+      contentEditable,
+    } as unknown as HTMLElement);
+    expect(isReadOnlyInput(makeEl({}))).toBe(false);
+    expect(isReadOnlyInput(makeEl({ "aria-readonly": "true" }))).toBe(true);
+    expect(isReadOnlyInput(makeEl({ "aria-disabled": "true" }))).toBe(true);
+    expect(isReadOnlyInput(makeEl({ contenteditable: "false" }))).toBe(true);
+    expect(isReadOnlyInput(makeEl({}, "false"))).toBe(true);
+
+    const fakeInput = makeEl({});
+    const props = {
+      voiceServerId: "host",
+      voiceAgentId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      attachments: [],
+      onSubmit() {},
+      client: { sendAgentMessage: async () => {}, fetchAgentTimeline: async () => ({ entries: [], hasOlder: false, startCursor: null }) },
+      defaultSendBehavior: "steer",
+      sendShortcut: "mod-enter",
+      isAgentRunning: false,
+    };
+    const editorReplaced: string[] = [];
+    const messageInputReplaced: string[] = [];
+    const editorRef = { current: { getText: () => "inner editor text", replaceText(t: string) { editorReplaced.push(t); } } };
+    const messageInputRef = { current: { getText: () => "message input text", replaceText(t: string) { messageInputReplaced.push(t); } } };
+    const hostWrapper = makeEl({});
+    Reflect.set(hostWrapper, "__reactFiber$test", {
+      memoizedProps: { ref: editorRef },
+      return: { memoizedProps: props },
+    });
+    // TipTap/ProseMirror mounts [data-prompt-editor] imperatively inside a React-owned wrapper div.
+    const imperativeInput = { ...makeEl({}), parentElement: hostWrapper } as unknown as HTMLElement;
+    expect(composer(imperativeInput)).toBe(props);
+    const fallbackHandle = livePromptHandle(imperativeInput)!;
+    expect(fallbackHandle.getText()).toBe("inner editor text");
+    fallbackHandle.replaceText("updated inner");
+    expect(editorReplaced).toEqual(["updated inner"]);
+
+    // When MessageInput also exposes a ref, prefer it so onChangeText stays in sync on remote-host writes.
+    Reflect.set(hostWrapper, "__reactFiber$test", {
+      memoizedProps: { ref: editorRef },
+      return: { memoizedProps: props, ref: messageInputRef },
+    });
+    const preferredHandle = livePromptHandle(imperativeInput)!;
+    expect(preferredHandle.getText()).toBe("message input text");
+    preferredHandle.replaceText("updated message input");
+    expect(messageInputReplaced).toEqual(["updated message input"]);
+    expect(editorReplaced).toEqual(["updated inner"]);
+  });
+  test("sendAgentMessage forwards resolved value; remote-host fallback writes via live handle; unavailable writer sets notice", async () => {
+    const dom = new JSDOM(`<!doctype html><body><div data-testid="message-input-root"><div data-prompt-editor="" contenteditable="true"></div></div></body>`, { url: "http://localhost/" });
+    Object.defineProperty(dom.window.document, "hidden", { configurable: true, value: false });
+    const g = globalThis as Record<string, unknown>;
+    const savedGlobals = new Map<string, unknown>();
+    const domGlobals: Record<string, unknown> = {
+      window: dom.window, document: dom.window.document, Node: dom.window.Node, Element: dom.window.Element,
+      HTMLElement: dom.window.HTMLElement, KeyboardEvent: dom.window.KeyboardEvent, MutationObserver: dom.window.MutationObserver,
+      ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+      getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+      requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0), cancelAnimationFrame: clearTimeout,
+      paseoDesktop: {},
+    };
+    for (const [k, v] of Object.entries(domGlobals)) { savedGlobals.set(k, g[k]); g[k] = v; }
     const { owner, run } = fixture();
+    const agent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    run({ kind: "save", draft: draft("remote-1") }, "remote-host", agent);
+    let stop: (() => void) | undefined;
     try {
-      run({ kind: "save", draft: draft("1") }); const p = run({ kind: "capture", id: "batch", prose: "", attachments: [{ kind: "file", attachment: { type: "uploaded_file", id: "file" } }] }).submission!;
-      const row = JSON.parse(JSON.stringify(queuedBatch(p, "host", "agent")));
-      // These branches mirror Paseo's file and chat_history submit conversion;
-      // the pinned-source harness separately executes its actual implementation.
-      const wire = { messageId: "native", images: [], activeTurnBehavior: "steer", attachments: row.attachments.map((a: any) => a.attachment) };
-      const stripped = stripBatchCarrier(wire);
-      expect(stripped.id).toBe(p.id); expect(stripped.options.attachments).toEqual([{ type: "uploaded_file", id: "file" }]);
-      expect(stripped.options.images).toBe(wire.images); expect(JSON.stringify(stripped.options)).not.toContain("tether-annotation-batch");
-      // Only Tether's exact carrier is recognized, so no other attachment can be hidden or stripped.
-      const carrier = row.attachments.at(-1).attachment;
-      expect(isBatchCarrier(carrier)).toBe(true);
-      for (const other of [{ ...carrier, title: "extra" }, { ...carrier, text: "history" }, { ...carrier, id: "fork:batch" }, { ...carrier, contextKind: "other" }, null, "text"])
-        expect(isBatchCarrier(other)).toBe(false);
-    } finally { owner.close(); }
+      const editor = dom.window.document.querySelector<HTMLElement>("[data-prompt-editor]")!;
+      let editorText = "hello remote";
+      const sent: { text: string; options: unknown }[] = [];
+      const nativeClient = {
+        async sendAgentMessage(_agent: string, text: string, options: { messageId: string; [key: string]: unknown }) {
+          sent.push({ text, options });
+          return { deliveryStatus: "queued" };
+        },
+        async fetchAgentTimeline() { return { entries: [], hasOlder: false, startCursor: null }; },
+      };
+      const props = {
+        voiceServerId: "remote-host", voiceAgentId: agent, client: nativeClient, attachments: [],
+        onSubmit() {}, defaultSendBehavior: "steer", isAgentRunning: false,
+      };
+      const handleRef = { current: { getText: () => editorText, replaceText: (t: string) => { editorText = t; } } };
+      Reflect.set(editor, "__reactFiber$test", { memoizedProps: props, ref: handleRef });
+      const panels = new Map<string, HTMLElement>();
+      const pluginClient = {
+        composers: () => [], // Remote host: plugin's own host has no PluginComposer for this agent.
+        rpc: async (_contract: unknown, input: { host: string; agent: string; operation: Operation }) => run(input.operation, input.host, input.agent),
+        subscribe: (_contract: unknown, _input: unknown, onEvent: (e: unknown) => void) => {
+          queueMicrotask(() => onEvent({ revision: null }));
+          return Object.assign(() => {}, { ready: Promise.resolve(), release: async () => {} });
+        },
+      };
+      stop = startChatAnnotations(pluginClient as any, () => "gen-1", {
+        update(key, _input, panel) { panels.set(key, panel); },
+        remove(key) { panels.delete(key); },
+        dispose() { panels.clear(); },
+      });
+      await new Promise(r => setTimeout(r, 20));
+      // 1) Remote-host fallback writes via live handle on Enter, and wrapped sendAgentMessage preserves return value.
+      editor.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(editorText).toContain("quote remote-1");
+      const sendResult = await nativeClient.sendAgentMessage(agent, editorText, { messageId: "msg-1", activeTurnBehavior: "queue" });
+      expect(sendResult).toEqual({ deliveryStatus: "queued" });
+      expect(sent).toHaveLength(1);
+      // 2) Unavailable writer: neither client.composers nor a live handle -> surfaces notice instead of silently dropping notes.
+      run({ kind: "save", draft: draft("remote-2") }, "remote-host", agent);
+      Reflect.set(editor, "__reactFiber$test", { memoizedProps: props });
+      await new Promise(r => setTimeout(r, 20));
+      // Trigger refresh by notifying or re-starting with new draft already persisted.
+      stop();
+      stop = startChatAnnotations(pluginClient as any, () => "gen-1", {
+        update(key, _input, panel) { panels.set(key, panel); },
+        remove(key) { panels.delete(key); },
+        dispose() { panels.clear(); },
+      });
+      await new Promise(r => setTimeout(r, 20));
+      editor.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const panel = panels.get(JSON.stringify(["remote-host", agent]))!;
+      expect(panel.querySelector("[aria-live]")?.textContent).toBe("Notes weren’t attached");
+    } finally {
+      stop?.();
+      owner.close();
+      dom.window.close();
+      for (const [k, v] of savedGlobals) {
+        if (v === undefined) delete g[k]; else g[k] = v;
+      }
+    }
   });
   test("service validation rejects invalid scopes and malformed anchors", () => {
     expect(() => parseChatRequest({ host: "", agent: "a", operation: { kind: "deleteChat" } })).toThrow();

@@ -64,7 +64,7 @@ test("offers the built-in themes in order and applies each selection", async () 
     const picker = createThemePicker(button, menu, root, { onChange: (theme) => { selected = theme; } });
     expect([...menu.querySelectorAll('button')].map(item => item.textContent)).toEqual([
       'Tether Light', 'Tether Dark', 'Light Treason', 'Dark Academia',
-      'Paseo Light', 'Paseo Dark', 'Paseo Zinc', 'Paseo Midnight', 'Paseo Claude', 'Paseo Ghostty', 'Paseo Pure Black',
+      'Paseo Light', 'Paseo Dark', 'Paseo Zinc', 'Paseo Midnight', 'Paseo Claude', 'Paseo Ghostty', 'Paseo Pure Black', 'Paseo Nikus',
     ]);
     for (const { value: id } of builtInThemes) {
       menu.querySelector<HTMLButtonElement>(`[data-theme="${id}"]`)!.click();
