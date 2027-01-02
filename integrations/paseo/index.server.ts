@@ -45,19 +45,20 @@ export default function contribute(server: PluginServerContext) {
     const run = createTetherRunner({ binary: () => resolveTether(connection.tetherPath), profile: () => connection.profile, signal: controller.signal });
     const hostId = async () => server.host.id;
     const tether = new TetherConnection(run, controller.signal, { hostId });
+    let turns: ReturnType<typeof startTurnAdapter> | undefined;
     const hub: Hub = new Hub({
       connection,
       tether,
       readerHost: hostId,
-      goStopped: () => turns.stopped(),
+      goStopped: () => turns?.stopped() ?? false,
       buttons: () => buttons,
       readerPanels: () => readerPanels,
       agentChatHost: () => current?.turns.status().hostId,
     });
-    // A Go connection that stops or restarts changes what clients show, so it wakes their pumps.
-    const turns = startTurnAdapter(tether, controller.signal, { paseo: server.paseo, host: server.host, changed: () => hub.presentationChanged() });
-    current = { connection, controller, tether, hub, turns };
     hub.start();
+    // Start after hub.start() so tether.start() marks the connection running before synchronous createTurnHost reaches tether.ready().
+    turns = startTurnAdapter(tether, controller.signal, { paseo: server.paseo, host: server.host, changed: () => hub.presentationChanged() });
+    current = { connection, controller, tether, hub, turns };
   };
   let initialized!: () => void;
   const loaded = new Promise<void>(resolve => { initialized = resolve; });
